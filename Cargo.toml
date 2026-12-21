@@ -7,6 +7,8 @@ edition = "2024"
 license = "GPL-3.0-or-later"
 
 [workspace.dependencies]
-gpui = { git = "https://github.com/zed-industries/gpui", rev = "ae352876787d0f3ec39592b7ba8fc6186eb4700e" }
-gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "ae352876787d0f3ec39592b7ba8fc6186eb4700e", features = ["font-kit", "runtime_shaders"] }
+# A local gpui at ae35287 plus one fix (branch aerogel): adding a variable font no longer
+# loads all its named weights, which stalled SF for 440 ms.
+gpui = { path = "../gpui/crates/gpui" }
+gpui_platform = { path = "../gpui/crates/gpui_platform", features = ["font-kit", "runtime_shaders"] }
 livekit = "=0.14.0"
