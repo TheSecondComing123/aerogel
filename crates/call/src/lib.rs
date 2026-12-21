@@ -193,7 +193,10 @@ pub fn pixel_buffer(
         stats.needs_copy.fetch_add(1, Relaxed);
         return None;
     };
+    let Some(buffer) = NonNull::new(native.get_cv_pixel_buffer().cast()) else {
+        stats.needs_copy.fetch_add(1, Relaxed);
+        return None;
+    };
     stats.native.fetch_add(1, Relaxed);
-    let buffer = NonNull::new(native.get_cv_pixel_buffer().cast())?;
     Some(unsafe { CFRetained::retain(buffer) })
 }
