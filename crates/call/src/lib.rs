@@ -52,7 +52,11 @@ pub fn join(
             },
             false,
         );
-        let _camera = camera::start(source.clone());
+        // ponytail: dev switch so receive-side tests run without a camera prompt; the
+        // source then sends its black keepalive frames. Goes when the app gets real settings.
+        let _camera = std::env::var_os("AEROGEL_NO_CAMERA")
+            .is_none()
+            .then(|| camera::start(source.clone()));
         runtime.block_on(run(url, token, key, source, started, tx));
     });
     rx
