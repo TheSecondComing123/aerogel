@@ -1,0 +1,30 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>aerogel far end</title>
+<!-- Publishes an animated canvas over H.264. Open with #<token>. -->
+<canvas id="c" width="1280" height="720"></canvas>
+<p id="status">connecting</p>
+<script type="module">
+  import { Room, LocalVideoTrack } from "https://cdn.jsdelivr.net/npm/livekit-client@2/+esm";
+
+  const canvas = document.getElementById("c");
+  const ctx = canvas.getContext("2d");
+  let n = 0;
+  (function draw() {
+    ctx.fillStyle = "#1e1e2e";
+    ctx.fillRect(0, 0, 1280, 720);
+    ctx.fillStyle = "#f38ba8";
+    ctx.fillRect((n * 8) % 1280, 300, 120, 120);
+    ctx.fillStyle = "#cdd6f4";
+    ctx.font = "64px monospace";
+    ctx.fillText(`frame ${n++}`, 40, 100);
+    requestAnimationFrame(draw);
+  })();
+
+  const status = document.getElementById("status");
+  const room = new Room();
+  await room.connect("ws://localhost:7880", location.hash.slice(1));
+  const track = new LocalVideoTrack(canvas.captureStream(30).getVideoTracks()[0]);
+  await room.localParticipant.publishTrack(track, { videoCodec: "h264", simulcast: false });
+  status.textContent = "publishing";
+</script>
