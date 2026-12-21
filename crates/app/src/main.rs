@@ -1,6 +1,6 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use call::FrameStats;
 use futures_util::StreamExt;
@@ -11,34 +11,59 @@ use gpui::{
 use objc2_core_foundation::CFRetained;
 use objc2_core_video::{CVPixelBuffer, CVPixelBufferGetPixelFormatType};
 
+/// One tile per remote video track, latest frame each.
 struct Stage {
-    frame: Option<CFRetained<CVPixelBuffer>>,
+    tiles: Vec<Option<CFRetained<CVPixelBuffer>>>,
+    launched: Instant,
+    painted: bool,
 }
 
 impl Stage {
-    fn new(url: String, token: String, cx: &mut Context<Self>) -> Self {
+    fn new(
+        url: String,
+        token: String,
+        key: Option<String>,
+        launched: Instant,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let stats = Arc::new(FrameStats::default());
 
         let frame_stats = stats.clone();
         cx.spawn(async move |this, cx| {
-            let mut streams = call::join(url, token);
+            let joined = Instant::now();
+            let mut streams = call::join(url, token, key);
             while let Some(mut stream) = streams.recv().await {
-                while let Some(frame) = stream.next().await {
-                    let Some(buffer) = call::pixel_buffer(&frame, &frame_stats) else {
-                        continue;
-                    };
-                    if frame_stats.native.load(Relaxed) == 1 {
-                        let format = CVPixelBufferGetPixelFormatType(&buffer).to_be_bytes();
-                        eprintln!("first frame pixel format: {}", String::from_utf8_lossy(&format));
+                let Ok(tile) = this.update(cx, |this, _| {
+                    this.tiles.push(None);
+                    this.tiles.len() - 1
+                }) else {
+                    return;
+                };
+                let frame_stats = frame_stats.clone();
+                let this = this.clone();
+                cx.spawn(async move |cx| {
+                    while let Some(frame) = stream.next().await {
+                        let Some(buffer) = call::pixel_buffer(&frame, &frame_stats) else {
+                            continue;
+                        };
+                        if frame_stats.native.load(Relaxed) == 1 {
+                            call::mark("first video frame", joined);
+                            let format = CVPixelBufferGetPixelFormatType(&buffer).to_be_bytes();
+                            eprintln!(
+                                "first frame pixel format: {}",
+                                String::from_utf8_lossy(&format)
+                            );
+                        }
+                        let alive = this.update(cx, |this, cx| {
+                            this.tiles[tile] = Some(buffer);
+                            cx.notify();
+                        });
+                        if alive.is_err() {
+                            return;
+                        }
                     }
-                    let alive = this.update(cx, |this, cx| {
-                        this.frame = Some(buffer);
-                        cx.notify();
-                    });
-                    if alive.is_err() {
-                        return;
-                    }
-                }
+                })
+                .detach();
             }
         })
         .detach();
@@ -57,24 +82,45 @@ impl Stage {
             })
             .detach();
 
-        Self { frame: None }
+        Self {
+            tiles: Vec::new(),
+            launched,
+            painted: false,
+        }
     }
 }
 
 impl Render for Stage {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let stage = div().size_full().bg(gpui::black());
-        match &self.frame {
-            Some(frame) => stage.child(surface(frame.clone()).size_full()),
-            None => stage,
+        if !self.painted {
+            self.painted = true;
+            call::mark("first render", self.launched);
         }
+        // ponytail: plain square grid for the spike; Phase 3 builds the real stage.
+        let columns = (self.tiles.len() as f32).sqrt().ceil().max(1.0);
+        let width = gpui::relative(1.0 / columns);
+        let height = gpui::relative(1.0 / (self.tiles.len() as f32 / columns).ceil().max(1.0));
+        div()
+            .size_full()
+            .bg(gpui::black())
+            .flex()
+            .flex_wrap()
+            .children(self.tiles.iter().map(|frame| {
+                let tile = div().w(width).h(height);
+                match frame {
+                    Some(frame) => tile.child(surface(frame.clone()).size_full()),
+                    None => tile,
+                }
+            }))
     }
 }
 
 fn main() {
+    let launched = Instant::now();
     env_logger::init();
     let url = std::env::var("AEROGEL_URL").unwrap_or_else(|_| "ws://localhost:7880".into());
     let token = std::env::var("AEROGEL_TOKEN").expect("set AEROGEL_TOKEN");
+    let key = std::env::var("AEROGEL_KEY").ok();
 
     gpui_platform::application().run(move |cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(960.), px(600.)), cx);
@@ -87,7 +133,7 @@ fn main() {
                 }),
                 ..Default::default()
             },
-            |_, cx| cx.new(|cx| Stage::new(url, token, cx)),
+            move |_, cx| cx.new(|cx| Stage::new(url, token, key, launched, cx)),
         )
         .detach_and_log_err(cx);
         cx.activate(true);
