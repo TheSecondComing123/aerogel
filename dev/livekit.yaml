@@ -1,4 +1,7 @@
 # Run with --dev (keys: devkey / secret).
+rtc:
+  # Docker Desktop: advertise the host, not the container's internal IP.
+  node_ip: 127.0.0.1
 room:
   # H.264 only: it is the codec VideoToolbox decodes into CVPixelBuffer, the zero-copy path.
   enabled_codecs:
