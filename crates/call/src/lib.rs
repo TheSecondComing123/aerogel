@@ -169,9 +169,14 @@ async fn run(
     // starts only with a published track. Opened before connect because opening the
     // output device holds libwebrtc's worker thread, which would delay the first frame.
     let audio = PlatformAudio::new().map_err(|e| format!("audio devices: {e}"))?;
-    let (room, mut events) = Room::connect(&url, &token, options)
-        .await
-        .map_err(|e| e.to_string())?;
+    // The SDK's own timeouts are per attempt and per step, so one bound for the whole join.
+    let (room, mut events) = tokio::time::timeout(
+        Duration::from_secs(15),
+        Room::connect(&url, &token, options),
+    )
+    .await
+    .map_err(|_| "timed out after 15 s".to_string())?
+    .map_err(|e| e.to_string())?;
     let room = std::sync::Arc::new(room);
     mark("connected", started);
     tx.send(Event::State(State::Connected)).ok();
