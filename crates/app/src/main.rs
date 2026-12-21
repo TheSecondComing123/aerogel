@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 use call::FrameStats;
 use futures_util::StreamExt;
 use gpui::{
-    App, Bounds, Context, QuitMode, TitlebarOptions, Window, WindowBounds, WindowOptions, div,
-    point, prelude::*, px, rgb, size, surface,
+    App, Bounds, Context, QuitMode, TitlebarOptions, Window, WindowBackgroundAppearance,
+    WindowBounds, WindowOptions, div, point, prelude::*, px, rgb, rgba, size, surface,
 };
 use objc2_core_foundation::CFRetained;
 use objc2_core_video::{CVPixelBuffer, CVPixelBufferGetPixelFormatType};
@@ -20,6 +20,7 @@ struct Stage {
     title: String,
     tiles: Vec<(String, Option<CFRetained<CVPixelBuffer>>)>,
     launched: Instant,
+    background: WindowBackgroundAppearance,
     painted: bool,
     /// Window paints, to tell drawn frames from frames that arrived while the window was
     /// hidden (GPUI skips painting an occluded window).
@@ -32,6 +33,7 @@ impl Stage {
         token: String,
         key: Option<String>,
         launched: Instant,
+        background: WindowBackgroundAppearance,
         cx: &mut Context<Self>,
     ) -> Self {
         let stats = Arc::new(FrameStats::default());
@@ -140,6 +142,7 @@ impl Stage {
             title: String::new(),
             tiles: Vec::new(),
             launched,
+            background,
             painted: false,
             renders,
         }
@@ -180,7 +183,10 @@ impl Render for Stage {
             .size_full()
             .flex()
             .flex_col()
-            .bg(rgb(theme::BASE))
+            .bg(match self.background {
+                WindowBackgroundAppearance::Opaque => rgb(theme::BASE),
+                _ => rgba(theme::BASE << 8 | theme::VEIL),
+            })
             .font_family(theme::FONT)
             .text_color(rgb(theme::INK))
             .text_size(px(13.))
@@ -243,6 +249,12 @@ fn main() {
     let url = std::env::var("AEROGEL_URL").unwrap_or_else(|_| "ws://localhost:7880".into());
     let token = std::env::var("AEROGEL_TOKEN").expect("set AEROGEL_TOKEN");
     let key = std::env::var("AEROGEL_KEY").ok();
+    // ponytail: dev switch for the blur measurement; becomes a theme setting.
+    let background = match std::env::var("AEROGEL_WINDOW").as_deref() {
+        Ok("transparent") => WindowBackgroundAppearance::Transparent,
+        Ok("blurred") => WindowBackgroundAppearance::Blurred,
+        _ => WindowBackgroundAppearance::Opaque,
+    };
 
     gpui_platform::application()
         .with_quit_mode(QuitMode::LastWindowClosed)
@@ -257,6 +269,7 @@ fn main() {
             cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    window_background: background,
                     titlebar: Some(TitlebarOptions {
                         title: Some("Aerogel".into()),
                         appears_transparent: true,
@@ -264,7 +277,7 @@ fn main() {
                     }),
                     ..Default::default()
                 },
-                move |_, cx| cx.new(|cx| Stage::new(url, token, key, launched, cx)),
+                move |_, cx| cx.new(|cx| Stage::new(url, token, key, launched, background, cx)),
             )
             .detach_and_log_err(cx);
             cx.activate(true);
