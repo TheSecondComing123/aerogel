@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 use call::FrameStats;
@@ -16,6 +16,9 @@ struct Stage {
     tiles: Vec<Option<CFRetained<CVPixelBuffer>>>,
     launched: Instant,
     painted: bool,
+    /// Window paints, to tell drawn frames from frames that arrived while the window was
+    /// hidden (GPUI skips painting an occluded window).
+    renders: Arc<AtomicU64>,
 }
 
 impl Stage {
@@ -68,15 +71,18 @@ impl Stage {
         })
         .detach();
 
+        let renders = Arc::new(AtomicU64::new(0));
+        let paints = renders.clone();
         let executor = cx.background_executor().clone();
         cx.background_executor()
             .spawn(async move {
                 loop {
                     executor.timer(Duration::from_secs(2)).await;
                     eprintln!(
-                        "frames: native {} needs_copy {}",
+                        "frames: native {} needs_copy {} renders {}",
                         stats.native.load(Relaxed),
-                        stats.needs_copy.load(Relaxed)
+                        stats.needs_copy.load(Relaxed),
+                        paints.load(Relaxed)
                     );
                 }
             })
@@ -86,12 +92,14 @@ impl Stage {
             tiles: Vec::new(),
             launched,
             painted: false,
+            renders,
         }
     }
 }
 
 impl Render for Stage {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        self.renders.fetch_add(1, Relaxed);
         if !self.painted {
             self.painted = true;
             call::mark("first render", self.launched);
