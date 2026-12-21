@@ -11,6 +11,7 @@ use gpui::{
 use objc2_core_foundation::CFRetained;
 use objc2_core_video::{CVPixelBuffer, CVPixelBufferGetPixelFormatType};
 
+mod layout;
 mod theme;
 
 /// One tile per remote video track, keyed by track id, latest frame each.
