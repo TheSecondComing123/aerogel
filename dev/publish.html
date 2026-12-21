@@ -1,13 +1,15 @@
 <!doctype html>
 <meta charset="utf-8">
 <title>aerogel far end</title>
-<!-- Publishes an animated canvas over H.264 and shows remote video. Open with #<token>. -->
+<!-- Publishes an animated canvas over H.264 and a silent audio track, shows remote video.
+     Open with #t=<token>, add &key=<text> for end-to-end encryption. -->
 <canvas id="c" width="1280" height="720"></canvas>
 <p id="status">connecting</p>
 <div id="remote"></div>
 <script type="module">
-  import { Room, RoomEvent, LocalVideoTrack } from "https://cdn.jsdelivr.net/npm/livekit-client@2/+esm";
+  import { Room, RoomEvent, LocalVideoTrack, LocalAudioTrack, ExternalE2EEKeyProvider } from "https://cdn.jsdelivr.net/npm/livekit-client@2/+esm";
 
+  const params = new URLSearchParams(location.hash.slice(1));
   const canvas = document.getElementById("c");
   const ctx = canvas.getContext("2d");
   let n = 0;
@@ -23,12 +25,49 @@
   })();
 
   const status = document.getElementById("status");
-  const room = (window.room = new Room());
+  let options = {};
+  if (params.get("key")) {
+    // Workers must be same-origin, so load the CDN worker through a blob URL.
+    const source = await fetch("https://cdn.jsdelivr.net/npm/livekit-client@2/dist/livekit-client.e2ee.worker.mjs").then((r) => r.text());
+    const worker = new Worker(URL.createObjectURL(new Blob([source], { type: "text/javascript" })), { type: "module" });
+    const keyProvider = new ExternalE2EEKeyProvider();
+    await keyProvider.setKey(params.get("key"));
+    options = { e2ee: { keyProvider, worker } };
+  }
+  const room = (window.room = new Room(options));
+  // Remote audio is attached muted: decoded for stats, never played.
   room.on(RoomEvent.TrackSubscribed, (track) => {
-    if (track.kind === "video") document.getElementById("remote").append(track.attach());
+    const el = track.attach();
+    el.muted = true;
+    document.getElementById("remote").append(el);
   });
-  await room.connect("ws://localhost:7880", location.hash.slice(1));
-  const track = new LocalVideoTrack(canvas.captureStream(30).getVideoTracks()[0]);
-  await room.localParticipant.publishTrack(track, { videoCodec: "h264", simulcast: false });
-  status.textContent = "publishing";
+  await room.connect("ws://localhost:7880", params.get("t"));
+  if (options.e2ee) await room.setE2EEEnabled(true);
+
+  const video = new LocalVideoTrack(canvas.captureStream(30).getVideoTracks()[0]);
+  await room.localParticipant.publishTrack(video, { videoCodec: "h264", simulcast: false });
+
+  const audio = new AudioContext();
+  const tone = audio.createOscillator();
+  const gain = audio.createGain();
+  // Silent: the track carries real packets for stats, and nothing is audible on the far side.
+  gain.gain.value = 0;
+  const out = audio.createMediaStreamDestination();
+  tone.connect(gain).connect(out);
+  tone.start();
+  await room.localParticipant.publishTrack(new LocalAudioTrack(out.stream.getAudioTracks()[0]));
+  status.textContent = options.e2ee ? "publishing, encrypted" : "publishing";
+
+  // For automation: what this page decoded, per remote track.
+  window.stats = async () => {
+    const tracks = [];
+    for (const p of room.remoteParticipants.values()) {
+      for (const pub of p.trackPublications.values()) {
+        if (!pub.track) continue;
+        const s = [...(await pub.track.receiver.getStats()).values()].find((x) => x.type === "inbound-rtp");
+        tracks.push({ who: p.identity, kind: pub.kind, frames: s?.framesDecoded, w: s?.frameWidth, h: s?.frameHeight, samples: s?.totalSamplesReceived, concealed: s?.concealedSamples, level: s?.audioLevel });
+      }
+    }
+    return { encrypted: room.isE2EEEnabled, tracks };
+  };
 </script>
