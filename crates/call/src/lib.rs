@@ -83,6 +83,10 @@ async fn run(
         encryption_type: EncryptionType::Gcm,
         key_provider: KeyProvider::with_shared_key(KeyProviderOptions::default(), key.into_bytes()),
     });
+    // Playout needs no permission, so remote audio plays from the start; recording
+    // starts only with a published track. Opened before connect because opening the
+    // output device holds libwebrtc's worker thread, which would delay the first frame.
+    let audio = PlatformAudio::new().expect("open audio devices");
     let (room, mut events) = Room::connect(&url, &token, options)
         .await
         .expect("connect to room");
@@ -100,7 +104,7 @@ async fn run(
         .expect("publish camera");
 
     // Opening the mic before the permission is decided blocks libwebrtc's worker thread
-    // inside CoreAudio, which also stalls received video. So publish it only once granted.
+    // in CoreAudio, stalling received video too. So the mic is published only once granted.
     let mic_access = camera::request_access(unsafe { AVMediaTypeAudio }.unwrap());
     let mic_room = room.clone();
     tokio::spawn(async move {
@@ -108,7 +112,6 @@ async fn run(
             eprintln!("microphone access denied, not publishing audio");
             return;
         }
-        let audio = PlatformAudio::new().expect("open audio devices");
         let mic = LocalAudioTrack::create_audio_track("microphone", audio.rtc_source());
         let options = TrackPublishOptions {
             source: TrackSource::Microphone,
