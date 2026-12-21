@@ -1,6 +1,8 @@
 // Headless fake guests for tile tests: each joins the room and publishes a moving test
 // pattern over H.264, no audio.
-// Usage: cargo run -p call --release --example guests -- <count> [width height] [room]
+// Usage: cargo run -p call --release --example guests -- <count> [width height] [room] [prefix]
+// Identities are <prefix>-<i>, guest by default; a second process needs another prefix.
+// Ctrl-C (SIGINT) leaves the room properly, so the others see the guests go at once.
 use std::time::Duration;
 
 use livekit::options::{TrackPublishOptions, VideoCodec};
@@ -17,23 +19,37 @@ async fn main() {
     let width: u32 = args.get(1).map_or(640, |n| n.parse().unwrap());
     let height: u32 = args.get(2).map_or(360, |n| n.parse().unwrap());
     let room = args.get(3).cloned().unwrap_or_else(|| "spike".into());
+    let prefix = args.get(4).map_or("guest", String::as_str);
 
+    let (quit, quitting) = tokio::sync::watch::channel(());
     let mut guests = Vec::new();
     for i in 0..count {
         guests.push(tokio::spawn(guest(
-            format!("guest-{i}"),
+            format!("{prefix}-{i}"),
             room.clone(),
             width,
             height,
             i,
+            quitting.clone(),
         )));
     }
+    tokio::spawn(async move {
+        tokio::signal::ctrl_c().await.ok();
+        quit.send(()).ok();
+    });
     for guest in guests {
         guest.await.unwrap();
     }
 }
 
-async fn guest(identity: String, room: String, width: u32, height: u32, seed: usize) {
+async fn guest(
+    identity: String,
+    room: String,
+    width: u32,
+    height: u32,
+    seed: usize,
+    mut quit: tokio::sync::watch::Receiver<()>,
+) {
     let token = AccessToken::with_api_key("devkey", "secret")
         .with_identity(&identity)
         .with_grants(VideoGrants {
@@ -66,7 +82,13 @@ async fn guest(identity: String, room: String, width: u32, height: u32, seed: us
     );
     let mut tick = tokio::time::interval(Duration::from_millis(33));
     for n in 0usize.. {
-        tick.tick().await;
+        tokio::select! {
+            _ = tick.tick() => {}
+            _ = quit.changed() => {
+                room.close().await.ok();
+                return;
+            }
+        }
         let (stride_y, _, _) = frame.buffer.strides();
         let (y, u, v) = frame.buffer.data_mut();
         y.fill(40);

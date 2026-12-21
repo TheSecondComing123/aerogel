@@ -17,5 +17,5 @@ objc2-foundation = "=0.3.2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
 
 [dev-dependencies]
-tokio = { version = "1", features = ["macros"] }
+tokio = { version = "1", features = ["macros", "signal"] }
 livekit-api = { version = "=0.12.2", default-features = false, features = ["access-token"] }
