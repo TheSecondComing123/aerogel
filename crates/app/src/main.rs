@@ -6,10 +6,12 @@ use call::FrameStats;
 use futures_util::StreamExt;
 use gpui::{
     App, Bounds, Context, QuitMode, TitlebarOptions, Window, WindowBounds, WindowOptions, div,
-    prelude::*, px, size, surface,
+    point, prelude::*, px, rgb, size, surface,
 };
 use objc2_core_foundation::CFRetained;
 use objc2_core_video::{CVPixelBuffer, CVPixelBufferGetPixelFormatType};
+
+mod theme;
 
 /// One tile per remote video track, keyed by track id, latest frame each.
 struct Stage {
@@ -161,9 +163,8 @@ impl Render for Stage {
         let columns = (self.tiles.len() as f32).sqrt().ceil().max(1.0);
         let width = gpui::relative(1.0 / columns);
         let height = gpui::relative(1.0 / (self.tiles.len() as f32 / columns).ceil().max(1.0));
-        div()
-            .size_full()
-            .bg(gpui::black())
+        let stage = div()
+            .flex_1()
             .flex()
             .flex_wrap()
             .children(self.tiles.iter().map(|(_, frame)| {
@@ -172,7 +173,35 @@ impl Render for Stage {
                     Some(frame) => tile.child(surface(frame.clone()).size_full()),
                     None => tile,
                 }
-            }))
+            }));
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(rgb(theme::BASE))
+            .text_color(rgb(theme::INK))
+            .text_size(px(13.))
+            .child(
+                div()
+                    .h(theme::HEADER)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child("aerogel"),
+            )
+            .child(stage)
+            .child(
+                div()
+                    .h(theme::BAR)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(24.))
+                    .text_color(rgb(theme::QUIET))
+                    .child("mute")
+                    .child("camera off")
+                    .child(div().text_color(rgb(theme::LEAVE)).child("leave")),
+            )
     }
 }
 
@@ -192,7 +221,8 @@ fn main() {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     titlebar: Some(TitlebarOptions {
                         title: Some("Aerogel".into()),
-                        ..Default::default()
+                        appears_transparent: true,
+                        traffic_light_position: Some(point(px(12.), px(11.))),
                     }),
                     ..Default::default()
                 },
