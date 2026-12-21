@@ -15,3 +15,13 @@ It leaves out chat, whiteboards, recording and AI.
 Under the hood: a Rust client built on GPUI, media through LiveKit, an Elixir Phoenix backend, and end-to-end encryption. It is an open-source portfolio project, currently in planning.
 
 Licensed under GPL-3.0.
+
+## Development
+
+```bash
+docker run --rm -p 7880:7880 -p 7881:7881 -p 7882:7882/udp -v "$PWD/dev/livekit.yaml:/livekit.yaml" livekit/livekit-server --dev --config /livekit.yaml --bind 0.0.0.0
+```
+
+```bash
+cargo run -p aerogel
+```

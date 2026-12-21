@@ -1,0 +1,7 @@
+# Run with --dev (keys: devkey / secret).
+room:
+  # H.264 only: it is the codec VideoToolbox decodes into CVPixelBuffer, the zero-copy path.
+  enabled_codecs:
+    - mime: audio/opus
+    - mime: audio/red
+    - mime: video/h264
