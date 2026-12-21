@@ -5,6 +5,5 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-call = { path = "../call" }
 gpui.workspace = true
 gpui_platform.workspace = true
