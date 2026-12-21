@@ -3,7 +3,13 @@ mod camera;
 
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::time::{Duration, Instant};
 
+use livekit::e2ee::key_provider::{KeyProvider, KeyProviderOptions};
+use livekit::e2ee::{E2eeOptions, EncryptionType};
+use livekit::webrtc::stats::RtcStats;
+
+use livekit::PlatformAudio;
 use livekit::options::{TrackPublishOptions, VideoCodec};
 use livekit::prelude::*;
 use livekit::webrtc::video_frame::BoxVideoFrame;
@@ -22,9 +28,15 @@ pub struct FrameStats {
     pub needs_copy: AtomicU64,
 }
 
-/// Joins the room, publishes the default camera, and sends a stream for each remote video
-/// track. Each stream keeps only the latest frame.
-pub fn join(url: String, token: String) -> mpsc::UnboundedReceiver<NativeVideoStream> {
+/// Joins the room, publishes the default camera and microphone, and sends a stream for
+/// each remote video track. Each stream keeps only the latest frame. With a key, media is
+/// end-to-end encrypted with it. Remote audio plays on the default output device.
+pub fn join(
+    url: String,
+    token: String,
+    key: Option<String>,
+) -> mpsc::UnboundedReceiver<NativeVideoStream> {
+    let started = Instant::now();
     let (tx, rx) = mpsc::unbounded_channel();
     std::thread::spawn(move || {
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -41,20 +53,36 @@ pub fn join(url: String, token: String) -> mpsc::UnboundedReceiver<NativeVideoSt
             false,
         );
         let _camera = camera::start(source.clone());
-        runtime.block_on(run(url, token, source, tx));
+        runtime.block_on(run(url, token, key, source, started, tx));
     });
     rx
+}
+
+/// Prints a timing mark for the spike measurements.
+pub fn mark(name: &str, since: Instant) {
+    eprintln!("mark {name} {} ms", since.elapsed().as_millis());
 }
 
 async fn run(
     url: String,
     token: String,
+    key: Option<String>,
     source: NativeVideoSource,
+    started: Instant,
     tx: mpsc::UnboundedSender<NativeVideoStream>,
 ) {
-    let (room, mut events) = Room::connect(&url, &token, RoomOptions::default())
+    let mut options = RoomOptions::default();
+    options.dynacast = true;
+    // Same text on both sides: the browser derives the key with PBKDF2 only from a string.
+    options.encryption = key.map(|key| E2eeOptions {
+        encryption_type: EncryptionType::Gcm,
+        key_provider: KeyProvider::with_shared_key(KeyProviderOptions::default(), key.into_bytes()),
+    });
+    let (room, mut events) = Room::connect(&url, &token, options)
         .await
         .expect("connect to room");
+    let room = std::sync::Arc::new(room);
+    mark("connected", started);
     let track = LocalVideoTrack::create_video_track("camera", RtcVideoSource::Native(source));
     let options = TrackPublishOptions {
         source: TrackSource::Camera,
@@ -65,14 +93,75 @@ async fn run(
         .publish_track(LocalTrack::Video(track), options)
         .await
         .expect("publish camera");
+
+    let audio = PlatformAudio::new().expect("open audio devices");
+    let mic = LocalAudioTrack::create_audio_track("microphone", audio.rtc_source());
+    let options = TrackPublishOptions {
+        source: TrackSource::Microphone,
+        ..Default::default()
+    };
+    room.local_participant()
+        .publish_track(LocalTrack::Audio(mic.clone()), options)
+        .await
+        .expect("publish microphone");
+    tokio::spawn(log_audio(room.clone(), mic));
+
     while let Some(event) = events.recv().await {
-        if let RoomEvent::TrackSubscribed {
-            track: RemoteTrack::Video(track),
-            ..
-        } = event
-        {
-            tx.send(NativeVideoStream::new(track.rtc_track())).ok();
+        match event {
+            RoomEvent::TrackSubscribed {
+                track: RemoteTrack::Video(track),
+                ..
+            } => {
+                mark("video subscribed", started);
+                tx.send(NativeVideoStream::new(track.rtc_track())).ok();
+            }
+            RoomEvent::TrackSubscribed {
+                track: RemoteTrack::Audio(_),
+                ..
+            } => mark("audio subscribed", started),
+            RoomEvent::E2eeStateChanged { participant, state } => {
+                eprintln!("e2ee {}: {state:?}", participant.identity());
+            }
+            _ => {}
         }
+    }
+    drop(audio);
+}
+
+/// Every 2 s: bytes the mic sent, and per remote audio track the samples played and how
+/// many of them were concealment (lost or late audio filled in).
+async fn log_audio(room: std::sync::Arc<Room>, mic: LocalAudioTrack) {
+    loop {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let sent: u64 = mic
+            .get_stats()
+            .await
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|s| match s {
+                RtcStats::OutboundRtp(o) => Some(o.sent.bytes_sent),
+                _ => None,
+            })
+            .sum();
+        let mut line = format!("audio: mic sent {sent} B");
+        for participant in room.remote_participants().values() {
+            for publication in participant.track_publications().values() {
+                let Some(RemoteTrack::Audio(track)) = publication.track() else {
+                    continue;
+                };
+                for stat in track.get_stats().await.unwrap_or_default() {
+                    if let RtcStats::InboundRtp(i) = stat {
+                        line += &format!(
+                            " | {} samples {} concealed {}",
+                            participant.identity(),
+                            i.inbound.total_samples_received,
+                            i.inbound.concealed_samples
+                        );
+                    }
+                }
+            }
+        }
+        eprintln!("{line}");
     }
 }
 
