@@ -6,7 +6,7 @@ use call::FrameStats;
 use futures_util::StreamExt;
 use gpui::{
     App, Bounds, Context, QuitMode, TitlebarOptions, Window, WindowBackgroundAppearance,
-    WindowBounds, WindowOptions, div, point, ObjectFit, Pixels, Size, prelude::*, px, rgb, rgba, size, surface,
+    WindowBounds, WindowOptions, div, point, ObjectFit, Pixels, Size, prelude::*, px, size, surface,
 };
 use objc2_core_foundation::CFRetained;
 use objc2_core_video::{
@@ -16,6 +16,8 @@ use objc2_core_video::{
 mod layout;
 mod theme;
 
+use theme::{Edge, Theme};
+
 /// One tile per remote video track, keyed by track id, latest frame each.
 struct Stage {
     state: call::State,
@@ -23,6 +25,8 @@ struct Stage {
     title: String,
     tiles: Vec<(String, Option<CFRetained<CVPixelBuffer>>)>,
     launched: Instant,
+    theme: Theme,
+    /// The window background last applied, so render only sets it when the theme changes it.
     background: WindowBackgroundAppearance,
     painted: bool,
     /// Window paints, to tell drawn frames from frames that arrived while the window was
@@ -36,7 +40,7 @@ impl Stage {
         token: String,
         key: Option<String>,
         launched: Instant,
-        background: WindowBackgroundAppearance,
+        theme: Theme,
         cx: &mut Context<Self>,
     ) -> Self {
         let stats = Arc::new(FrameStats::default());
@@ -123,6 +127,38 @@ impl Stage {
         })
         .detach();
 
+        let path = Theme::path();
+        cx.spawn(async move |this, cx| {
+            // ponytail: polls the file's mtime twice a second; a file watcher if this ever shows in CPU.
+            let modified = |path: &std::path::Path| std::fs::metadata(path).and_then(|m| m.modified()).ok();
+            let mut seen = modified(&path);
+            loop {
+                cx.background_executor().timer(Duration::from_millis(500)).await;
+                let now = modified(&path);
+                if now == seen {
+                    continue;
+                }
+                seen = now;
+                // A broken file keeps the last good theme.
+                let theme = match Theme::load(&path) {
+                    Ok(theme) => theme,
+                    Err(e) => {
+                        eprintln!("theme: {e}");
+                        continue;
+                    }
+                };
+                eprintln!("theme reloaded");
+                let alive = this.update(cx, |this, cx| {
+                    this.theme = theme;
+                    cx.notify();
+                });
+                if alive.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+
         let renders = Arc::new(AtomicU64::new(0));
         let paints = renders.clone();
         let executor = cx.background_executor().clone();
@@ -145,7 +181,8 @@ impl Stage {
             title: String::new(),
             tiles: Vec::new(),
             launched,
-            background,
+            background: theme.appearance(),
+            theme,
             painted: false,
             renders,
         }
@@ -167,9 +204,14 @@ impl Render for Stage {
         }
         #[cfg(feature = "shot")]
         shot(self.launched, window, _cx);
+        let theme = &self.theme;
+        if theme.appearance() != self.background {
+            self.background = theme.appearance();
+            window.set_background_appearance(self.background);
+        }
         let viewport = window.viewport_size();
-        let stage = size(viewport.width, viewport.height - theme::HEADER - theme::BAR);
-        let bounds = layout::grid(self.tiles.len(), stage, theme::GAP);
+        let stage = size(viewport.width, viewport.height - px(theme.header + theme.bar));
+        let bounds = layout::grid(self.tiles.len(), stage, px(theme.gap));
         let stage = div().relative().flex_1().children(self.tiles.iter().zip(bounds).map(
             |((_, frame), bounds)| {
                 let tile = div()
@@ -189,38 +231,35 @@ impl Render for Stage {
                 }
             },
         ));
-        div()
+        let header = div()
+            .h(px(theme.header))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child("aerogel");
+        let bar = div()
+            .h(px(theme.bar))
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(24.))
+            .text_color(theme.quiet)
+            .child("mute")
+            .child("camera off")
+            .child(div().text_color(theme.leave).child("leave"));
+        let root = div()
             .size_full()
             .flex()
             .flex_col()
-            .bg(match self.background {
-                WindowBackgroundAppearance::Opaque => rgb(theme::BASE),
-                _ => rgba(theme::BASE << 8 | theme::VEIL),
-            })
-            .font_family(theme::FONT)
-            .text_color(rgb(theme::INK))
-            .text_size(px(13.))
-            .child(
-                div()
-                    .h(theme::HEADER)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child("aerogel"),
-            )
-            .child(stage)
-            .child(
-                div()
-                    .h(theme::BAR)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(24.))
-                    .text_color(rgb(theme::QUIET))
-                    .child("mute")
-                    .child("camera off")
-                    .child(div().text_color(rgb(theme::LEAVE)).child("leave")),
-            )
+            .bg(theme.background())
+            .font_family(theme.font.clone())
+            .text_color(theme.ink)
+            .text_size(px(theme.text))
+            .child(header);
+        match theme.bar_at {
+            Edge::Top => root.child(bar).child(stage),
+            Edge::Bottom => root.child(stage).child(bar),
+        }
     }
 }
 
@@ -271,18 +310,14 @@ fn main() {
     let url = std::env::var("AEROGEL_URL").unwrap_or_else(|_| "ws://localhost:7880".into());
     let token = std::env::var("AEROGEL_TOKEN").expect("set AEROGEL_TOKEN");
     let key = std::env::var("AEROGEL_KEY").ok();
-    // ponytail: dev switch for the blur measurement; becomes a theme setting.
-    let background = match std::env::var("AEROGEL_WINDOW").as_deref() {
-        Ok("transparent") => WindowBackgroundAppearance::Transparent,
-        Ok("blurred") => WindowBackgroundAppearance::Blurred,
-        _ => WindowBackgroundAppearance::Opaque,
-    };
+    let theme = Theme::load(&Theme::path()).unwrap_or_else(|e| {
+        eprintln!("theme: {e}");
+        Theme::default()
+    });
 
     gpui_platform::application()
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx: &mut App| {
-            // The installed SF snaps to its named weights; the same font added from its file
-            // gets the full weight axis, which the speaking weight needs.
             match std::fs::read(theme::FONT_FILE) {
                 Ok(font) => cx.text_system().add_fonts(vec![font.into()]).unwrap(),
                 Err(e) => eprintln!("font: {e}"),
@@ -291,7 +326,7 @@ fn main() {
             cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    window_background: background,
+                    window_background: theme.appearance(),
                     titlebar: Some(TitlebarOptions {
                         title: Some("Aerogel".into()),
                         appears_transparent: true,
@@ -299,7 +334,7 @@ fn main() {
                     }),
                     ..Default::default()
                 },
-                move |_, cx| cx.new(|cx| Stage::new(url, token, key, launched, background, cx)),
+                move |_, cx| cx.new(|cx| Stage::new(url, token, key, launched, theme, cx)),
             )
             .detach_and_log_err(cx);
             cx.activate(true);

@@ -12,6 +12,8 @@ gpui.workspace = true
 gpui_platform.workspace = true
 objc2-core-foundation = { version = "=0.3.2", default-features = false }
 objc2-core-video = { version = "=0.3.2", default-features = false }
+serde = { version = "1", features = ["derive"] }
+toml = "1"
 image = { version = "0.25", default-features = false, features = ["png"], optional = true }
 
 [features]
