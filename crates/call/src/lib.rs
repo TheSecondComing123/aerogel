@@ -43,8 +43,15 @@ pub enum Event {
         stream: NativeVideoStream,
     },
     VideoRemoved {
+        participant: String,
         track: String,
     },
+    /// Someone else in the room. Sent for everyone already there on connect, then as they
+    /// come and go; can repeat for the same id after a reconnect.
+    ParticipantJoined { id: String, name: String },
+    ParticipantLeft { id: String },
+    /// Sent on join and whenever either changes. A track not published counts as muted.
+    Muted { id: String, mic: bool, camera: bool },
 }
 
 /// The running call. Dropping it leaves, like `leave`.
@@ -179,6 +186,10 @@ async fn run(
     mark("connected", started);
     let mut state = State::Connected;
     tx.send(Event::State(state.clone())).ok();
+    // People already in the room come with the join, not as events.
+    for participant in room.remote_participants().values() {
+        joined(participant, &tx);
+    }
     let track = LocalVideoTrack::create_video_track("camera", RtcVideoSource::Native(source));
     let options = TrackPublishOptions {
         source: TrackSource::Camera,
@@ -273,13 +284,32 @@ fn handle(event: RoomEvent, tx: &mpsc::UnboundedSender<Event>, started: Instant)
         }
         RoomEvent::TrackUnsubscribed {
             track: RemoteTrack::Video(track),
+            participant,
             ..
         } => {
             tx.send(Event::VideoRemoved {
+                participant: participant.identity().to_string(),
                 track: track.sid().to_string(),
             })
             .ok();
         }
+        RoomEvent::ParticipantConnected(participant) => joined(&participant, tx),
+        RoomEvent::ParticipantDisconnected(participant) => {
+            tx.send(Event::ParticipantLeft {
+                id: participant.identity().to_string(),
+            })
+            .ok();
+        }
+        RoomEvent::TrackPublished { participant, .. }
+        | RoomEvent::TrackUnpublished { participant, .. }
+        | RoomEvent::TrackMuted {
+            participant: Participant::Remote(participant),
+            ..
+        }
+        | RoomEvent::TrackUnmuted {
+            participant: Participant::Remote(participant),
+            ..
+        } => muted(&participant, tx),
         RoomEvent::TrackSubscribed {
             track: RemoteTrack::Audio(_),
             ..
@@ -296,6 +326,30 @@ fn handle(event: RoomEvent, tx: &mpsc::UnboundedSender<Event>, started: Instant)
         _ => {}
     }
     None
+}
+
+fn joined(participant: &RemoteParticipant, tx: &mpsc::UnboundedSender<Event>) {
+    tx.send(Event::ParticipantJoined {
+        id: participant.identity().to_string(),
+        name: participant.name(),
+    })
+    .ok();
+    muted(participant, tx);
+}
+
+fn muted(participant: &RemoteParticipant, tx: &mpsc::UnboundedSender<Event>) {
+    let publications = participant.track_publications();
+    let off = |source| {
+        !publications
+            .values()
+            .any(|p| p.source() == source && !p.is_muted())
+    };
+    tx.send(Event::Muted {
+        id: participant.identity().to_string(),
+        mic: off(TrackSource::Microphone),
+        camera: off(TrackSource::Camera),
+    })
+    .ok();
 }
 
 /// Every 2 s: bytes the mic sent, and per remote audio track the samples played and how

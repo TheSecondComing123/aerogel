@@ -28,7 +28,14 @@ fn main() {
             call::Event::VideoAdded {
                 participant, track, ..
             } => println!("video added {participant} {track}"),
-            call::Event::VideoRemoved { track } => println!("video removed {track}"),
+            call::Event::VideoRemoved { participant, track } => {
+                println!("video removed {participant} {track}")
+            }
+            call::Event::ParticipantJoined { id, name } => println!("joined {id} {name:?}"),
+            call::Event::ParticipantLeft { id } => println!("left {id}"),
+            call::Event::Muted { id, mic, camera } => {
+                println!("muted {id} mic {mic} camera {camera}")
+            }
         }
     }
 }
