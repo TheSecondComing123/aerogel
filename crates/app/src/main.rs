@@ -18,12 +18,12 @@ mod theme;
 
 use theme::{Edge, Theme};
 
-/// One tile per remote video track, keyed by track id, latest frame each.
+/// One tile per person in the room, camera or not.
 struct Stage {
     state: call::State,
     /// The title last set, so render only touches the window when the state changed.
     title: String,
-    tiles: Vec<(String, Option<CFRetained<CVPixelBuffer>>)>,
+    tiles: Vec<Tile>,
     launched: Instant,
     theme: Theme,
     /// The window background last applied, so render only sets it when the theme changes it.
@@ -32,6 +32,18 @@ struct Stage {
     /// Window paints, to tell drawn frames from frames that arrived while the window was
     /// hidden (GPUI skips painting an occluded window).
     renders: Arc<AtomicU64>,
+}
+
+#[derive(Default)]
+struct Tile {
+    /// The participant's identity.
+    id: String,
+    name: String,
+    mic_off: bool,
+    camera_off: bool,
+    /// The camera track subscribed, if any.
+    track: Option<String>,
+    frame: Option<CFRetained<CVPixelBuffer>>,
 }
 
 impl Stage {
@@ -60,14 +72,15 @@ impl Stage {
         let frame_stats = stats.clone();
         cx.spawn(async move |this, cx| {
             while let Some(event) = events.recv().await {
-                let (track, mut stream) = match event {
-                    call::Event::State(state) => {
-                        eprintln!("state {state:?}");
+                let (participant, track, mut stream) = match event {
+                    call::Event::VideoAdded {
+                        participant,
+                        track,
+                        stream,
+                    } => (participant, track, stream),
+                    event => {
                         let alive = this.update(cx, |this, cx| {
-                            if matches!(state, call::State::Ended(_)) {
-                                this.tiles.clear();
-                            }
-                            this.state = state;
+                            this.apply(event);
                             cx.notify();
                         });
                         if alive.is_err() {
@@ -75,22 +88,9 @@ impl Stage {
                         }
                         continue;
                     }
-                    call::Event::VideoRemoved { track } => {
-                        let alive = this.update(cx, |this, cx| {
-                            this.tiles.retain(|(id, _)| *id != track);
-                            eprintln!("tiles {}", this.tiles.len());
-                            cx.notify();
-                        });
-                        if alive.is_err() {
-                            return;
-                        }
-                        continue;
-                    }
-                    call::Event::VideoAdded { track, stream, .. } => (track, stream),
                 };
                 let added = this.update(cx, |this, _| {
-                    this.tiles.push((track.clone(), None));
-                    eprintln!("tiles {}", this.tiles.len());
+                    this.tile(&participant).track = Some(track.clone());
                 });
                 if added.is_err() {
                     return;
@@ -111,12 +111,18 @@ impl Stage {
                             );
                         }
                         let shown = this.update(cx, |this, cx| {
-                            let tile = this.tiles.iter_mut().find(|(id, _)| *id == track)?;
-                            tile.1 = Some(buffer);
-                            cx.notify();
+                            let tile = this.tiles.iter_mut().find(|t| t.id == participant)?;
+                            if tile.track.as_ref()? != &track {
+                                return None;
+                            }
+                            // A frame can trail the mute; the tile goes blank, not frozen.
+                            if !tile.camera_off {
+                                tile.frame = Some(buffer);
+                                cx.notify();
+                            }
                             Some(())
                         });
-                        // Window closed or tile removed: stop reading this track.
+                        // Window closed, person gone or track replaced: stop reading it.
                         if !matches!(shown, Ok(Some(()))) {
                             return;
                         }
@@ -189,6 +195,60 @@ impl Stage {
     }
 }
 
+impl Stage {
+    fn apply(&mut self, event: call::Event) {
+        match event {
+            call::Event::State(state) => {
+                eprintln!("state {state:?}");
+                if matches!(state, call::State::Ended(_)) {
+                    self.tiles.clear();
+                }
+                self.state = state;
+            }
+            call::Event::ParticipantJoined { id, name } => {
+                self.tile(&id).name = name;
+                eprintln!("tiles {}", self.tiles.len());
+            }
+            call::Event::ParticipantLeft { id } => {
+                self.tiles.retain(|t| t.id != id);
+                eprintln!("tiles {}", self.tiles.len());
+            }
+            call::Event::Muted { id, mic, camera } => {
+                let tile = self.tile(&id);
+                tile.mic_off = mic;
+                tile.camera_off = camera;
+                if camera {
+                    tile.frame = None;
+                }
+            }
+            call::Event::VideoRemoved { participant, track } => {
+                if let Some(tile) = self.tiles.iter_mut().find(|t| t.id == participant)
+                    && tile.track.as_ref() == Some(&track)
+                {
+                    tile.track = None;
+                    tile.frame = None;
+                }
+            }
+            call::Event::VideoAdded { .. } => unreachable!("handled by the event loop"),
+        }
+    }
+
+    /// The tile for this participant, added if new.
+    fn tile(&mut self, id: &str) -> &mut Tile {
+        let index = match self.tiles.iter().position(|t| t.id == id) {
+            Some(index) => index,
+            None => {
+                self.tiles.push(Tile {
+                    id: id.into(),
+                    ..Default::default()
+                });
+                self.tiles.len() - 1
+            }
+        };
+        &mut self.tiles[index]
+    }
+}
+
 impl Render for Stage {
     fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         self.renders.fetch_add(1, Relaxed);
@@ -213,21 +273,21 @@ impl Render for Stage {
         let stage = size(viewport.width, viewport.height - px(theme.header + theme.bar));
         let bounds = layout::grid(self.tiles.len(), stage, px(theme.gap));
         let stage = div().relative().flex_1().children(self.tiles.iter().zip(bounds).map(
-            |((_, frame), bounds)| {
-                let tile = div()
+            |(tile, bounds)| {
+                let cell = div()
                     .absolute()
                     .left(bounds.origin.x)
                     .top(bounds.origin.y)
                     .w(bounds.size.width)
                     .h(bounds.size.height)
                     .overflow_hidden();
-                match frame {
-                    Some(frame) => tile.child(
+                match &tile.frame {
+                    Some(frame) => cell.child(
                         surface(frame.clone())
                             .object_fit(fit(frame, bounds.size))
                             .size_full(),
                     ),
-                    None => tile,
+                    None => cell,
                 }
             },
         ));
@@ -334,7 +394,17 @@ fn main() {
                     }),
                     ..Default::default()
                 },
-                move |_, cx| cx.new(|cx| Stage::new(url, token, key, launched, theme, cx)),
+                move |window, cx| {
+                    cx.new(|cx| {
+                        // GPUI stops painting while macOS reports the window covered; logged
+                        // so a test that sees no new frames can tell why.
+                        cx.observe_window_visibility(window, |_, visibility, _, _| {
+                            eprintln!("window {visibility:?}")
+                        })
+                        .detach();
+                        Stage::new(url, token, key, launched, theme, cx)
+                    })
+                },
             )
             .detach_and_log_err(cx);
             cx.activate(true);
