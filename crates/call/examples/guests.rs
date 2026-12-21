@@ -2,7 +2,8 @@
 // pattern over H.264, no audio.
 // Usage: cargo run -p call --release --example guests -- <count> [width height] [room] [prefix]
 // Identities are <prefix>-<i>, guest by default; a second process needs another prefix.
-// Width 0 joins with no camera.
+// Width 0 joins with no camera. With the default prefix, names come from a fixed list so labels look like a real call;
+// otherwise the name is the identity.
 // Ctrl-C (SIGINT) leaves the room properly, so the others see the guests go at once.
 use std::time::Duration;
 
@@ -12,6 +13,10 @@ use livekit::webrtc::video_frame::{I420Buffer, VideoFrame, VideoRotation};
 use livekit::webrtc::video_source::native::NativeVideoSource;
 use livekit::webrtc::video_source::{RtcVideoSource, VideoResolution};
 use livekit_api::access_token::{AccessToken, VideoGrants};
+
+const NAMES: [&str; 9] = [
+    "Maya", "Theo", "Priya", "Jonas", "Ines", "Kofi", "Lena", "Noor", "Robin",
+];
 
 #[tokio::main]
 async fn main() {
@@ -53,6 +58,11 @@ async fn guest(
 ) {
     let token = AccessToken::with_api_key("devkey", "secret")
         .with_identity(&identity)
+        .with_name(if identity.starts_with("guest-") {
+            NAMES[seed % NAMES.len()]
+        } else {
+            &identity
+        })
         .with_grants(VideoGrants {
             room_join: true,
             room,
