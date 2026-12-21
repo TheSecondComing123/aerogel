@@ -38,6 +38,9 @@ pub enum Event {
         track: String,
         stream: NativeVideoStream,
     },
+    VideoRemoved {
+        track: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -223,6 +226,15 @@ async fn run(
                     participant: participant.identity().to_string(),
                     track: track.sid().to_string(),
                     stream: NativeVideoStream::new(track.rtc_track()),
+                })
+                .ok();
+            }
+            RoomEvent::TrackUnsubscribed {
+                track: RemoteTrack::Video(track),
+                ..
+            } => {
+                tx.send(Event::VideoRemoved {
+                    track: track.sid().to_string(),
                 })
                 .ok();
             }

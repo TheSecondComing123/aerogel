@@ -11,9 +11,9 @@ use gpui::{
 use objc2_core_foundation::CFRetained;
 use objc2_core_video::{CVPixelBuffer, CVPixelBufferGetPixelFormatType};
 
-/// One tile per remote video track, latest frame each.
+/// One tile per remote video track, keyed by track id, latest frame each.
 struct Stage {
-    tiles: Vec<Option<CFRetained<CVPixelBuffer>>>,
+    tiles: Vec<(String, Option<CFRetained<CVPixelBuffer>>)>,
     launched: Instant,
     painted: bool,
     /// Window paints, to tell drawn frames from frames that arrived while the window was
@@ -36,19 +36,31 @@ impl Stage {
             let joined = Instant::now();
             let (_call, mut events) = call::join(url, token, key);
             while let Some(event) = events.recv().await {
-                let mut stream = match event {
+                let (track, mut stream) = match event {
                     call::Event::State(state) => {
                         eprintln!("state {state:?}");
                         continue;
                     }
-                    call::Event::VideoAdded { stream, .. } => stream,
+                    call::Event::VideoRemoved { track } => {
+                        let alive = this.update(cx, |this, cx| {
+                            this.tiles.retain(|(id, _)| *id != track);
+                            eprintln!("tiles {}", this.tiles.len());
+                            cx.notify();
+                        });
+                        if alive.is_err() {
+                            return;
+                        }
+                        continue;
+                    }
+                    call::Event::VideoAdded { track, stream, .. } => (track, stream),
                 };
-                let Ok(tile) = this.update(cx, |this, _| {
-                    this.tiles.push(None);
-                    this.tiles.len() - 1
-                }) else {
+                let added = this.update(cx, |this, _| {
+                    this.tiles.push((track.clone(), None));
+                    eprintln!("tiles {}", this.tiles.len());
+                });
+                if added.is_err() {
                     return;
-                };
+                }
                 let frame_stats = frame_stats.clone();
                 let this = this.clone();
                 cx.spawn(async move |cx| {
@@ -64,11 +76,14 @@ impl Stage {
                                 String::from_utf8_lossy(&format)
                             );
                         }
-                        let alive = this.update(cx, |this, cx| {
-                            this.tiles[tile] = Some(buffer);
+                        let shown = this.update(cx, |this, cx| {
+                            let tile = this.tiles.iter_mut().find(|(id, _)| *id == track)?;
+                            tile.1 = Some(buffer);
                             cx.notify();
+                            Some(())
                         });
-                        if alive.is_err() {
+                        // Window closed or tile removed: stop reading this track.
+                        if !matches!(shown, Ok(Some(()))) {
                             return;
                         }
                     }
@@ -120,7 +135,7 @@ impl Render for Stage {
             .bg(gpui::black())
             .flex()
             .flex_wrap()
-            .children(self.tiles.iter().map(|frame| {
+            .children(self.tiles.iter().map(|(_, frame)| {
                 let tile = div().w(width).h(height);
                 match frame {
                     Some(frame) => tile.child(surface(frame.clone()).size_full()),

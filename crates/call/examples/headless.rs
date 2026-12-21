@@ -28,6 +28,7 @@ fn main() {
             call::Event::VideoAdded {
                 participant, track, ..
             } => println!("video added {participant} {track}"),
+            call::Event::VideoRemoved { track } => println!("video removed {track}"),
         }
     }
 }
