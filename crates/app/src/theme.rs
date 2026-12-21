@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use gpui::{Rgba, WindowBackgroundAppearance, rgb};
+use gpui::{Rgba, WindowBackgroundAppearance, rgb, rgba};
 use serde::Deserialize;
 
 /// The installed SF snaps to its named weights; the same font added from its file gets the full
@@ -19,7 +19,16 @@ pub struct Theme {
     /// How opaque `base` is when the window lets the desktop through, 0 to 1.
     pub veil: f32,
     pub font: String,
+    /// Weight of all text at rest, 100 to 900.
+    pub weight: f32,
     pub text: f32,
+    /// Size of the names on tiles.
+    pub name: f32,
+    /// Behind each name, so it reads over any video.
+    pub label: Rgba,
+    /// One per person, given in order as people join, behind their video and filling
+    /// their tile when the camera is off. Reused after nine.
+    pub tints: Vec<Rgba>,
     pub header: f32,
     pub bar: f32,
     pub bar_at: Edge,
@@ -51,7 +60,16 @@ impl Default for Theme {
             window: Background::Opaque,
             veil: 0.64,
             font: ".SF NS".into(),
+            weight: 300.,
             text: 13.,
+            name: 14.,
+            label: rgba(0x0c101680),
+            tints: [
+                0x5f7f8c, 0x8c6f5a, 0x6d8a5e, 0x8a5f6b, 0x5f6f8f, 0x8a835c, 0x4f807a, 0x7f6a55,
+                0x6a7f93,
+            ]
+            .map(rgb)
+            .into(),
             header: 36.,
             bar: 44.,
             bar_at: Edge::Bottom,
@@ -72,7 +90,14 @@ impl Theme {
     /// No file means the defaults.
     pub fn load(path: &Path) -> Result<Self, String> {
         match std::fs::read_to_string(path) {
-            Ok(text) => toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display())),
+            Ok(text) => {
+                let theme: Self =
+                    toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+                if theme.tints.is_empty() {
+                    return Err(format!("{}: tints needs at least one color", path.display()));
+                }
+                Ok(theme)
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(format!("{}: {e}", path.display())),
         }

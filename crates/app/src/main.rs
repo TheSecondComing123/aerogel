@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use call::FrameStats;
 use futures_util::StreamExt;
 use gpui::{
-    App, Bounds, Context, QuitMode, TitlebarOptions, Window, WindowBackgroundAppearance,
+    App, Bounds, FontWeight, Context, QuitMode, TitlebarOptions, Window, WindowBackgroundAppearance,
     WindowBounds, WindowOptions, div, point, ObjectFit, Pixels, Size, prelude::*, px, size, surface,
 };
 use objc2_core_foundation::CFRetained;
@@ -39,6 +39,8 @@ struct Tile {
     /// The participant's identity.
     id: String,
     name: String,
+    /// Index into the theme's tints, kept while they're here.
+    tint: usize,
     mic_off: bool,
     camera_off: bool,
     /// The camera track subscribed, if any.
@@ -206,7 +208,10 @@ impl Stage {
                 self.state = state;
             }
             call::Event::ParticipantJoined { id, name } => {
-                self.tile(&id).name = name;
+                let tile = self.tile(&id);
+                if !name.is_empty() {
+                    tile.name = name;
+                }
                 eprintln!("tiles {}", self.tiles.len());
             }
             call::Event::ParticipantLeft { id } => {
@@ -238,8 +243,15 @@ impl Stage {
         let index = match self.tiles.iter().position(|t| t.id == id) {
             Some(index) => index,
             None => {
+                // The lowest slot nobody here holds, so a newcomer never shares a color
+                // until there are more people than tints.
+                let tint = (0..)
+                    .find(|i| !self.tiles.iter().any(|t| t.tint == *i))
+                    .unwrap();
                 self.tiles.push(Tile {
                     id: id.into(),
+                    name: id.into(),
+                    tint,
                     ..Default::default()
                 });
                 self.tiles.len() - 1
@@ -280,15 +292,33 @@ impl Render for Stage {
                     .top(bounds.origin.y)
                     .w(bounds.size.width)
                     .h(bounds.size.height)
-                    .overflow_hidden();
-                match &tile.frame {
+                    .overflow_hidden()
+                    .bg(theme.tints[tile.tint % theme.tints.len()]);
+                let label = div()
+                    .absolute()
+                    .left(px(8.))
+                    .bottom(px(8.))
+                    .flex()
+                    .gap(px(5.))
+                    .px(px(7.))
+                    .pt(px(2.))
+                    .pb(px(3.))
+                    .rounded(px(4.))
+                    .bg(theme.label)
+                    .text_size(px(theme.name))
+                    .child(tile.name.clone())
+                    .when(tile.mic_off, |label| {
+                        label.child(div().text_color(theme.quiet).child("muted"))
+                    });
+                let cell = match &tile.frame {
                     Some(frame) => cell.child(
                         surface(frame.clone())
                             .object_fit(fit(frame, bounds.size))
                             .size_full(),
                     ),
                     None => cell,
-                }
+                };
+                cell.child(label)
             },
         ));
         let header = div()
@@ -313,6 +343,7 @@ impl Render for Stage {
             .flex_col()
             .bg(theme.background())
             .font_family(theme.font.clone())
+            .font_weight(FontWeight(theme.weight))
             .text_color(theme.ink)
             .text_size(px(theme.text))
             .child(header);
