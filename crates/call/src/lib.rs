@@ -205,6 +205,9 @@ async fn run(
         log_audio(mic_room, mic, audio).await;
     });
 
+    // The SDK keeps trying for about 60 s; a call stuck that long is worse than an end.
+    const GIVE_UP_AFTER: Duration = Duration::from_secs(30);
+    let mut give_up = tokio::time::Instant::now();
     loop {
         let input = tokio::select! {
             event = events.recv() => match event {
@@ -221,12 +224,19 @@ async fn run(
                 tokio::time::timeout(Duration::from_secs(5), room.close()).await.ok();
                 Input::Left
             }
+            _ = tokio::time::sleep_until(give_up), if state == State::Reconnecting => {
+                tokio::time::timeout(Duration::from_secs(5), room.close()).await.ok();
+                Input::GaveUp
+            }
         };
         let next = state::step(&state, input);
         if next == state {
             continue;
         }
         state = next;
+        if state == State::Reconnecting {
+            give_up = tokio::time::Instant::now() + GIVE_UP_AFTER;
+        }
         // The call thread sends Ended itself, once, after the room is gone.
         if let State::Ended(reason) = state {
             return Ok(reason);
