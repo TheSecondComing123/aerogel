@@ -1,6 +1,5 @@
 // Default camera into a NativeVideoSource. Frames stay in the camera's CVPixelBuffer the
 // whole way to the encoder.
-use std::sync::mpsc;
 
 use block2::RcBlock;
 use dispatch2::{DispatchQueue, DispatchRetained};
@@ -11,7 +10,8 @@ use objc2::runtime::{AnyObject, Bool, ProtocolObject};
 use objc2::{AllocAnyThread, DefinedClass, define_class, msg_send};
 use objc2_av_foundation::{
     AVCaptureConnection, AVCaptureDevice, AVCaptureDeviceInput, AVCaptureOutput, AVCaptureSession,
-    AVCaptureVideoDataOutput, AVCaptureVideoDataOutputSampleBufferDelegate, AVMediaTypeVideo,
+    AVCaptureVideoDataOutput, AVCaptureVideoDataOutputSampleBufferDelegate, AVMediaType,
+    AVMediaTypeVideo,
 };
 use objc2_core_foundation::CFRetained;
 use objc2_core_media::{CMSampleBuffer, CMVideoFormatDescriptionGetDimensions};
@@ -19,6 +19,7 @@ use objc2_core_video::{
     kCVPixelBufferPixelFormatTypeKey, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
 };
 use objc2_foundation::{NSDictionary, NSNumber, NSObject, NSObjectProtocol, NSString};
+use tokio::sync::oneshot;
 
 define_class!(
     #[unsafe(super(NSObject))]
@@ -48,6 +49,20 @@ define_class!(
     }
 );
 
+/// Asks macOS for camera or microphone access. Answers at once if the user already
+/// decided, otherwise when they answer the prompt.
+pub(crate) fn request_access(media: &AVMediaType) -> oneshot::Receiver<bool> {
+    let (tx, rx) = oneshot::channel();
+    let tx = std::cell::Cell::new(Some(tx));
+    let answer = RcBlock::new(move |granted: Bool| {
+        if let Some(tx) = tx.take() {
+            let _ = tx.send(granted.as_bool());
+        }
+    });
+    unsafe { AVCaptureDevice::requestAccessForMediaType_completionHandler(media, &answer) };
+    rx
+}
+
 /// Keeps capture running until dropped.
 pub struct Camera {
     session: Retained<AVCaptureSession>,
@@ -66,12 +81,10 @@ impl Drop for Camera {
 pub fn start(source: NativeVideoSource) -> Camera {
     unsafe {
         let video = AVMediaTypeVideo.unwrap();
-        let (tx, rx) = mpsc::channel();
-        let answer = RcBlock::new(move |granted: Bool| {
-            let _ = tx.send(granted.as_bool());
-        });
-        AVCaptureDevice::requestAccessForMediaType_completionHandler(video, &answer);
-        assert!(rx.recv().unwrap(), "camera access denied");
+        assert!(
+            request_access(video).blocking_recv().unwrap(),
+            "camera access denied"
+        );
 
         let device = AVCaptureDevice::defaultDeviceWithMediaType(video).expect("no camera");
         let input =

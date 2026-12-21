@@ -16,6 +16,7 @@ use livekit::webrtc::video_frame::BoxVideoFrame;
 use livekit::webrtc::video_source::native::NativeVideoSource;
 use livekit::webrtc::video_source::{RtcVideoSource, VideoResolution};
 pub use livekit::webrtc::video_stream::native::NativeVideoStream;
+use objc2_av_foundation::AVMediaTypeAudio;
 use objc2_core_foundation::CFRetained;
 use objc2_core_video::CVPixelBuffer;
 use tokio::sync::mpsc;
@@ -98,17 +99,28 @@ async fn run(
         .await
         .expect("publish camera");
 
-    let audio = PlatformAudio::new().expect("open audio devices");
-    let mic = LocalAudioTrack::create_audio_track("microphone", audio.rtc_source());
-    let options = TrackPublishOptions {
-        source: TrackSource::Microphone,
-        ..Default::default()
-    };
-    room.local_participant()
-        .publish_track(LocalTrack::Audio(mic.clone()), options)
-        .await
-        .expect("publish microphone");
-    tokio::spawn(log_audio(room.clone(), mic));
+    // Opening the mic before the permission is decided blocks libwebrtc's worker thread
+    // inside CoreAudio, which also stalls received video. So publish it only once granted.
+    let mic_access = camera::request_access(unsafe { AVMediaTypeAudio }.unwrap());
+    let mic_room = room.clone();
+    tokio::spawn(async move {
+        if !mic_access.await.unwrap_or(false) {
+            eprintln!("microphone access denied, not publishing audio");
+            return;
+        }
+        let audio = PlatformAudio::new().expect("open audio devices");
+        let mic = LocalAudioTrack::create_audio_track("microphone", audio.rtc_source());
+        let options = TrackPublishOptions {
+            source: TrackSource::Microphone,
+            ..Default::default()
+        };
+        mic_room
+            .local_participant()
+            .publish_track(LocalTrack::Audio(mic.clone()), options)
+            .await
+            .expect("publish microphone");
+        log_audio(mic_room, mic, audio).await;
+    });
 
     while let Some(event) = events.recv().await {
         match event {
@@ -129,12 +141,12 @@ async fn run(
             _ => {}
         }
     }
-    drop(audio);
 }
 
 /// Every 2 s: bytes the mic sent, and per remote audio track the samples played and how
 /// many of them were concealment (lost or late audio filled in).
-async fn log_audio(room: std::sync::Arc<Room>, mic: LocalAudioTrack) {
+/// Holds `_audio` so the devices stay open for the call.
+async fn log_audio(room: std::sync::Arc<Room>, mic: LocalAudioTrack, _audio: PlatformAudio) {
     loop {
         tokio::time::sleep(Duration::from_secs(2)).await;
         let sent: u64 = mic
