@@ -115,9 +115,19 @@ pub fn join(
         );
         // ponytail: dev switch so receive-side tests run without a camera prompt; the
         // source then sends its black keepalive frames. Goes when the app gets real settings.
-        let _camera = std::env::var_os("AEROGEL_NO_CAMERA")
-            .is_none()
-            .then(|| camera::start(source.clone()));
+        let (_stop_camera, stop) = tokio::sync::oneshot::channel::<()>();
+        if std::env::var_os("AEROGEL_NO_CAMERA").is_none() {
+            let source = source.clone();
+            // Own thread: starting blocks on the permission prompt, which must not hold up
+            // connect, and Camera is not Send. Held until the call ends and drops the sender.
+            std::thread::spawn(move || match camera::start(source) {
+                Ok(camera) => {
+                    stop.blocking_recv().ok();
+                    drop(camera);
+                }
+                Err(e) => eprintln!("camera: {e}"),
+            });
+        }
         let reason = runtime
             .block_on(run(
                 url,

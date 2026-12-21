@@ -78,17 +78,16 @@ impl Drop for Camera {
 
 /// Starts the default camera at native 720p, delivered as `420f`. Blocks until the user answers the
 /// permission prompt the first time.
-pub fn start(source: NativeVideoSource) -> Camera {
+pub fn start(source: NativeVideoSource) -> Result<Camera, String> {
     unsafe {
         let video = AVMediaTypeVideo.unwrap();
-        assert!(
-            request_access(video).blocking_recv().unwrap(),
-            "camera access denied"
-        );
+        if !request_access(video).blocking_recv().unwrap_or(false) {
+            return Err("access denied".into());
+        }
 
-        let device = AVCaptureDevice::defaultDeviceWithMediaType(video).expect("no camera");
-        let input =
-            AVCaptureDeviceInput::deviceInputWithDevice_error(&device).expect("open camera");
+        let device = AVCaptureDevice::defaultDeviceWithMediaType(video).ok_or("no camera")?;
+        let input = AVCaptureDeviceInput::deviceInputWithDevice_error(&device)
+            .map_err(|e| format!("open camera: {}", e.localizedDescription()))?;
 
         let output = AVCaptureVideoDataOutput::new();
         // CFString and NSString are toll-free bridged.
@@ -106,7 +105,9 @@ pub fn start(source: NativeVideoSource) -> Camera {
         );
 
         let session = AVCaptureSession::new();
-        assert!(session.canAddInput(&input) && session.canAddOutput(&output));
+        if !(session.canAddInput(&input) && session.canAddOutput(&output)) {
+            return Err("camera can't be added to a capture session".into());
+        }
         session.addInput(&input);
         session.addOutput(&output);
         session.startRunning();
@@ -116,14 +117,17 @@ pub fn start(source: NativeVideoSource) -> Camera {
             let size = CMVideoFormatDescriptionGetDimensions(&f.formatDescription());
             (size.width, size.height) == (1280, 720)
         });
-        device.lockForConfiguration().expect("lock camera");
-        device.setActiveFormat(&format.expect("no native 720p camera format"));
-        device.unlockForConfiguration();
-
-        Camera {
+        let camera = Camera {
             session,
             _delegate: delegate,
             _queue: queue,
-        }
+        };
+        let format = format.ok_or("no native 720p camera format")?;
+        device
+            .lockForConfiguration()
+            .map_err(|e| format!("lock camera: {}", e.localizedDescription()))?;
+        device.setActiveFormat(&format);
+        device.unlockForConfiguration();
+        Ok(camera)
     }
 }
