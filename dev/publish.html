@@ -1,11 +1,12 @@
 <!doctype html>
 <meta charset="utf-8">
 <title>aerogel far end</title>
-<!-- Publishes an animated canvas over H.264. Open with #<token>. -->
+<!-- Publishes an animated canvas over H.264 and shows remote video. Open with #<token>. -->
 <canvas id="c" width="1280" height="720"></canvas>
 <p id="status">connecting</p>
+<div id="remote"></div>
 <script type="module">
-  import { Room, LocalVideoTrack } from "https://cdn.jsdelivr.net/npm/livekit-client@2/+esm";
+  import { Room, RoomEvent, LocalVideoTrack } from "https://cdn.jsdelivr.net/npm/livekit-client@2/+esm";
 
   const canvas = document.getElementById("c");
   const ctx = canvas.getContext("2d");
@@ -23,6 +24,9 @@
 
   const status = document.getElementById("status");
   const room = (window.room = new Room());
+  room.on(RoomEvent.TrackSubscribed, (track) => {
+    if (track.kind === "video") document.getElementById("remote").append(track.attach());
+  });
   await room.connect("ws://localhost:7880", location.hash.slice(1));
   const track = new LocalVideoTrack(canvas.captureStream(30).getVideoTracks()[0]);
   await room.localParticipant.publishTrack(track, { videoCodec: "h264", simulcast: false });
