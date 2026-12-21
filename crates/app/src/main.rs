@@ -13,6 +13,9 @@ use objc2_core_video::{CVPixelBuffer, CVPixelBufferGetPixelFormatType};
 
 /// One tile per remote video track, keyed by track id, latest frame each.
 struct Stage {
+    state: call::State,
+    /// The title last set, so render only touches the window when the state changed.
+    title: String,
     tiles: Vec<(String, Option<CFRetained<CVPixelBuffer>>)>,
     launched: Instant,
     painted: bool,
@@ -31,14 +34,34 @@ impl Stage {
     ) -> Self {
         let stats = Arc::new(FrameStats::default());
 
+        let joined = Instant::now();
+        let (call, mut events) = call::join(url, token, key);
+        let call = Arc::new(call);
+        // Leave so the far side sees us go at once instead of after a timeout.
+        let leaving = call.clone();
+        cx.on_app_quit(move |_, _| {
+            leaving.leave();
+            let leaving = leaving.clone();
+            async move { leaving.ended().await }
+        })
+        .detach();
+
         let frame_stats = stats.clone();
         cx.spawn(async move |this, cx| {
-            let joined = Instant::now();
-            let (_call, mut events) = call::join(url, token, key);
             while let Some(event) = events.recv().await {
                 let (track, mut stream) = match event {
                     call::Event::State(state) => {
                         eprintln!("state {state:?}");
+                        let alive = this.update(cx, |this, cx| {
+                            if matches!(state, call::State::Ended(_)) {
+                                this.tiles.clear();
+                            }
+                            this.state = state;
+                            cx.notify();
+                        });
+                        if alive.is_err() {
+                            return;
+                        }
                         continue;
                     }
                     call::Event::VideoRemoved { track } => {
@@ -111,6 +134,8 @@ impl Stage {
             .detach();
 
         Self {
+            state: call::State::Connecting,
+            title: String::new(),
             tiles: Vec::new(),
             launched,
             painted: false,
@@ -120,8 +145,14 @@ impl Stage {
 }
 
 impl Render for Stage {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         self.renders.fetch_add(1, Relaxed);
+        // ponytail: the state in the title until Phase 3 draws real call states.
+        let title = format!("Aerogel: {:?}", self.state);
+        if title != self.title {
+            window.set_window_title(&title);
+            self.title = title;
+        }
         if !self.painted {
             self.painted = true;
             call::mark("first render", self.launched);

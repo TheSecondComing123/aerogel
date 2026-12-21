@@ -50,11 +50,19 @@ pub enum Event {
 /// The running call. Dropping it leaves, like `leave`.
 pub struct Call {
     commands: mpsc::UnboundedSender<Command>,
+    /// Never sent on; closes when the call thread exits.
+    running: tokio::sync::watch::Receiver<()>,
 }
 
 impl Call {
     pub fn leave(&self) {
         self.commands.send(Command::Leave).ok();
+    }
+
+    /// Resolves once the call has ended and its thread is gone.
+    pub async fn ended(&self) {
+        let mut running = self.running.clone();
+        while running.changed().await.is_ok() {}
     }
 }
 
@@ -85,7 +93,9 @@ pub fn join(
     let started = Instant::now();
     let (tx, rx) = mpsc::unbounded_channel();
     let (commands, command_rx) = mpsc::unbounded_channel();
+    let (_running, running) = tokio::sync::watch::channel(());
     std::thread::spawn(move || {
+        let _running = _running;
         let _end_on_panic = EndOnPanic(tx.clone());
         tx.send(Event::State(State::Connecting)).ok();
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -129,7 +139,7 @@ pub fn join(
             .unwrap_or_else(Reason::JoinFailed);
         tx.send(Event::State(State::Ended(reason))).ok();
     });
-    (Call { commands }, rx)
+    (Call { commands, running }, rx)
 }
 
 /// Prints a timing mark for the spike measurements.
