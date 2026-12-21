@@ -2,6 +2,7 @@
 // pattern over H.264, no audio.
 // Usage: cargo run -p call --release --example guests -- <count> [width height] [room] [prefix]
 // Identities are <prefix>-<i>, guest by default; a second process needs another prefix.
+// Width 0 joins with no camera.
 // Ctrl-C (SIGINT) leaves the room properly, so the others see the guests go at once.
 use std::time::Duration;
 
@@ -62,6 +63,11 @@ async fn guest(
     let (room, _events) = Room::connect("ws://localhost:7880", &token, RoomOptions::default())
         .await
         .expect("connect");
+    if width == 0 {
+        quit.changed().await.ok();
+        room.close().await.ok();
+        return;
+    }
     let source = NativeVideoSource::new(VideoResolution { width, height }, false);
     let track =
         LocalVideoTrack::create_video_track("camera", RtcVideoSource::Native(source.clone()));
