@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 use call::FrameStats;
 use futures_util::StreamExt;
 use gpui::{
-    App, Bounds, Context, TitlebarOptions, Window, WindowBounds, WindowOptions, div, prelude::*,
-    px, size, surface,
+    App, Bounds, Context, QuitMode, TitlebarOptions, Window, WindowBounds, WindowOptions, div,
+    prelude::*, px, size, surface,
 };
 use objc2_core_foundation::CFRetained;
 use objc2_core_video::{CVPixelBuffer, CVPixelBufferGetPixelFormatType};
@@ -130,20 +130,22 @@ fn main() {
     let token = std::env::var("AEROGEL_TOKEN").expect("set AEROGEL_TOKEN");
     let key = std::env::var("AEROGEL_KEY").ok();
 
-    gpui_platform::application().run(move |cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(960.), px(600.)), cx);
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("Aerogel".into()),
+    gpui_platform::application()
+        .with_quit_mode(QuitMode::LastWindowClosed)
+        .run(move |cx: &mut App| {
+            let bounds = Bounds::centered(None, size(px(960.), px(600.)), cx);
+            cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    titlebar: Some(TitlebarOptions {
+                        title: Some("Aerogel".into()),
+                        ..Default::default()
+                    }),
                     ..Default::default()
-                }),
-                ..Default::default()
-            },
-            move |_, cx| cx.new(|cx| Stage::new(url, token, key, launched, cx)),
-        )
-        .detach_and_log_err(cx);
-        cx.activate(true);
-    });
+                },
+                move |_, cx| cx.new(|cx| Stage::new(url, token, key, launched, cx)),
+            )
+            .detach_and_log_err(cx);
+            cx.activate(true);
+        });
 }
