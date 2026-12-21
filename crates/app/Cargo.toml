@@ -5,5 +5,10 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+call = { path = "../call" }
+env_logger = "0.11"
+futures-util = "0.3"
 gpui.workspace = true
 gpui_platform.workspace = true
+objc2-core-foundation = { version = "=0.3.2", default-features = false }
+objc2-core-video = { version = "=0.3.2", default-features = false }
