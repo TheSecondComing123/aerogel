@@ -49,10 +49,26 @@ pub enum State {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Reason {
+    HungUp,
     ConnectionLost,
     JoinFailed(String),
     /// A bug: the call thread panicked.
     Failed,
+}
+
+/// The running call. Dropping it leaves, like `leave`.
+pub struct Call {
+    commands: mpsc::UnboundedSender<Command>,
+}
+
+impl Call {
+    pub fn leave(&self) {
+        self.commands.send(Command::Leave).ok();
+    }
+}
+
+enum Command {
+    Leave,
 }
 
 /// Sends `Ended(Failed)` if the call thread unwinds, so a panic never leaves the app
@@ -70,9 +86,14 @@ impl Drop for EndOnPanic {
 /// Joins the room, publishes the default camera and microphone, and reports state and
 /// remote video as events. With a key, media is end-to-end encrypted with it. Remote audio
 /// plays on the default output device.
-pub fn join(url: String, token: String, key: Option<String>) -> mpsc::UnboundedReceiver<Event> {
+pub fn join(
+    url: String,
+    token: String,
+    key: Option<String>,
+) -> (Call, mpsc::UnboundedReceiver<Event>) {
     let started = Instant::now();
     let (tx, rx) = mpsc::unbounded_channel();
+    let (commands, command_rx) = mpsc::unbounded_channel();
     std::thread::spawn(move || {
         let _end_on_panic = EndOnPanic(tx.clone());
         tx.send(Event::State(State::Connecting)).ok();
@@ -95,11 +116,19 @@ pub fn join(url: String, token: String, key: Option<String>) -> mpsc::UnboundedR
             .is_none()
             .then(|| camera::start(source.clone()));
         let reason = runtime
-            .block_on(run(url, token, key, source, started, tx.clone()))
+            .block_on(run(
+                url,
+                token,
+                key,
+                source,
+                started,
+                tx.clone(),
+                command_rx,
+            ))
             .unwrap_or_else(Reason::JoinFailed);
         tx.send(Event::State(State::Ended(reason))).ok();
     });
-    rx
+    (Call { commands }, rx)
 }
 
 /// Prints a timing mark for the spike measurements.
@@ -114,6 +143,7 @@ async fn run(
     source: NativeVideoSource,
     started: Instant,
     tx: mpsc::UnboundedSender<Event>,
+    mut commands: mpsc::UnboundedReceiver<Command>,
 ) -> Result<Reason, String> {
     let mut options = RoomOptions::default();
     options.dynacast = true;
@@ -168,7 +198,20 @@ async fn run(
         log_audio(mic_room, mic, audio).await;
     });
 
-    while let Some(event) = events.recv().await {
+    loop {
+        let event = tokio::select! {
+            event = events.recv() => match event {
+                Some(event) => event,
+                None => return Ok(Reason::ConnectionLost),
+            },
+            // A closed channel means the Call was dropped, which also leaves.
+            Some(Command::Leave) | None = commands.recv() => {
+                // ponytail: close can await many tasks during a reconnect; bounded so
+                // leaving always finishes.
+                tokio::time::timeout(Duration::from_secs(5), room.close()).await.ok();
+                return Ok(Reason::HungUp);
+            }
+        };
         match event {
             RoomEvent::TrackSubscribed {
                 track: RemoteTrack::Video(track),
@@ -197,7 +240,6 @@ async fn run(
             _ => {}
         }
     }
-    Ok(Reason::ConnectionLost)
 }
 
 /// Every 2 s: bytes the mic sent, and per remote audio track the samples played and how

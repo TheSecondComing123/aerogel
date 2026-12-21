@@ -34,7 +34,7 @@ impl Stage {
         let frame_stats = stats.clone();
         cx.spawn(async move |this, cx| {
             let joined = Instant::now();
-            let mut events = call::join(url, token, key);
+            let (_call, mut events) = call::join(url, token, key);
             while let Some(event) = events.recv().await {
                 let mut stream = match event {
                     call::Event::State(state) => {

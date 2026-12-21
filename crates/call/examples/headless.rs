@@ -1,12 +1,22 @@
 //! Joins a call without a window and prints one line per event, for scripted tests.
 //!
 //! AEROGEL_TOKEN=... cargo run -p call --example headless
+//! AEROGEL_LEAVE_AFTER=<seconds> leaves the call after that long.
 
 fn main() {
     let url = std::env::var("AEROGEL_URL").unwrap_or_else(|_| "ws://localhost:7880".into());
     let token = std::env::var("AEROGEL_TOKEN").expect("set AEROGEL_TOKEN");
     let key = std::env::var("AEROGEL_KEY").ok();
-    let mut events = call::join(url, token, key);
+    let (call, mut events) = call::join(url, token, key);
+    if let Ok(seconds) = std::env::var("AEROGEL_LEAVE_AFTER") {
+        let seconds = seconds.parse().expect("AEROGEL_LEAVE_AFTER in seconds");
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs_f64(seconds));
+            call.leave();
+            // Keep the call alive until the leave is handled; dropping it would also leave.
+            std::thread::park();
+        });
+    }
     while let Some(event) = events.blocking_recv() {
         match event {
             call::Event::State(state) => {
