@@ -1,5 +1,6 @@
 // Call core. Must not depend on GPUI, so it can run headless.
 mod camera;
+mod state;
 
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -21,6 +22,9 @@ use objc2_core_foundation::CFRetained;
 use objc2_core_video::CVPixelBuffer;
 use tokio::sync::mpsc;
 
+use state::Input;
+pub use state::{Reason, State};
+
 /// Frames that arrived as a decoder-owned CVPixelBuffer, against frames in CPU memory
 /// that would need a copy to reach the screen.
 #[derive(Default)]
@@ -41,22 +45,6 @@ pub enum Event {
     VideoRemoved {
         track: String,
     },
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum State {
-    Connecting,
-    Connected,
-    Ended(Reason),
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum Reason {
-    HungUp,
-    ConnectionLost,
-    JoinFailed(String),
-    /// A bug: the call thread panicked.
-    Failed,
 }
 
 /// The running call. Dropping it leaves, like `leave`.
@@ -179,7 +167,8 @@ async fn run(
     .map_err(|e| e.to_string())?;
     let room = std::sync::Arc::new(room);
     mark("connected", started);
-    tx.send(Event::State(State::Connected)).ok();
+    let mut state = State::Connected;
+    tx.send(Event::State(state.clone())).ok();
     let track = LocalVideoTrack::create_video_track("camera", RtcVideoSource::Native(source));
     let options = TrackPublishOptions {
         source: TrackSource::Camera,
@@ -217,56 +206,76 @@ async fn run(
     });
 
     loop {
-        let event = tokio::select! {
+        let input = tokio::select! {
             event = events.recv() => match event {
-                Some(event) => event,
-                None => return Ok(Reason::ConnectionLost),
+                Some(event) => match handle(event, &tx, started) {
+                    Some(input) => input,
+                    None => continue,
+                },
+                None => Input::Disconnected(livekit::DisconnectReason::UnknownReason),
             },
             // A closed channel means the Call was dropped, which also leaves.
             Some(Command::Leave) | None = commands.recv() => {
                 // ponytail: close can await many tasks during a reconnect; bounded so
                 // leaving always finishes.
                 tokio::time::timeout(Duration::from_secs(5), room.close()).await.ok();
-                return Ok(Reason::HungUp);
+                Input::Left
             }
         };
-        match event {
-            RoomEvent::TrackSubscribed {
-                track: RemoteTrack::Video(track),
-                participant,
-                ..
-            } => {
-                mark("video subscribed", started);
-                tx.send(Event::VideoAdded {
-                    participant: participant.identity().to_string(),
-                    track: track.sid().to_string(),
-                    stream: NativeVideoStream::new(track.rtc_track()),
-                })
-                .ok();
-            }
-            RoomEvent::TrackUnsubscribed {
-                track: RemoteTrack::Video(track),
-                ..
-            } => {
-                tx.send(Event::VideoRemoved {
-                    track: track.sid().to_string(),
-                })
-                .ok();
-            }
-            RoomEvent::Disconnected { reason } => {
-                eprintln!("disconnected: {reason:?}");
-                return Ok(Reason::ConnectionLost);
-            }
-            RoomEvent::TrackSubscribed {
-                track: RemoteTrack::Audio(_),
-                ..
-            } => mark("audio subscribed", started),
-            RoomEvent::E2eeStateChanged { participant, state } => {
-                eprintln!("e2ee {}: {state:?}", participant.identity());
-            }
-            _ => {}
+        let next = state::step(&state, input);
+        if next == state {
+            continue;
         }
+        state = next;
+        // The call thread sends Ended itself, once, after the room is gone.
+        if let State::Ended(reason) = state {
+            return Ok(reason);
+        }
+        tx.send(Event::State(state.clone())).ok();
     }
+}
+
+/// Forwards media events and turns connection events into state machine input.
+fn handle(event: RoomEvent, tx: &mpsc::UnboundedSender<Event>, started: Instant) -> Option<Input> {
+    match event {
+        RoomEvent::TrackSubscribed {
+            track: RemoteTrack::Video(track),
+            participant,
+            ..
+        } => {
+            mark("video subscribed", started);
+            tx.send(Event::VideoAdded {
+                participant: participant.identity().to_string(),
+                track: track.sid().to_string(),
+                stream: NativeVideoStream::new(track.rtc_track()),
+            })
+            .ok();
+        }
+        RoomEvent::TrackUnsubscribed {
+            track: RemoteTrack::Video(track),
+            ..
+        } => {
+            tx.send(Event::VideoRemoved {
+                track: track.sid().to_string(),
+            })
+            .ok();
+        }
+        RoomEvent::TrackSubscribed {
+            track: RemoteTrack::Audio(_),
+            ..
+        } => mark("audio subscribed", started),
+        RoomEvent::E2eeStateChanged { participant, state } => {
+            eprintln!("e2ee {}: {state:?}", participant.identity());
+        }
+        RoomEvent::Reconnecting => return Some(Input::Reconnecting),
+        RoomEvent::Reconnected => return Some(Input::Connected),
+        RoomEvent::Disconnected { reason } => {
+            eprintln!("disconnected: {reason:?}");
+            return Some(Input::Disconnected(reason));
+        }
+        _ => {}
+    }
+    None
 }
 
 /// Every 2 s: bytes the mic sent, and per remote audio track the samples played and how
