@@ -1,0 +1,84 @@
+// Headless fake guests for tile tests: each joins the room and publishes a moving test
+// pattern over H.264, no audio.
+// Usage: cargo run -p call --release --example guests -- <count> [width height] [room]
+use std::time::Duration;
+
+use livekit::options::{TrackPublishOptions, VideoCodec};
+use livekit::prelude::*;
+use livekit::webrtc::video_frame::{I420Buffer, VideoFrame, VideoRotation};
+use livekit::webrtc::video_source::native::NativeVideoSource;
+use livekit::webrtc::video_source::{RtcVideoSource, VideoResolution};
+use livekit_api::access_token::{AccessToken, VideoGrants};
+
+#[tokio::main]
+async fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let count: usize = args.first().map_or(1, |n| n.parse().unwrap());
+    let width: u32 = args.get(1).map_or(640, |n| n.parse().unwrap());
+    let height: u32 = args.get(2).map_or(360, |n| n.parse().unwrap());
+    let room = args.get(3).cloned().unwrap_or_else(|| "spike".into());
+
+    let mut guests = Vec::new();
+    for i in 0..count {
+        guests.push(tokio::spawn(guest(
+            format!("guest-{i}"),
+            room.clone(),
+            width,
+            height,
+            i,
+        )));
+    }
+    for guest in guests {
+        guest.await.unwrap();
+    }
+}
+
+async fn guest(identity: String, room: String, width: u32, height: u32, seed: usize) {
+    let token = AccessToken::with_api_key("devkey", "secret")
+        .with_identity(&identity)
+        .with_grants(VideoGrants {
+            room_join: true,
+            room,
+            ..Default::default()
+        })
+        .to_jwt()
+        .unwrap();
+    let (room, _events) = Room::connect("ws://localhost:7880", &token, RoomOptions::default())
+        .await
+        .expect("connect");
+    let source = NativeVideoSource::new(VideoResolution { width, height }, false);
+    let track =
+        LocalVideoTrack::create_video_track("camera", RtcVideoSource::Native(source.clone()));
+    let options = TrackPublishOptions {
+        source: TrackSource::Camera,
+        video_codec: VideoCodec::H264,
+        simulcast: false,
+        ..Default::default()
+    };
+    room.local_participant()
+        .publish_track(LocalTrack::Video(track), options)
+        .await
+        .expect("publish");
+
+    let mut frame = VideoFrame::new(
+        VideoRotation::VideoRotation0,
+        I420Buffer::new(width, height),
+    );
+    let mut tick = tokio::time::interval(Duration::from_millis(33));
+    for n in 0usize.. {
+        tick.tick().await;
+        let (stride_y, _, _) = frame.buffer.strides();
+        let (y, u, v) = frame.buffer.data_mut();
+        y.fill(40);
+        u.fill(128 + (seed * 20 % 128) as u8);
+        v.fill(128);
+        // A bright bar that moves, so every frame differs and the encoder does real work.
+        let bar = (n * 6 + seed * 50) % width as usize;
+        for row in 0..height as usize {
+            let start = row * stride_y as usize + bar;
+            let end = (start + 40).min(row * stride_y as usize + width as usize);
+            y[start..end].fill(230);
+        }
+        source.capture_frame(&frame);
+    }
+}
