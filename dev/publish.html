@@ -22,7 +22,7 @@
   })();
 
   const status = document.getElementById("status");
-  const room = new Room();
+  const room = (window.room = new Room());
   await room.connect("ws://localhost:7880", location.hash.slice(1));
   const track = new LocalVideoTrack(canvas.captureStream(30).getVideoTracks()[0]);
   await room.localParticipant.publishTrack(track, { videoCodec: "h264", simulcast: false });
