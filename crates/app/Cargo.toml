@@ -12,3 +12,8 @@ gpui.workspace = true
 gpui_platform.workspace = true
 objc2-core-foundation = { version = "=0.3.2", default-features = false }
 objc2-core-video = { version = "=0.3.2", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png"], optional = true }
+
+[features]
+# Dev only: AEROGEL_SHOT=<png> writes the window to a file after AEROGEL_SHOT_AFTER seconds, then quits.
+shot = ["gpui_platform/test-support", "dep:image"]

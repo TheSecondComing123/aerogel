@@ -159,6 +159,8 @@ impl Render for Stage {
             self.painted = true;
             call::mark("first render", self.launched);
         }
+        #[cfg(feature = "shot")]
+        shot(self.launched, window, _cx);
         // ponytail: plain square grid for the spike; Phase 3 builds the real stage.
         let columns = (self.tiles.len() as f32).sqrt().ceil().max(1.0);
         let width = gpui::relative(1.0 / columns);
@@ -203,6 +205,35 @@ impl Render for Stage {
                     .child(div().text_color(rgb(theme::LEAVE)).child("leave")),
             )
     }
+}
+
+/// Writes the last drawn frame once AEROGEL_SHOT_AFTER seconds have passed, then quits.
+#[cfg(feature = "shot")]
+fn shot(launched: Instant, window: &mut Window, cx: &mut Context<Stage>) {
+    let Ok(path) = std::env::var("AEROGEL_SHOT") else {
+        return;
+    };
+    let after: f32 = std::env::var("AEROGEL_SHOT_AFTER").map_or(8., |s| s.parse().unwrap());
+    if launched.elapsed().as_secs_f32() < after {
+        window.request_animation_frame();
+        return;
+    }
+    let image = window.render_to_image().unwrap();
+    let size = image.size();
+    let mut rgba = image.into_bytes();
+    for pixel in rgba.chunks_exact_mut(4) {
+        pixel.swap(0, 2);
+    }
+    image::save_buffer(
+        &path,
+        &rgba,
+        size.width.0 as u32,
+        size.height.0 as u32,
+        image::ExtendedColorType::Rgba8,
+    )
+    .unwrap();
+    eprintln!("shot {path}");
+    cx.quit();
 }
 
 fn main() {
