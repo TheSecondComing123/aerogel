@@ -181,6 +181,7 @@ impl Render for Stage {
             .flex()
             .flex_col()
             .bg(rgb(theme::BASE))
+            .font_family(theme::FONT)
             .text_color(rgb(theme::INK))
             .text_size(px(13.))
             .child(
@@ -246,6 +247,12 @@ fn main() {
     gpui_platform::application()
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx: &mut App| {
+            // The installed SF snaps to its named weights; the same font added from its file
+            // gets the full weight axis, which the speaking weight needs.
+            match std::fs::read(theme::FONT_FILE) {
+                Ok(font) => cx.text_system().add_fonts(vec![font.into()]).unwrap(),
+                Err(e) => eprintln!("font: {e}"),
+            }
             let bounds = Bounds::centered(None, size(px(960.), px(600.)), cx);
             cx.open_window(
                 WindowOptions {
