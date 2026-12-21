@@ -34,8 +34,15 @@ impl Stage {
         let frame_stats = stats.clone();
         cx.spawn(async move |this, cx| {
             let joined = Instant::now();
-            let mut streams = call::join(url, token, key);
-            while let Some(mut stream) = streams.recv().await {
+            let mut events = call::join(url, token, key);
+            while let Some(event) = events.recv().await {
+                let mut stream = match event {
+                    call::Event::State(state) => {
+                        eprintln!("state {state:?}");
+                        continue;
+                    }
+                    call::Event::VideoAdded { stream, .. } => stream,
+                };
                 let Ok(tile) = this.update(cx, |this, _| {
                     this.tiles.push(None);
                     this.tiles.len() - 1

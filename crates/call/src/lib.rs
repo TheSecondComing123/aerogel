@@ -29,17 +29,53 @@ pub struct FrameStats {
     pub needs_copy: AtomicU64,
 }
 
-/// Joins the room, publishes the default camera and microphone, and sends a stream for
-/// each remote video track. Each stream keeps only the latest frame. With a key, media is
-/// end-to-end encrypted with it. Remote audio plays on the default output device.
-pub fn join(
-    url: String,
-    token: String,
-    key: Option<String>,
-) -> mpsc::UnboundedReceiver<NativeVideoStream> {
+/// What the call reports. `State(Ended(_))` is always the last event.
+pub enum Event {
+    State(State),
+    /// A remote video track. The stream keeps only the latest frame.
+    VideoAdded {
+        participant: String,
+        track: String,
+        stream: NativeVideoStream,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum State {
+    Connecting,
+    Connected,
+    Ended(Reason),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Reason {
+    ConnectionLost,
+    JoinFailed(String),
+    /// A bug: the call thread panicked.
+    Failed,
+}
+
+/// Sends `Ended(Failed)` if the call thread unwinds, so a panic never leaves the app
+/// waiting on a call that is gone.
+struct EndOnPanic(mpsc::UnboundedSender<Event>);
+
+impl Drop for EndOnPanic {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.0.send(Event::State(State::Ended(Reason::Failed))).ok();
+        }
+    }
+}
+
+/// Joins the room, publishes the default camera and microphone, and reports state and
+/// remote video as events. With a key, media is end-to-end encrypted with it. Remote audio
+/// plays on the default output device.
+pub fn join(url: String, token: String, key: Option<String>) -> mpsc::UnboundedReceiver<Event> {
     let started = Instant::now();
     let (tx, rx) = mpsc::unbounded_channel();
     std::thread::spawn(move || {
+        let _end_on_panic = EndOnPanic(tx.clone());
+        tx.send(Event::State(State::Connecting)).ok();
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
@@ -58,7 +94,10 @@ pub fn join(
         let _camera = std::env::var_os("AEROGEL_NO_CAMERA")
             .is_none()
             .then(|| camera::start(source.clone()));
-        runtime.block_on(run(url, token, key, source, started, tx));
+        let reason = runtime
+            .block_on(run(url, token, key, source, started, tx.clone()))
+            .unwrap_or_else(Reason::JoinFailed);
+        tx.send(Event::State(State::Ended(reason))).ok();
     });
     rx
 }
@@ -74,8 +113,8 @@ async fn run(
     key: Option<String>,
     source: NativeVideoSource,
     started: Instant,
-    tx: mpsc::UnboundedSender<NativeVideoStream>,
-) {
+    tx: mpsc::UnboundedSender<Event>,
+) -> Result<Reason, String> {
     let mut options = RoomOptions::default();
     options.dynacast = true;
     // Same text on both sides: the browser derives the key with PBKDF2 only from a string.
@@ -86,12 +125,13 @@ async fn run(
     // Playout needs no permission, so remote audio plays from the start; recording
     // starts only with a published track. Opened before connect because opening the
     // output device holds libwebrtc's worker thread, which would delay the first frame.
-    let audio = PlatformAudio::new().expect("open audio devices");
+    let audio = PlatformAudio::new().map_err(|e| format!("audio devices: {e}"))?;
     let (room, mut events) = Room::connect(&url, &token, options)
         .await
-        .expect("connect to room");
+        .map_err(|e| e.to_string())?;
     let room = std::sync::Arc::new(room);
     mark("connected", started);
+    tx.send(Event::State(State::Connected)).ok();
     let track = LocalVideoTrack::create_video_track("camera", RtcVideoSource::Native(source));
     let options = TrackPublishOptions {
         source: TrackSource::Camera,
@@ -101,7 +141,7 @@ async fn run(
     room.local_participant()
         .publish_track(LocalTrack::Video(track), options)
         .await
-        .expect("publish camera");
+        .map_err(|e| format!("publish camera: {e}"))?;
 
     // Opening the mic before the permission is decided blocks libwebrtc's worker thread
     // in CoreAudio, stalling received video too. So the mic is published only once granted.
@@ -117,11 +157,14 @@ async fn run(
             source: TrackSource::Microphone,
             ..Default::default()
         };
-        mic_room
+        let published = mic_room
             .local_participant()
             .publish_track(LocalTrack::Audio(mic.clone()), options)
-            .await
-            .expect("publish microphone");
+            .await;
+        if let Err(e) = published {
+            eprintln!("publish microphone: {e}");
+            return;
+        }
         log_audio(mic_room, mic, audio).await;
     });
 
@@ -129,10 +172,20 @@ async fn run(
         match event {
             RoomEvent::TrackSubscribed {
                 track: RemoteTrack::Video(track),
+                participant,
                 ..
             } => {
                 mark("video subscribed", started);
-                tx.send(NativeVideoStream::new(track.rtc_track())).ok();
+                tx.send(Event::VideoAdded {
+                    participant: participant.identity().to_string(),
+                    track: track.sid().to_string(),
+                    stream: NativeVideoStream::new(track.rtc_track()),
+                })
+                .ok();
+            }
+            RoomEvent::Disconnected { reason } => {
+                eprintln!("disconnected: {reason:?}");
+                return Ok(Reason::ConnectionLost);
             }
             RoomEvent::TrackSubscribed {
                 track: RemoteTrack::Audio(_),
@@ -144,6 +197,7 @@ async fn run(
             _ => {}
         }
     }
+    Ok(Reason::ConnectionLost)
 }
 
 /// Every 2 s: bytes the mic sent, and per remote audio track the samples played and how
