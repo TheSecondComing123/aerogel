@@ -1,4 +1,4 @@
-use gpui::{Bounds, Pixels, Size, point, px, size};
+use gpui::{Bounds, Pixels, Size, point, size};
 
 const ASPECT: f32 = 16. / 9.;
 
@@ -44,6 +44,7 @@ pub fn grid(n: usize, stage: Size<Pixels>, gap: Pixels) -> Vec<Bounds<Pixels>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::px;
 
     fn columns_rows(n: usize, w: f32, h: f32) -> (usize, usize) {
         let tiles = grid(n, size(px(w), px(h)), px(1.));

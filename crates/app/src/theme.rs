@@ -13,3 +13,4 @@ pub const FONT_FILE: &str = "/System/Library/Fonts/SFNS.ttf";
 
 pub const HEADER: Pixels = px(36.);
 pub const BAR: Pixels = px(44.);
+pub const GAP: Pixels = px(1.);

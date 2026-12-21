@@ -6,10 +6,12 @@ use call::FrameStats;
 use futures_util::StreamExt;
 use gpui::{
     App, Bounds, Context, QuitMode, TitlebarOptions, Window, WindowBackgroundAppearance,
-    WindowBounds, WindowOptions, div, point, prelude::*, px, rgb, rgba, size, surface,
+    WindowBounds, WindowOptions, div, point, ObjectFit, Pixels, Size, prelude::*, px, rgb, rgba, size, surface,
 };
 use objc2_core_foundation::CFRetained;
-use objc2_core_video::{CVPixelBuffer, CVPixelBufferGetPixelFormatType};
+use objc2_core_video::{
+    CVPixelBuffer, CVPixelBufferGetHeight, CVPixelBufferGetPixelFormatType, CVPixelBufferGetWidth,
+};
 
 mod layout;
 mod theme;
@@ -165,21 +167,28 @@ impl Render for Stage {
         }
         #[cfg(feature = "shot")]
         shot(self.launched, window, _cx);
-        // ponytail: plain square grid for the spike; Phase 3 builds the real stage.
-        let columns = (self.tiles.len() as f32).sqrt().ceil().max(1.0);
-        let width = gpui::relative(1.0 / columns);
-        let height = gpui::relative(1.0 / (self.tiles.len() as f32 / columns).ceil().max(1.0));
-        let stage = div()
-            .flex_1()
-            .flex()
-            .flex_wrap()
-            .children(self.tiles.iter().map(|(_, frame)| {
-                let tile = div().w(width).h(height);
+        let viewport = window.viewport_size();
+        let stage = size(viewport.width, viewport.height - theme::HEADER - theme::BAR);
+        let bounds = layout::grid(self.tiles.len(), stage, theme::GAP);
+        let stage = div().relative().flex_1().children(self.tiles.iter().zip(bounds).map(
+            |((_, frame), bounds)| {
+                let tile = div()
+                    .absolute()
+                    .left(bounds.origin.x)
+                    .top(bounds.origin.y)
+                    .w(bounds.size.width)
+                    .h(bounds.size.height)
+                    .overflow_hidden();
                 match frame {
-                    Some(frame) => tile.child(surface(frame.clone()).size_full()),
+                    Some(frame) => tile.child(
+                        surface(frame.clone())
+                            .object_fit(fit(frame, bounds.size))
+                            .size_full(),
+                    ),
                     None => tile,
                 }
-            }));
+            },
+        ));
         div()
             .size_full()
             .flex()
@@ -242,6 +251,18 @@ fn shot(launched: Instant, window: &mut Window, cx: &mut Context<Stage>) {
     .unwrap();
     eprintln!("shot {path}");
     cx.quit();
+}
+
+/// Cover the tile, unless that would crop away more than half the frame (a portrait phone in a
+/// landscape tile); then show all of it. Landscape video in any grid cell stays covered.
+fn fit(frame: &CVPixelBuffer, tile: Size<Pixels>) -> ObjectFit {
+    let source = CVPixelBufferGetWidth(frame) as f32 / CVPixelBufferGetHeight(frame) as f32;
+    let cell = f32::from(tile.width / tile.height);
+    if (source / cell).max(cell / source) <= 2. {
+        ObjectFit::Cover
+    } else {
+        ObjectFit::Contain
+    }
 }
 
 fn main() {
