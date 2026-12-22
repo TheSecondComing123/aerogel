@@ -1162,7 +1162,7 @@ impl Render for Stage {
             .child(div().absolute().left(px(6.)).children(self.wiper(cx)))
             .children(self.hint(window))
             .children(self.switches(window, cx))
-            .when(self.sharing && window.viewport_size().width >= px(800.), |bar| bar.child(self.change_button(cx)))
+            .when(self.sharing && window.viewport_size().width >= px(820.), |bar| bar.child(self.change_button(cx)))
             .child(self.share_button(cx))
             .child(self.chat_button(cx))
             .children(self.invite_button(window, cx))
@@ -1973,7 +1973,7 @@ fn main() {
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     window_background: theme.appearance(),
-                    window_min_size: Some(size(px(600.), px(440.))),
+                    window_min_size: Some(size(px(720.), px(480.))),
                     show: !hidden(),
                     focus: !hidden(),
                     titlebar: Some(TitlebarOptions {
