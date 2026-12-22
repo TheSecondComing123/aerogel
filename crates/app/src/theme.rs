@@ -36,6 +36,8 @@ pub struct Theme {
     pub header: f32,
     pub bar: f32,
     pub bar_at: Edge,
+    /// How visible the bars stay once the mouse rests, 0 to 1. 1 keeps them as they are.
+    pub rest: f32,
     pub gap: f32,
 }
 
@@ -79,6 +81,7 @@ impl Default for Theme {
             header: 36.,
             bar: 44.,
             bar_at: Edge::Bottom,
+            rest: 0.35,
             gap: 1.,
         }
     }

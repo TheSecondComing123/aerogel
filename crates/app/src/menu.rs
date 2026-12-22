@@ -49,6 +49,8 @@ pub fn install(stage: &Entity<Stage>, window: AnyWindowHandle, cx: &mut App) {
                 .update(cx, |stage, cx| {
                     // The keys reach here even when the menu item is off.
                     if stage.live() {
+                        // The bar shows what a key did.
+                        stage.stir(cx);
                         act(stage, cx);
                         cx.notify();
                     }

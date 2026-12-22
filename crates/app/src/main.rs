@@ -23,7 +23,7 @@ mod motion;
 mod picker;
 mod theme;
 
-use motion::Motion;
+use motion::{Fade, Motion};
 use theme::{Edge, Theme};
 
 /// Phosphor icons, colored by the theme.
@@ -45,6 +45,11 @@ const SLOW_JOIN: Duration = Duration::from_millis(400);
 /// How long "copy link" says it did.
 const COPIED: Duration = Duration::from_millis(1500);
 
+/// How long the mouse rests before the bars fade, and how long they take to go and come back.
+const REST: Duration = Duration::from_secs(3);
+const FADE_OUT: Duration = Duration::from_millis(600);
+const FADE_IN: Duration = Duration::from_millis(160);
+
 /// How long others get to come back after we do; a server restart cuts everyone off.
 const COME_BACK: Duration = Duration::from_secs(5);
 
@@ -59,6 +64,11 @@ struct Stage {
     copied: Option<Task<()>>,
     /// The open list of microphones or cameras.
     picker: Option<picker::Picker>,
+    bars: Fade,
+    /// When the mouse last moved, or something else called for the bars.
+    stirred: Instant,
+    /// Waits for the mouse to rest. None once it has.
+    resting: Option<Task<()>>,
     /// Follow the current call; dropped with it.
     listening: Vec<Task<()>>,
     /// Lets go of people who didn't come back with us.
@@ -196,6 +206,9 @@ impl Stage {
             invite,
             copied: None,
             picker: None,
+            bars: Fade::still(1.),
+            stirred: Instant::now(),
+            resting: None,
             listening: Vec::new(),
             sweep: None,
             joined: Instant::now(),
@@ -374,6 +387,7 @@ impl Stage {
                     call::State::Connecting => {}
                 }
                 self.state = state;
+                self.stir(cx);
             }
             call::Event::ParticipantJoined { id, name } => {
                 let tile = self.tile(&id);
@@ -469,6 +483,37 @@ impl Stage {
         moving
     }
 
+    /// Brings the bars back, until the mouse rests again.
+    fn stir(&mut self, cx: &mut Context<Self>) {
+        self.stirred = Instant::now();
+        if self.resting.is_some() {
+            return;
+        }
+        self.bars.go(1., FADE_IN, self.stirred);
+        self.resting = Some(cx.spawn(async move |this, cx| {
+            let mut left = REST;
+            while !left.is_zero() {
+                cx.background_executor().timer(left).await;
+                let next = this.update(cx, |this, cx| {
+                    // An open list, or a word about the connection, needs the bar.
+                    if this.picker.is_some() || this.state != call::State::Connected {
+                        return REST;
+                    }
+                    let left = REST.saturating_sub(this.stirred.elapsed());
+                    if left.is_zero() {
+                        this.bars.go(this.theme.rest, FADE_OUT, Instant::now());
+                        this.resting = None;
+                        cx.notify();
+                    }
+                    left
+                });
+                let Ok(next) = next else { return };
+                left = next;
+            }
+        }));
+        cx.notify();
+    }
+
     fn live(&self) -> bool {
         !matches!(self.state, call::State::Ended(_))
     }
@@ -542,6 +587,11 @@ impl Render for Stage {
             self.background = self.theme.appearance();
             window.set_background_appearance(self.background);
         }
+        let now = Instant::now();
+        let bars = self.bars.at(now);
+        if !self.bars.settled(now) {
+            window.request_animation_frame();
+        }
         let theme = &self.theme;
         let header = div()
             .h(px(theme.header))
@@ -576,7 +626,8 @@ impl Render for Stage {
             .font_weight(FontWeight(theme.weight))
             .text_color(theme.ink)
             .text_size(px(theme.text))
-            .child(header);
+            .on_mouse_move(cx.listener(|this, _, _, cx| this.stir(cx)))
+            .child(header.opacity(bars));
         if let call::State::Ended(reason) = &self.state {
             return root.child(self.ended(reason, cx));
         }
@@ -684,6 +735,7 @@ impl Render for Stage {
                 .child(word)
         };
         let bar = div()
+            .opacity(bars)
             .h(px(theme.bar))
             .flex()
             .items_center()
@@ -904,9 +956,10 @@ fn save(path: &str, window: &Window) {
 /// they come halfway to the shot. "Call/Copy_Link" picks a menu item instead.
 #[cfg(feature = "shot")]
 fn click(at: &str, window: &mut Window, cx: &mut App) {
-    use gpui::{MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput};
+    use gpui::{MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput};
     let (x, y) = at.split_once(',').unwrap();
     let position = point(px(x.parse().unwrap()), px(y.parse().unwrap()));
+    let over = MouseMoveEvent { position, ..Default::default() };
     let down = MouseDownEvent {
         button: MouseButton::Left,
         position,
@@ -919,6 +972,7 @@ fn click(at: &str, window: &mut Window, cx: &mut App) {
         click_count: 1,
         ..Default::default()
     };
+    window.dispatch_event(PlatformInput::MouseMove(over), cx);
     window.dispatch_event(PlatformInput::MouseDown(down), cx);
     window.dispatch_event(PlatformInput::MouseUp(up), cx);
 }

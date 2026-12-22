@@ -1,4 +1,6 @@
 //! Moves a tile to its place in the grid, and fades it in and out.
+use std::time::{Duration, Instant};
+
 use gpui::{Bounds, Pixels, SpringConfig, SpringState, point, px, size};
 
 /// Critically damped, so nothing bounces; within 5% of its place after about 240 ms.
@@ -86,6 +88,38 @@ fn small(slot: Bounds<Pixels>) -> Bounds<Pixels> {
     )
 }
 
+/// An opacity on its way from one value to another.
+pub struct Fade {
+    from: f32,
+    to: f32,
+    start: Instant,
+    duration: Duration,
+}
+
+impl Fade {
+    pub fn still(at: f32) -> Self {
+        Self { from: at, to: at, start: Instant::now(), duration: Duration::ZERO }
+    }
+
+    pub fn go(&mut self, to: f32, duration: Duration, now: Instant) {
+        if to != self.to {
+            *self = Self { from: self.at(now), to, start: now, duration };
+        }
+    }
+
+    pub fn at(&self, now: Instant) -> f32 {
+        if self.settled(now) {
+            return self.to;
+        }
+        let left: f32 = 1. - (now - self.start).as_secs_f32() / self.duration.as_secs_f32();
+        self.to + (self.from - self.to) * left.powi(3)
+    }
+
+    pub fn settled(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.start) >= self.duration
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -146,5 +180,19 @@ mod tests {
         assert!(motion.settled());
         assert_eq!(motion.opacity(), 0.);
         assert_eq!(motion.bounds().size.width, px(95.));
+    }
+
+    #[test]
+    fn a_fade_turned_back_starts_where_it_is() {
+        let start = Instant::now();
+        let ms = |n| start + Duration::from_millis(n);
+        let mut fade = Fade::still(1.);
+        fade.go(0.35, Duration::from_millis(600), start);
+        let halfway = fade.at(ms(100));
+        assert!(0.35 < halfway && halfway < 1.);
+        fade.go(1., Duration::from_millis(160), ms(100));
+        assert_eq!(fade.at(ms(100)), halfway);
+        assert!(!fade.settled(ms(200)));
+        assert_eq!(fade.at(ms(260)), 1.);
     }
 }
