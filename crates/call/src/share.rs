@@ -29,6 +29,7 @@ pub struct Share {
 }
 
 pub fn start() -> Share {
+    crate::place::watch();
     let (tx, source) = mpsc::unbounded_channel();
     let (stop, stopped) = channel();
     let runtime = tokio::runtime::Handle::current();
@@ -161,6 +162,8 @@ fn fake(mut show: impl FnMut(Result<Picture, CaptureError>) + Send + 'static) ->
             fill(&mut data, x, y, 2 + (x * 7 + row) % 8, 20, [40, 40, 40]);
         }
     }
+    let size = objc2_core_foundation::CGSize { width: 720., height: 450. };
+    crate::place::pretend(objc2_core_foundation::CGRect { origin: Default::default(), size });
     let mut n = 0;
     Box::new(move || {
         fill(&mut data, 2400, 200, 240, 240, if n / 15 % 6 == 0 { [0; 3] } else { [255; 3] });

@@ -6,6 +6,7 @@ mod draw;
 mod fake_camera;
 #[cfg(feature = "fake-camera")]
 mod fake_mic;
+mod place;
 mod share;
 mod state;
 mod voice;
@@ -41,6 +42,7 @@ use tokio::task::AbortHandle;
 
 pub use camera::Picture;
 pub use draw::Mark;
+pub use place::area as shared_area;
 use state::Input;
 pub use state::{Reason, State};
 use voice::{Voice, rms};
