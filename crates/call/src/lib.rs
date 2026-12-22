@@ -15,7 +15,7 @@ use livekit::e2ee::key_provider::{KeyProvider, KeyProviderOptions};
 use livekit::e2ee::{E2eeOptions, EncryptionType};
 use livekit::webrtc::stats::RtcStats;
 
-use livekit::PlatformAudio;
+use livekit::{PlatformAudio, RecordingDeviceId};
 use livekit::options::{TrackPublishOptions, VideoCodec};
 use livekit::prelude::*;
 use livekit::rtc_engine::EngineError;
@@ -69,6 +69,16 @@ pub enum Event {
     Muted { id: String, mic: bool, camera: bool },
     /// How loud someone is talking, from 0 (silent) to `VOICE_STEPS`. Sent when it changes.
     Voice { id: String, step: u8 },
+    /// The answer to `Call::list_devices`.
+    Devices { mics: Vec<Choice>, cameras: Vec<Choice> },
+}
+
+/// A microphone or camera to pick from.
+pub struct Choice {
+    pub id: String,
+    pub name: String,
+    /// The one in use, or that would be if it were on.
+    pub used: bool,
 }
 
 pub type Events = mpsc::UnboundedReceiver<Event>;
@@ -95,6 +105,21 @@ impl Call {
         self.commands.send(Command::Camera(on)).ok();
     }
 
+    /// Answered with `Event::Devices`.
+    pub fn list_devices(&self) {
+        self.commands.send(Command::Device(DeviceCommand::List)).ok();
+    }
+
+    /// Changes over at once if the microphone is on.
+    pub fn use_mic(&self, id: String) {
+        self.commands.send(Command::Device(DeviceCommand::Mic(id))).ok();
+    }
+
+    /// Changes over at once if the camera is on.
+    pub fn use_camera(&self, id: String) {
+        self.commands.send(Command::Device(DeviceCommand::Camera(id))).ok();
+    }
+
     /// Our own camera's latest picture, not mirrored. None until it starts and while it is off.
     pub fn own_video(&self) -> watch::Receiver<Option<Picture>> {
         self.own_video.clone()
@@ -111,6 +136,71 @@ enum Command {
     Leave,
     Mic(bool),
     Camera(bool),
+    Device(DeviceCommand),
+}
+
+enum DeviceCommand {
+    List,
+    Mic(String),
+    Camera(String),
+}
+
+enum CameraOrder {
+    On(bool),
+    Use(String),
+}
+
+/// Which microphone and camera the call uses. None is whatever fits best.
+struct Devices {
+    audio: Option<PlatformAudio>,
+    mic: Option<String>,
+    camera: Option<String>,
+    orders: std::sync::mpsc::Sender<CameraOrder>,
+    tx: mpsc::UnboundedSender<Event>,
+}
+
+impl Devices {
+    fn handle(&mut self, command: DeviceCommand) {
+        match command {
+            DeviceCommand::List => {
+                let mics: Vec<_> = self.audio.iter().flat_map(|a| a.recording_devices()).collect();
+                // The first is the system's default.
+                let used = mics
+                    .iter()
+                    .position(|m| Some(m.id.as_str()) == self.mic.as_deref())
+                    .unwrap_or(0);
+                let mics = mics.into_iter().enumerate().map(|(i, mic)| Choice {
+                    name: match mic.id.as_str() {
+                        "default" => format!("system {}", mic.name),
+                        _ => mic.name,
+                    },
+                    id: mic.id.as_str().into(),
+                    used: i == used,
+                });
+                let cameras = camera::list(self.camera.as_deref());
+                self.tx.send(Event::Devices { mics: mics.collect(), cameras }).ok();
+            }
+            DeviceCommand::Mic(id) => {
+                self.mic = Some(id);
+                self.apply_mic();
+            }
+            DeviceCommand::Camera(id) => {
+                self.camera = Some(id.clone());
+                self.orders.send(CameraOrder::Use(id)).ok();
+            }
+        }
+    }
+
+    // ponytail: blocks the call's loop while CoreAudio switches; its own thread if a slow headset
+    // ever makes that felt.
+    fn apply_mic(&self) {
+        if let (Some(audio), Some(id)) = (&self.audio, &self.mic) {
+            match audio.switch_recording_device(&RecordingDeviceId::from_unchecked_guid(id)) {
+                Ok(()) => eprintln!("mic: {id}"),
+                Err(e) => eprintln!("mic: {e}"),
+            }
+        }
+    }
 }
 
 /// Sends `Ended(Failed)` if the call thread unwinds, so a panic never leaves the app
@@ -135,6 +225,9 @@ pub struct Join {
     /// Whether each starts on. The camera's light stays out until it does.
     pub mic: bool,
     pub camera: bool,
+    /// A `Choice::id`. None, or one that is gone, is whatever fits best.
+    pub mic_device: Option<String>,
+    pub camera_device: Option<String>,
 }
 
 /// Joins the room, publishes the default camera and microphone, and reports state and
@@ -164,20 +257,29 @@ pub fn join(join: Join) -> (Call, Events) {
         );
         // ponytail: dev switch so receive-side tests run without a camera prompt; the
         // source then sends its black keepalive frames. Goes when the app gets real settings.
-        let (camera_on, camera_switch) = std::sync::mpsc::channel::<bool>();
+        let (camera_orders, orders) = std::sync::mpsc::channel();
         if std::env::var_os("AEROGEL_NO_CAMERA").is_none() {
             let sink = camera::Sink { source: source.clone(), own };
             // Own thread: starting blocks on the permission prompt, which must not hold up
             // connect, and Camera is not Send. Ends when the call does and drops the sender.
             let tx = tx.clone();
+            let mut chosen = join.camera_device.clone();
             std::thread::spawn(move || {
                 let mut camera = None;
-                while let Ok(on) = camera_switch.recv() {
+                let mut on = false;
+                while let Ok(order) = orders.recv() {
+                    match order {
+                        CameraOrder::On(now) => on = now,
+                        CameraOrder::Use(id) => {
+                            chosen = Some(id);
+                            camera = None;
+                        }
+                    }
                     if !on {
                         camera = None;
                         sink.own.send_replace(None);
                     } else if camera.is_none() {
-                        match start_camera(sink.clone()) {
+                        match start_camera(sink.clone(), chosen.as_deref()) {
                             Ok(started) => camera = Some(started),
                             Err(e) => {
                                 eprintln!("camera: {e}");
@@ -187,13 +289,13 @@ pub fn join(join: Join) -> (Call, Events) {
                     }
                 }
             });
-            camera_on.send(join.camera).ok();
+            camera_orders.send(CameraOrder::On(join.camera)).ok();
         }
         let reason = runtime
             .block_on(run(
                 join,
                 source,
-                camera_on,
+                camera_orders,
                 started,
                 tx.clone(),
                 command_rx,
@@ -212,12 +314,16 @@ pub fn join(join: Join) -> (Call, Events) {
 }
 
 /// The camera, running until dropped. AEROGEL_FAKE_CAMERA swaps in a test picture.
-fn start_camera(sink: camera::Sink) -> Result<Box<dyn std::any::Any>, String> {
+fn start_camera(
+    sink: camera::Sink,
+    chosen: Option<&str>,
+) -> Result<Box<dyn std::any::Any>, String> {
     #[cfg(feature = "fake-camera")]
     if std::env::var_os("AEROGEL_FAKE_CAMERA").is_some() {
+        eprintln!("camera: fake, for {chosen:?}");
         return Ok(Box::new(fake_camera::start(sink)));
     }
-    Ok(Box::new(camera::start(sink)?))
+    Ok(Box::new(camera::start(sink, chosen)?))
 }
 
 /// Prints a timing mark for the spike measurements.
@@ -228,7 +334,7 @@ pub fn mark(name: &str, since: Instant) {
 async fn run(
     mut join: Join,
     source: NativeVideoSource,
-    camera_on: std::sync::mpsc::Sender<bool>,
+    camera_orders: std::sync::mpsc::Sender<CameraOrder>,
     started: Instant,
     tx: mpsc::UnboundedSender<Event>,
     mut commands: mpsc::UnboundedReceiver<Command>,
@@ -251,6 +357,14 @@ async fn run(
             "couldn't open your sound devices."
         })?),
     };
+    let mut devices = Devices {
+        audio: audio.clone(),
+        mic: join.mic_device,
+        camera: join.camera_device,
+        orders: camera_orders.clone(),
+        tx: tx.clone(),
+    };
+    devices.apply_mic();
     // The SDK's own timeouts are per attempt and per step, so one bound for the whole join.
     let connect = tokio::time::timeout(
         Duration::from_secs(15),
@@ -263,9 +377,10 @@ async fn run(
             command = commands.recv() => match command {
                 Some(Command::Mic(on)) => join.mic = on,
                 Some(Command::Camera(on)) => {
-                    camera_on.send(on).ok();
+                    camera_orders.send(CameraOrder::On(on)).ok();
                     join.camera = on;
                 }
+                Some(Command::Device(command)) => devices.handle(command),
                 Some(Command::Leave) | None => return Ok(Reason::HungUp),
             },
         }
@@ -325,8 +440,12 @@ async fn run(
                     continue;
                 }
                 Some(Command::Camera(on)) => {
-                    camera_on.send(on).ok();
+                    camera_orders.send(CameraOrder::On(on)).ok();
                     if on { camera.unmute() } else { camera.mute() }
+                    continue;
+                }
+                Some(Command::Device(command)) => {
+                    devices.handle(command);
                     continue;
                 }
                 // A closed channel means the Call was dropped, which also leaves.

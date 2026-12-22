@@ -10,7 +10,9 @@ use objc2::runtime::{AnyObject, Bool, ProtocolObject};
 use objc2::{AllocAnyThread, DefinedClass, define_class, msg_send};
 use objc2_av_foundation::{
     AVCaptureConnection, AVCaptureDevice, AVCaptureDeviceInput, AVCaptureDevicePosition,
-    AVCaptureDeviceTypeBuiltInWideAngleCamera, AVCaptureOutput, AVCaptureSession,
+    AVCaptureDeviceDiscoverySession, AVCaptureDeviceTypeBuiltInWideAngleCamera,
+    AVCaptureDeviceTypeContinuityCamera, AVCaptureDeviceTypeDeskViewCamera,
+    AVCaptureDeviceTypeExternal, AVCaptureOutput, AVCaptureSession,
     AVCaptureVideoDataOutput, AVCaptureVideoDataOutputSampleBufferDelegate, AVMediaType,
     AVMediaTypeVideo,
 };
@@ -19,8 +21,10 @@ use objc2_core_media::{CMSampleBuffer, CMVideoFormatDescriptionGetDimensions};
 use objc2_core_video::{
     CVPixelBuffer,     kCVPixelBufferPixelFormatTypeKey, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
 };
-use objc2_foundation::{NSDictionary, NSNumber, NSObject, NSObjectProtocol, NSString};
+use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSObject, NSObjectProtocol, NSString};
 use tokio::sync::{oneshot, watch};
+
+use crate::Choice;
 
 /// One camera picture.
 #[derive(Clone)]
@@ -99,24 +103,60 @@ impl Drop for Camera {
     }
 }
 
+/// The chosen camera, or the one to use when none is chosen or it is gone.
+fn pick(chosen: Option<&str>) -> Option<Retained<AVCaptureDevice>> {
+    unsafe {
+        let video = AVMediaTypeVideo.unwrap();
+        chosen
+            .and_then(|id| AVCaptureDevice::deviceWithUniqueID(&NSString::from_str(id)))
+            // The built-in one first: macOS's default can be a virtual camera, such as OBS's.
+            .or_else(|| {
+                AVCaptureDevice::defaultDeviceWithDeviceType_mediaType_position(
+                    AVCaptureDeviceTypeBuiltInWideAngleCamera,
+                    Some(video),
+                    AVCaptureDevicePosition::Unspecified,
+                )
+            })
+            .or_else(|| AVCaptureDevice::defaultDeviceWithMediaType(video))
+    }
+}
+
+/// Every camera there is. Doesn't turn any on.
+pub(crate) fn list(chosen: Option<&str>) -> Vec<Choice> {
+    unsafe {
+        let used = pick(chosen).map(|device| device.uniqueID());
+        let types = NSArray::from_slice(&[
+            AVCaptureDeviceTypeBuiltInWideAngleCamera,
+            AVCaptureDeviceTypeExternal,
+            AVCaptureDeviceTypeContinuityCamera,
+            AVCaptureDeviceTypeDeskViewCamera,
+        ]);
+        AVCaptureDeviceDiscoverySession::discoverySessionWithDeviceTypes_mediaType_position(
+            &types,
+            AVMediaTypeVideo,
+            AVCaptureDevicePosition::Unspecified,
+        )
+        .devices()
+        .iter()
+        .map(|device| Choice {
+            id: device.uniqueID().to_string(),
+            name: device.localizedName().to_string(),
+            used: used.as_ref() == Some(&device.uniqueID()),
+        })
+        .collect()
+    }
+}
+
 /// Starts the camera, at native 720p if it has that, delivered as `420f`. Blocks until the user answers the
 /// permission prompt the first time.
-pub fn start(sink: Sink) -> Result<Camera, String> {
+pub fn start(sink: Sink, chosen: Option<&str>) -> Result<Camera, String> {
     unsafe {
         let video = AVMediaTypeVideo.unwrap();
         if !request_access(video).blocking_recv().unwrap_or(false) {
             return Err("access denied".into());
         }
 
-        // The built-in one first: macOS's default can be a virtual camera, such as OBS's.
-        // ponytail: a camera picker when the app gets settings.
-        let device = AVCaptureDevice::defaultDeviceWithDeviceType_mediaType_position(
-            AVCaptureDeviceTypeBuiltInWideAngleCamera,
-            Some(video),
-            AVCaptureDevicePosition::Unspecified,
-        )
-        .or_else(|| AVCaptureDevice::defaultDeviceWithMediaType(video))
-        .ok_or("no camera")?;
+        let device = pick(chosen).ok_or("no camera")?;
         eprintln!("camera: {}", device.localizedName());
         let input = AVCaptureDeviceInput::deviceInputWithDevice_error(&device)
             .map_err(|e| format!("open camera: {}", e.localizedDescription()))?;

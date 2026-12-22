@@ -2,6 +2,7 @@
 //!
 //! AEROGEL_TOKEN=... cargo run -p call --example headless
 //! AEROGEL_NO_AUDIO=1 opens no audio device, so remote audio isn't played.
+//! AEROGEL_LIST_DEVICES=1 prints the microphones and cameras.
 //! AEROGEL_LEAVE_AFTER=<seconds> leaves the call after that long.
 
 fn main() {
@@ -14,7 +15,12 @@ fn main() {
         key,
         mic: true,
         camera: true,
+        mic_device: None,
+        camera_device: None,
     });
+    if std::env::var_os("AEROGEL_LIST_DEVICES").is_some() {
+        call.list_devices();
+    }
     if let Ok(seconds) = std::env::var("AEROGEL_LEAVE_AFTER") {
         let seconds = seconds.parse().expect("AEROGEL_LEAVE_AFTER in seconds");
         std::thread::spawn(move || {
@@ -42,6 +48,11 @@ fn main() {
             call::Event::Voice { id, step } => {
                 let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis();
                 println!("{now} voice {id} step {step}")
+            }
+            call::Event::Devices { mics, cameras } => {
+                for device in mics.iter().chain(&cameras) {
+                    println!("device {:?} {} used {}", device.name, device.id, device.used);
+                }
             }
             call::Event::MicUnavailable => println!("mic unavailable"),
             call::Event::CameraUnavailable => println!("camera unavailable"),
