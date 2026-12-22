@@ -13,8 +13,9 @@ const SLIDE: Duration = Duration::from_millis(220);
 const KEPT: usize = 500;
 
 struct Message {
-    /// None for our own.
-    name: Option<SharedString>,
+    /// Who wrote it. None for our own.
+    from: Option<String>,
+    name: SharedString,
     text: SharedString,
     /// It didn't get out.
     lost: bool,
@@ -46,18 +47,27 @@ impl Chat {
         }
     }
 
-    pub fn clear(&mut self) {
+    pub fn clear(&mut self, cx: &mut Context<Stage>) {
         self.messages.clear();
+        // Meant for the people in that call.
+        self.field.update(cx, |field, _| field.take());
         (self.open, self.unread, self.slide) = (false, false, Fade::still(0.));
     }
 
-    pub fn add(&mut self, name: Option<SharedString>, text: String, lost: bool) {
+    /// `from` is their id and name.
+    pub fn add(&mut self, from: Option<(String, SharedString)>, text: String, lost: bool) {
+        let ours = from.is_none();
+        // Whoever reads back stays where they are.
+        let below = self.scroll.max_offset().y + self.scroll.offset().y;
+        let (from, name) = from.map_or((None, "you".into()), |(id, name)| (Some(id), name));
         if self.messages.len() == KEPT {
             self.messages.remove(0);
         }
-        self.messages.push(Message { name, text: text.into(), lost });
+        self.messages.push(Message { from, name, text: text.into(), lost });
         self.unread |= !self.open;
-        self.scroll.scroll_to_bottom();
+        if ours || below < px(8.) {
+            self.scroll.scroll_to_bottom();
+        }
     }
 
     /// What the stage leaves free for it.
@@ -131,8 +141,8 @@ impl Stage {
         let mut last = None;
         let messages = chat.messages.iter().enumerate().map(|(i, message)| {
             // Said once for all they write in a row.
-            let again = last.replace(&message.name) == Some(&message.name);
-            let name = message.name.clone().unwrap_or("you".into());
+            let again = last.replace(&message.from) == Some(&message.from);
+            let name = message.name.clone();
             let address = address(&message.text).map(String::from);
             div()
                 .px(px(12.))

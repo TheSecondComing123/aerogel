@@ -485,7 +485,7 @@ impl Stage {
                     }
                     call::State::Ended(_) => {
                         self.lasted = self.connected.map(|at| at.elapsed());
-                        self.close();
+                        self.close(cx);
                     }
                     call::State::Waiting | call::State::Connecting => {}
                 }
@@ -568,11 +568,12 @@ impl Stage {
                 }
             }
             call::Event::Said { id, text } => {
-                let name = id.map(|id| {
+                let from = id.map(|id| {
                     let tile = self.tiles.iter().find(|tile| tile.id == id);
-                    tile.map_or("someone".into(), |tile| SharedString::from(tile.name.clone()))
+                    let name = tile.map_or("someone".into(), |tile| SharedString::from(tile.name.clone()));
+                    (id, name)
                 });
-                self.chat.add(name, text, false);
+                self.chat.add(from, text, false);
             }
             call::Event::Unsaid(text) => self.chat.add(None, text, true),
             call::Event::VideoAdded { .. } => unreachable!("handled by the event loop"),
@@ -581,7 +582,7 @@ impl Stage {
     }
 
     /// Ends the call as it began: we go back to where we were before it, and the others fade.
-    fn close(&mut self) {
+    fn close(&mut self, cx: &mut Context<Self>) {
         let home = self.mirror();
         let mut going = std::mem::take(&mut self.leaving);
         going.extend(self.shares.drain(..).chain(self.drawn.drain(..)).filter_map(|mut tile| {
@@ -593,7 +594,7 @@ impl Stage {
             motion.leave_to(home);
             going.push(me);
         }
-        self.clear();
+        self.clear(cx);
         self.leaving = going;
     }
 
@@ -608,12 +609,12 @@ impl Stage {
     }
 
     /// Forgets everyone in the call.
-    fn clear(&mut self) {
+    fn clear(&mut self, cx: &mut Context<Self>) {
         self.sweep = None;
         self.picker = None;
         self.asked = None;
         self.shut = false;
-        self.chat.clear();
+        self.chat.clear(cx);
         self.tiles.clear();
         self.shares.clear();
         self.sharing = false;
