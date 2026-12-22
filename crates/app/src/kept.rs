@@ -1,23 +1,26 @@
-//! The microphone, camera and speakers last picked, for the next time the app opens.
+//! What was last picked, for the next time the app opens.
 use serde::{Deserialize, Serialize};
 
-/// Each is a `call::Choice::keep`. None is whatever fits best.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
 pub struct Kept {
+    /// Each device is a `call::Choice::keep`. None is whatever fits best.
     pub mic: Option<String>,
     pub camera: Option<String>,
     pub speaker: Option<String>,
+    /// Don't fold the window into bubbles.
+    pub stay: bool,
 }
 
 fn file() -> std::path::PathBuf {
-    crate::Theme::path().with_file_name("devices.toml")
+    crate::Theme::path().with_file_name("kept.toml")
 }
 
 impl Kept {
     pub fn load() -> Self {
         let text = std::fs::read_to_string(file()).unwrap_or_default();
         toml::from_str(&text).unwrap_or_else(|e| {
-            eprintln!("devices: {e}");
+            eprintln!("kept: {e}");
             Self::default()
         })
     }
@@ -26,7 +29,7 @@ impl Kept {
         let file = file();
         let text = toml::to_string(self).unwrap();
         if let Err(e) = std::fs::create_dir_all(file.parent().unwrap()).and_then(|_| std::fs::write(&file, text)) {
-            eprintln!("devices: {e}");
+            eprintln!("kept: {e}");
         }
     }
 }

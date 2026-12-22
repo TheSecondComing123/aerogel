@@ -55,9 +55,19 @@ impl Stage {
                 self.call.set_camera(self.camera == Device::On);
             }
         }
-        let join = self.join.clone();
-        Kept { mic: join.mic_device, camera: join.camera_device, speaker: join.speaker_device }.save();
         self.picker = None;
+        self.keep();
+    }
+
+    pub fn keep(&self) {
+        let join = self.join.clone();
+        Kept {
+            mic: join.mic_device,
+            camera: join.camera_device,
+            speaker: join.speaker_device,
+            stay: !self.folds,
+        }
+        .save();
     }
 
     /// The button with an arrow after it that opens the list.

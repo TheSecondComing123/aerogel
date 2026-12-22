@@ -10,18 +10,19 @@ env_logger = "0.11"
 futures-channel = "0.3"
 futures-util = "0.3"
 getrandom = "0.4"
+objc2 = "0.6"
+raw-window-handle = "0.6"
 gpui.workspace = true
 gpui_platform.workspace = true
-objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["NSAccessibility", "NSWorkspace"] }
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["NSAccessibility", "NSAnimation", "NSApplication", "NSResponder", "NSView", "NSWindow", "NSWorkspace"] }
 objc2-core-foundation = { version = "=0.3.2", default-features = false }
 objc2-core-video = { version = "=0.3.2", default-features = false }
 sha2 = "0.10"
 serde = { version = "1", features = ["derive"] }
 toml = "1"
 unicode-segmentation = "1"
-objc2 = { version = "0.6", optional = true }
 image = { version = "0.25", default-features = false, features = ["png"], optional = true }
 
 [features]
 # Dev only: AEROGEL_SHOT=<png> writes the window to a file after AEROGEL_SHOT_AFTER seconds, then quits.
-shot = ["call/fake-camera", "gpui_platform/test-support", "dep:image", "dep:objc2", "objc2-app-kit/NSApplication", "objc2-app-kit/NSMenu", "objc2-app-kit/NSMenuItem", "objc2-app-kit/NSResponder"]
+shot = ["call/fake-camera", "gpui_platform/test-support", "dep:image", "objc2-app-kit/NSMenu", "objc2-app-kit/NSMenuItem"]

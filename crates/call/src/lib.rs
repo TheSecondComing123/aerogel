@@ -89,6 +89,14 @@ pub enum Event {
     Devices { mics: Vec<Choice>, cameras: Vec<Choice>, speakers: Vec<Choice> },
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum View {
+    Off,
+    Small,
+    #[default]
+    Whole,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Lock {
     /// Their key is not ours.
@@ -171,9 +179,14 @@ impl Call {
         self.commands.send(Command::Remove(id)).ok();
     }
 
-    /// Whether someone's video is on show. The server stops sending it while it isn't.
-    pub fn watch(&self, id: String, on: bool) {
-        self.commands.send(Command::Watch(id, on)).ok();
+    /// How large someone's video is on show. The server sends no more than that.
+    pub fn watch(&self, id: String, view: View) {
+        self.commands.send(Command::Watch(id, view)).ok();
+    }
+
+    /// The same for the screens people share.
+    pub fn watch_shares(&self, on: bool) {
+        self.commands.send(Command::WatchShares(on)).ok();
     }
 
     /// Our own camera's latest picture, not mirrored. None until it starts and while it is off.
@@ -194,7 +207,8 @@ enum Command {
     Mic(bool),
     Camera(bool),
     Device(DeviceCommand),
-    Watch(String, bool),
+    Watch(String, View),
+    WatchShares(bool),
     Share(bool),
     Lock(bool),
     Remove(String),
@@ -660,12 +674,27 @@ async fn run(
                     devices.handle(command);
                     continue;
                 }
-                Some(Command::Watch(id, on)) => {
+                Some(Command::Watch(id, view)) => {
                     let publications = room.remote_participants().get(&id.into())
                         .map(|p| p.track_publications()).unwrap_or_default();
                     for publication in publications.values() {
                         if publication.source() == TrackSource::Camera {
-                            publication.set_enabled(on);
+                            publication.set_enabled(view != View::Off);
+                            match view {
+                                View::Off => {}
+                                View::Small => publication.update_video_dimensions(TrackDimension(320, 180)),
+                                View::Whole => publication.update_video_dimensions(TrackDimension(1280, 720)),
+                            }
+                        }
+                    }
+                    continue;
+                }
+                Some(Command::WatchShares(on)) => {
+                    for person in room.remote_participants().values() {
+                        for publication in person.track_publications().values() {
+                            if publication.source() == TrackSource::Screenshare {
+                                publication.set_enabled(on);
+                            }
                         }
                     }
                     continue;
@@ -770,7 +799,7 @@ fn early(command: Option<Command>, join: &mut Join, devices: &mut Devices) -> bo
             join.camera = on;
         }
         Some(Command::Device(command)) => devices.handle(command),
-        Some(Command::Watch(..) | Command::Share(_) | Command::Lock(_) | Command::Remove(_)) => {}
+        Some(Command::Watch(..) | Command::WatchShares(_) | Command::Share(_) | Command::Lock(_) | Command::Remove(_)) => {}
         Some(Command::Leave) | None => return false,
     }
     true

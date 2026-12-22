@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use call::FrameStats;
 use futures_util::StreamExt;
 use gpui::{
-    Animation, AnimationExt, AnyElement, CursorStyle, Div, FocusHandle, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, Entity, Stateful, Task, pulsating_between,
+    Animation, AnimationExt, AnyElement, AnyWindowHandle, CursorStyle, Div, FocusHandle, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, Entity, Stateful, Task, pulsating_between,
     App, Bounds, ClipboardItem, FontWeight, Context, QuitMode, TitlebarOptions, Window, WindowBackgroundAppearance,
     WindowBounds, WindowOptions, div, point, ObjectFit, Pixels, Point, Rgba, SharedString, Size, Svg, prelude::*, px, size,
     surface, svg,
@@ -16,6 +16,7 @@ use objc2_core_video::{
     CVPixelBuffer, CVPixelBufferGetHeight, CVPixelBufferGetPixelFormatType, CVPixelBufferGetWidth,
 };
 
+mod bubbles;
 mod door;
 mod ended;
 mod field;
@@ -113,6 +114,22 @@ struct Stage {
     drawn: Vec<Tile>,
     /// People who left, still fading out.
     leaving: Vec<Tile>,
+    /// The window we are in.
+    window: Option<AnyWindowHandle>,
+    /// Whether to fold into bubbles while another app is in front.
+    folds: bool,
+    /// Another app is in front.
+    away: bool,
+    /// The window made way for bubbles.
+    folded: bool,
+    bubbles: Option<AnyWindowHandle>,
+    opening: Option<Task<()>>,
+    /// Who has one, by id.
+    bubbled: Vec<String>,
+    /// Where they were dragged: their bottom right.
+    bubbles_at: Option<Point<Pixels>>,
+    /// Waits to see which app stays in front.
+    looking: Option<Task<()>>,
     /// Takes the keys that no text field wants.
     focus: FocusHandle,
     /// Unmuted only for as long as the space bar is down.
@@ -163,8 +180,10 @@ struct Tile {
     screen: bool,
     /// The camera track subscribed, if any.
     track: Option<String>,
-    /// We asked the server not to send it, because there is no room to show it.
-    unwatched: bool,
+    /// How large we asked the server to send it.
+    view: call::View,
+    /// When they last talked.
+    spoke: Option<Instant>,
     frame: Option<CFRetained<CVPixelBuffer>>,
     /// None until first laid out.
     motion: Option<Motion>,
@@ -274,6 +293,15 @@ impl Stage {
             },
             drawn: Vec::new(),
             leaving: Vec::new(),
+            window: None,
+            folds: true,
+            away: false,
+            folded: false,
+            bubbles: None,
+            opening: None,
+            bubbled: Vec::new(),
+            bubbles_at: None,
+            looking: None,
             focus: cx.focus_handle(),
             held_open: false,
             grab: None,
@@ -338,10 +366,10 @@ impl Stage {
                         let (id, name) = (tile.id.clone(), tile.name.clone());
                         let track = Some(track.clone());
                         this.shares.push(Tile { id, name, track, screen, ..Default::default() });
-                        return;
+                        return this.call.watch_shares(!this.folded);
                     }
                     tile.track = Some(track.clone());
-                    tile.unwatched = false;
+                    tile.view = call::View::Whole;
                     this.watch();
                 });
                 if added.is_err() {
@@ -505,6 +533,10 @@ impl Stage {
             call::Event::Voice { id, step } => {
                 if let Some(tile) = self.tiles.iter_mut().find(|t| t.id == id) {
                     tile.voice = step;
+                    if step >= TALKING {
+                        tile.spoke = Some(Instant::now());
+                        self.watch();
+                    }
                 }
             }
             call::Event::Devices { mics, cameras, speakers } => {
@@ -532,6 +564,7 @@ impl Stage {
             }
             call::Event::VideoAdded { .. } => unreachable!("handled by the event loop"),
         }
+        self.refold(cx);
     }
 
     /// Ends the call as it began: we go back to where we were before it, and the others fade.
@@ -581,11 +614,16 @@ impl Stage {
 
     /// Has the server send only the video there is room for.
     fn watch(&mut self) {
+        self.choose_bubbles();
         for (i, tile) in self.tiles.iter_mut().enumerate() {
-            let unwatched = i >= layout::SHOWN;
-            if tile.track.is_some() && tile.unwatched != unwatched {
-                tile.unwatched = unwatched;
-                self.call.watch(tile.id.clone(), !unwatched);
+            let view = match self.folded {
+                true if self.bubbled.contains(&tile.id) => call::View::Small,
+                false if i < layout::SHOWN => call::View::Whole,
+                _ => call::View::Off,
+            };
+            if tile.track.is_some() && tile.view != view {
+                tile.view = view;
+                self.call.watch(tile.id.clone(), view);
             }
         }
     }
@@ -780,6 +818,10 @@ impl Stage {
 impl Render for Stage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders.fetch_add(1, Relaxed);
+        if self.folded {
+            // Nobody sees it.
+            return div();
+        }
         if !self.painted {
             self.painted = true;
             call::mark("first render", self.launched);
@@ -939,7 +981,7 @@ impl Stage {
 
     /// How far a name moves over to make room for our own picture in the same corner.
     fn aside(&self) -> Pixels {
-        let Some(motion) = self.me.motion.filter(|_| self.pair()) else {
+        let Some(motion) = self.me.motion.filter(|_| self.pair() && !self.folded) else {
             return px(0.);
         };
         let slot = layout::Corner::BOTTOM_LEFT.slot(self.room.0);
@@ -1218,9 +1260,11 @@ fn icon(data: &[u8], size: f32, color: Rgba) -> Svg {
     svg().data(data).size(px(size)).flex_none().text_color(color)
 }
 
-/// Set for a screenshot run: the window stays off screen, so nothing can cover it.
+/// Set for a screenshot run: the window stays off screen, so nothing can cover it. AEROGEL_SHOW
+/// shows it anyway, to see it meet other apps.
 fn hidden() -> bool {
-    cfg!(feature = "shot") && std::env::var_os("AEROGEL_SHOT").is_some()
+    let var = std::env::var_os;
+    cfg!(feature = "shot") && var("AEROGEL_SHOT").is_some() && var("AEROGEL_SHOW").is_none()
 }
 
 /// Draws the window to AEROGEL_SHOT after AEROGEL_SHOT_AFTER seconds, then quits. Draws it
@@ -1240,6 +1284,18 @@ fn shot(window: &mut Window, cx: &mut App) {
                 let (at, when) = at.split_once('@').unwrap_or((at, ""));
                 let when = when.parse().unwrap_or(after / 2.);
                 cx.background_executor().timer(until(when)).await;
+                // "fold" is another app coming to the front, "unfold" ours.
+                if at == "fold" || at == "unfold" {
+                    cx.update(|window, cx| {
+                        let stage = window.root::<Stage>().flatten().unwrap();
+                        stage.update(cx, |stage, cx| {
+                            stage.away = at == "fold";
+                            stage.refold(cx);
+                        });
+                    })
+                    .unwrap();
+                    continue;
+                }
                 // "+space" holds a key down and "-space" lets it go.
                 if let Some(key) = at.strip_prefix(['+', '-']) {
                     let keystroke = gpui::Keystroke::parse(key).unwrap();
@@ -1318,6 +1374,19 @@ fn shot(window: &mut Window, cx: &mut App) {
                 save(&path, window);
             })
             .unwrap();
+            let bubbles = cx.update(|window, cx| {
+                let stage = window.root::<Stage>().flatten().unwrap();
+                stage.read(cx).bubbles
+            });
+            if let Ok(Some(bubbles)) = bubbles {
+                bubbles
+                    .update(cx, |_, window, cx| {
+                        window.refresh();
+                        window.draw(cx).clear(cx);
+                        save(&path.replace(".png", "-bubbles.png"), window);
+                    })
+                    .unwrap();
+            }
             let burst = std::env::var("AEROGEL_SHOT_BURST").map_or(0, |s| s.parse().unwrap());
             for n in 1..=burst {
                 cx.background_executor().timer(Duration::from_millis(16)).await;
@@ -1514,6 +1583,8 @@ fn main() {
                         Stage::new(join, launched, theme, cx)
                     });
                     stage.update(cx, |stage, cx| {
+                        stage.window = Some(window.window_handle());
+                        stage.folds = !kept.stay;
                         if stage.state == call::State::Waiting {
                             stage.wait_at(Link::fresh(&host()), true, window, cx);
                         } else {
@@ -1525,6 +1596,7 @@ fn main() {
                                 stage.hush();
                                 cx.notify();
                             }
+                            stage.follow_focus(window, cx);
                         })
                         .detach();
                         cx.spawn_in(window, async move |stage, cx| {

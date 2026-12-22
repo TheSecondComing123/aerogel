@@ -7,7 +7,7 @@ use crate::{Device, Stage, host};
 actions!(
     aerogel,
     [
-        Hide, HideOthers, ShowAll, Quit, ToggleMic, ToggleCamera, NewCall, CopyInvite, ShareScreen, LockCall, Leave, Minimize, Zoom,
+        Hide, HideOthers, ShowAll, Quit, ToggleMic, ToggleCamera, NewCall, CopyInvite, Fold, ShareScreen, LockCall, Leave, Minimize, Zoom,
         FullScreen, Close
     ]
 );
@@ -24,6 +24,7 @@ struct Look {
     sharing: bool,
     hosting: bool,
     shut: bool,
+    folds: bool,
 }
 
 pub fn install(stage: &Entity<Stage>, window: AnyWindowHandle, cx: &mut App) {
@@ -96,6 +97,17 @@ pub fn install(stage: &Entity<Stage>, window: AnyWindowHandle, cx: &mut App) {
         });
     });
 
+    let folder = stage.downgrade();
+    cx.on_action(move |_: &Fold, cx| {
+        folder
+            .update(cx, |stage, cx| {
+                stage.folds = !stage.folds;
+                stage.keep();
+                cx.notify();
+            })
+            .ok();
+    });
+
     fn on_window<A: gpui::Action>(window: AnyWindowHandle, cx: &mut App, act: fn(&mut Window)) {
         cx.on_action(move |_: &A, cx| {
             // The window is busy delivering this action until it returns.
@@ -119,6 +131,7 @@ pub fn install(stage: &Entity<Stage>, window: AnyWindowHandle, cx: &mut App) {
         sharing: stage.sharing,
         hosting: stage.hosting(),
         shut: stage.shut,
+        folds: stage.folds,
     };
     let mut shown = look(stage.read(cx));
     cx.set_menus(menus(shown));
@@ -133,7 +146,7 @@ pub fn install(stage: &Entity<Stage>, window: AnyWindowHandle, cx: &mut App) {
     .detach();
 }
 
-fn menus(look: Look) -> [Menu; 3] {
+fn menus(look: Look) -> [Menu; 4] {
     let usable = |device| look.live && device != Device::Unavailable;
     let mic = if look.mic == Device::Off { "Unmute" } else { "Mute" };
     let camera = if look.camera == Device::Off { "Start Camera" } else { "Stop Camera" };
@@ -156,6 +169,9 @@ fn menus(look: Look) -> [Menu; 3] {
             MenuItem::action(if look.shut { "Unlock Call" } else { "Lock Call" }, LockCall).disabled(!look.hosting),
             MenuItem::separator(),
             MenuItem::action("Leave", Leave).disabled(!look.in_call),
+        ]),
+        Menu::new("View").items([
+            MenuItem::action("Fold Into Bubbles When I Switch Apps", Fold).checked(look.folds),
         ]),
         // macOS adds the list of windows to a menu with this name.
         Menu::new("Window").items([
