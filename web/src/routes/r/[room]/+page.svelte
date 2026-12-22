@@ -111,7 +111,7 @@
 		</div>
 		<div class="bar">
 			<!-- Always here, so screen readers notice when it starts to say something. -->
-			<span class="note" role="status">{call.stage.back ? call.mismatch : 'reconnecting'}</span>
+			<span class="note" role="status">{call.stage.back ? (call.mismatch ?? (call.shut ? 'locked' : '')) : 'reconnecting'}</span>
 			{#if call.silent}
 				<button class="main" onclick={() => call.hear()}>turn on sound</button>
 			{/if}

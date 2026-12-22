@@ -14,6 +14,7 @@ import {
 	VideoPresets
 } from 'livekit-client';
 import { SvelteSet } from 'svelte/reactivity';
+import { readDoor } from './door.ts';
 import E2EEWorker from 'livekit-client/e2ee-worker?worker';
 
 export type Person = {
@@ -31,6 +32,15 @@ export type Stage =
 	| { at: 'joining' }
 	| { at: 'call'; back: boolean }
 	| { at: 'over'; title: string; detail: string };
+
+/** Why the site won't let us in, by the status it answers with. */
+const REFUSED: Record<number, string> = {
+	403: 'you were removed from this call.',
+	423: 'this call is locked. ask whoever started it to unlock it.',
+	429: 'too many tries. wait a minute.'
+};
+
+class Refused extends Error {}
 
 /** One visit to a call: getting ready, being in it, and how it ended. */
 export class Call {
@@ -62,7 +72,11 @@ export class Call {
 	silent = $state(false);
 
 	readonly supported = isE2EESupported();
+	/** Nobody new gets in. */
+	shut = $state(false);
 	#room?: Room;
+	/** The last token we were given, to come back as the same person. */
+	#last?: string;
 	#gone = false;
 	/** Counts goes at the camera and microphone, so a late answer can't turn them on again. */
 	#turn = 0;
@@ -141,7 +155,8 @@ export class Call {
 		} catch (e) {
 			console.error(e);
 			this.#room?.disconnect();
-			this.stage = { at: 'door', problem: "couldn't get in. try again in a moment." };
+			const problem = e instanceof Refused ? e.message : "couldn't get in. try again in a moment.";
+			this.stage = { at: 'door', problem };
 			return;
 		}
 		// The prompt may still be waiting for an answer.
@@ -165,10 +180,13 @@ export class Call {
 		const response = await fetch('/api/token', {
 			method: 'POST',
 			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({ room: this.id, name })
+			body: JSON.stringify({ room: this.id, name, again: this.#last })
 		});
+		const refused = REFUSED[response.status];
+		if (refused) throw new Refused(refused);
 		if (!response.ok) throw new Error(`token: ${response.status}`);
 		const { url, token } = await response.json();
+		this.#last = token;
 
 		const keyProvider = new ExternalE2EEKeyProvider();
 		// The app reads the key as text too; bytes would be stretched another way.
@@ -212,6 +230,7 @@ export class Call {
 				if (who) this.#locked.add(who.identity);
 			})
 			.on(RoomEvent.AudioPlaybackStatusChanged, () => (this.silent = !room.canPlaybackAudio))
+			.on(RoomEvent.RoomMetadataChanged, () => this.#rules(room))
 			.on(RoomEvent.Reconnecting, () => (this.stage = { at: 'call', back: false }))
 			.on(RoomEvent.Reconnected, () => {
 				this.stage = { at: 'call', back: true };
@@ -224,7 +243,12 @@ export class Call {
 		await room.connect(url, token, { autoSubscribe: false });
 		if (this.#gone) return void room.disconnect();
 		this.stage = { at: 'call', back: true };
+		this.#rules(room);
 		look();
+	}
+
+	#rules(room: Room) {
+		this.shut = readDoor(room.metadata).locked;
 	}
 
 	/**
@@ -264,7 +288,9 @@ export class Call {
 		this.stage =
 			reason === DisconnectReason.CLIENT_INITIATED
 				? { at: 'over', title: 'you left', detail: '' }
-				: reason === DisconnectReason.PARTICIPANT_REMOVED || reason === DisconnectReason.ROOM_DELETED
+				: reason === DisconnectReason.PARTICIPANT_REMOVED
+					? { at: 'over', title: 'you were removed', detail: 'whoever started the call took you out of it.' }
+					: reason === DisconnectReason.ROOM_DELETED
 					? { at: 'over', title: 'the call was closed', detail: '' }
 					: {
 							at: 'over',

@@ -11,7 +11,24 @@ export default defineConfig({
 					filename.split(/[/\\]/).includes('node_modules') ? undefined : true
 			},
 
-			adapter: adapter()
+			adapter: adapter(),
+
+			// The page holds the key to the call, so nothing from elsewhere runs in it, and it talks
+			// to nobody but us and the call server, which hooks.server.ts adds.
+			csp: {
+				directives: {
+					'default-src': ['self'],
+					'connect-src': ['self'],
+					'worker-src': ['self', 'blob:'],
+					'media-src': ['self', 'blob:', 'mediastream:'],
+					'img-src': ['self', 'data:'],
+					'style-src': ['self', 'unsafe-inline'],
+					'object-src': ['none'],
+					'base-uri': ['none'],
+					'form-action': ['self'],
+					'frame-ancestors': ['none']
+				}
+			}
 		})
 	]
 });

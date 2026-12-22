@@ -1,10 +1,13 @@
 import { LIVEKIT_API_KEY, LIVEKIT_API_SECRET, LIVEKIT_URL } from '$app/env/private';
 import { error, json } from '@sveltejs/kit';
-import { AccessToken, TrackSource } from 'livekit-server-sdk';
+import { AccessToken, TokenVerifier, TrackSource } from 'livekit-server-sdk';
+import { readDoor } from '#lib/door.ts';
+import { refusal, roomOf } from '#lib/entry.ts';
 import { ROOM } from '#lib/link.ts';
+import { doorOf } from '#lib/livekit.ts';
 import type { RequestHandler } from './$types';
 
-// ponytail: anyone can ask for any number of tokens; limit it by address before this is public.
+/** `again` is the last token someone had for this call, and `host` the secret of who started it. */
 export const POST: RequestHandler = async ({ request }) => {
 	const body = await request.json().catch(() => null);
 	const room = body?.room;
@@ -12,8 +15,17 @@ export const POST: RequestHandler = async ({ request }) => {
 	if (typeof room !== 'string' || !ROOM.test(room)) error(400, 'not a call link');
 	if (!name || name.length > 40) error(400, 'a name has 1 to 40 letters');
 
+	const before = typeof body.again === 'string' ? await identityIn(body.again, room) : undefined;
+	const host = typeof body.host === 'string' && roomOf(body.host) === room;
+	const door = await doorOf(room).catch((e) => {
+		console.error(e);
+		error(503, 'the call server is down');
+	});
+	const refused = refusal(door ?? readDoor(), before, host);
+	if (refused) error(refused.status, refused.message);
+
 	const token = new AccessToken(LIVEKIT_API_KEY, LIVEKIT_API_SECRET, {
-		identity: crypto.randomUUID(),
+		identity: before ?? crypto.randomUUID(),
 		name,
 		// Only to get in. LiveKit renews it for as long as someone stays.
 		ttl: '10m'
@@ -27,3 +39,13 @@ export const POST: RequestHandler = async ({ request }) => {
 	});
 	return json({ url: LIVEKIT_URL, token: await token.toJwt() });
 };
+
+/** Who a token was for. It is ours or it isn't, but it may have run out during a long call. */
+async function identityIn(token: string, room: string) {
+	try {
+		const claims = await new TokenVerifier(LIVEKIT_API_KEY, LIVEKIT_API_SECRET).verify(token, '12h');
+		if (claims.video?.room === room) return claims.sub;
+	} catch {
+		// Someone new, then.
+	}
+}
