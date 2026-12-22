@@ -45,6 +45,22 @@
 		};
 	});
 
+	const inCall = $derived(call?.stage.at === 'call');
+	$effect(() => {
+		if (!inCall) return;
+		let lock: Promise<WakeLockSentinel | void> | undefined;
+		// Keeps the screen on. The browser lets go of it whenever the page is hidden.
+		const hold = () => {
+			if (!document.hidden) lock = navigator.wakeLock?.request('screen').catch(console.error);
+		};
+		hold();
+		document.addEventListener('visibilitychange', hold);
+		return () => {
+			document.removeEventListener('visibilitychange', hold);
+			lock?.then((held) => held?.release());
+		};
+	});
+
 	let chatting = $state(false);
 	/** What they are writing. It stays when the chat is closed. */
 	let draft = $state('');

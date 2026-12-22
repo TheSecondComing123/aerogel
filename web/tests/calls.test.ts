@@ -471,6 +471,23 @@ test('the front page leads back to a call, until it is forgotten', async () => {
 	for (const page of [ana, ben]) await page.context().close();
 });
 
+test('the screen stays on for as long as the call', async () => {
+	const page = await open(link());
+	await page.context().grantPermissions(['screen-wake-lock']);
+	await page.evaluate(() => {
+		const request = navigator.wakeLock.request.bind(navigator.wakeLock);
+		navigator.wakeLock.request = async (type) => ((window as any).lock = await request(type));
+	});
+	const held = (want: boolean) => page.waitForFunction((want) => (window as any).lock?.released === !want, want);
+	assert.equal(await page.evaluate(() => (window as any).lock), undefined, 'not at the door');
+	await page.fill('#name', 'Ana');
+	await page.keyboard.press('Enter');
+	await held(true);
+	await click(page, 'leave');
+	await held(false);
+	await page.context().close();
+});
+
 test('someone coming in makes a sound for those already there', async () => {
 	const url = link();
 	const [ana, ben] = [await open(url), await open(url)];
