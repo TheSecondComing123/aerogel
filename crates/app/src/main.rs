@@ -1542,7 +1542,7 @@ impl Stage {
                 Some("try again"),
             ),
             Reason::Slept => (
-                "your mac went to sleep",
+                "your mac slept",
                 "so you left the call. it may still be going.".into(),
                 Some("rejoin"),
             ),
