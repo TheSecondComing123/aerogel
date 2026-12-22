@@ -1,10 +1,36 @@
-use gpui::{Bounds, Pixels, Size, point, px, size};
+use gpui::{Bounds, Pixels, Point, Size, point, px, size};
 
 const ASPECT: f32 = 16. / 9.;
 
 /// Our own tile in a call with one other person, and its distance from the edges.
 const CORNER: Size<Pixels> = size(px(160.), px(90.));
 const INSET: Pixels = px(12.);
+
+/// Which corner of the stage we sit in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Corner {
+    pub right: bool,
+    pub bottom: bool,
+}
+
+impl Corner {
+    pub const BOTTOM_LEFT: Self = Self { right: false, bottom: true };
+    pub const BOTTOM_RIGHT: Self = Self { right: true, bottom: true };
+
+    pub fn nearest(at: Point<Pixels>, stage: Size<Pixels>) -> Self {
+        Self { right: at.x > stage.width / 2., bottom: at.y > stage.height / 2. }
+    }
+
+    pub fn slot(self, stage: Size<Pixels>) -> Bounds<Pixels> {
+        let along = |far: bool, stage: Pixels, ours: Pixels| match far {
+            true => stage - ours - INSET,
+            false => INSET,
+        };
+        let x = along(self.right, stage.width, CORNER.width);
+        let y = along(self.bottom, stage.height, CORNER.height);
+        Bounds::new(point(x, y), CORNER)
+    }
+}
 
 /// How many others get a tile. With us that is nine; more would be too small to see.
 pub const SHOWN: usize = 8;
@@ -22,17 +48,13 @@ pub fn mirror(stage: Size<Pixels>) -> Bounds<Pixels> {
     Bounds::new(point((stage.width - width) / 2., top), size(width, height))
 }
 
-/// Bounds for `others` people and then us: alone we fill the stage, with one other we sit in the
-/// corner over them, and past that we are the last tile of the grid.
-pub fn people(others: usize, stage: Size<Pixels>, gap: Pixels) -> Vec<Bounds<Pixels>> {
+/// Bounds for `others` people and then us: alone we fill the stage, with one other we sit in
+/// `corner` over them, and past that we are the last tile of the grid.
+pub fn people(others: usize, corner: Corner, stage: Size<Pixels>, gap: Pixels) -> Vec<Bounds<Pixels>> {
     if others != 1 {
         return grid(others + 1, stage, gap);
     }
-    let corner = point(
-        stage.width - CORNER.width - INSET,
-        stage.height - CORNER.height - INSET,
-    );
-    vec![Bounds::new(point(px(0.), px(0.)), stage), Bounds::new(corner, CORNER)]
+    vec![Bounds::new(point(px(0.), px(0.)), stage), corner.slot(stage)]
 }
 
 /// Bounds for `n` equal tiles filling `stage`, `gap` apart. Picks the column count whose cells
@@ -103,11 +125,21 @@ mod tests {
     fn we_come_last_and_sit_in_the_corner_of_a_pair() {
         let stage = size(px(960.), px(520.));
         let whole = Bounds::new(point(px(0.), px(0.)), stage);
-        assert_eq!(people(0, stage, px(1.)), [whole]);
-        let pair = people(1, stage, px(1.));
+        let corner = Corner::BOTTOM_RIGHT;
+        assert_eq!(people(0, corner, stage, px(1.)), [whole]);
+        let pair = people(1, corner, stage, px(1.));
         assert_eq!(pair[0], whole);
         assert_eq!(pair[1], Bounds::new(point(px(788.), px(418.)), size(px(160.), px(90.))));
-        assert_eq!(people(3, stage, px(1.)), grid(4, stage, px(1.)));
+        assert_eq!(people(3, corner, stage, px(1.)), grid(4, stage, px(1.)));
+    }
+
+    #[test]
+    fn every_corner_is_nearest_to_itself() {
+        let stage = size(px(960.), px(520.));
+        for (right, bottom) in [(false, false), (false, true), (true, false), (true, true)] {
+            let corner = Corner { right, bottom };
+            assert_eq!(Corner::nearest(corner.slot(stage).center(), stage), corner);
+        }
     }
 
     #[test]

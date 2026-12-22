@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use call::FrameStats;
 use futures_util::StreamExt;
 use gpui::{
-    Animation, AnimationExt, AnyElement, Div, Entity, Stateful, Task, pulsating_between,
+    Animation, AnimationExt, AnyElement, CursorStyle, Div, MouseButton, MouseDownEvent, Entity, Stateful, Task, pulsating_between,
     App, Bounds, ClipboardItem, FontWeight, Context, QuitMode, TitlebarOptions, Window, WindowBackgroundAppearance,
     WindowBounds, WindowOptions, div, point, ObjectFit, Pixels, Rgba, Size, Svg, prelude::*, px, size,
     surface, svg,
@@ -19,6 +19,7 @@ use objc2_core_video::{
 mod door;
 mod ended;
 mod field;
+mod grab;
 mod layout;
 mod link;
 mod menu;
@@ -102,6 +103,10 @@ struct Stage {
     drawn: Vec<Tile>,
     /// People who left, still fading out.
     leaving: Vec<Tile>,
+    /// Our own picture, while it is held.
+    grab: Option<grab::Grab>,
+    /// Where we sit in a call of two.
+    corner: layout::Corner,
     /// The space last laid out in and the gap between tiles.
     room: (Size<Pixels>, Pixels),
     /// When tiles were last moved, while any are moving.
@@ -249,6 +254,8 @@ impl Stage {
             },
             drawn: Vec::new(),
             leaving: Vec::new(),
+            grab: None,
+            corner: layout::Corner::BOTTOM_RIGHT,
             room: Default::default(),
             moved: None,
             launched,
@@ -417,7 +424,7 @@ impl Stage {
                     }
                     call::State::Ended(_) => {
                         self.lasted = self.connected.map(|at| at.elapsed());
-                        self.clear();
+                        self.close();
                     }
                     call::State::Waiting | call::State::Connecting => {}
                 }
@@ -487,6 +494,33 @@ impl Stage {
         }
     }
 
+    /// Ends the call as it began: we go back to where we were before it, and the others fade.
+    fn close(&mut self) {
+        let home = self.mirror();
+        let mut going = std::mem::take(&mut self.leaving);
+        going.extend(self.drawn.drain(..).filter_map(|mut tile| {
+            tile.motion.as_mut()?.leave();
+            Some(tile)
+        }));
+        let mut me = self.me.clone();
+        if let Some(motion) = &mut me.motion {
+            motion.leave_to(home);
+            going.push(me);
+        }
+        self.clear();
+        self.leaving = going;
+    }
+
+    /// Where our picture is before a call, seen from the stage of one.
+    fn mirror(&self) -> Bounds<Pixels> {
+        let (stage, bar) = (self.room.0, px(self.theme.bar));
+        let mut mirror = layout::mirror(size(stage.width, stage.height + bar));
+        if self.theme.bar_at == Edge::Top {
+            mirror.origin.y -= bar;
+        }
+        mirror
+    }
+
     /// Forgets everyone in the call.
     fn clear(&mut self) {
         self.sweep = None;
@@ -494,6 +528,7 @@ impl Stage {
         self.tiles.clear();
         self.drawn.clear();
         self.leaving.clear();
+        self.grab = None;
         self.me.frame = None;
         self.me.voice = 0;
         self.me.motion = None;
@@ -532,10 +567,23 @@ impl Stage {
         let jump = reduce_motion || room != self.room;
         self.room = room;
         let shown = self.tiles.len().min(layout::SHOWN);
-        let slots = layout::people(shown, room.0, room.1);
-        for (tile, slot) in self.tiles[..shown].iter_mut().chain([&mut self.me]).zip(slots) {
-            tile.motion.get_or_insert_with(|| Motion::enter(slot)).go(slot);
+        if shown != 1 {
+            self.grab = None;
         }
+        let held = self.grab.is_some();
+        let slots = layout::people(shown, self.corner, room.0, room.1);
+        for (tile, slot) in self.tiles[..shown].iter_mut().chain([&mut self.me]).zip(slots) {
+            let motion = tile.motion.get_or_insert_with(|| Motion::enter(slot));
+            // Only our own can be held.
+            if !(held && tile.id.is_empty()) {
+                motion.go(slot);
+            }
+        }
+        self.advance(jump)
+    }
+
+    /// Moves every tile on by the time since the last frame. Returns whether any are still moving.
+    fn advance(&mut self, jump: bool) -> bool {
         // Time spent at rest doesn't count, or the first step would skip the whole move.
         let dt = self.moved.map_or(0., |at| at.elapsed().as_secs_f32());
         let mut moving = false;
@@ -704,7 +752,11 @@ impl Render for Stage {
             .on_mouse_move(cx.listener(|this, _, _, cx| this.stir(cx)))
             .child(header.opacity(bars));
         if let call::State::Ended(reason) = &self.state {
-            return root.child(self.ended(reason, cx));
+            let reason = reason.clone();
+            if self.advance(cx.reduce_motion()) {
+                window.request_animation_frame();
+            }
+            return root.child(self.ended(&reason, cx));
         }
         if self.state == call::State::Waiting {
             return root.child(self.door(window, cx));
@@ -717,25 +769,30 @@ impl Render for Stage {
         }
         let theme = &self.theme;
         // Newcomers start underneath, uncovered as the others make room; leavers are closed over.
-        let mut tiles: Vec<_> = self.leaving.iter().chain(&self.tiles)
-            .filter_map(|tile| Some((tile, tile.motion?)))
-            .collect();
-        tiles.sort_by_key(|(_, motion)| motion.opacity() == 1.);
+        let mut tiles: Vec<_> = self.leaving.iter().chain(&self.tiles).filter(|tile| tile.motion.is_some()).collect();
+        tiles.sort_by_key(|tile| tile.motion.is_some_and(|motion| motion.opacity() == 1.));
         // Over the others: with one of them we sit in their corner.
-        tiles.extend(self.me.motion.map(|motion| (&self.me, motion)));
-        let stage = div().relative().flex_1().children(tiles.into_iter().map(
-            |(tile, motion)| {
-                let cell = self.draw(tile, motion.bounds(), std::ptr::eq(tile, &self.me));
-                match motion.opacity() {
-                    1. => cell,
-                    // GPUI draws video at full strength whatever the opacity, so it is covered.
-                    opacity if tile.frame.is_some() => cell.child(
-                        div().absolute().inset_0().bg(Rgba { a: 1. - opacity, ..theme.base }),
-                    ),
-                    opacity => cell.opacity(opacity),
-                }
-            },
-        ));
+        tiles.push(&self.me);
+        let pair = self.tiles.len() == 1;
+        let stage = div()
+            .relative()
+            .flex_1()
+            .children(tiles.into_iter().filter_map(|tile| {
+                let cell = self.moving(tile)?;
+                Some(match pair && tile.id.is_empty() {
+                    true => cell
+                        .cursor(match self.grab {
+                            Some(_) => CursorStyle::ClosedHand,
+                            None => CursorStyle::OpenHand,
+                        })
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, event: &MouseDownEvent, _, cx| this.grab(event.position, cx)),
+                        ),
+                    false => cell,
+                })
+            }))
+            .when(pair, |stage| stage.child(self.follow_mouse(cx)));
         let bar = div()
             .opacity(bars)
             .h(px(theme.bar))
@@ -762,6 +819,30 @@ impl Render for Stage {
 }
 
 impl Stage {
+    /// Someone's tile where it is now. None until it has a place.
+    fn moving(&self, tile: &Tile) -> Option<Div> {
+        let motion = tile.motion?;
+        let cell = self.draw(tile, motion.bounds(), tile.id.is_empty());
+        Some(match motion.opacity() {
+            1. => cell,
+            // GPUI draws video at full strength whatever the opacity, so it is covered.
+            opacity if tile.frame.is_some() => cell.child(
+                div().absolute().inset_0().bg(Rgba { a: 1. - opacity, ..self.theme.base }),
+            ),
+            opacity => cell.opacity(opacity),
+        })
+    }
+
+    /// How far a name moves over to make room for our own picture in the same corner.
+    fn aside(&self) -> Pixels {
+        let Some(motion) = self.me.motion.filter(|_| self.tiles.len() == 1) else {
+            return px(0.);
+        };
+        let slot = layout::Corner::BOTTOM_LEFT.slot(self.room.0);
+        let off = (motion.bounds().origin - slot.origin).magnitude() as f32;
+        slot.right() * (1. - off / f32::from(slot.size.width * 1.5)).max(0.)
+    }
+
     /// Someone's picture and name, at `bounds`.
     fn draw(&self, tile: &Tile, bounds: Bounds<Pixels>, mine: bool) -> Div {
         let theme = &self.theme;
@@ -784,11 +865,12 @@ impl Stage {
             true => (theme.accent, theme.base),
             false => (theme.label, theme.ink),
         };
+        let aside = if mine { px(0.) } else { self.aside() };
         let label = div()
             .absolute()
-            .left(px(8.))
+            .left(px(8.) + aside)
             .bottom(px(8.))
-            .max_w(bounds.size.width - px(16.))
+            .max_w(bounds.size.width - px(16.) - aside)
             .flex()
             .items_center()
             .gap(px(5.))
@@ -973,11 +1055,17 @@ impl Stage {
                             .on_click(|_, window, _| window.remove_window()),
                     ),
             );
+        // The words come up as the call goes.
+        let still_here = self.leaving.iter().filter_map(|tile| tile.motion).map(|motion| motion.opacity());
+        let words = words.opacity((1. - still_here.fold(0., f32::max)).powi(2));
+        let top = if theme.bar_at == Edge::Top { px(theme.bar) } else { px(0.) };
         div()
             .flex_1()
+            .relative()
             .flex()
             .items_center()
             .justify_center()
+            .child(div().absolute().top(top).left_0().children(self.leaving.iter().filter_map(|tile| self.moving(tile))))
             // Level with the middle of the window, not of what the header leaves.
             .pb(px(theme.header))
             .child(words)

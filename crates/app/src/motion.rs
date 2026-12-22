@@ -1,10 +1,12 @@
 //! Moves a tile to its place in the grid, and fades it in and out.
 use std::time::{Duration, Instant};
 
-use gpui::{Bounds, Pixels, SpringConfig, SpringState, point, px, size};
+use gpui::{Bounds, Pixels, Point, SpringConfig, SpringState, point, px, size};
 
 /// Critically damped, so nothing bounces; within 5% of its place after about 240 ms.
 const SPRING: SpringConfig = SpringConfig::new(400., 40., 1.);
+/// Softer, for a picture thrown across the stage or out of the call; within 5% after about 340 ms.
+const LONG: SpringConfig = SpringConfig::new(196., 28., 1.);
 /// Tiles come and go at this share of their size.
 const SMALL: f32 = 0.95;
 
@@ -13,6 +15,7 @@ pub struct Motion {
     /// x, y, width, height, and how visible it is from 0 to 1.
     now: [SpringState; 5],
     to: [f32; 5],
+    spring: SpringConfig,
 }
 
 impl Motion {
@@ -21,18 +24,40 @@ impl Motion {
         Self {
             now: values(small(slot), 0.).map(at_rest),
             to: values(slot, 1.),
+            spring: SPRING,
         }
     }
 
     /// Already in view at `slot`.
     pub fn at(slot: Bounds<Pixels>) -> Self {
         let to = values(slot, 1.);
-        Self { now: to.map(at_rest), to }
+        Self { now: to.map(at_rest), to, spring: SPRING }
     }
 
     pub fn leave(&mut self) {
         let [x, y, w, h, _] = self.to.map(px);
         self.to = values(small(Bounds::new(point(x, y), size(w, h))), 0.);
+    }
+
+    /// Heads for `slot` and is gone when it gets there.
+    pub fn leave_to(&mut self, slot: Bounds<Pixels>) {
+        self.to = values(slot, 0.);
+        self.spring = LONG;
+    }
+
+    /// Stays put at `origin` while it is held.
+    pub fn hold(&mut self, origin: Point<Pixels>) {
+        self.to[0] = origin.x.into();
+        self.to[1] = origin.y.into();
+        self.now[0] = at_rest(self.to[0]);
+        self.now[1] = at_rest(self.to[1]);
+    }
+
+    /// Lets go of it at `speed`, in pixels a second.
+    pub fn throw(&mut self, speed: Point<f32>) {
+        self.now[0].velocity = speed.x;
+        self.now[1].velocity = speed.y;
+        self.spring = LONG;
     }
 
     /// Heads for `slot`, keeping its speed.
@@ -52,11 +77,14 @@ impl Motion {
         for i in 0..5 {
             // Under half a pixel, or half a percent of the fade, can't be seen.
             let close = if i < 4 { 0.5 } else { 0.005 };
-            let next = SPRING.step(self.now[i], self.to[i], dt);
-            self.now[i] = match SPRING.is_settled(next, self.to[i], close) {
+            let next = self.spring.step(self.now[i], self.to[i], dt);
+            self.now[i] = match self.spring.is_settled(next, self.to[i], close) {
                 true => at_rest(self.to[i]),
                 false => next,
             };
+        }
+        if self.settled() {
+            self.spring = SPRING;
         }
     }
 
@@ -175,6 +203,19 @@ mod tests {
         motion.jump();
         assert_eq!((motion.bounds(), motion.opacity()), (slot(0., 100.), 0.));
         assert!(!motion.settled());
+    }
+
+    #[test]
+    fn a_throw_carries_on_and_lands() {
+        let mut motion = Motion::at(slot(700., 160.));
+        motion.hold(point(px(600.), px(0.)));
+        motion.throw(point(-2000., 0.));
+        motion.go(slot(12., 160.));
+        motion.step(1. / 60.);
+        assert!(motion.bounds().origin.x < px(575.));
+        run(&mut motion, 60);
+        assert!(motion.settled());
+        assert_eq!(motion.bounds(), slot(12., 160.));
     }
 
     #[test]

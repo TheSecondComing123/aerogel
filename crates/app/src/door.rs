@@ -4,7 +4,6 @@ use gpui::{Context, FontWeight, IntoElement, PromptButton, Rgba, Window, div, pr
 use crate::field::{self, field};
 use crate::link::Link;
 use crate::motion::Motion;
-use crate::theme::Edge;
 use crate::{Device, Stage, layout};
 
 /// As many letters as the site takes.
@@ -78,12 +77,8 @@ impl Stage {
         // Our picture grows from here to its place in the call.
         let theme = &self.theme;
         let window = window.viewport_size();
-        let mut from = layout::mirror(size(window.width, window.height - px(theme.header)));
-        if theme.bar_at == Edge::Top {
-            from.origin.y -= px(theme.bar);
-        }
-        self.me.motion = Some(Motion::at(from));
         self.room = (size(window.width, window.height - px(theme.header + theme.bar)), px(theme.gap));
+        self.me.motion = Some(Motion::at(self.mirror()));
         self.stir(cx);
     }
 
