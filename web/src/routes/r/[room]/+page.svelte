@@ -1,6 +1,8 @@
 <script lang="ts">
 	import chat from '@phosphor-icons/core/assets/duotone/chat-duotone.svg?raw';
 	import share from '@phosphor-icons/core/assets/duotone/monitor-arrow-up-duotone.svg?raw';
+	import lock from '@phosphor-icons/core/assets/duotone/lock-simple-duotone.svg?raw';
+	import unlock from '@phosphor-icons/core/assets/duotone/lock-simple-open-duotone.svg?raw';
 	import mic from '@phosphor-icons/core/assets/duotone/microphone-duotone.svg?raw';
 	import micOff from '@phosphor-icons/core/assets/duotone/microphone-slash-duotone.svg?raw';
 	import leave from '@phosphor-icons/core/assets/duotone/phone-disconnect-duotone.svg?raw';
@@ -62,7 +64,8 @@
 	});
 	const screen = $derived(withShare(seats.length, size.w, size.h, 1)[0]);
 	const word = $derived(
-		call?.mismatch ??
+		call?.failed ??
+			call?.mismatch ??
 			(call?.sharing
 				? "you're sharing your screen"
 				: call?.sharer
@@ -213,6 +216,7 @@
 							video={person.video}
 							muted={person.muted}
 							talking={person.talking}
+							remove={call.hosting ? () => call.remove(person) : undefined}
 						/>
 					{:else}
 						<Tile
@@ -259,6 +263,12 @@
 				chat
 				{#if unread}<span class="dot"></span>{/if}
 			</button>
+			{#if call.hosting}
+				<button onclick={() => call.lock(!call.shut)}>
+					<Icon svg={call.shut ? unlock : lock} />
+					<span class="longest" data-longest="unlock">{call.shut ? 'unlock' : 'lock'}</span>
+				</button>
+			{/if}
 			<button class="leave" onclick={() => call.leave()}><Icon svg={leave} /> leave</button>
 			</div>
 			<span class="more">{call.others.length > others ? `+${call.others.length - others} more` : ''}</span>

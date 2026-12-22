@@ -17,7 +17,7 @@ import { SvelteSet } from 'svelte/reactivity';
 import { crowd, readDoor } from './door.ts';
 import { COLORS, type Cut, Desk, DRAW, hear, isShape, type Look, type Mark, type Pen, type Point, type Said, type Tool, TOOLS } from './draw.ts';
 import joined from './assets/join.m4a';
-import { address } from './link.ts';
+import { address, secretOf } from './link.ts';
 import { pieces, type Piece } from './math.ts';
 import E2EEWorker from 'livekit-client/e2ee-worker?worker';
 
@@ -159,6 +159,11 @@ export class Call {
 	met = $state(false);
 	/** Who is in it, before we are. */
 	crowd = $state<string>();
+	/** Set if we started this call: we can lock it and take people out. */
+	readonly #secret: string | undefined;
+	readonly hosting: boolean;
+	/** What we asked for as its host and didn't get. */
+	failed = $state<string>();
 	#room?: Room;
 	/** The last token we were given, to come back as the same person. */
 	#last?: string;
@@ -183,7 +188,35 @@ export class Call {
 	constructor(
 		readonly id: string,
 		readonly key: string
-	) {}
+	) {
+		this.#secret = secretOf(id);
+		this.hosting = !!this.#secret;
+	}
+
+	/** Lets nobody new in, or lets them in again. */
+	lock(locked: boolean) {
+		return this.#ask({ locked }, locked ? "couldn't lock the call" : "couldn't unlock the call");
+	}
+
+	/** Takes someone out, and locks the call so they can't walk back in. */
+	remove(person: Person) {
+		return this.#ask({ remove: person.id }, `couldn't remove ${person.name}`);
+	}
+
+	async #ask(what: object, failed: string) {
+		this.failed = undefined;
+		try {
+			const response = await fetch('/api/host', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ host: this.#secret, ...what })
+			});
+			if (!response.ok) throw new Error(`host: ${response.status}`);
+		} catch (e) {
+			console.error(e);
+			this.failed = `${failed}. try again.`;
+		}
+	}
 
 	/** Turns on the camera and microphone, only shown to us until we join. */
 	prepare() {
@@ -456,7 +489,7 @@ export class Call {
 		const response = await fetch('/api/token', {
 			method: 'POST',
 			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({ room: this.id, name, again: this.#last })
+			body: JSON.stringify({ room: this.id, name, again: this.#last, host: this.#secret })
 		});
 		const refused = REFUSED[response.status];
 		if (refused) throw new Refused(refused);

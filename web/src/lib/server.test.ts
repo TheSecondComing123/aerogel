@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { crowd, readDoor } from './door.ts';
 import { refusal, roomOf } from './entry.ts';
 import { limiter, network } from './limit.ts';
-import { ROOM } from './link.ts';
+import { find, fresh, keyIn, ROOM } from './link.ts';
 
 test('a secret names one room, the same as in the app', () => {
 	assert.match(roomOf('secret'), ROOM);
@@ -46,4 +46,23 @@ test('says who is there', () => {
 	assert.equal(crowd({ here: 1, locked: false }), '1 person is here');
 	assert.equal(crowd({ here: 3, locked: false }), '3 people are here');
 	assert.equal(crowd({ here: 3, locked: true }), 'this call is locked');
+});
+
+test('a call made in the browser is ours to the server', async () => {
+	const { room, key, secret } = await fresh();
+	assert.equal(roomOf(secret), room);
+	assert.match(room, ROOM);
+	assert.equal(keyIn(`#${key}`), key);
+});
+
+test('finds the call in what someone pasted', () => {
+	const site = 'http://localhost:5173';
+	const end = `/r/abcdefgh12#${'k'.repeat(22)}`;
+	const at = (text: string) => find(text, site);
+	assert.deepEqual(at(`join me: https://call.example.com${end} ok?`), { url: `https://call.example.com${end}` });
+	assert.deepEqual(at(`aerogel://localhost:5173${end}`), { url: site + end });
+	assert.deepEqual(at(`aerogel://call.example.com${end}`), { url: `https://call.example.com${end}` });
+	assert.match((at('https://call.example.com/r/abcdefgh12') as { problem: string }).problem, /end of that link/);
+	for (const text of ['', 'hello', 'https://example.com', 'javascript://x/r/abcdefgh12#k', 'https://a.com/r/NO#k'])
+		assert.match((at(text) as { problem: string }).problem, /isn't a call link/);
 });

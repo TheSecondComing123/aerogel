@@ -12,9 +12,11 @@
 		muted?: boolean;
 		talking?: boolean;
 		/** Lies over the picture, without the bars beside it. */
+		/** Takes them out of the call. Only whoever started it can. */
+		remove?: () => void;
 		over?: Snippet<[w: number, h: number]>;
 	};
-	let { name, video, mirrored = false, muted = false, talking = false, over }: Props = $props();
+	let { name, video, mirrored = false, muted = false, talking = false, remove, over }: Props = $props();
 
 	let picture = $state({ w: 0, h: 0 });
 	let tile = $state({ w: 0, h: 0 });
@@ -22,6 +24,22 @@
 	const whole = $derived(!name || picture.h > picture.w !== tile.h > tile.w);
 
 	const scale = $derived(Math.min(tile.w / picture.w, tile.h / picture.h));
+
+	let menu = $state<HTMLElement>();
+	function offer(x: number, y: number) {
+		menu!.style.translate = `${x}px calc(${y}px - 100%)`;
+		menu!.showPopover();
+	}
+	function byName(event: MouseEvent & { currentTarget: HTMLElement }) {
+		const { left, top } = event.currentTarget.getBoundingClientRect();
+		offer(left, top - 4);
+	}
+	/** As in the app. */
+	function byRightClick(event: MouseEvent) {
+		if (!remove) return;
+		event.preventDefault();
+		offer(event.clientX, event.clientY);
+	}
 
 	function show(track: Track) {
 		return (el: HTMLVideoElement) => {
@@ -33,7 +51,13 @@
 	}
 </script>
 
-<div class="tile" bind:clientWidth={tile.w} bind:clientHeight={tile.h}>
+{#snippet label()}
+	{#if muted}<Icon svg={micOff} /><span class="hidden">muted</span>{/if}
+	<span class="text">{name}</span>
+{/snippet}
+
+<!-- svelte-ignore a11y_no_static_element_interactions (the name does the same) -->
+<div class="tile" oncontextmenu={byRightClick} bind:clientWidth={tile.w} bind:clientHeight={tile.h}>
 	{#if video}
 		<video
 			{@attach show(video)}
@@ -46,11 +70,13 @@
 			<div class="over" style:width="{picture.w * scale}px" style:height="{picture.h * scale}px">{@render over(picture.w * scale, picture.h * scale)}</div>
 		{/if}
 	{/if}
-	{#if name}
-		<span class={["name", { talking }]}>
-			{#if muted}<Icon svg={micOff} /><span class="hidden">muted</span>{/if}
-			<span class="text">{name}</span>
-		</span>
+	{#if name && remove}
+		<button class={['name', { talking }]} aria-haspopup="true" onclick={byName}>{@render label()}</button>
+		<div class="menu" popover bind:this={menu}>
+			<button class="leave" onclick={() => { menu?.hidePopover(); remove(); }}>remove {name}</button>
+		</div>
+	{:else if name}
+		<span class={['name', { talking }]}>{@render label()}</span>
 	{/if}
 </div>
 
@@ -103,6 +129,26 @@
 		background: var(--accent);
 		color: var(--base);
 		font-weight: 700;
+	}
+
+	button.name {
+		min-height: 0;
+		justify-content: start;
+	}
+
+	button.name:not(.talking):hover {
+		background: rgb(from var(--label) r g b / 0.9);
+	}
+
+	.menu {
+		position: fixed;
+		inset: 0 auto auto 0;
+		max-width: 260px;
+		margin: 0;
+		padding: 4px;
+		border: 1px solid rgb(from var(--ink) r g b / 0.14);
+		border-radius: 6px;
+		background: var(--base);
 	}
 
 	.text {

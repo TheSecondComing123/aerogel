@@ -440,3 +440,46 @@ test('the join button is on the screen, however a phone is held', async () => {
 	}
 	await page.context().close();
 });
+
+test('whoever starts a call in the browser can lock it and remove people', async () => {
+	const secret = randomBytes(16).toString('hex');
+	const room = createHash('sha256').update(secret).digest('hex').slice(0, 20);
+	const ana = await open(link(room));
+	await ana.evaluate((kept) => localStorage.setItem('hosted', JSON.stringify([kept])), [room, secret]);
+	await ana.reload();
+	await ana.fill('#name', 'Ana');
+	await ana.keyboard.press('Enter');
+	await ana.locator('.bar').waitFor();
+	const ben = await join(link(room), 'Ben');
+	assert.equal(await ben.locator('button', { hasText: 'lock' }).count(), 0, 'a guest has no lock');
+	assert.equal(await ben.locator('button.name').count(), 0, 'nor anyone to remove');
+
+	await click(ana, 'lock');
+	await ben.locator('.note', { hasText: 'locked' }).waitFor();
+	const eve = await open(link(room));
+	await eve.fill('#name', 'Eve');
+	await eve.keyboard.press('Enter');
+	await eve.locator('.problem', { hasText: 'locked' }).waitFor();
+	await click(ana, 'unlock');
+	await ben.locator('.note', { hasText: 'locked' }).waitFor({ state: 'detached' });
+	await eve.keyboard.press('Enter');
+	await eve.locator('.bar').waitFor();
+	await ana.locator('button.name', { hasText: 'Eve' }).waitFor();
+
+	await ana.locator('button.name', { hasText: 'Ben' }).click();
+	const box = (await ana.locator('.menu:popover-open').boundingBox())!;
+	assert.ok(box.x >= 0 && box.y >= 0 && box.y + box.height <= 600, 'the menu is on the screen');
+	if (process.env.SHOTS) await ana.screenshot({ path: `${process.env.SHOTS}/remove.png` });
+	await ana.locator('.menu:popover-open button').click();
+	await ben.locator('h1', { hasText: 'you were removed' }).waitFor();
+	await ana.locator('.note', { hasText: 'locked' }).waitFor();
+	assert.equal(await ana.locator('button.name').count(), 1, 'Eve is still in');
+
+	// The lock is not in the way of the one who can open it.
+	await ana.reload();
+	await ana.locator('.word', { hasText: 'mute' }).waitFor();
+	await ana.fill('#name', 'Ana');
+	await ana.keyboard.press('Enter');
+	await ana.locator('button', { hasText: 'unlock' }).waitFor();
+	await Promise.all([ana, ben, eve].map((page) => page.context().close()));
+});
