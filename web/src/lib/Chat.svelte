@@ -5,8 +5,11 @@
 
 	let text = $state('');
 	let list: HTMLElement;
+	/** Whoever reads back stays where they are. */
+	let end = true;
 	$effect(() => {
-		if (messages.length) list.scrollTop = list.scrollHeight;
+		const last = messages.at(-1);
+		if (last && (end || !last.id)) list.scrollTop = list.scrollHeight;
 	});
 
 	function send(event: SubmitEvent) {
@@ -17,10 +20,10 @@
 </script>
 
 <aside>
-	<div class="list" role="log" bind:this={list}>
+	<div class="list" role="log" bind:this={list} onscroll={() => (end = list.scrollTop + list.clientHeight > list.scrollHeight - 8)}>
 		{#each messages as message, i (message)}
 			<!-- Said once for all they write in a row. -->
-			{#if !i || messages[i - 1].name !== message.name}<p class="name">{message.name ?? 'you'}</p>{/if}
+			{#if !i || messages[i - 1].id !== message.id}<p class="name">{message.name}</p>{/if}
 			<p class={{ lost: message.lost }}>
 				{#if message.link}
 					<a href={message.link} target="_blank" rel="noopener noreferrer">{message.text}</a>

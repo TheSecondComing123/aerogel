@@ -31,8 +31,9 @@ export type Person = {
 };
 
 export type Message = {
-	/** None for our own. */
-	name?: string;
+	/** Who wrote it. None for our own. */
+	id?: string;
+	name: string;
 	text: string;
 	/** The address, if the message is one and nothing else. */
 	link?: string;
@@ -51,7 +52,8 @@ export type Stage =
 	| { at: 'door'; problem?: string }
 	| { at: 'joining' }
 	| { at: 'call'; back: boolean }
-	| { at: 'over'; title: string; detail: string };
+	/** `out` if they can't come back. */
+	| { at: 'over'; title: string; detail: string; out?: boolean };
 
 /** Why the site won't let us in, by the status it answers with. */
 const REFUSED: Record<number, string> = {
@@ -99,6 +101,8 @@ export class Call {
 	readonly canShare = $derived(this.sharing || (!this.sharer && !!navigator.mediaDevices?.getDisplayMedia));
 	/** What people wrote. It lasts as long as the call does. */
 	messages = $state.raw<Message[]>([]);
+	/** How many there were, with those we no longer keep. */
+	written = $state(0);
 	/** Nobody new gets in. */
 	shut = $state(false);
 	#room?: Room;
@@ -192,14 +196,15 @@ export class Call {
 	async say(text: string) {
 		try {
 			await this.#room!.localParticipant.sendText(text, { topic: CHAT });
-			this.#add({ text });
+			this.#add({ name: 'you', text });
 		} catch (e) {
 			console.error(e);
-			this.#add({ text, lost: true });
+			this.#add({ name: 'you', text, lost: true });
 		}
 	}
 
 	#add(message: Message) {
+		this.written++;
 		this.messages = [...this.messages.slice(1 - KEPT), { ...message, link: address(message.text) }];
 	}
 
@@ -297,10 +302,12 @@ export class Call {
 
 		room.registerTextStreamHandler(CHAT, async (reader, { identity }) => {
 			// Unencrypted (0) it could be from anyone. Three bytes is the most a letter's code takes.
-			if (!reader.info.encryptionType || !(reader.info.size! <= 3 * LONGEST)) return;
+			if (!reader.info.encryptionType || !(reader.info.size! <= 3 * LONGEST))
+				// Or the SDK would keep everything they go on to send.
+				return void reader[Symbol.asyncIterator]().return();
 			const text = await reader.readAll().catch(() => '');
 			if (!text.trim() || text.length > LONGEST) return;
-			this.#add({ name: room.remoteParticipants.get(identity)?.name || 'someone', text });
+			this.#add({ id: identity, name: room.remoteParticipants.get(identity)?.name || 'someone', text });
 		});
 
 		if (this.#gone) return;
@@ -357,7 +364,7 @@ export class Call {
 			reason === DisconnectReason.CLIENT_INITIATED
 				? { at: 'over', title: 'you left', detail: '' }
 				: reason === DisconnectReason.PARTICIPANT_REMOVED
-					? { at: 'over', title: 'you were removed', detail: 'whoever started the call took you out of it.' }
+					? { at: 'over', title: 'you were removed', detail: 'whoever started the call took you out of it.', out: true }
 					: reason === DisconnectReason.ROOM_DELETED
 					? { at: 'over', title: 'the call was closed', detail: '' }
 					: {
@@ -397,5 +404,6 @@ export class Call {
 		this.micOn = this.cameraOn = this.sharing = false;
 		this.others = [];
 		this.messages = [];
+		this.written = 0;
 	}
 }

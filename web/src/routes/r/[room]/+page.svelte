@@ -28,11 +28,11 @@
 
 	let chatting = $state(false);
 	let read = $state(0);
-	const unread = $derived((call?.messages.length ?? 0) > read);
+	const unread = $derived((call?.written ?? 0) > read);
 	$effect(() => {
 		// Emptied with the call, or on show.
-		const { length } = call?.messages ?? [];
-		if (chatting || !length) read = length;
+		const written = call?.written ?? 0;
+		if (chatting || !written) read = written;
 		if (call?.stage.at === 'over') chatting = false;
 	});
 
@@ -104,8 +104,10 @@
 			<h1>{call.stage.title}</h1>
 			{#if call.stage.detail}<p>{call.stage.detail}</p>{/if}
 		</div>
-		<!-- svelte-ignore a11y_autofocus: the button that had the focus is gone -->
-		<div class="again"><button class="main" autofocus aria-describedby="ending" onclick={() => call.again()}>rejoin</button></div>
+		{#if !call.stage.out}
+			<!-- svelte-ignore a11y_autofocus: the button that had the focus is gone -->
+			<div class="again"><button class="main" autofocus aria-describedby="ending" onclick={() => call.again()}>rejoin</button></div>
+		{/if}
 	</main>
 {:else if call.stage.at === 'call'}
 	<main class="call">
@@ -147,6 +149,7 @@
 		<div class="bar">
 			<!-- Always here, so screen readers notice when it starts to say something. -->
 			<span class="note" role="status">{call.stage.back ? word : 'reconnecting'}</span>
+			<span class="hidden" role="status">{unread ? 'new message in the chat' : ''}</span>
 			{#if call.silent}
 				<button class="main" onclick={() => call.hear()}>turn on sound</button>
 			{/if}
@@ -160,7 +163,7 @@
 			<button class={{ on: chatting }} aria-expanded={chatting} onclick={() => (chatting = !chatting)}>
 				<Icon svg={chat} />
 				chat
-				{#if unread}<span class="dot"><span class="hidden">, something new</span></span>{/if}
+				{#if unread}<span class="dot"></span>{/if}
 			</button>
 			<button class="leave" onclick={() => call.leave()}><Icon svg={leave} /> leave</button>
 			{#if call.others.length > others}
