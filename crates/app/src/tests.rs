@@ -475,3 +475,19 @@ fn alone_there_is_a_link_to_send(cx: &mut TestAppContext) {
     assert!(shown(cx));
     assert!(cx.debug_bounds("invite").is_none(), "the link lets nobody in");
 }
+
+#[gpui::test]
+fn the_door_says_who_is_there(cx: &mut TestAppContext) {
+    let (stage, cx) = door(cx);
+    let (ours, mut theirs) = (Link::fresh("localhost:1"), Link::fresh("localhost:1"));
+    theirs.secret = None;
+    let crowd = |here| call::Crowd { here, locked: false };
+    let seen = |cx: &mut VisualTestContext| stage.read_with(cx, |stage, _| stage.crowd);
+    stage.update_in(cx, |stage, window, cx| stage.wait_at(theirs.clone(), false, window, cx));
+    happens(call::Event::Crowd { room: ours.room.clone(), crowd: crowd(9) }, &stage, cx);
+    assert_eq!(seen(cx), None, "a late answer about another call");
+    happens(call::Event::Crowd { room: theirs.room.clone(), crowd: crowd(2) }, &stage, cx);
+    assert_eq!(seen(cx), Some(crowd(2)));
+    stage.update_in(cx, |stage, window, cx| stage.wait_at(ours, true, window, cx));
+    assert_eq!(seen(cx), None);
+}

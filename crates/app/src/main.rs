@@ -92,6 +92,8 @@ struct Stage {
     fresh: bool,
     /// The name others see.
     name: Entity<Field>,
+    /// Who is in the call we were sent a link to.
+    crowd: Option<call::Crowd>,
     /// What went wrong with the last link opened.
     trouble: Option<&'static str>,
     /// Set while the button says the link was copied.
@@ -292,6 +294,7 @@ impl Stage {
             invite: None,
             fresh: true,
             name: cx.new(|cx| Field::new(door::remembered(), door::LONGEST_NAME, cx)),
+            crowd: None,
             trouble: None,
             copied: None,
             picker: None,
@@ -595,6 +598,11 @@ impl Stage {
                 // The first one comes right after everyone who was here before us.
                 self.looked = true;
             }
+            call::Event::Crowd { room, crowd } => {
+                if self.invite.as_ref().is_some_and(|link| link.room == room) {
+                    self.crowd = Some(crowd);
+                }
+            }
             call::Event::OwnVoice { step } => self.me.voice = step,
             call::Event::MicUnavailable => self.mic = Device::Unavailable,
             call::Event::CameraUnavailable => {
@@ -853,6 +861,7 @@ impl Stage {
                 stage.hush();
                 cx.notify();
             }
+            stage.look();
             stage.follow_focus(window, cx);
         })
         .detach();

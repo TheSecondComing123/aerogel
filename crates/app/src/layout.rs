@@ -43,13 +43,15 @@ const NARROWEST: Pixels = px(96.);
 /// How wide our own picture is before a call, and the room the controls under it need.
 const MIRROR: Pixels = px(412.);
 const CONTROLS: Pixels = px(160.);
+/// And the line over it.
+pub const TITLE: Pixels = px(34.);
 
-/// Our own picture before a call, so that it and the controls under it are centered in `stage`.
+/// Our own picture before a call, so that it and what is around it are centered in `stage`.
 pub fn mirror(stage: Size<Pixels>) -> Bounds<Pixels> {
-    let tallest = (stage.height - CONTROLS).max(px(90.));
+    let tallest = (stage.height - TITLE - CONTROLS).max(px(90.));
     let width = MIRROR.min(stage.width - px(48.)).min(tallest * ASPECT);
     let height = width / ASPECT;
-    let top = ((stage.height - height - CONTROLS) / 2.).max(px(0.));
+    let top = TITLE + ((stage.height - TITLE - height - CONTROLS) / 2.).max(px(0.));
     Bounds::new(point((stage.width - width) / 2., top), size(width, height))
 }
 

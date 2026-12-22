@@ -21,8 +21,29 @@ impl Stage {
         self.invite = Some(link);
         self.fresh = fresh;
         self.trouble = None;
+        self.crowd = None;
+        self.look();
         window.focus(&self.name.read(cx).focus.clone(), cx);
         self.stir(cx);
+    }
+
+    /// Sees who is in the call we were sent a link to.
+    pub fn look(&self) {
+        if let Some(link) = self.invite.as_ref().filter(|_| self.state == call::State::Waiting && !self.fresh) {
+            self.call.look(link.site(), link.room.clone());
+        }
+    }
+
+    /// What is behind the door. The browser says the same, web/src/lib/door.ts.
+    fn title(&self) -> String {
+        match self.crowd {
+            _ if self.fresh => "start a call".into(),
+            None => String::new(),
+            Some(call::Crowd { locked: true, .. }) => "this call is locked".into(),
+            Some(call::Crowd { here: 0, .. }) => "nobody's here yet".into(),
+            Some(call::Crowd { here: 1, .. }) => "1 person is here".into(),
+            Some(call::Crowd { here, .. }) => format!("{here} people are here"),
+        }
     }
 
     /// Someone opened or pasted this. In a call, it asks before leaving that one.
@@ -196,6 +217,15 @@ impl Stage {
             .relative()
             .on_mouse_down(gpui::MouseButton::Left, crate::stay)
             .on_action(cx.listener(|this, _: &field::Submit, window, cx| this.enter(window, cx)))
+            .child(
+                div()
+                    .absolute()
+                    .left(mirror.left())
+                    .top(mirror.top() - layout::TITLE)
+                    .text_size(px(theme.text + 4.))
+                    .font_weight(FontWeight(500.))
+                    .child(self.title()),
+            )
             .child(self.draw(&self.me, mirror, true))
             .child(below)
     }
