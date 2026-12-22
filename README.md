@@ -8,6 +8,7 @@ Zoom grew into a suite of whiteboards and AI summaries, and the call itself got 
 - Guests by link: anyone joins from Safari or Chrome, no install
 - See how many people are in a call before you join it
 - Start a call from the browser too, and lock it or remove people as its host
+- A link of your own that stays the same, so people can keep it, until you get a new one
 - Speaking shown in type: the speaker's name gets heavier as they talk, instead of a ring around their face
 - Share a screen or a window, sharp enough to read, and draw on it together: pen, highlighter, arrows and boxes that fade by themselves, or stay until you clear them
 - Chat that lasts as long as the call, with LaTeX
@@ -32,7 +33,7 @@ Audio, video, shared screens, drawings and chat are encrypted between the people
 | Whoever runs the server | no | who is in which call and when, names, addresses, who is talking, muted or sharing, and when someone writes or draws |
 | Someone watching the network | no | that there is a call, and how big it is |
 
-Two limits. A guest in a browser trusts the site to send an honest page, since that page holds the key; the app doesn't have that problem. And removing someone keeps them out while the call is locked, but doesn't change its key: once you unlock it, they can come back as someone new. Start a new call if the link got around.
+Two limits. A guest in a browser trusts the site to send an honest page, since that page holds the key; the app doesn't have that problem. And removing someone keeps them out while the call is locked, but doesn't change its key: once you unlock it, they can come back as someone new. Your own link stays the same from call to call, so anyone who ever had it can come by; get a new one if it got around. A link that lasts also lets whoever runs the server see which calls were in the same room.
 
 To run your own server, see [deploy](deploy/README.md).
 

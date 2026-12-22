@@ -30,6 +30,31 @@ impl Link {
         }
     }
 
+    /// Our own call on `host`: the same one every time, until we want another.
+    pub fn mine(host: &str) -> Self {
+        let kept = std::fs::read_to_string(mine_file()).unwrap_or_default();
+        Self::mine_in(&kept, host).unwrap_or_else(|| Self::renew(host))
+    }
+
+    fn mine_in(kept: &str, host: &str) -> Option<Self> {
+        let (line, key) = kept.split_once('\n')?;
+        let (its, secret) = line.split_once(' ')?;
+        let link = Self { host: host.into(), room: room_of(secret), key: key.into(), secret: Some(secret.into()) };
+        // Half a file is no link.
+        (its == host && Self::read(&link.web()).is_some()).then_some(link)
+    }
+
+    /// Makes our own call another one. Whoever has the old link no longer finds us there.
+    pub fn renew(host: &str) -> Self {
+        let link = Self::fresh(host);
+        keep(&mine_file(), &link.lines());
+        link
+    }
+
+    fn lines(&self) -> String {
+        format!("{} {}\n{}", self.host, self.secret.as_deref().unwrap_or_default(), self.key)
+    }
+
     /// None if it isn't a call link, or not all of one.
     pub fn read(text: &str) -> Option<Self> {
         let (scheme, rest) = text.trim().split_once("://")?;
@@ -62,15 +87,7 @@ impl Link {
         let kept = kept();
         let others = kept.lines().filter(|other| *other != line).take(CALLS - 1);
         let text = [&*line].into_iter().chain(others).collect::<Vec<_>>().join("\n");
-        let file = file();
-        let saved = std::fs::create_dir_all(file.parent().unwrap()).and_then(|_| {
-            // Only for us to read.
-            let mut open = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&file)?;
-            open.write_all(text.as_bytes())
-        });
-        if let Err(e) = saved {
-            eprintln!("hosted: {e}");
-        }
+        keep(&file(), &text);
     }
 
     /// Where to ask to be let in. Only a server on this Mac may do without https.
@@ -103,6 +120,21 @@ const CALLS: usize = 20;
 
 fn file() -> std::path::PathBuf {
     crate::Theme::path().with_file_name("hosted")
+}
+
+fn mine_file() -> std::path::PathBuf {
+    crate::Theme::path().with_file_name("mine")
+}
+
+/// Only for us to read.
+fn keep(file: &std::path::Path, text: &str) {
+    let saved = std::fs::create_dir_all(file.parent().unwrap()).and_then(|_| {
+        let mut open = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(file)?;
+        open.write_all(text.as_bytes())
+    });
+    if let Err(e) = saved {
+        eprintln!("{}: {e}", file.display());
+    }
 }
 
 /// The calls we started, newest first: the host and the secret of each.
@@ -150,6 +182,16 @@ mod tests {
             assert_eq!(Link::read(&here), Some(sent));
         }
         assert_ne!(Link::fresh("a"), Link::fresh("a"));
+    }
+
+    #[test]
+    fn our_own_link_survives_the_file() {
+        let link = Link::fresh("call.example.com");
+        assert_eq!(Link::mine_in(&link.lines(), "call.example.com"), Some(link.clone()));
+        assert_eq!(Link::mine_in(&link.lines(), "other.example.com"), None);
+        for bad in ["", "call.example.com secret", "call.example.com secret\nshort", "\n\n"] {
+            assert_eq!(Link::mine_in(bad, "call.example.com"), None, "{bad}");
+        }
     }
 
     #[test]

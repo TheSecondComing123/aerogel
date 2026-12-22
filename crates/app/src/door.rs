@@ -4,7 +4,7 @@ use gpui::{Context, FontWeight, IntoElement, PromptButton, Rgba, Window, div, pr
 use crate::field::{self, field};
 use crate::link::Link;
 use crate::motion::Motion;
-use crate::{Device, Stage, layout};
+use crate::{Device, Stage, host, layout};
 
 /// As many letters as the site takes.
 pub const LONGEST_NAME: usize = 40;
@@ -27,19 +27,45 @@ impl Stage {
         self.stir(cx);
     }
 
-    /// Sees who is in the call we were sent a link to.
+    /// Makes our own link another one, for when the old one got around.
+    pub fn renew(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.in_call() {
+            return;
+        }
+        let answer = window.prompt(
+            gpui::PromptLevel::Info,
+            "Get a new link?",
+            Some("The one you've shared won't lead to you anymore."),
+            &[PromptButton::new("Get a New Link"), PromptButton::cancel("Cancel")],
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            if answer.await == Ok(0) {
+                this.update_in(cx, |this, window, cx| {
+                    if !this.in_call() {
+                        this.wait_at(Link::renew(&host()), true, window, cx);
+                    }
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    /// Sees who is in the call already. Ours too: anyone with the link can be there before us.
     pub fn look(&self) {
-        if let Some(link) = self.invite.as_ref().filter(|_| self.state == call::State::Waiting && !self.fresh) {
+        if let Some(link) = self.invite.as_ref().filter(|_| self.state == call::State::Waiting) {
             self.call.look(link.site(), link.room.clone());
         }
     }
 
     /// What is behind the door. The browser says the same, web/src/lib/door.ts.
     fn title(&self) -> String {
+        let ours = self.invite.as_ref().is_some_and(|link| link.secret.is_some());
         match self.crowd {
-            _ if self.fresh => "start a call".into(),
+            None | Some(call::Crowd { here: 0, .. }) if self.fresh => "start a call".into(),
             None => String::new(),
-            Some(call::Crowd { locked: true, .. }) => "this call is locked".into(),
+            Some(call::Crowd { locked: true, .. }) if !ours => "this call is locked".into(),
             Some(call::Crowd { here: 0, .. }) => "nobody's here yet".into(),
             Some(call::Crowd { here: 1, .. }) => "1 person is here".into(),
             Some(call::Crowd { here, .. }) => format!("{here} people are here"),
@@ -67,7 +93,8 @@ impl Stage {
         }
         let link = ours.unwrap_or(link);
         if !self.in_call() {
-            return self.wait_at(link, false, window, cx);
+            let fresh = link.same(&Link::mine(&host()));
+            return self.wait_at(link, fresh, window, cx);
         }
         let answer = window.prompt(
             gpui::PromptLevel::Info,
@@ -148,7 +175,7 @@ impl Stage {
             .bg(theme.accent)
             .text_color(theme.base)
             .font_weight(FontWeight(500.))
-            .child(if self.fresh { "start" } else { "join" })
+            .child(if self.fresh && self.crowd.is_none_or(|crowd| crowd.here == 0) { "start" } else { "join" })
             .map(|button| match ready {
                 true => button.cursor_pointer().hover(|button| button.opacity(0.88)),
                 false => button.opacity(0.45),
@@ -189,9 +216,23 @@ impl Stage {
                     )
                     .child(go),
             )
+            .when(self.fresh, |below| {
+                below.child(
+                    div()
+                        .mt(px(12.))
+                        .flex()
+                        .gap(px(5.))
+                        .text_color(theme.quiet)
+                        .child("your link is always the same.")
+                        .child(
+                            link("renew", "get a new one")
+                                .on_click(cx.listener(|this, _, window, cx| this.renew(window, cx))),
+                        ),
+                )
+            })
             .child(
                 div()
-                    .mt(px(12.))
+                    .mt(px(if self.fresh { 4. } else { 12. }))
                     .flex()
                     .gap(px(5.))
                     .text_color(theme.quiet)

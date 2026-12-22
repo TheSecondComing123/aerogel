@@ -42,7 +42,7 @@ const NARROWEST: Pixels = px(96.);
 
 /// How wide our own picture is before a call, and the room the controls under it need.
 const MIRROR: Pixels = px(412.);
-const CONTROLS: Pixels = px(160.);
+const CONTROLS: Pixels = px(180.);
 /// And the line over it.
 pub const TITLE: Pixels = px(34.);
 

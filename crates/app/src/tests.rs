@@ -513,3 +513,21 @@ fn only_newcomers_are_greeted(cx: &mut TestAppContext) {
     happens(Event::ParticipantLeft { id: "ben".into() }, &stage, cx);
     assert!(new("ben", cx), "he left and came back");
 }
+
+#[gpui::test]
+fn our_link_lasts_until_we_want_a_new_one(cx: &mut TestAppContext) {
+    let (stage, cx) = door(cx);
+    let first = Link::mine(&host());
+    assert_eq!(Link::mine(&host()), first);
+    stage.update_in(cx, |stage, window, cx| stage.wait_at(first.clone(), true, window, cx));
+    let answer = |word, cx: &mut VisualTestContext| {
+        stage.update_in(cx, |stage, window, cx| stage.renew(window, cx));
+        cx.simulate_prompt_answer(word);
+        cx.run_until_parked();
+        stage.read_with(cx, |stage, _| stage.invite.clone().unwrap())
+    };
+    assert_eq!(answer("Cancel", cx), first);
+    let second = answer("Get a New Link", cx);
+    assert!(!second.same(&first));
+    assert_eq!(Link::mine(&host()), second);
+}

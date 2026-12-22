@@ -1413,15 +1413,16 @@ impl Stage {
                             .hover(|button| button.opacity(0.88))
                             .on_click(cx.listener(|this, _, _, cx| this.rejoin(cx)))
                     }))
-                    .child(
+                    // Our own call is the one we just left.
+                    .children((!self.fresh || again.is_none()).then(|| {
                         button("new", "new call")
                             // Lines its word up with the ones above when it is first.
                             .when(again.is_none(), |button| button.ml(px(-12.)))
                             .hover(|button| button.bg(Rgba { a: 0.08, ..theme.ink }))
                             .on_click(cx.listener(|this, _, window, cx| {
-                                this.wait_at(Link::fresh(&host()), true, window, cx)
-                            })),
-                    )
+                                this.wait_at(Link::mine(&host()), true, window, cx)
+                            }))
+                    }))
                     .child(
                         button("close", "close")
                             .hover(|button| button.bg(Rgba { a: 0.08, ..theme.ink }))
@@ -1795,7 +1796,7 @@ fn main() {
                             stage.chat.width = px(width);
                         }
                         if stage.state == call::State::Waiting {
-                            stage.wait_at(Link::fresh(&host()), true, window, cx);
+                            stage.wait_at(Link::mine(&host()), true, window, cx);
                         } else {
                             window.focus(&stage.focus.clone(), cx);
                         }

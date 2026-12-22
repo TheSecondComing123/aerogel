@@ -7,7 +7,7 @@ use crate::{Device, Stage, host};
 actions!(
     aerogel,
     [
-        Hide, HideOthers, ShowAll, Quit, ToggleMic, ToggleCamera, NewCall, CopyInvite, Fold, Chime, ShareScreen, LockCall, Leave, Minimize, Zoom,
+        Hide, HideOthers, ShowAll, Quit, ToggleMic, ToggleCamera, NewCall, NewLink, CopyInvite, Fold, Chime, ShareScreen, LockCall, Leave, Minimize, Zoom,
         FullScreen, Close
     ]
 );
@@ -90,11 +90,19 @@ pub fn install(stage: &Entity<Stage>, window: AnyWindowHandle, cx: &mut App) {
                 .update(cx, |_, window, cx| {
                     stage.update(cx, |stage, cx| {
                         if !stage.in_call() {
-                            stage.wait_at(Link::fresh(&host()), true, window, cx);
+                            stage.wait_at(Link::mine(&host()), true, window, cx);
                         }
                     })
                 })
                 .ok();
+        });
+    });
+
+    let renewer = stage.downgrade();
+    cx.on_action(move |_: &NewLink, cx| {
+        let stage = renewer.clone();
+        cx.defer(move |cx| {
+            window.update(cx, |_, window, cx| stage.update(cx, |stage, cx| stage.renew(window, cx))).ok();
         });
     });
 
@@ -173,6 +181,7 @@ fn menus(look: Look) -> [Menu; 4] {
         ]),
         Menu::new("Call").items([
             MenuItem::action("New Call", NewCall).disabled(look.in_call),
+            MenuItem::action("Get a New Link…", NewLink).disabled(look.in_call),
             MenuItem::separator(),
             MenuItem::action(mic, ToggleMic).disabled(!usable(look.mic)),
             MenuItem::action(camera, ToggleCamera).disabled(!usable(look.camera)),

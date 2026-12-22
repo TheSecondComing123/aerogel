@@ -40,6 +40,7 @@
 		align-items: center;
 		margin-top: 12px;
 		color: var(--quiet);
+		font-size: 13px;
 	}
 
 	.ours button {
