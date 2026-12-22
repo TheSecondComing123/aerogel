@@ -2,7 +2,8 @@
 // pattern over H.264, no audio.
 // Usage: cargo run -p call --release --example guests -- <count> [width height] [room] [prefix]
 // Identities are <prefix>-<i>, guest by default; a second process needs another prefix.
-// Width 0 joins with no camera. With the default prefix, names come from a fixed list so labels look like a real call;
+// Width 0 joins with no camera and prints when others publish, mute or unmute a track.
+// Guests never open an audio device, so nothing here makes sound. With the default prefix, names come from a fixed list so labels look like a real call;
 // otherwise the name is the identity.
 // Ctrl-C (SIGINT) leaves the room properly, so the others see the guests go at once.
 use std::time::Duration;
@@ -70,11 +71,31 @@ async fn guest(
         })
         .to_jwt()
         .unwrap();
-    let (room, _events) = Room::connect("ws://localhost:7880", &token, RoomOptions::default())
+    let (room, mut events) = Room::connect("ws://localhost:7880", &token, RoomOptions::default())
         .await
         .expect("connect");
     if width == 0 {
-        quit.changed().await.ok();
+        loop {
+            tokio::select! {
+                Some(event) = events.recv() => match event {
+                    RoomEvent::TrackPublished { participant, publication } => println!(
+                        "{} {:?} published muted {}",
+                        participant.identity(), publication.source(), publication.is_muted()
+                    ),
+                    RoomEvent::TrackMuted { participant, publication } => {
+                        println!("{} {:?} muted", participant.identity(), publication.source())
+                    }
+                    RoomEvent::TrackUnmuted { participant, publication } => {
+                        println!("{} {:?} unmuted", participant.identity(), publication.source())
+                    }
+                    RoomEvent::ParticipantDisconnected(participant) => {
+                        println!("{} left", participant.identity())
+                    }
+                    _ => {}
+                },
+                _ = quit.changed() => break,
+            }
+        }
         room.close().await.ok();
         return;
     }
