@@ -3,6 +3,34 @@
 
 	let { messages, say }: { messages: Message[]; say: (text: string) => void } = $props();
 
+	/** What the people keep, however wide the chat is made. As in the app. */
+	const PEOPLE = 360;
+	const NARROWEST = 200;
+	let windowWidth = $state(innerWidth);
+	/** As wide as they made it. A small window shows less. */
+	let wanted = $state(Number(localStorage.getItem('chat')) || 240);
+	const fit = (width: number) => Math.max(Math.min(width, windowWidth - PEOPLE), NARROWEST);
+	const width = $derived(fit(wanted));
+	/** From the edge to the mouse, while it is held. */
+	let pulled = $state<number>();
+
+	function pull(event: PointerEvent & { currentTarget: HTMLElement }) {
+		// Or the field loses the keyboard.
+		event.preventDefault();
+		event.currentTarget.setPointerCapture(event.pointerId);
+		pulled = event.clientX - (windowWidth - width);
+	}
+
+	function resize(to: number) {
+		wanted = fit(to);
+		localStorage.setItem('chat', String(wanted));
+	}
+
+	function nudge(event: KeyboardEvent) {
+		const by = { ArrowLeft: 20, ArrowRight: -20 }[event.key];
+		if (by) resize(width + by);
+	}
+
 	let text = $state('');
 	let list: HTMLElement;
 	/** Whoever reads back stays where they are. */
@@ -19,7 +47,24 @@
 	}
 </script>
 
-<aside>
+<svelte:window bind:innerWidth={windowWidth} />
+
+<aside style:--width="{width}px">
+	<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions: a separator that moves takes the keyboard -->
+	<div
+		class={['edge', { pulled: pulled !== undefined }]}
+		role="separator"
+		aria-orientation="vertical"
+		aria-label="chat width"
+		aria-valuenow={width}
+		aria-valuemin={NARROWEST}
+		aria-valuemax={Math.max(windowWidth - PEOPLE, NARROWEST)}
+		tabindex="0"
+		onpointerdown={pull}
+		onpointermove={(event) => pulled !== undefined && resize(windowWidth - event.clientX + pulled)}
+		onlostpointercapture={() => (pulled = undefined)}
+		onkeydown={nudge}
+	></div>
 	<div class="list" role="log" bind:this={list} onscroll={() => (end = list.scrollTop + list.clientHeight > list.scrollHeight - 8)}>
 		{#each messages as message, i (message)}
 			<!-- Said once for all they write in a row. -->
@@ -58,10 +103,24 @@
 
 <style>
 	aside {
-		width: 240px;
+		position: relative;
+		width: var(--width);
 		display: flex;
 		flex-direction: column;
 		background: var(--base);
+	}
+
+	.edge {
+		position: absolute;
+		inset: 0 auto 0 0;
+		width: 6px;
+		cursor: col-resize;
+		touch-action: none;
+	}
+
+	.edge:hover,
+	.pulled {
+		background: rgb(from var(--ink) r g b / 0.12);
 	}
 
 	/* No room beside the people. */
@@ -71,6 +130,10 @@
 			inset: 0;
 			z-index: 2;
 			width: auto;
+		}
+
+		.edge {
+			display: none;
 		}
 	}
 
