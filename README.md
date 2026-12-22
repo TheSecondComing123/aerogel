@@ -7,6 +7,7 @@ Zoom grew into a suite of whiteboards and AI summaries, and the call itself got 
 - Calls that stay out of the way: the window folds into small floating bubbles when you switch apps
 - Guests by link: anyone joins from Safari or Chrome, no install
 - See how many people are in a call before you join it
+- Start a call from the browser too, and lock it or remove people as its host
 - Speaking shown in type: the speaker's name gets heavier as they talk, instead of a ring around their face
 - Share a screen or a window, sharp enough to read, and draw on it together: pen, highlighter, arrows and boxes that fade by themselves, or stay until you clear them
 - Chat that lasts as long as the call, with LaTeX

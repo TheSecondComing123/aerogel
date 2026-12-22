@@ -483,3 +483,50 @@ test('whoever starts a call in the browser can lock it and remove people', async
 	await ana.locator('button', { hasText: 'unlock' }).waitFor();
 	await Promise.all([ana, ben, eve].map((page) => page.context().close()));
 });
+
+test('a call starts from the front page, and another once it is over', async () => {
+	const context = await browser.newContext({ permissions: ['camera', 'microphone', 'clipboard-read', 'clipboard-write'] });
+	const page = await context.newPage();
+	page.on('pageerror', (e) => errors.push(String(e)));
+	page.setDefaultTimeout(9000);
+	const enter = async () => {
+		await page.locator('.word', { hasText: 'mute' }).waitFor();
+		await page.fill('#name', 'Ana');
+		await page.keyboard.press('Enter');
+		await page.locator('.bar button', { hasText: 'lock' }).waitFor();
+		return page.url();
+	};
+	await page.goto(SITE);
+	await click(page, 'start a call');
+	const first = await enter();
+	await click(page, 'leave');
+	await page.locator('h1', { hasText: 'you left' }).waitFor();
+	await click(page, 'start a new call');
+	await page.waitForURL((url) => url.href !== first);
+	assert.notEqual(await enter(), first);
+	await click(page, 'leave');
+	await page.locator('header a').click();
+	await page.locator('h1', { hasText: 'whoever has the link' }).waitFor();
+
+	const paste = async (text: string) => {
+		await page.evaluate((text) => navigator.clipboard.writeText(text), text);
+		await page.fill('#link', '');
+		await page.focus('#link');
+		await page.keyboard.press('ControlOrMeta+v');
+	};
+	await paste('hello');
+	await page.locator('#problem', { hasText: "isn't a call link" }).waitFor();
+	await paste(first.split('#')[0]);
+	await page.locator('#problem', { hasText: 'the end of that link is missing' }).waitFor();
+	await paste(`here you go: ${first}`);
+	await page.waitForURL(first);
+	await page.locator('.word', { hasText: 'mute' }).waitFor();
+
+	// The same page says so when the link it was opened with is cut off.
+	await page.goto(SITE);
+	await page.goto(first.split('#')[0]);
+	await page.locator('h1', { hasText: 'this link is cut off' }).waitFor();
+	await paste(first);
+	await page.locator('.word', { hasText: 'mute' }).waitFor();
+	await context.close();
+});

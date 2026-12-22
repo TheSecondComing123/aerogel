@@ -18,6 +18,7 @@ import { crowd, readDoor } from './door.ts';
 import { COLORS, type Cut, Desk, DRAW, hear, isShape, type Look, type Mark, type Pen, type Point, type Said, type Tool, TOOLS } from './draw.ts';
 import joined from './assets/join.m4a';
 import { address, secretOf } from './link.ts';
+import type { Scene } from './Picture.svelte';
 import { pieces, type Piece } from './math.ts';
 import E2EEWorker from 'livekit-client/e2ee-worker?worker';
 
@@ -83,7 +84,7 @@ export type Stage =
 	| { at: 'joining' }
 	| { at: 'call'; back: boolean }
 	/** `out` if they can't come back. */
-	| { at: 'over'; title: string; detail: string; out?: boolean };
+	| { at: 'over'; title: string; detail: string; scene: Scene; out?: boolean };
 
 /** Why the site won't let us in, by the status it answers with. */
 const REFUSED: Record<number, string> = {
@@ -627,15 +628,16 @@ export class Call {
 		this.#stop();
 		this.stage =
 			reason === DisconnectReason.CLIENT_INITIATED
-				? { at: 'over', title: 'you left', detail: '' }
+				? { at: 'over', title: 'you left', detail: 'the link still works if you want back in.', scene: 'left' }
 				: reason === DisconnectReason.PARTICIPANT_REMOVED
-					? { at: 'over', title: 'you were removed', detail: 'whoever started the call took you out of it.', out: true }
+					? { at: 'over', title: 'you were removed', detail: 'whoever started the call took you out of it.', scene: 'removed', out: true }
 					: reason === DisconnectReason.ROOM_DELETED
-					? { at: 'over', title: 'the call was closed', detail: '' }
+					? { at: 'over', title: 'the call was closed', detail: '', scene: 'empty' }
 					: {
 							at: 'over',
 							title: 'connection lost',
-							detail: "it dropped, and couldn't get back in."
+							detail: "it dropped, and couldn't get back in.",
+							scene: 'lost'
 						};
 	}
 

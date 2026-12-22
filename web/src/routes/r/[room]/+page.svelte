@@ -1,4 +1,5 @@
 <script lang="ts">
+	import again from '@phosphor-icons/core/assets/duotone/arrow-counter-clockwise-duotone.svg?raw';
 	import chat from '@phosphor-icons/core/assets/duotone/chat-duotone.svg?raw';
 	import share from '@phosphor-icons/core/assets/duotone/monitor-arrow-up-duotone.svg?raw';
 	import lock from '@phosphor-icons/core/assets/duotone/lock-simple-duotone.svg?raw';
@@ -12,9 +13,12 @@
 	import { Call } from '#lib/call.svelte.ts';
 	import Chat from '#lib/Chat.svelte';
 	import Drawing from '#lib/Drawing.svelte';
+	import Front from '#lib/Front.svelte';
 	import Icon from '#lib/Icon.svelte';
 	import { beside, people, SHOWN, withShare } from '#lib/layout.ts';
 	import { keyIn } from '#lib/link.ts';
+	import Paste from '#lib/Paste.svelte';
+	import Start from '#lib/Start.svelte';
 	import Tile from '#lib/Tile.svelte';
 	import Tools from '#lib/Tools.svelte';
 	import type { PageProps } from './$types';
@@ -161,26 +165,25 @@
 {/snippet}
 
 {#if !call}
-	<main class="words">
-		<h1>this link is cut off</h1>
-		<p>the end of it is missing. copy the whole link and open it again.</p>
-	</main>
+	<Front title="this link is cut off" detail="the end of it is missing, and that part is the key. copy the whole link and paste it here." scene="cut">
+		<Paste label="the whole link" />
+	</Front>
 {:else if !call.supported}
-	<main class="words">
-		<h1>this browser can't join</h1>
-		<p>it can't encrypt calls. try a newer chrome or safari.</p>
-	</main>
-{:else if call.stage.at === 'over'}
-	<main class="words">
-		<div id="ending">
-			<h1>{call.stage.title}</h1>
-			{#if call.stage.detail}<p>{call.stage.detail}</p>{/if}
+	<Front title="this browser can't join" detail="it can't encrypt calls. try a newer chrome or safari." scene="left">
+		<div class="acts">
+			<button class="main" onclick={copy}><span class="longest" data-longest="copy link">{copied ? 'copied' : 'copy link'}</span></button>
 		</div>
-		{#if !call.stage.out}
-			<!-- The button that had the focus is gone. -->
-			<div class="again"><button class="main" {@attach focus} aria-describedby="ending" onclick={() => call.again()}>rejoin</button></div>
-		{/if}
-	</main>
+	</Front>
+{:else if call.stage.at === 'over'}
+	<Front title={call.stage.title} detail={call.stage.detail} scene={call.stage.scene}>
+		<div class="acts">
+			{#if !call.stage.out}
+				<!-- The button that had the focus is gone. -->
+				<button class="main rejoin" {@attach focus} aria-describedby="said" onclick={() => call.again()}><Icon svg={again} /> rejoin</button>
+			{/if}
+			<Start main={call.stage.out} />
+		</div>
+	</Front>
 {:else if call.stage.at === 'call'}
 	<main class="call">
 		<div class="middle">
@@ -304,10 +307,6 @@
 {/if}
 
 <style>
-	.again {
-		margin-top: 13px;
-	}
-
 	.door {
 		min-height: 100dvh;
 		width: min(100%, 460px);

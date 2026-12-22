@@ -30,19 +30,6 @@ h1 {
 	font-weight: 500;
 }
 
-/* A few words in the middle of the window. */
-.words {
-	min-height: 100dvh;
-	display: grid;
-	place-content: center;
-	gap: 5px;
-	padding: 24px;
-}
-
-.words p {
-	color: var(--quiet);
-}
-
 button,
 input {
 	font: inherit;
@@ -71,6 +58,10 @@ button.main {
 	padding-inline: 12px;
 	background: var(--accent);
 	color: var(--base);
+}
+
+button.second {
+	box-shadow: inset 0 0 0 1px rgb(from var(--ink) r g b / 0.4);
 }
 
 button.off {
