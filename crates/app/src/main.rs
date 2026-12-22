@@ -9,14 +9,17 @@ use gpui::{
     WindowBounds, WindowOptions, div, point, ObjectFit, Pixels, Rgba, Size, Svg, prelude::*, px, size,
     surface, svg,
 };
+use objc2_app_kit::NSWorkspace;
 use objc2_core_foundation::CFRetained;
 use objc2_core_video::{
     CVPixelBuffer, CVPixelBufferGetHeight, CVPixelBufferGetPixelFormatType, CVPixelBufferGetWidth,
 };
 
 mod layout;
+mod motion;
 mod theme;
 
+use motion::Motion;
 use theme::{Edge, Theme};
 
 /// Phosphor icons, colored by the theme.
@@ -39,6 +42,14 @@ struct Stage {
     /// The title last set, so render only touches the window when the state changed.
     title: String,
     tiles: Vec<Tile>,
+    /// The tiles as last drawn.
+    drawn: Vec<Tile>,
+    /// People who left, still fading out.
+    leaving: Vec<Tile>,
+    /// The space last laid out in and the gap between tiles.
+    room: (Size<Pixels>, Pixels),
+    /// When tiles were last moved, while any are moving.
+    moved: Option<Instant>,
     launched: Instant,
     theme: Theme,
     /// The window background last applied, so render only sets it when the theme changes it.
@@ -58,7 +69,7 @@ enum Device {
     Unavailable,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Tile {
     /// The participant's identity.
     id: String,
@@ -72,6 +83,8 @@ struct Tile {
     /// The camera track subscribed, if any.
     track: Option<String>,
     frame: Option<CFRetained<CVPixelBuffer>>,
+    /// None until first laid out.
+    motion: Option<Motion>,
 }
 
 impl Stage {
@@ -217,6 +230,10 @@ impl Stage {
             state: call::State::Connecting,
             title: String::new(),
             tiles: Vec::new(),
+            drawn: Vec::new(),
+            leaving: Vec::new(),
+            room: Default::default(),
+            moved: None,
             launched,
             background: theme.appearance(),
             theme,
@@ -233,6 +250,8 @@ impl Stage {
                 eprintln!("state {state:?}");
                 if matches!(state, call::State::Ended(_)) {
                     self.tiles.clear();
+                    self.drawn.clear();
+                    self.leaving.clear();
                 }
                 self.state = state;
             }
@@ -245,6 +264,15 @@ impl Stage {
             }
             call::Event::ParticipantLeft { id } => {
                 self.tiles.retain(|t| t.id != id);
+                // Their tracks were removed just before this, so the current tile is already
+                // blank and muted. They fade out as they last looked.
+                if let Some(index) = self.drawn.iter().position(|t| t.id == id) {
+                    let mut tile = self.drawn.remove(index);
+                    if let Some(motion) = &mut tile.motion {
+                        motion.leave();
+                    }
+                    self.leaving.push(tile);
+                }
                 eprintln!("tiles {}", self.tiles.len());
             }
             call::Event::Muted { id, mic, camera } => {
@@ -272,6 +300,34 @@ impl Stage {
             call::Event::CameraUnavailable => self.camera = Device::Unavailable,
             call::Event::VideoAdded { .. } => unreachable!("handled by the event loop"),
         }
+    }
+
+    /// Moves every tile toward its place in `stage`. Returns whether any are still moving.
+    fn arrange(&mut self, stage: Size<Pixels>, reduce_motion: bool) -> bool {
+        let room = (stage, px(self.theme.gap));
+        // Tiles stay glued to the window while it is resized.
+        let jump = reduce_motion || room != self.room;
+        self.room = room;
+        let slots = layout::grid(self.tiles.len(), room.0, room.1);
+        for (tile, slot) in self.tiles.iter_mut().zip(slots) {
+            tile.motion.get_or_insert_with(|| Motion::enter(slot)).go(slot);
+        }
+        // Time spent at rest doesn't count, or the first step would skip the whole move.
+        let dt = self.moved.map_or(0., |at| at.elapsed().as_secs_f32());
+        let mut moving = false;
+        let tiles = self.tiles.iter_mut().chain(&mut self.leaving);
+        for motion in tiles.filter_map(|tile| tile.motion.as_mut()) {
+            if jump {
+                motion.jump();
+            }
+            motion.step(dt);
+            moving |= !motion.settled();
+        }
+        self.leaving
+            .retain(|tile| tile.motion.is_some_and(|motion| !motion.settled()));
+        self.drawn = self.tiles.clone();
+        self.moved = moving.then(Instant::now);
+        moving
     }
 
     fn toggle_mic(&mut self) {
@@ -328,16 +384,25 @@ impl Render for Stage {
             self.painted = true;
             call::mark("first render", self.launched);
         }
-        let theme = &self.theme;
-        if theme.appearance() != self.background {
-            self.background = theme.appearance();
+        if self.theme.appearance() != self.background {
+            self.background = self.theme.appearance();
             window.set_background_appearance(self.background);
         }
         let viewport = window.viewport_size();
-        let stage = size(viewport.width, viewport.height - px(theme.header + theme.bar));
-        let bounds = layout::grid(self.tiles.len(), stage, px(theme.gap));
-        let stage = div().relative().flex_1().children(self.tiles.iter().zip(bounds).map(
-            |(tile, bounds)| {
+        let edges = px(self.theme.header + self.theme.bar);
+        let room = size(viewport.width, viewport.height - edges);
+        if self.arrange(room, cx.reduce_motion()) {
+            window.request_animation_frame();
+        }
+        let theme = &self.theme;
+        // Newcomers start underneath, uncovered as the others make room; leavers are closed over.
+        let mut tiles: Vec<_> = self.leaving.iter().chain(&self.tiles)
+            .filter_map(|tile| Some((tile, tile.motion?)))
+            .collect();
+        tiles.sort_by_key(|(_, motion)| motion.opacity() == 1.);
+        let stage = div().relative().flex_1().children(tiles.into_iter().map(
+            |(tile, motion)| {
+                let bounds = motion.bounds();
                 let cell = div()
                     .absolute()
                     .left(bounds.origin.x)
@@ -374,7 +439,15 @@ impl Render for Stage {
                     ),
                     None => cell,
                 };
-                cell.child(label)
+                let cell = cell.child(label);
+                match motion.opacity() {
+                    1. => cell,
+                    // GPUI draws video at full strength whatever the opacity, so it is covered.
+                    opacity if tile.frame.is_some() => cell.child(
+                        div().absolute().inset_0().bg(Rgba { a: 1. - opacity, ..theme.base }),
+                    ),
+                    opacity => cell.opacity(opacity),
+                }
             },
         ));
         let header = div()
@@ -582,6 +655,8 @@ fn main() {
                 Ok(font) => cx.text_system().add_fonts(vec![font.into()]).unwrap(),
                 Err(e) => eprintln!("font: {e}"),
             }
+            // ponytail: read once at launch; observe the workspace if changing it mid-call matters.
+            cx.set_reduce_motion(NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion());
             let bounds = Bounds::centered(None, size(px(960.), px(600.)), cx);
             cx.open_window(
                 WindowOptions {

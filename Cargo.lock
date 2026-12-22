@@ -75,6 +75,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "image",
+ "objc2-app-kit 0.3.2",
  "objc2-core-foundation",
  "objc2-core-video",
  "serde",
