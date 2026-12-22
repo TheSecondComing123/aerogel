@@ -618,6 +618,10 @@ test('a camera, microphone and speaker can be picked, before the call and in it'
 			await page.keyboard.press('Escape');
 		}
 
+		// Kept once it has switched.
+		const second = await page.evaluate(async () =>
+			(await navigator.mediaDevices.enumerateDevices()).find((d) => d.label.includes('Audio Input 2'))!.deviceId);
+		await page.waitForFunction((id) => JSON.parse(localStorage.devices).audioinput === id, second);
 		// Still picked after a reload.
 		await enter(page, 'Ana');
 		assert.match((await showing())[0], /device_1/);
