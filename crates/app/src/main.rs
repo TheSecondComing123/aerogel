@@ -25,6 +25,7 @@ mod grab;
 mod kept;
 mod layout;
 mod link;
+mod math;
 mod menu;
 mod motion;
 mod picker;
@@ -234,6 +235,7 @@ impl Stage {
                 eprintln!("theme reloaded");
                 let alive = this.update(cx, |this, cx| {
                     this.theme = theme;
+                    this.chat.typeset(&this.theme, cx);
                     cx.notify();
                 });
                 if alive.is_err() {
@@ -573,9 +575,9 @@ impl Stage {
                     let name = tile.map_or("someone".into(), |tile| SharedString::from(tile.name.clone()));
                     (id, name)
                 });
-                self.chat.add(from, text, false);
+                self.chat.add(from, text, false, &self.theme, cx);
             }
-            call::Event::Unsaid(text) => self.chat.add(None, text, true),
+            call::Event::Unsaid(text) => self.chat.add(None, text, true, &self.theme, cx),
             call::Event::VideoAdded { .. } => unreachable!("handled by the event loop"),
         }
         self.refold(cx);
@@ -1057,7 +1059,9 @@ impl Stage {
             .when(mine && self.pair(), |cell| {
                 cell.border(px(theme.gap)).border_color(theme.base)
             });
-        let loudness = tile.voice as f32 / call::VOICE_STEPS as f32;
+        // The level takes a moment to settle, but a mute is at once.
+        let voice = if mic_off { 0 } else { tile.voice };
+        let loudness = voice as f32 / call::VOICE_STEPS as f32;
         let weight = theme.weight + (theme.loud - theme.weight) * loudness;
         let (label, ink) = match voice >= TALKING {
             true => (theme.accent, theme.base),
@@ -1141,11 +1145,11 @@ impl Stage {
         let theme = &self.theme;
         // Coral only for our own mic and camera being off: that is the one worth a warning.
         let (mic_icon, mic_word, mic_color) = match self.mic {
+            Device::On if self.held_open => (icon::MIC, "talking", theme.accent),
             Device::On => (icon::MIC, "mute", theme.ink),
             Device::Off => (icon::MIC_OFF, "unmute", theme.leave),
             Device::Unavailable => (icon::MIC_OFF, "no mic", theme.leave),
         };
-            Device::On if self.held_open => (icon::MIC, "talking", theme.accent),
         let (camera_icon, camera_word, camera_color) = match self.camera {
             Device::On => (icon::CAMERA, "stop camera", theme.ink),
             Device::Off => (icon::CAMERA_OFF, "start camera", theme.leave),
@@ -1644,10 +1648,6 @@ fn main() {
                         } else {
                             window.focus(&stage.focus.clone(), cx);
                         }
-                        // The key can come up while another window has the keyboard.
-                        cx.observe_window_activation(window, |stage, window, cx| {
-                            if !window.is_window_active() {
-                                stage.hush();
                         // What had the keys can go away with the call, like the chat's field.
                         cx.on_focus_lost(window, |stage, window, cx| {
                             if !stage.folded {
@@ -1655,6 +1655,10 @@ fn main() {
                             }
                         })
                         .detach();
+                        // The key can come up while another window has the keyboard.
+                        cx.observe_window_activation(window, |stage, window, cx| {
+                            if !window.is_window_active() {
+                                stage.hush();
                                 cx.notify();
                             }
                             stage.follow_focus(window, cx);

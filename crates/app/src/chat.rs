@@ -4,8 +4,9 @@ use std::time::{Duration, Instant};
 use gpui::{App, Context, Entity, IntoElement, Pixels, Rgba, ScrollHandle, SharedString, Window, div, prelude::*, px};
 
 use crate::field::{self, Field, field};
+use crate::math::{self, Typeset};
 use crate::motion::Fade;
-use crate::{Stage, icon};
+use crate::{Stage, Theme, icon};
 
 const WIDTH: Pixels = px(240.);
 const SLIDE: Duration = Duration::from_millis(220);
@@ -17,6 +18,7 @@ struct Message {
     from: Option<String>,
     name: SharedString,
     text: SharedString,
+    math: Option<Typeset>,
     /// It didn't get out.
     lost: bool,
 }
@@ -48,31 +50,50 @@ impl Chat {
     }
 
     pub fn clear(&mut self, cx: &mut Context<Stage>) {
-        self.messages.clear();
+        self.messages.drain(..).filter_map(|message| message.math).for_each(|math| math.drop(cx));
         // Meant for the people in that call.
         self.field.update(cx, |field, _| field.take());
         (self.open, self.unread, self.slide) = (false, false, Fade::still(0.));
     }
 
     /// `from` is their id and name.
-    pub fn add(&mut self, from: Option<(String, SharedString)>, text: String, lost: bool) {
+    pub fn add(&mut self, from: Option<(String, SharedString)>, text: String, lost: bool, theme: &Theme, cx: &mut App) {
         let ours = from.is_none();
         // Whoever reads back stays where they are.
         let below = self.scroll.max_offset().y + self.scroll.offset().y;
         let (from, name) = from.map_or((None, "you".into()), |(id, name)| (Some(id), name));
         if self.messages.len() == KEPT {
-            self.messages.remove(0);
+            if let Some(math) = self.messages.remove(0).math {
+                math.drop(cx);
+            }
         }
-        self.messages.push(Message { from, name, text: text.into(), lost });
+        let math = address(&text).is_none().then(|| math::typeset(&text, theme, cx)).flatten();
+        self.messages.push(Message { from, name, text: text.into(), math, lost });
         self.unread |= !self.open;
         if ours || below < px(8.) {
             self.scroll.scroll_to_bottom();
         }
     }
 
+    /// Draws every formula again, in the colors and size of `theme`.
+    pub fn typeset(&mut self, theme: &Theme, cx: &mut App) {
+        for message in &mut self.messages {
+            if let Some(old) = message.math.take() {
+                old.drop(cx);
+                message.math = math::typeset(&message.text, theme, cx);
+            }
+        }
+    }
+
     /// What the stage leaves free for it.
     pub fn width(&self) -> Pixels {
         if self.open { WIDTH } else { px(0.) }
+    }
+
+    /// Space is a letter of theirs. In front of a message it would be dropped anyway.
+    pub fn writing(&self, window: &Window, cx: &App) -> bool {
+        let field = self.field.read(cx);
+        field.focus.is_focused(window) && !field.text().is_empty()
     }
 
     pub fn turned(&mut self) -> bool {
@@ -90,12 +111,6 @@ fn address(text: &str) -> Option<&str> {
     let web = text.starts_with("https://") || text.starts_with("http://");
     (web && !text.contains(char::is_whitespace)).then_some(text)
 }
-    /// Space is a letter of theirs. In front of a message it would be dropped anyway.
-    pub fn writing(&self, window: &Window, cx: &App) -> bool {
-        let field = self.field.read(cx);
-        field.focus.is_focused(window) && !field.text().is_empty()
-    }
-
 
 impl Stage {
     pub fn chat_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -160,7 +175,10 @@ impl Stage {
                         .id(i)
                         .w_full()
                         .when(message.lost, |text| text.text_color(theme.leave))
-                        .child(message.text.clone())
+                        .map(|line| match &message.math {
+                            Some(math) => line.child(math.show(i, WIDTH - px(24.), theme, window)),
+                            None => line.child(message.text.clone()),
+                        })
                         .when_some(address, |text, address| {
                             text.text_color(theme.accent)
                                 .cursor_pointer()

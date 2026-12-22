@@ -8,7 +8,7 @@ Zoom grew into a suite of whiteboards and AI summaries, and the call itself got 
 - Guests by link: anyone joins from Safari or Chrome, no install
 - Speaking shown in type: the speaker's name gets heavier as they talk, instead of a ring around their face
 - Share a screen or a window, sharp enough to read
-- Chat that lasts as long as the call
+- Chat that lasts as long as the call, with LaTeX
 - Whoever starts a call can lock it and remove people
 - Bring your own theme: colors live in a config file, reloaded the moment you save
 - Fast by design: it only receives the people it has room to show, and small pictures for the bubbles
