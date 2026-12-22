@@ -1,6 +1,6 @@
 import { LIVEKIT_API_KEY, LIVEKIT_API_SECRET, LIVEKIT_URL } from '$app/env/private';
 import { error, json } from '@sveltejs/kit';
-import { AccessToken } from 'livekit-server-sdk';
+import { AccessToken, TrackSource } from 'livekit-server-sdk';
 import { ROOM } from '#lib/link.ts';
 import type { RequestHandler } from './$types';
 
@@ -18,6 +18,12 @@ export const POST: RequestHandler = async ({ request }) => {
 		// Only to get in. LiveKit renews it for as long as someone stays.
 		ttl: '10m'
 	});
-	token.addGrant({ roomJoin: true, room });
+	token.addGrant({
+		roomJoin: true,
+		room,
+		// Anything else would play without showing: only the microphone counts as someone's sound.
+		canPublishSources: [TrackSource.CAMERA, TrackSource.MICROPHONE],
+		canPublishData: false
+	});
 	return json({ url: LIVEKIT_URL, token: await token.toJwt() });
 };
