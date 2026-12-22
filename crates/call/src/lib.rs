@@ -5,6 +5,7 @@ mod camera;
 mod fake_camera;
 #[cfg(feature = "fake-camera")]
 mod fake_mic;
+mod share;
 mod state;
 mod voice;
 
@@ -20,7 +21,7 @@ use livekit::e2ee::{E2eeOptions, EncryptionType};
 use livekit::webrtc::stats::RtcStats;
 
 use livekit::{PlatformAudio, PlayoutDeviceId, RecordingDeviceId};
-use livekit::options::{TrackPublishOptions, VideoCodec};
+use livekit::options::{TrackPublishOptions, VideoCodec, VideoEncoding};
 use livekit::prelude::*;
 use livekit::rtc_engine::EngineError;
 use livekit::webrtc::audio_stream::native::NativeAudioStream;
@@ -57,6 +58,8 @@ pub enum Event {
     VideoAdded {
         participant: String,
         track: String,
+        /// Their screen, not their camera.
+        screen: bool,
         stream: NativeVideoStream,
     },
     VideoRemoved {
@@ -76,6 +79,8 @@ pub enum Event {
     Voice { id: String, step: u8 },
     /// The same for our own microphone.
     OwnVoice { step: u8 },
+    /// Whether others see our screen. False also when nothing was picked to share.
+    Sharing(bool),
     /// Whether the call is locked: nobody new gets in.
     Shut(bool),
     /// Why we can't see or hear someone, or None once we can.
@@ -151,6 +156,11 @@ impl Call {
         self.commands.send(Command::Device(DeviceCommand::Camera(id))).ok();
     }
 
+    /// Asks which screen or window to share, or stops sharing it.
+    pub fn share(&self, on: bool) {
+        self.commands.send(Command::Share(on)).ok();
+    }
+
     /// Lets nobody new in. Only for whoever started the call.
     pub fn lock(&self, on: bool) {
         self.commands.send(Command::Lock(on)).ok();
@@ -185,6 +195,7 @@ enum Command {
     Camera(bool),
     Device(DeviceCommand),
     Watch(String, bool),
+    Share(bool),
     Lock(bool),
     Remove(String),
 }
@@ -610,6 +621,7 @@ async fn run(
     const GIVE_UP_AFTER: Duration = Duration::from_secs(30);
     let mut give_up = tokio::time::Instant::now();
     let mut tasks: HashMap<String, Vec<AbortHandle>> = HashMap::new();
+    let mut share: Option<share::Share> = None;
     loop {
         let input = tokio::select! {
             event = events.recv() => match event {
@@ -658,6 +670,13 @@ async fn run(
                     }
                     continue;
                 }
+                Some(Command::Share(on)) => {
+                    share = on.then(share::start);
+                    if !on {
+                        tx.send(Event::Sharing(false)).ok();
+                    }
+                    continue;
+                }
                 Some(Command::Lock(on)) => {
                     order(&host, Order::Lock(on));
                     continue;
@@ -675,6 +694,16 @@ async fn run(
                     Input::Left
                 }
             },
+            source = async { share.as_mut().unwrap().source.recv().await }, if share.is_some() => {
+                tx.send(Event::Sharing(source.is_some())).ok();
+                match (source, &mut share) {
+                    (Some(source), Some(share)) => {
+                        share.published = Some(publish_share(&room, source, share.stop.clone()));
+                    }
+                    _ => share = None,
+                }
+                continue;
+            }
             _ = tokio::time::sleep_until(give_up), if state == State::Reconnecting => {
                 tokio::time::timeout(Duration::from_secs(5), room.close()).await.ok();
                 Input::GaveUp
@@ -741,7 +770,7 @@ fn early(command: Option<Command>, join: &mut Join, devices: &mut Devices) -> bo
             join.camera = on;
         }
         Some(Command::Device(command)) => devices.handle(command),
-        Some(Command::Watch(..) | Command::Lock(_) | Command::Remove(_)) => {}
+        Some(Command::Watch(..) | Command::Share(_) | Command::Lock(_) | Command::Remove(_)) => {}
         Some(Command::Leave) | None => return false,
     }
     true
@@ -760,6 +789,39 @@ fn why(error: &RoomError) -> &'static str {
         RoomError::Engine(EngineError::Connection(_)) => "couldn't reach the server.",
         _ => "something went wrong while connecting.",
     }
+}
+
+/// Sends our screen until what this returns is dropped.
+fn publish_share(
+    room: &std::sync::Arc<Room>,
+    source: NativeVideoSource,
+    capture: std::sync::mpsc::Sender<()>,
+) -> tokio::sync::oneshot::Sender<()> {
+    let (stop, stopped) = tokio::sync::oneshot::channel();
+    let room = room.clone();
+    tokio::spawn(async move {
+        let track = LocalVideoTrack::create_video_track("screen", RtcVideoSource::Native(source));
+        let options = TrackPublishOptions {
+            source: TrackSource::Screenshare,
+            video_codec: VideoCodec::H264,
+            // Small text is lost in anything smaller.
+            simulcast: false,
+            video_encoding: Some(VideoEncoding { max_bitrate: 3_000_000, max_framerate: share::FPS }),
+            ..Default::default()
+        };
+        let us = room.local_participant();
+        match us.publish_track(LocalTrack::Video(track), options).await {
+            Ok(sent) => {
+                stopped.await.ok();
+                us.unpublish_track(&sent.sid()).await.ok();
+            }
+            Err(e) => {
+                eprintln!("publish screen: {e}");
+                capture.send(()).ok();
+            }
+        }
+    });
+    stop
 }
 
 /// Publishes the microphone once access is granted. The track is returned at once and can be
@@ -813,8 +875,8 @@ fn handle(
     match event {
         RoomEvent::TrackSubscribed {
             track: RemoteTrack::Video(track),
+            publication,
             participant,
-            ..
         } => {
             mark("video subscribed", started);
             if sealed {
@@ -825,6 +887,7 @@ fn handle(
             tx.send(Event::VideoAdded {
                 participant: participant.identity().to_string(),
                 track: track.sid().to_string(),
+                screen: publication.source() == TrackSource::Screenshare,
                 stream: NativeVideoStream::new(track.rtc_track()),
             })
             .ok();

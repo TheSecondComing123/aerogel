@@ -7,7 +7,7 @@ use futures_util::StreamExt;
 use gpui::{
     Animation, AnimationExt, AnyElement, CursorStyle, Div, FocusHandle, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, Entity, Stateful, Task, pulsating_between,
     App, Bounds, ClipboardItem, FontWeight, Context, QuitMode, TitlebarOptions, Window, WindowBackgroundAppearance,
-    WindowBounds, WindowOptions, div, point, ObjectFit, Pixels, Point, Rgba, Size, Svg, prelude::*, px, size,
+    WindowBounds, WindowOptions, div, point, ObjectFit, Pixels, Point, Rgba, SharedString, Size, Svg, prelude::*, px, size,
     surface, svg,
 };
 use objc2_app_kit::NSWorkspace;
@@ -43,6 +43,7 @@ mod icon {
     pub const CAMERA_OFF: &[u8] = include_bytes!("../icons/video-camera-slash-duotone.svg");
     pub const CARET: &[u8] = include_bytes!("../icons/caret-up.svg");
     pub const CHECK: &[u8] = include_bytes!("../icons/check.svg");
+    pub const SHARE: &[u8] = include_bytes!("../icons/monitor-arrow-up-duotone.svg");
     pub const LEAVE: &[u8] = include_bytes!("../icons/phone-disconnect-duotone.svg");
 }
 
@@ -102,6 +103,10 @@ struct Stage {
     camera: Device,
     state: call::State,
     tiles: Vec<Tile>,
+    /// Shared screens. Only the first is shown; two people can start at the same moment.
+    shares: Vec<Tile>,
+    /// We share ours, or are picking what.
+    sharing: bool,
     /// Our own tile.
     me: Tile,
     /// The tiles as last drawn.
@@ -154,6 +159,8 @@ struct Tile {
     missing: bool,
     /// Why we can't see or hear them.
     lock: Option<call::Lock>,
+    /// It is what they share, not them.
+    screen: bool,
     /// The camera track subscribed, if any.
     track: Option<String>,
     /// We asked the server not to send it, because there is no room to show it.
@@ -259,6 +266,8 @@ impl Stage {
             camera: Device::On,
             state,
             tiles: Vec::new(),
+            shares: Vec::new(),
+            sharing: false,
             me: Tile {
                 name: "you".into(),
                 ..Default::default()
@@ -305,12 +314,13 @@ impl Stage {
         let frame_stats = self.stats.clone();
         let events = cx.spawn(async move |this, cx| {
             while let Some(event) = events.recv().await {
-                let (participant, track, mut stream) = match event {
+                let (participant, track, screen, mut stream) = match event {
                     call::Event::VideoAdded {
                         participant,
                         track,
+                        screen,
                         stream,
-                    } => (participant, track, stream),
+                    } => (participant, track, screen, stream),
                     event => {
                         let alive = this.update(cx, |this, cx| {
                             this.apply(event, cx);
@@ -324,6 +334,12 @@ impl Stage {
                 };
                 let added = this.update(cx, |this, _| {
                     let tile = this.tile(&participant);
+                    if screen {
+                        let (id, name) = (tile.id.clone(), tile.name.clone());
+                        let track = Some(track.clone());
+                        this.shares.push(Tile { id, name, track, screen, ..Default::default() });
+                        return;
+                    }
                     tile.track = Some(track.clone());
                     tile.unwatched = false;
                     this.watch();
@@ -347,10 +363,8 @@ impl Stage {
                             );
                         }
                         let shown = this.update(cx, |this, cx| {
-                            let tile = this.tiles.iter_mut().find(|t| t.id == participant)?;
-                            if tile.track.as_ref()? != &track {
-                                return None;
-                            }
+                            let mut tiles = this.tiles.iter_mut().chain(&mut this.shares);
+                            let tile = tiles.find(|t| t.track.as_ref() == Some(&track))?;
                             // A frame can trail the mute; the tile goes blank, not frozen.
                             if !tile.camera_off {
                                 tile.frame = Some(buffer);
@@ -432,7 +446,8 @@ impl Stage {
                     }
                     // Blank, not frozen, until pictures come again.
                     call::State::Reconnecting => {
-                        self.tiles.iter_mut().for_each(|tile| tile.frame = None);
+                        let tiles = self.tiles.iter_mut().chain(&mut self.shares);
+                        tiles.for_each(|tile| tile.frame = None);
                         self.sweep = None;
                     }
                     call::State::Ended(_) => {
@@ -479,6 +494,13 @@ impl Stage {
                     tile.track = None;
                     tile.frame = None;
                 }
+                if let Some(i) = self.shares.iter().position(|t| t.track.as_ref() == Some(&track)) {
+                    let mut share = self.shares.remove(i);
+                    if let Some(motion) = &mut share.motion {
+                        motion.leave();
+                    }
+                    self.leaving.push(share);
+                }
             }
             call::Event::Voice { id, step } => {
                 if let Some(tile) = self.tiles.iter_mut().find(|t| t.id == id) {
@@ -490,6 +512,7 @@ impl Stage {
                     picker.fill(mics, cameras, speakers);
                 }
             }
+            call::Event::Sharing(sharing) => self.sharing = sharing,
             call::Event::Shut(shut) => {
                 eprintln!("shut {shut}");
                 self.shut = shut;
@@ -515,7 +538,7 @@ impl Stage {
     fn close(&mut self) {
         let home = self.mirror();
         let mut going = std::mem::take(&mut self.leaving);
-        going.extend(self.drawn.drain(..).filter_map(|mut tile| {
+        going.extend(self.shares.drain(..).chain(self.drawn.drain(..)).filter_map(|mut tile| {
             tile.motion.as_mut()?.leave();
             Some(tile)
         }));
@@ -545,6 +568,8 @@ impl Stage {
         self.asked = None;
         self.shut = false;
         self.tiles.clear();
+        self.shares.clear();
+        self.sharing = false;
         self.drawn.clear();
         self.leaving.clear();
         self.grab = None;
@@ -587,11 +612,18 @@ impl Stage {
         let jump = reduce_motion || room != self.room;
         self.room = room;
         let shown = self.tiles.len().min(layout::SHOWN);
-        if shown != 1 {
+        if !self.pair() {
             self.grab = None;
         }
         let held = self.grab.is_some();
-        let slots = layout::people(shown, self.corner, room.0, room.1);
+        let slots = match self.shares.first_mut() {
+            Some(share) => {
+                let (slot, slots) = layout::with_share(shown + 1, room.0, room.1);
+                share.motion.get_or_insert_with(|| Motion::enter(slot)).go(slot);
+                slots
+            }
+            None => layout::people(shown, self.corner, room.0, room.1),
+        };
         for (tile, slot) in self.tiles[..shown].iter_mut().chain([&mut self.me]).zip(slots) {
             let motion = tile.motion.get_or_insert_with(|| Motion::enter(slot));
             // Only our own can be held.
@@ -607,7 +639,8 @@ impl Stage {
         // Time spent at rest doesn't count, or the first step would skip the whole move.
         let dt = self.moved.map_or(0., |at| at.elapsed().as_secs_f32());
         let mut moving = false;
-        let tiles = self.tiles.iter_mut().chain(&mut self.leaving).chain([&mut self.me]);
+        let tiles = self.tiles.iter_mut().chain(&mut self.shares);
+        let tiles = tiles.chain(&mut self.leaving).chain([&mut self.me]);
         for motion in tiles.filter_map(|tile| tile.motion.as_mut()) {
             if jump {
                 motion.jump();
@@ -659,6 +692,11 @@ impl Stage {
 
     fn in_call(&self) -> bool {
         self.live() && self.state != call::State::Waiting
+    }
+
+    /// Just the two of us, so that we sit in a corner of their picture.
+    fn pair(&self) -> bool {
+        self.tiles.len() == 1 && self.shares.is_empty()
     }
 
     /// In a call we started.
@@ -763,7 +801,7 @@ impl Render for Stage {
             .justify_center()
             .text_color(theme.quiet)
             .relative()
-            .child(if self.shut { "this call is locked" } else { "aerogel" })
+            .child(self.heading())
             .when(self.live() && self.invite.is_some(), |header| {
                 header.child(
                     div()
@@ -823,11 +861,11 @@ impl Render for Stage {
         }
         let theme = &self.theme;
         // Newcomers start underneath, uncovered as the others make room; leavers are closed over.
-        let mut tiles: Vec<_> = self.leaving.iter().chain(&self.tiles).filter(|tile| tile.motion.is_some()).collect();
+        let mut tiles: Vec<_> = self.leaving.iter().chain(&self.shares).chain(&self.tiles).filter(|tile| tile.motion.is_some()).collect();
         tiles.sort_by_key(|tile| tile.motion.is_some_and(|motion| motion.opacity() == 1.));
         // Over the others: with one of them we sit in their corner.
         tiles.push(&self.me);
-        let pair = self.tiles.len() == 1;
+        let pair = self.pair();
         let stage = div()
             .relative()
             .flex_1()
@@ -843,7 +881,7 @@ impl Render for Stage {
                             MouseButton::Left,
                             cx.listener(|this, event: &MouseDownEvent, _, cx| this.grab(event.position, cx)),
                         ),
-                    false if self.hosting() && !tile.id.is_empty() => {
+                    false if self.hosting() && !tile.id.is_empty() && !tile.screen => {
                         let id = tile.id.clone();
                         cell.on_mouse_down(
                             MouseButton::Right,
@@ -868,6 +906,7 @@ impl Render for Stage {
             .relative()
             .children(self.waiting())
             .children(self.switches(window, cx))
+            .children(self.share_button(cx))
             .child(
                 self.button("leave", icon::LEAVE, "leave", theme.leave, false)
                     .on_click(cx.listener(|this, _, _, _| this.call.leave())),
@@ -900,7 +939,7 @@ impl Stage {
 
     /// How far a name moves over to make room for our own picture in the same corner.
     fn aside(&self) -> Pixels {
-        let Some(motion) = self.me.motion.filter(|_| self.tiles.len() == 1) else {
+        let Some(motion) = self.me.motion.filter(|_| self.pair()) else {
             return px(0.);
         };
         let slot = layout::Corner::BOTTOM_LEFT.slot(self.room.0);
@@ -918,10 +957,17 @@ impl Stage {
             .top(bounds.origin.y)
             .w(bounds.size.width)
             .h(bounds.size.height)
-            .overflow_hidden()
+            .overflow_hidden();
+        if tile.screen {
+            // Always all of it.
+            return cell.children(tile.frame.clone().map(|frame| {
+                surface(frame).object_fit(ObjectFit::Contain).size_full()
+            }));
+        }
+        let cell = cell
             .bg(theme.tints[tile.tint % theme.tints.len()])
             // The gap other tiles have between them, where we sit on top of one.
-            .when(mine && self.tiles.len() == 1, |cell| {
+            .when(mine && self.pair(), |cell| {
                 cell.border(px(theme.gap)).border_color(theme.base)
             });
         let loudness = tile.voice as f32 / call::VOICE_STEPS as f32;
@@ -970,6 +1016,37 @@ impl Stage {
             )
         }));
         cell.child(label)
+    }
+
+    /// The word in the middle of the header.
+    fn heading(&self) -> SharedString {
+        match self.shares.first() {
+            Some(share) => format!("{} is sharing", share.name).into(),
+            None if self.sharing => "you're sharing your screen".into(),
+            None if self.shut => "this call is locked".into(),
+            None => "aerogel".into(),
+        }
+    }
+
+    /// None while someone else shares: there is room for one.
+    fn share_button(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let theme = &self.theme;
+        let (word, color) = match self.sharing {
+            true => ("stop sharing", theme.accent),
+            false => ("share", theme.ink),
+        };
+        let button = self.button("share", icon::SHARE, word, color, false);
+        self.can_share().then(|| button.on_click(cx.listener(|this, _, _, cx| this.toggle_share(cx))))
+    }
+
+    fn can_share(&self) -> bool {
+        self.sharing || self.state == call::State::Connected && self.shares.is_empty()
+    }
+
+    fn toggle_share(&mut self, cx: &mut Context<Self>) {
+        self.sharing = !self.sharing;
+        self.call.share(self.sharing);
+        cx.notify();
     }
 
     /// The microphone and camera buttons.

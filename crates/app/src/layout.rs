@@ -35,6 +35,9 @@ impl Corner {
 /// How many others get a tile. With us that is nine; more would be too small to see.
 pub const SHOWN: usize = 8;
 
+/// How wide someone is beside a shared screen, at most.
+const BESIDE: Pixels = px(192.);
+
 /// How wide our own picture is before a call, and the room the controls under it need.
 const MIRROR: Pixels = px(412.);
 const CONTROLS: Pixels = px(160.);
@@ -55,6 +58,38 @@ pub fn people(others: usize, corner: Corner, stage: Size<Pixels>, gap: Pixels) -
         return grid(others + 1, stage, gap);
     }
     vec![Bounds::new(point(px(0.), px(0.)), stage), corner.slot(stage)]
+}
+
+/// A shared screen, as large as it gets, and `n` people in a line beside it: on the right, or
+/// below in a tall window.
+pub fn with_share(n: usize, stage: Size<Pixels>, gap: Pixels) -> (Bounds<Pixels>, Vec<Bounds<Pixels>>) {
+    let wide = stage.width >= stage.height;
+    let long = if wide { stage.height } else { stage.width };
+    let each = (long - gap * (n - 1) as f32) / n as f32;
+    let tile = match wide {
+        true => {
+            let height = each.min(BESIDE / ASPECT);
+            size(height * ASPECT, height)
+        }
+        false => {
+            let width = each.min(BESIDE);
+            size(width, width / ASPECT)
+        }
+    };
+    let side = if wide { tile.height } else { tile.width };
+    let start = (long - side * n as f32 - gap * (n - 1) as f32) / 2.;
+    let along = |i: usize| start + (side + gap) * i as f32;
+    let (share, at): (_, Box<dyn Fn(usize) -> Point<Pixels>>) = match wide {
+        true => (
+            size(stage.width - tile.width - gap, stage.height),
+            Box::new(|i| point(stage.width - tile.width, along(i))),
+        ),
+        false => (
+            size(stage.width, stage.height - tile.height - gap),
+            Box::new(|i| point(along(i), stage.height - tile.height)),
+        ),
+    };
+    (Bounds::new(point(px(0.), px(0.)), share), (0..n).map(|i| Bounds::new(at(i), tile)).collect())
 }
 
 /// Bounds for `n` equal tiles filling `stage`, `gap` apart. Picks the column count whose cells
@@ -131,6 +166,24 @@ mod tests {
         assert_eq!(pair[0], whole);
         assert_eq!(pair[1], Bounds::new(point(px(788.), px(418.)), size(px(160.), px(90.))));
         assert_eq!(people(3, corner, stage, px(1.)), grid(4, stage, px(1.)));
+    }
+
+    /// web/src/lib/lib.test.ts has the same numbers.
+    #[test]
+    fn a_shared_screen_leaves_a_column_for_people() {
+        let stage = size(px(960.), px(520.));
+        let (share, people) = with_share(2, stage, px(1.));
+        assert_eq!(share, Bounds::new(point(px(0.), px(0.)), size(px(767.), px(520.))));
+        assert_eq!(people[0], Bounds::new(point(px(768.), px(151.5)), size(px(192.), px(108.))));
+        assert_eq!(people[1].origin.y, px(260.5));
+        // Nine still fit, in a window either way up.
+        for stage in [stage, size(px(520.), px(960.))] {
+            let (share, people) = with_share(9, stage, px(1.));
+            let whole = Bounds::new(point(px(0.), px(0.)), stage);
+            assert!(people.iter().all(|tile| whole.dilate(px(0.01)).contains(&tile.origin)));
+            assert!(people[8].right() <= stage.width + px(0.01) && people[8].bottom() <= stage.height + px(0.01));
+            assert!(people.iter().all(|tile| !share.intersects(tile)));
+        }
     }
 
     #[test]
