@@ -9,8 +9,9 @@ profile="${PROFILE:-debug}"
 cargo build -p aerogel $([ "$profile" = release ] && echo --release)
 
 rm -rf dist/Aerogel.app
-mkdir -p dist/Aerogel.app/Contents/MacOS
+mkdir -p dist/Aerogel.app/Contents/{MacOS,Resources}
 cp bundle/Info.plist dist/Aerogel.app/Contents/
+cp bundle/Aerogel.icns dist/Aerogel.app/Contents/Resources/
 cp "target/$profile/aerogel" dist/Aerogel.app/Contents/MacOS/
 
 codesign --force --options runtime --entitlements bundle/Aerogel.entitlements \
