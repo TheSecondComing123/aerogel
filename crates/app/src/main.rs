@@ -1620,16 +1620,11 @@ impl Stage {
                         button("again", Some(icon::AGAIN), word, true)
                             .on_click(cx.listener(|this, _, _, cx| this.rejoin(cx)))
                     }))
-                    // Our own call is the one we just left.
-                    .children((!self.fresh || again.is_none()).then(|| {
-                        button("new", Some(icon::CAMERA), "new call", again.is_none())
+                    .child(
+                        button("home", None, "home", again.is_none())
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.wait_at(Link::mine(&host()), true, window, cx)
-                            }))
-                    }))
-                    .child(
-                        button("close", None, "close", false)
-                            .on_click(|_, window, _| window.remove_window()),
+                            })),
                     ),
             );
         // The words come up as the call goes.
