@@ -16,6 +16,7 @@ import {
 import { SvelteSet } from 'svelte/reactivity';
 import { readDoor } from './door.ts';
 import { address } from './link.ts';
+import { pieces, type Piece } from './math.ts';
 import E2EEWorker from 'livekit-client/e2ee-worker?worker';
 
 export type Person = {
@@ -37,6 +38,8 @@ export type Message = {
 	text: string;
 	/** The address, if the message is one and nothing else. */
 	link?: string;
+	/** Set if there is math in it. */
+	pieces?: Piece[];
 	/** It didn't get out. */
 	lost?: boolean;
 };
@@ -73,11 +76,11 @@ export class Call {
 	camera = $state.raw<LocalVideoTrack>();
 	micOn = $state(false);
 	cameraOn = $state(false);
+	/** Unmuted only for as long as space is down. */
+	held = $state(false);
 	/** The browser is still starting them, or asking. */
 	starting = $state(false);
 	/** What the browser wouldn't give us. */
-	/** Unmuted only for as long as space is down. */
-	held = $state(false);
 	missing = $state<string>();
 	/** Said while we can't see or hear someone, because of a different key or none. */
 	readonly mismatch = $derived.by(() => {
@@ -172,14 +175,11 @@ export class Call {
 	}
 
 	async toggleMic() {
+		this.held = false;
 		await (this.micOn ? this.mic?.mute() : this.mic?.unmute());
 		this.#lookAtUs();
 	}
-		this.held = false;
 
-	async toggleCamera() {
-		await (this.cameraOn ? this.camera?.mute() : this.camera?.unmute());
-		this.#lookAtUs();
 	/** Push to talk: unmuted for as long as it is held. */
 	async talk(on: boolean) {
 		if (on ? this.micOn || !this.mic : !this.held) return;
@@ -188,6 +188,9 @@ export class Call {
 		this.#lookAtUs();
 	}
 
+	async toggleCamera() {
+		await (this.cameraOn ? this.camera?.mute() : this.camera?.unmute());
+		this.#lookAtUs();
 	}
 
 	async toggleShare() {
@@ -216,7 +219,10 @@ export class Call {
 
 	#add(message: Message) {
 		this.written++;
-		this.messages = [...this.messages.slice(1 - KEPT), { ...message, link: address(message.text) }];
+		const link = address(message.text);
+		const parts = link ? [] : pieces(message.text);
+		const math = parts.some((part) => 'math' in part);
+		this.messages = [...this.messages.slice(1 - KEPT), { ...message, link, pieces: math ? parts : undefined }];
 	}
 
 	async join(name: string) {

@@ -27,6 +27,7 @@
 		"vite": "^8.3.8"
 	},
 	"dependencies": {
+		"katex": "^0.19.1",
 		"livekit-client": "^2.26.3",
 		"livekit-server-sdk": "^2.21.0"
 	},

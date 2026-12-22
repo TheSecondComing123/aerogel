@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { beside, people, withShare } from './layout.ts';
 import { address, keyIn } from './link.ts';
+import { pieces } from './math.ts';
 
 test('one other person fills the stage with us in the corner', () => {
 	assert.deepEqual(people(1, 960, 520, 1), [
@@ -14,6 +15,20 @@ test('five tiles sit three over two, the short row centered', () => {
 	const boxes = people(4, 1002, 501, 1);
 	assert.equal(new Set(boxes.map((b) => b.y)).size, 2);
 	assert.equal(boxes[3].x, 1002 - boxes[4].x - boxes[4].w);
+});
+
+// The same cases as in crates/app/src/math.rs.
+test('finds formulas', () => {
+	const [m, d] = [false, true].map((display) => (math: string) => ({ math, display }));
+	const t = (text: string) => ({ text });
+	assert.deepEqual(pieces('so $x^2$, right'), [t('so '), m('x^2'), t(', right')]);
+	assert.deepEqual(pieces('$$\\int x$$'), [d('\\int x')]);
+	assert.deepEqual(pieces('\\(a\\) \\[b\\]'), [m('a'), t(' '), d('b')]);
+	assert.deepEqual(pieces('$n$th'), [m('n'), t('th')]);
+	assert.deepEqual(pieces('$\\text{\\$5}$'), [m('\\text{\\$5}')]);
+	assert.deepEqual(pieces('é $é$ é'), [t('é '), m('é'), t(' é')]);
+	const plain = ["it's $5 and $10", '$5-$10', '$5 (not $3)', '\\$x$', '$', '$$', '$$$$', '$ x $', '$x', '\\(x', '\\', 'é'];
+	for (const text of plain) assert.deepEqual(pieces(text), [t(text)]);
 });
 
 test('only a whole address is a link', () => {

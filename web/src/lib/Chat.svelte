@@ -27,6 +27,15 @@
 			<p class={{ lost: message.lost }}>
 				{#if message.link}
 					<a href={message.link} target="_blank" rel="noopener noreferrer">{message.text}</a>
+				{:else if message.pieces}
+					<!-- Fetched with the first formula: few calls have one. -->
+					{#await import('./Formulas.svelte')}
+						{message.text}
+					{:then { default: Formulas }}
+						<Formulas text={message.text} pieces={message.pieces} />
+					{:catch}
+						{message.text}
+					{/await}
 				{:else}
 					{message.text}
 				{/if}
