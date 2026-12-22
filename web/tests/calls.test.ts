@@ -353,8 +353,8 @@ test('alone there is a link to send', async () => {
 	const ana = await join(url, 'Ana');
 	const alone = (text: string) => ana.locator('.alone', { hasText: text }).waitFor();
 	await alone("you're the only one here");
-	await click(ana, 'copy link');
-	await ana.locator('.alone', { hasText: 'copied' }).waitFor();
+	await ana.locator('.alone').getByLabel('copy link').click();
+	await ana.locator('.alone').getByLabel('copied').waitFor();
 	assert.equal(await ana.evaluate(() => navigator.clipboard.readText()), url);
 	await ana.setViewportSize({ width: 360, height: 640 });
 	await ana.waitForTimeout(700);
@@ -520,7 +520,7 @@ test('a call starts from the front page, and another once it is over', async () 
 	await page.locator('h1', { hasText: 'you left' }).waitFor();
 	assert.equal(await page.locator('button', { hasText: 'start a new call' }).count(), 0, 'it would be the same one');
 	await page.locator('header a').click();
-	await click(page, 'copy it');
+	await page.getByLabel('copy link').click();
 	assert.equal(await page.evaluate(() => navigator.clipboard.readText()), first);
 	await click(page, 'start a call');
 	assert.equal(await enter(), first, 'our link lasts');

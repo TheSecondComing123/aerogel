@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Copy from '#lib/Copy.svelte';
 	import Front from '#lib/Front.svelte';
 	import { mine, renew } from '#lib/link.ts';
 	import Paste from '#lib/Paste.svelte';
@@ -6,11 +7,6 @@
 
 	let ours = $state(mine());
 	let done = $state('');
-
-	async function copy() {
-		await navigator.clipboard.writeText(`${location.origin}/r/${ours!.room}#${ours!.key}`);
-		done = 'copied.';
-	}
 
 	async function change() {
 		if (!confirm("get a new link?\n\nthe one you've shared won't lead to you anymore.")) return;
@@ -26,7 +22,7 @@
 	{#if ours}
 		<p class="ours">
 			<span role="status">{done || 'your link stays the same.'}</span>
-			<button onclick={copy}>copy it</button>
+			<Copy link={`${location.origin}/r/${ours.room}#${ours.key}`} />
 			<button onclick={change}>get a new one</button>
 		</p>
 	{/if}
@@ -43,12 +39,12 @@
 		font-size: 13px;
 	}
 
-	.ours button {
+	.ours :global(button) {
 		padding: 4px 6px;
 		color: var(--accent);
 	}
 
-	.ours button:first-of-type {
+	.ours :global(button:first-of-type) {
 		margin-left: 2px;
 	}
 </style>

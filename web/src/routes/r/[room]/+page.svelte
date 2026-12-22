@@ -17,6 +17,7 @@
 	import Icon from '#lib/Icon.svelte';
 	import { beside, people, SHOWN, withShare } from '#lib/layout.ts';
 	import { keyIn, mine } from '#lib/link.ts';
+	import Copy from '#lib/Copy.svelte';
 	import Devices from '#lib/Devices.svelte';
 	import Paste from '#lib/Paste.svelte';
 	import Start from '#lib/Start.svelte';
@@ -82,13 +83,6 @@
 						? 'locked'
 						: '')
 	);
-	/** Set while the button says the link was copied. */
-	let copied = $state<ReturnType<typeof setTimeout>>();
-	async function copy() {
-		await navigator.clipboard.writeText(location.href);
-		clearTimeout(copied);
-		copied = setTimeout(() => (copied = undefined), 1500);
-	}
 
 	const onMac = navigator.platform.startsWith('Mac') && navigator.maxTouchPoints === 0;
 	const inApp = $derived(`aerogel://${location.host}/r/${params.room}${hash}`);
@@ -182,7 +176,7 @@
 {:else if !call.supported}
 	<Front title="this browser can't join" detail="it can't encrypt calls. try a newer chrome or safari." scene="left">
 		<div class="acts">
-			<button class="main" onclick={copy}><span class="longest" data-longest="copy link">{copied ? 'copied' : 'copy link'}</span></button>
+			<Copy link={location.href} main />
 		</div>
 	</Front>
 {:else if call.stage.at === 'over'}
@@ -251,7 +245,7 @@
 						<p>{call.shut ? 'the call is locked, so nobody new can join.' : 'anyone with the link can join.'}</p>
 					</div>
 					{#if !call.shut}
-						<button class="main copy" onclick={copy}><span class="longest" data-longest="copy link">{copied ? 'copied' : 'copy link'}</span></button>
+						<Copy link={location.href} main />
 					{/if}
 				</div>
 			{/if}
@@ -477,11 +471,6 @@
 
 	.alone h1 {
 		font-size: 15px;
-	}
-
-	.copy {
-		flex: none;
-		padding: 7px 14px;
 	}
 
 	/* The words get the sides, so the buttons hold still when they change. */
