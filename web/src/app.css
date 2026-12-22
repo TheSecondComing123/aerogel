@@ -1,0 +1,104 @@
+/* The same colors and sizes as the app's default theme, crates/app/src/theme.rs. */
+:root {
+	--base: #121820;
+	--ink: #dce4ec;
+	--quiet: #8a96a3;
+	--leave: #f08a72;
+	--accent: #8cc4f0;
+	--label: #0c1016b3;
+	color: var(--ink);
+	background: var(--base);
+	font: 13px/1.4 system-ui, sans-serif;
+}
+
+* {
+	box-sizing: border-box;
+}
+
+body,
+h1,
+p {
+	margin: 0;
+}
+
+h1 {
+	font-size: 17px;
+	font-weight: 500;
+}
+
+/* A few words in the middle of the window. */
+.words {
+	min-height: 100dvh;
+	display: grid;
+	place-content: center;
+	gap: 5px;
+	padding: 24px;
+}
+
+.words p {
+	color: var(--quiet);
+}
+
+button,
+input {
+	font: inherit;
+	color: inherit;
+}
+
+button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	padding: 5px 10px;
+	border: 0;
+	border-radius: 5px;
+	background: none;
+	cursor: pointer;
+}
+
+button:disabled {
+	cursor: default;
+	opacity: 0.5;
+}
+
+button.main {
+	padding-inline: 12px;
+	background: var(--accent);
+	color: var(--base);
+}
+
+button.off {
+	color: var(--leave);
+	background: rgb(from var(--leave) r g b / 0.14);
+}
+
+button.leave {
+	color: var(--leave);
+}
+
+@media (hover: hover) {
+	button:not(.main, .off, :disabled):hover {
+		background: rgb(from var(--ink) r g b / 0.08);
+	}
+
+	button.main:not(:disabled):hover {
+		opacity: 0.88;
+	}
+}
+
+:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+
+/* Fingers need more room than a mouse. */
+@media (pointer: coarse) {
+	:root {
+		font-size: 15px;
+	}
+
+	button {
+		min-height: 44px;
+	}
+}

@@ -1,0 +1,241 @@
+import {
+	createLocalTracks,
+	DisconnectReason,
+	ExternalE2EEKeyProvider,
+	isE2EESupported,
+	type LocalAudioTrack,
+	type LocalTrack,
+	type LocalVideoTrack,
+	type Participant,
+	Room,
+	RoomEvent,
+	Track,
+	VideoPresets
+} from 'livekit-client';
+import { SvelteSet } from 'svelte/reactivity';
+import E2EEWorker from 'livekit-client/e2ee-worker?worker';
+
+export type Person = {
+	id: string;
+	name: string;
+	video?: Track;
+	muted: boolean;
+	talking: boolean;
+};
+
+export type Stage =
+	| { at: 'door'; problem?: string }
+	| { at: 'joining' }
+	| { at: 'call'; back: boolean }
+	| { at: 'over'; title: string; detail: string };
+
+/** One visit to a call: getting ready, being in it, and how it ended. */
+export class Call {
+	stage = $state<Stage>({ at: 'door' });
+	others = $state.raw<Person[]>([]);
+	talking = $state(false);
+	mic = $state.raw<LocalAudioTrack>();
+	camera = $state.raw<LocalVideoTrack>();
+	micOn = $state(false);
+	cameraOn = $state(false);
+	/** What the browser wouldn't give us. */
+	missing = $state<string>();
+	/** Said while we can't decrypt someone: one of us has a different key. */
+	readonly mismatch = $derived.by(() => {
+		const locked = this.others.filter((person) => this.#locked.has(person.id));
+		if (!locked.length) return;
+		if (this.others.length === 1)
+			return `you and ${locked[0].name} have different links, so you can't hear each other.`;
+		if (locked.length === this.others.length)
+			return "this link's key doesn't fit. ask for the link again.";
+		return `${locked.map((person) => person.name).join(', ')} joined with a different link.`;
+	});
+	/** The browser wants a click before it plays sound. */
+	silent = $state(false);
+
+	readonly supported = isE2EESupported();
+	#room?: Room;
+	#gone = false;
+	#locked = new SvelteSet<string>();
+	#speakers = document.createElement('div');
+
+	constructor(
+		readonly id: string,
+		readonly key: string
+	) {}
+
+	/** Turns on the camera and microphone, only shown to us until we join. */
+	async prepare() {
+		const video = { resolution: VideoPresets.h720.resolution };
+		// Together, so the browser asks once. One of them missing must not cost us the other.
+		const tracks = await createLocalTracks({ audio: true, video }).catch(async () => {
+			const each = await Promise.allSettled([
+				createLocalTracks({ audio: true }),
+				createLocalTracks({ video })
+			]);
+			return each.flatMap((got) => (got.status === 'fulfilled' ? got.value : []));
+		});
+		if (this.#gone) return tracks.forEach((track) => track.stop());
+		for (const track of tracks) this.#own(track);
+		this.missing =
+			this.mic && this.camera
+				? undefined
+				: `no ${[!this.camera && 'camera', !this.mic && 'microphone'].filter(Boolean).join(' or ')}. check this site's permissions, or join without.`;
+	}
+
+	#own(track: LocalTrack) {
+		if (track.kind === Track.Kind.Audio) this.mic = track as LocalAudioTrack;
+		else this.camera = track as LocalVideoTrack;
+		this.micOn = !!this.mic && !this.mic.isMuted;
+		this.cameraOn = !!this.camera && !this.camera.isMuted;
+	}
+
+	async toggleMic() {
+		await (this.micOn ? this.mic?.mute() : this.mic?.unmute());
+		this.micOn = !!this.mic && !this.mic.isMuted;
+	}
+
+	async toggleCamera() {
+		await (this.cameraOn ? this.camera?.mute() : this.camera?.unmute());
+		this.cameraOn = !!this.camera && !this.camera.isMuted;
+	}
+
+	async join(name: string) {
+		this.stage = { at: 'joining' };
+		try {
+			await this.#connect(name);
+		} catch (e) {
+			console.error(e);
+			this.#room?.disconnect();
+			this.stage = { at: 'door', problem: "couldn't get in. try again in a moment." };
+		}
+	}
+
+	async #connect(name: string) {
+		const response = await fetch('/api/token', {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ room: this.id, name })
+		});
+		if (!response.ok) throw new Error(`token: ${response.status}`);
+		const { url, token } = await response.json();
+
+		const keyProvider = new ExternalE2EEKeyProvider();
+		// The app reads the key as text too; bytes would be stretched another way.
+		await keyProvider.setKey(this.key);
+		const room = new Room({
+			encryption: { keyProvider, worker: new E2EEWorker() },
+			adaptiveStream: true,
+			dynacast: true,
+			// The app uses two as well: with one, someone's picture sometimes froze at the start.
+			singlePeerConnection: false,
+			publishDefaults: { videoCodec: 'h264' }
+		});
+		this.#room = room;
+		await room.setE2EEEnabled(true);
+		this.#locked.clear();
+
+		const look = () => this.#look(room);
+		for (const event of [
+			RoomEvent.ParticipantConnected,
+			RoomEvent.ParticipantDisconnected,
+			RoomEvent.ParticipantNameChanged,
+			RoomEvent.TrackPublished,
+			RoomEvent.TrackUnpublished,
+			RoomEvent.TrackMuted,
+			RoomEvent.TrackUnmuted,
+			RoomEvent.ActiveSpeakersChanged
+		] as const)
+			room.on(event, look);
+		room
+			.on(RoomEvent.TrackSubscribed, (track) => {
+				if (track.kind === Track.Kind.Audio) this.#speakers.append(track.attach());
+				look();
+			})
+			.on(RoomEvent.TrackUnsubscribed, (track) => {
+				for (const el of track.detach()) if (track.kind === Track.Kind.Audio) el.remove();
+				look();
+			})
+			.on(RoomEvent.EncryptionError, (e, who) => {
+				console.error(e);
+				if (who) this.#locked.add(who.identity);
+			})
+			.on(RoomEvent.AudioPlaybackStatusChanged, () => (this.silent = !room.canPlaybackAudio))
+			.on(RoomEvent.Reconnecting, () => (this.stage = { at: 'call', back: false }))
+			.on(RoomEvent.Reconnected, () => {
+				this.stage = { at: 'call', back: true };
+				look();
+			})
+			.on(RoomEvent.Disconnected, (reason) => this.#over(reason));
+
+		await room.connect(url, token);
+		if (this.#gone) return void room.disconnect();
+		this.stage = { at: 'call', back: true };
+		look();
+		await Promise.all(
+			[this.mic, this.camera].map((track) => track && room.localParticipant.publishTrack(track))
+		);
+	}
+
+	#look(room: Room) {
+		const person = (p: Participant): Person => {
+			const camera = p.getTrackPublication(Track.Source.Camera);
+			return {
+				id: p.identity,
+				name: p.name || 'someone',
+				video: camera?.isMuted ? undefined : camera?.track,
+				muted: !p.isMicrophoneEnabled,
+				talking: p.isSpeaking && p.isMicrophoneEnabled
+			};
+		};
+		this.others = [...room.remoteParticipants.values()]
+			.sort((a, b) => (a.joinedAt?.getTime() ?? 0) - (b.joinedAt?.getTime() ?? 0))
+			.map(person);
+		this.talking = room.localParticipant.isSpeaking && this.micOn;
+	}
+
+	#over(reason?: DisconnectReason) {
+		// A join that failed says so itself.
+		if (this.stage.at !== 'call') return;
+		this.#stop();
+		this.stage =
+			reason === DisconnectReason.CLIENT_INITIATED
+				? { at: 'over', title: 'you left', detail: '' }
+				: reason === DisconnectReason.PARTICIPANT_REMOVED || reason === DisconnectReason.ROOM_DELETED
+					? { at: 'over', title: 'the call was closed', detail: '' }
+					: {
+							at: 'over',
+							title: 'connection lost',
+							detail: "it dropped, and couldn't get back in."
+						};
+	}
+
+	hear() {
+		this.#room?.startAudio();
+	}
+
+	leave() {
+		this.#room?.disconnect();
+	}
+
+	/** Back to the start, with the camera on again. */
+	again() {
+		this.stage = { at: 'door' };
+		return this.prepare();
+	}
+
+	/** The page is going away. */
+	close() {
+		this.#gone = true;
+		this.#room?.disconnect();
+		this.#stop();
+	}
+
+	#stop() {
+		this.mic?.stop();
+		this.camera?.stop();
+		this.mic = this.camera = undefined;
+		this.micOn = this.cameraOn = false;
+		this.others = [];
+	}
+}

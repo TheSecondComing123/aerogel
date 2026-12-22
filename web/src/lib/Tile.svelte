@@ -1,0 +1,101 @@
+<script lang="ts">
+	import micOff from '@phosphor-icons/core/assets/fill/microphone-slash-fill.svg?raw';
+	import type { Track } from 'livekit-client';
+	import Icon from './Icon.svelte';
+
+	type Props = {
+		name: string;
+		video?: Track;
+		mirrored?: boolean;
+		muted?: boolean;
+		talking?: boolean;
+	};
+	let { name, video, mirrored = false, muted = false, talking = false }: Props = $props();
+
+	let picture = $state({ w: 0, h: 0 });
+	let tile = $state({ w: 0, h: 0 });
+	// Crop a little to fill the tile, but never cut a phone's upright picture down to a strip.
+	const whole = $derived(picture.h > picture.w !== tile.h > tile.w);
+
+	function show(track: Track) {
+		return (el: HTMLVideoElement) => {
+			track.attach(el);
+			// A track that starts late may set this itself. Its sound has its own element.
+			el.muted = true;
+			return () => void track.detach(el);
+		};
+	}
+</script>
+
+<div class="tile" bind:clientWidth={tile.w} bind:clientHeight={tile.h}>
+	{#if video}
+		<video
+			{@attach show(video)}
+			class={{ mirrored, whole }}
+			muted
+			playsinline
+			onresize={(e) => (picture = { w: e.currentTarget.videoWidth, h: e.currentTarget.videoHeight })}
+		></video>
+	{/if}
+	<span class={["name", { talking }]}>
+		{#if muted}<Icon svg={micOff} /><span class="hidden">muted</span>{/if}
+		<span class="text">{name}</span>
+	</span>
+</div>
+
+<style>
+	.tile {
+		position: relative;
+		width: 100%;
+		height: 100%;
+		overflow: hidden;
+		background: #4d5b6b;
+	}
+
+	video {
+		display: block;
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+	}
+
+	video.whole {
+		object-fit: contain;
+		background: var(--base);
+	}
+
+	video.mirrored {
+		transform: scaleX(-1);
+	}
+
+	.name {
+		position: absolute;
+		left: 8px;
+		bottom: 8px;
+		max-width: calc(100% - 16px);
+		display: flex;
+		align-items: center;
+		gap: 5px;
+		padding: 2px 7px 3px;
+		border-radius: 4px;
+		background: var(--label);
+		font-size: 15px;
+	}
+
+	.name.talking {
+		background: var(--accent);
+		color: var(--base);
+		font-weight: 700;
+	}
+
+	.text {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.hidden {
+		position: absolute;
+		clip-path: inset(50%);
+	}
+</style>

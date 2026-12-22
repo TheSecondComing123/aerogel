@@ -1,0 +1,250 @@
+<script lang="ts">
+	import mic from '@phosphor-icons/core/assets/duotone/microphone-duotone.svg?raw';
+	import micOff from '@phosphor-icons/core/assets/duotone/microphone-slash-duotone.svg?raw';
+	import leave from '@phosphor-icons/core/assets/duotone/phone-disconnect-duotone.svg?raw';
+	import camera from '@phosphor-icons/core/assets/duotone/video-camera-duotone.svg?raw';
+	import cameraOff from '@phosphor-icons/core/assets/duotone/video-camera-slash-duotone.svg?raw';
+	import { Call } from '#lib/call.svelte.ts';
+	import Icon from '#lib/Icon.svelte';
+	import { people } from '#lib/layout.ts';
+	import { keyIn } from '#lib/link.ts';
+	import Tile from '#lib/Tile.svelte';
+	import type { PageProps } from './$types';
+
+	let { params }: PageProps = $props();
+
+	let hash = $state(location.hash);
+	const key = $derived(keyIn(hash));
+	// A different link in the same tab is a different call.
+	const call = $derived(key ? new Call(params.room, key) : undefined);
+	$effect(() => {
+		const now = call;
+		if (now?.supported) now.prepare();
+		return () => now?.close();
+	});
+
+	let name = $state(localStorage.getItem('name') ?? '');
+	let size = $state({ w: 0, h: 0 });
+	/** The others in the order they came, then us. */
+	const seats = $derived(
+		people(call?.others.length ?? 0, size.w, size.h, 1).map((box, i) => ({
+			...box,
+			person: call?.others[i]
+		}))
+	);
+	const onMac = navigator.platform.startsWith('Mac') && navigator.maxTouchPoints === 0;
+	const inApp = $derived(`aerogel://${location.host}/r/${params.room}${hash}`);
+
+	function join(event: SubmitEvent) {
+		event.preventDefault();
+		localStorage.setItem('name', name.trim());
+		call?.join(name.trim());
+	}
+</script>
+
+<svelte:head><title>aerogel</title></svelte:head>
+<svelte:window onhashchange={() => (hash = location.hash)} />
+
+{#snippet switches(call: Call)}
+	<button type="button" class={{ off: !call.micOn }} disabled={!call.mic} onclick={() => call.toggleMic()}>
+		<Icon svg={call.micOn ? mic : micOff} />
+		{!call.mic ? 'no mic' : call.micOn ? 'mute' : 'unmute'}
+	</button>
+	<button
+		type="button"
+		class={{ off: !call.cameraOn }}
+		disabled={!call.camera}
+		onclick={() => call.toggleCamera()}
+	>
+		<Icon svg={call.cameraOn ? camera : cameraOff} />
+		{!call.camera ? 'no camera' : call.cameraOn ? 'stop camera' : 'start camera'}
+	</button>
+{/snippet}
+
+{#if !call}
+	<main class="words">
+		<h1>this link is cut off</h1>
+		<p>the end of it is missing. copy the whole link and open it again.</p>
+	</main>
+{:else if !call.supported}
+	<main class="words">
+		<h1>this browser can't join</h1>
+		<p>it can't encrypt calls. try a newer chrome or safari.</p>
+	</main>
+{:else if call.stage.at === 'over'}
+	<main class="words">
+		<h1>{call.stage.title}</h1>
+		{#if call.stage.detail}<p>{call.stage.detail}</p>{/if}
+		<div class="again"><button class="main" onclick={() => call.again()}>rejoin</button></div>
+	</main>
+{:else if call.stage.at === 'call'}
+	<main class="call">
+		<div class="stage" bind:clientWidth={size.w} bind:clientHeight={size.h}>
+			{#each seats as { x, y, w, h, person } (person?.id ?? 'us')}
+				<div
+					class={['place', { corner: !person && seats.length === 2 }]}
+					style:width="{w}px"
+					style:height="{h}px"
+					style:translate="{x}px {y}px"
+				>
+					{#if person}
+						<Tile {...person} />
+					{:else}
+						<Tile
+							name="you"
+							mirrored
+							video={call.cameraOn ? call.camera : undefined}
+							muted={!call.micOn}
+							talking={call.talking}
+						/>
+					{/if}
+				</div>
+			{/each}
+		</div>
+		<div class="bar">
+			{#if !call.stage.back}
+				<span class="note" role="status">reconnecting</span>
+			{:else if call.mismatch}
+				<span class="note" role="status">{call.mismatch}</span>
+			{:else if call.silent}
+				<button class="main" onclick={() => call.hear()}>turn on sound</button>
+			{/if}
+			{@render switches(call)}
+			<button class="leave" onclick={() => call.leave()}><Icon svg={leave} /> leave</button>
+		</div>
+	</main>
+{:else}
+	<main class="door">
+		<div class="mirror">
+			<Tile
+				name={name.trim() || 'you'}
+				mirrored
+				video={call.cameraOn ? call.camera : undefined}
+				muted={!call.micOn}
+			/>
+		</div>
+		<div class="switches">{@render switches(call)}</div>
+		{#if call.missing}<p class="quiet">{call.missing}</p>{/if}
+		<form onsubmit={join}>
+			<label for="name">your name</label>
+			<div class="row">
+				<input id="name" bind:value={name} required maxlength="40" pattern=".*\S.*" autocomplete="name" />
+				<button class="main" disabled={call.stage.at === 'joining'}>
+					{call.stage.at === 'joining' ? 'joining' : 'join'}
+				</button>
+			</div>
+			{#if call.stage.at === 'door' && call.stage.problem}
+				<p class="problem" role="alert">{call.stage.problem}</p>
+			{/if}
+		</form>
+		{#if onMac}<p class="quiet">have the app? <a href={inApp}>open it in aerogel</a></p>{/if}
+	</main>
+{/if}
+
+<style>
+	.again {
+		margin-top: 13px;
+	}
+
+	.door {
+		min-height: 100dvh;
+		width: min(100%, 460px);
+		margin: auto;
+		padding: 24px;
+		display: flex;
+		flex-direction: column;
+		justify-content: center;
+		gap: 10px;
+	}
+
+	.mirror {
+		aspect-ratio: 16 / 9;
+		overflow: hidden;
+		border-radius: 5px;
+	}
+
+	.switches {
+		display: flex;
+		gap: 4px;
+		/* Lines the first icon up with the picture. */
+		margin-left: -10px;
+	}
+
+	form {
+		display: grid;
+		gap: 5px;
+		margin-top: 8px;
+	}
+
+	label,
+	.quiet {
+		color: var(--quiet);
+	}
+
+	.row {
+		display: flex;
+		gap: 8px;
+	}
+
+	input {
+		flex: 1;
+		min-width: 0;
+		padding: 5px 10px;
+		border: 1px solid rgb(from var(--ink) r g b / 0.4);
+		border-radius: 5px;
+		background: none;
+	}
+
+	/* Safari zooms the page into smaller inputs. */
+	@media (pointer: coarse) {
+		input {
+			font-size: 16px;
+		}
+	}
+
+	.problem {
+		color: var(--leave);
+	}
+
+	a {
+		color: var(--ink);
+	}
+
+	.call {
+		height: 100dvh;
+		display: flex;
+		flex-direction: column;
+	}
+
+	.stage {
+		position: relative;
+		flex: 1;
+		min-height: 0;
+		overflow: hidden;
+	}
+
+	.place {
+		position: absolute;
+		inset: 0 auto auto 0;
+	}
+
+	.place.corner {
+		z-index: 1;
+		outline: 1px solid var(--base);
+	}
+
+	.bar {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: center;
+		gap: 2px 8px;
+		min-height: 44px;
+		padding-bottom: env(safe-area-inset-bottom);
+	}
+
+	.note {
+		padding-inline: 10px;
+		color: var(--quiet);
+	}
+</style>
