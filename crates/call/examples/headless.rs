@@ -54,6 +54,10 @@ fn main() {
                     println!("device {:?} {} used {}", device.name, device.id, device.used);
                 }
             }
+            call::Event::OwnVoice { step } => {
+                let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis();
+                println!("{now} own voice step {step}")
+            }
             call::Event::MicUnavailable => println!("mic unavailable"),
             call::Event::CameraUnavailable => println!("camera unavailable"),
             call::Event::ParticipantLeft { id } => println!("left {id}"),

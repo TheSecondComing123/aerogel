@@ -382,6 +382,7 @@ impl Stage {
                         self.drawn.clear();
                         self.leaving.clear();
                         self.me.frame = None;
+                        self.me.voice = 0;
                         self.me.motion = None;
                     }
                     call::State::Connecting => {}
@@ -435,6 +436,7 @@ impl Stage {
                     picker.fill(mics, cameras);
                 }
             }
+            call::Event::OwnVoice { step } => self.me.voice = step,
             call::Event::MicUnavailable => self.mic = Device::Unavailable,
             call::Event::CameraUnavailable => self.camera = Device::Unavailable,
             call::Event::VideoAdded { .. } => unreachable!("handled by the event loop"),
