@@ -79,6 +79,7 @@ impl Stage {
         self.asked = None;
         self.grab = None;
         self.watch();
+        self.call.watch_shares(!fold);
         cx.notify();
         let stage = cx.entity();
         // Drawing the new window needs the stage, which is busy until this returns.
