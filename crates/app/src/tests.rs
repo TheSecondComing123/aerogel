@@ -5,8 +5,8 @@ use gpui::{Entity, KeyUpEvent, Keystroke, Modifiers, TestAppContext, VisualTestC
 
 use super::*;
 
-/// In a call with one other person, muted if `muted`.
-fn call(muted: bool, cx: &mut TestAppContext) -> (Entity<Stage>, &mut VisualTestContext) {
+/// At the door, with no name and no link yet.
+fn door(cx: &mut TestAppContext) -> (Entity<Stage>, &mut VisualTestContext) {
     static QUIET: Once = Once::new();
     QUIET.call_once(|| {
         let theme = std::env::temp_dir().join(format!("aerogel-test-{}/theme.toml", std::process::id()));
@@ -35,15 +35,25 @@ fn call(muted: bool, cx: &mut TestAppContext) -> (Entity<Stage>, &mut VisualTest
         stage.bars = motion::Fade::still(1.);
         stage.follow_keys(window, cx);
         window.focus(&stage.focus.clone(), cx);
+        stage
+    });
+    cx.simulate_resize(size(px(960.), px(600.)));
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    (stage, cx)
+}
+
+/// In a call with one other person, muted if `muted`.
+fn call(muted: bool, cx: &mut TestAppContext) -> (Entity<Stage>, &mut VisualTestContext) {
+    let (stage, cx) = door(cx);
+    stage.update(cx, |stage, cx| {
         stage.apply(call::Event::State(call::State::Connected), cx);
         stage.apply(call::Event::ParticipantJoined { id: "ana".into(), name: "Ana".into() }, cx);
         if muted {
             stage.toggle_mic();
         }
-        stage
+        cx.notify();
     });
-    cx.simulate_resize(size(px(960.), px(600.)));
-    cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
     (stage, cx)
 }
@@ -186,4 +196,56 @@ fn the_chat_follows_its_edge(cx: &mut TestAppContext) {
     assert_eq!(drag(10.), (px(600.), px(360.)));
     assert_eq!(drag(950.), (px(200.), px(760.)));
     assert_eq!(kept::Kept::load().chat, Some(200.));
+}
+
+#[gpui::test]
+fn clicking_a_button_leaves_the_message_alone(cx: &mut TestAppContext) {
+    let (stage, cx) = call(false, cx);
+    click("chat", cx);
+    cx.simulate_input("hi");
+    click("mic", cx);
+    press(cx);
+    assert!(!talking(&stage, cx), "it is a letter in a message");
+    release(cx);
+    cx.simulate_input("there");
+    assert!(typed(&stage, cx).ends_with("there"));
+}
+
+#[gpui::test]
+fn a_message_waits_for_the_connection(cx: &mut TestAppContext) {
+    let (stage, cx) = call(false, cx);
+    let state = |state, cx: &mut VisualTestContext| {
+        stage.update(cx, |stage, cx| stage.apply(call::Event::State(state), cx));
+        cx.simulate_keystrokes("enter");
+    };
+    click("chat", cx);
+    cx.simulate_input("hi");
+    state(call::State::Reconnecting, cx);
+    assert_eq!(typed(&stage, cx), "hi");
+    state(call::State::Connected, cx);
+    assert_eq!(typed(&stage, cx), "");
+}
+
+#[gpui::test]
+fn enter_joins_after_clicking_a_switch(cx: &mut TestAppContext) {
+    let (stage, cx) = door(cx);
+    stage.update_in(cx, |stage, window, cx| stage.wait_at(Link::fresh("localhost:1"), true, window, cx));
+    cx.simulate_input("Ana");
+    click("camera", cx);
+    cx.simulate_keystrokes("enter");
+    assert!(stage.read_with(cx, |stage, _| stage.state == call::State::Connecting));
+    let link = stage.read_with(cx, |stage, _| stage.invite.clone().unwrap());
+    assert_eq!(Link::read(&link.web()), Some(link), "still ours after quitting");
+}
+
+#[gpui::test]
+fn sharing_starts_with_a_pick(cx: &mut TestAppContext) {
+    let (stage, cx) = call(false, cx);
+    let sharing = |cx: &mut VisualTestContext| stage.read_with(cx, |stage, _| stage.sharing);
+    click("share", cx);
+    assert!(!sharing(cx));
+    stage.update(cx, |stage, cx| stage.apply(call::Event::Sharing(true), cx));
+    assert!(sharing(cx));
+    click("share", cx);
+    assert!(!sharing(cx));
 }
