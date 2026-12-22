@@ -9,6 +9,7 @@ import {
 	type Participant,
 	Room,
 	RoomEvent,
+	supportsAudioOutputSelection,
 	Track,
 	TrackEvent,
 	VideoPresets
@@ -54,6 +55,9 @@ export type Stroke = Mark & {
 	points: Point[];
 	fading: boolean;
 };
+
+/** What we see and hear with, by the browser's names, and the id of each. */
+type Used = { [kind in MediaDeviceKind]?: string };
 
 /** What we draw with. */
 type Pick = {
@@ -104,6 +108,14 @@ function picked(): Pick {
 	}
 }
 
+function lastUsed(): Used {
+	try {
+		return JSON.parse(localStorage.getItem('devices') ?? '{}') ?? {};
+	} catch {
+		return {};
+	}
+}
+
 /** One visit to a call: getting ready, being in it, and how it ended. */
 export class Call {
 	stage = $state<Stage>({ at: 'door' });
@@ -119,6 +131,10 @@ export class Call {
 	starting = $state(false);
 	/** What the browser wouldn't give us. */
 	missing = $state<string>();
+	/** What there is to pick from. Empty until the browser lets us know. */
+	devices = $state.raw<MediaDeviceInfo[]>([]);
+	/** Which of them we use. */
+	used = $state.raw(lastUsed());
 	/** Said while we can't see or hear someone, because of a different key or none. */
 	readonly mismatch = $derived.by(() => {
 		const open = this.others.filter((person) => person.open);
@@ -163,7 +179,7 @@ export class Call {
 	/** Set if we started this call: we can lock it and take people out. */
 	readonly #secret: string | undefined;
 	readonly hosting: boolean;
-	/** What we asked for as its host and didn't get. */
+	/** What we asked for and didn't get. */
 	failed = $state<string>();
 	#room?: Room;
 	/** The last token we were given, to come back as the same person. */
@@ -240,11 +256,13 @@ export class Call {
 	async #prepare() {
 		const turn = ++this.#turn;
 		this.starting = true;
-		const video = { resolution: VideoPresets.h720.resolution };
+		// Or whatever else there is, if that one is gone.
+		const audio = { deviceId: this.used.audioinput };
+		const video = { deviceId: this.used.videoinput, resolution: VideoPresets.h720.resolution };
 		// Together, so the browser asks once. One of them missing must not cost us the other.
-		const tracks = await createLocalTracks({ audio: true, video }).catch(async () => {
+		const tracks = await createLocalTracks({ audio, video }).catch(async () => {
 			const each = await Promise.allSettled([
-				createLocalTracks({ audio: true }),
+				createLocalTracks({ audio }),
 				createLocalTracks({ video })
 			]);
 			return each.flatMap((got) => (got.status === 'fulfilled' ? got.value : []));
@@ -252,15 +270,70 @@ export class Call {
 		if (turn !== this.#turn) return tracks.forEach((track) => track.stop());
 		this.starting = false;
 		for (const track of tracks) this.#own(track);
+		this.#lookForMissing();
+		await this.findDevices();
+	}
+
+	#lookForMissing() {
 		this.missing =
 			this.mic && this.camera
 				? undefined
 				: `no ${[!this.camera && 'camera', !this.mic && 'microphone'].filter(Boolean).join(' or ')}. check this site's permissions, or join without.`;
 	}
 
+	async findDevices() {
+		const found = (await navigator.mediaDevices?.enumerateDevices().catch(console.error)) ?? [];
+		// Without permission they have no id.
+		this.devices = found.filter(({ deviceId, kind }) => deviceId && (kind !== 'audiooutput' || supportsAudioOutputSelection()));
+	}
+
+	#use(kind: MediaDeviceKind, id?: string) {
+		this.used = { ...this.used, [kind]: id };
+	}
+
+	/** Changes to another camera, microphone or speaker, for the next call too. */
+	async change({ kind, deviceId: id }: MediaDeviceInfo) {
+		this.failed = undefined;
+		const before = this.used[kind];
+		const turn = this.#turn;
+		this.#use(kind, id);
+		try {
+			if (kind === 'audiooutput') await this.#room?.switchActiveDevice(kind, id);
+			else {
+				const track = kind === 'audioinput' ? this.mic : this.camera;
+				if (track) {
+					// Only asked for, the browser takes it as a hint and gives us the first.
+					await track.setDeviceId({ exact: id });
+				} else {
+					const video = { deviceId: id, resolution: VideoPresets.h720.resolution };
+					const [made] = await createLocalTracks(kind === 'audioinput' ? { audio: { deviceId: id } } : { video });
+					if (turn !== this.#turn) return made.stop();
+					this.#own(made);
+					this.#lookForMissing();
+					await this.#publish(made);
+				}
+			}
+			localStorage.setItem('devices', JSON.stringify(this.used));
+		} catch (e) {
+			console.error(e);
+			if (turn !== this.#turn) return;
+			this.failed = `couldn't use that ${{ audioinput: 'microphone', videoinput: 'camera', audiooutput: 'speaker' }[kind]}.`;
+			this.#use(kind, before);
+			// It was let go to try the other.
+			const track = kind === 'audioinput' ? this.mic : kind === 'videoinput' ? this.camera : undefined;
+			if (track) await track.setDeviceId(before ? { exact: before } : 'default').catch(() => this.#drop(track));
+		}
+		this.#lookAtUs();
+	}
+
 	#own(track: LocalTrack) {
 		if (track.kind === Track.Kind.Audio) this.mic = track as LocalAudioTrack;
 		else this.camera = track as LocalVideoTrack;
+		const kind = track.kind === Track.Kind.Audio ? 'audioinput' : 'videoinput';
+		const see = () => this.#use(kind, track.mediaStreamTrack.getSettings().deviceId);
+		see();
+		// With another one, if ours was unplugged.
+		track.on(TrackEvent.Restarted, see);
 		// Unplugged. Once it is published the SDK looks for another one itself.
 		track.on(TrackEvent.Ended, () => {
 			if (!this.#room?.localParticipant.trackPublications.size) this.#drop(track);
@@ -281,9 +354,20 @@ export class Call {
 		this.cameraOn = !!this.camera && !this.camera.isMuted;
 	}
 
+	/** With another one, if ours went away while it was off. */
+	async #unmute(track?: LocalTrack) {
+		try {
+			await track?.unmute();
+		} catch (e) {
+			console.error(e);
+			await track!.setDeviceId('default');
+			await track!.unmute().catch(() => this.#drop(track!));
+		}
+	}
+
 	async toggleMic() {
 		this.held = false;
-		await (this.micOn ? this.mic?.mute() : this.mic?.unmute());
+		await (this.micOn ? this.mic?.mute() : this.#unmute(this.mic));
 		this.#lookAtUs();
 	}
 
@@ -291,12 +375,12 @@ export class Call {
 	async talk(on: boolean) {
 		if (on ? this.micOn || !this.mic : !this.held) return;
 		this.held = on;
-		await (on ? this.mic?.unmute() : this.mic?.mute());
+		await (on ? this.#unmute(this.mic) : this.mic?.mute());
 		this.#lookAtUs();
 	}
 
 	async toggleCamera() {
-		await (this.cameraOn ? this.camera?.mute() : this.camera?.unmute());
+		await (this.cameraOn ? this.camera?.mute() : this.#unmute(this.camera));
 		this.#lookAtUs();
 	}
 
@@ -507,7 +591,8 @@ export class Call {
 			dynacast: true,
 			// The app uses two as well: with one, someone's picture sometimes froze at the start.
 			singlePeerConnection: false,
-			publishDefaults: { videoCodec: 'h264' }
+			publishDefaults: { videoCodec: 'h264' },
+			audioOutput: { deviceId: this.used.audiooutput }
 		});
 		this.#room = room;
 		this.#desk = new Desk(room.localParticipant);

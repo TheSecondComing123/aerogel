@@ -11,9 +11,9 @@
 		mirrored?: boolean;
 		muted?: boolean;
 		talking?: boolean;
-		/** Lies over the picture, without the bars beside it. */
 		/** Takes them out of the call. Only whoever started it can. */
 		remove?: () => void;
+		/** Lies over the picture, without the bars beside it. */
 		over?: Snippet<[w: number, h: number]>;
 	};
 	let { name, video, mirrored = false, muted = false, talking = false, remove, over }: Props = $props();
@@ -144,11 +144,6 @@
 		position: fixed;
 		inset: 0 auto auto 0;
 		max-width: 260px;
-		margin: 0;
-		padding: 4px;
-		border: 1px solid rgb(from var(--ink) r g b / 0.14);
-		border-radius: 6px;
-		background: var(--base);
 	}
 
 	.text {

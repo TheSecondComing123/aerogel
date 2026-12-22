@@ -73,6 +73,15 @@ button.leave {
 	color: var(--leave);
 }
 
+.menu {
+	margin: 0;
+	padding: 4px;
+	border: 1px solid rgb(from var(--ink) r g b / 0.14);
+	border-radius: 6px;
+	background: var(--base);
+	color: inherit;
+}
+
 @media (hover: hover) {
 	button:not(.main, .off, :disabled):hover {
 		background: rgb(from var(--ink) r g b / 0.08);

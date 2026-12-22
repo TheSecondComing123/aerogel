@@ -17,6 +17,7 @@
 	import Icon from '#lib/Icon.svelte';
 	import { beside, people, SHOWN, withShare } from '#lib/layout.ts';
 	import { keyIn } from '#lib/link.ts';
+	import Devices from '#lib/Devices.svelte';
 	import Paste from '#lib/Paste.svelte';
 	import Start from '#lib/Start.svelte';
 	import Tile from '#lib/Tile.svelte';
@@ -33,7 +34,10 @@
 		const now = call;
 		// Only another link starts over, not what the call goes through.
 		if (now?.supported) untrack(() => now.prepare());
+		const look = () => now?.findDevices();
+		navigator.mediaDevices?.addEventListener('devicechange', look);
 		return () => {
+			navigator.mediaDevices?.removeEventListener('devicechange', look);
 			now?.close();
 			chatting = false;
 		};
@@ -146,6 +150,7 @@
 />
 
 {#snippet switches(call: Call)}
+	<span class="switch">
 	<button type="button" class={{ off: !call.micOn, on: call.held }} disabled={!call.mic} onclick={() => call.toggleMic()}>
 		<Icon svg={call.micOn ? mic : micOff} />
 		<!-- As wide as its longest word, so the bar holds still when it changes. -->
@@ -153,6 +158,9 @@
 			{!call.mic ? (call.starting ? 'starting' : 'no mic') : !call.micOn ? 'unmute' : call.held ? 'talking' : 'mute'}
 		</span>
 	</button>
+	<Devices {call} label="microphone and speaker" kinds={['audioinput', 'audiooutput']} />
+	</span>
+	<span class="switch">
 	<button
 		type="button"
 		class={{ off: !call.cameraOn }}
@@ -162,6 +170,8 @@
 		<Icon svg={call.cameraOn ? camera : cameraOff} />
 		{!call.camera ? (call.starting ? 'starting' : 'no camera') : call.cameraOn ? 'stop camera' : 'start camera'}
 	</button>
+	<Devices {call} label="camera" kinds={['videoinput']} />
+	</span>
 {/snippet}
 
 {#if !call}
@@ -289,7 +299,7 @@
 			/>
 		</div>
 		<div class="switches">{@render switches(call)}</div>
-		{#if call.missing}<p class="quiet">{call.missing}</p>{/if}
+		{#if call.failed ?? call.missing}<p class="quiet" role="status">{call.failed ?? call.missing}</p>{/if}
 		<form onsubmit={join}>
 			<label for="name">your name</label>
 			<div class="row">
@@ -343,6 +353,10 @@
 		gap: 4px;
 		/* Lines the first icon up with the picture. */
 		margin-left: -10px;
+	}
+
+	.switch {
+		display: inline-flex;
 	}
 
 	form {

@@ -530,3 +530,108 @@ test('a call starts from the front page, and another once it is over', async () 
 	await page.locator('.word', { hasText: 'mute' }).waitFor();
 	await context.close();
 });
+
+test('a camera, microphone and speaker can be picked, before the call and in it', async () => {
+	const args = ['--mute-audio', '--use-fake-device-for-media-stream=device-count=3', '--use-fake-ui-for-media-stream'];
+	const several = await chromium.launch({ channel: 'chrome', args });
+	try {
+		const context = await several.newContext({ viewport: { width: 1100, height: 700 }, permissions: ['camera', 'microphone'] });
+		const url = link();
+		const enter = async (page: Page, name: string) => {
+			page.setDefaultTimeout(9000);
+			page.on('pageerror', (e) => errors.push(String(e)));
+			await page.goto(url);
+			await page.reload();
+			await says(page, 'mute');
+			await page.fill('#name', name);
+		};
+		const page = await context.newPage();
+		await page.addInitScript(() => {
+			const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+			navigator.mediaDevices.getUserMedia = async (wants) => {
+				const { video } = wants as { video: MediaTrackConstraints };
+				if (video && JSON.stringify(video).includes(String(Reflect.get(window, 'busy')))) throw new DOMException('', 'NotReadableError');
+				return real(wants);
+			};
+		});
+		const list = (what: string) => page.locator('.switch', { has: page.getByLabel(`choose ${what}`) });
+		const pick = async (what: string, name: string) => {
+			await page.getByLabel(`choose ${what}`).click();
+			await list(what).locator('.menu button', { hasText: name }).click();
+		};
+		const picked = async (what: string, name: string) => {
+			await list(what).locator('.menu button[aria-pressed=true]', { hasText: name }).waitFor({ state: 'attached' });
+		};
+		const showing = () =>
+			page.evaluate(() => [...document.querySelectorAll('video')].map((v) => (v.srcObject as MediaStream).getVideoTracks()[0].label));
+
+		await enter(page, 'Ana');
+		assert.match((await showing())[0], /device_0/);
+		await pick('camera', 'device_1');
+		await page.waitForFunction(() => /device_1/.test((document.querySelector('video') as any)?.srcObject?.getVideoTracks()[0].label));
+		await picked('camera', 'device_1');
+		await pick('microphone and speaker', 'Audio Input 2');
+		await picked('microphone and speaker', 'Audio Input 2');
+		if (process.env.SHOTS) {
+			await page.getByLabel('choose microphone and speaker').click();
+			await page.screenshot({ path: `${process.env.SHOTS}/devices-door.png` });
+			await page.setViewportSize({ width: 375, height: 667 });
+			await page.screenshot({ path: `${process.env.SHOTS}/devices-phone.png` });
+			await page.setViewportSize({ width: 1100, height: 700 });
+			await page.keyboard.press('Escape');
+		}
+
+		// Still picked after a reload.
+		await enter(page, 'Ana');
+		assert.match((await showing())[0], /device_1/);
+		await picked('microphone and speaker', 'Audio Input 2');
+		await page.keyboard.press('Enter');
+		await page.locator('.bar').waitFor();
+		const other = await context.newPage();
+		await enter(other, 'Ben');
+		await other.keyboard.press('Enter');
+		const moves = () =>
+			other.waitForFunction(() => {
+				const video = [...document.querySelectorAll('video')].find((v) => !v.classList.contains('mirrored'));
+				if (!video?.videoWidth) return false;
+				const before = Number(video.dataset.at ?? video.currentTime);
+				video.dataset.at = String(before);
+				return video.currentTime > before + 0.5;
+			});
+		await moves();
+		const again = () => other.evaluate(() => document.querySelectorAll('video').forEach((v) => delete v.dataset.at));
+
+		await pick('camera', 'device_2');
+		await page.waitForFunction(() => /device_2/.test((document.querySelector('video.mirrored') as any)?.srcObject?.getVideoTracks()[0].label));
+		await again();
+		await moves();
+		await pick('microphone and speaker', 'Audio Output 1');
+		await picked('microphone and speaker', 'Audio Output 1');
+		await other.bringToFront();
+		await page.bringToFront();
+		if (process.env.SHOTS) {
+			await page.getByLabel('choose microphone and speaker').click();
+			await page.screenshot({ path: `${process.env.SHOTS}/devices-call.png` });
+			await page.keyboard.press('Escape');
+		}
+
+		// While it is off, the light stays off, and the new one comes on later.
+		await click(page, 'stop camera');
+		await pick('camera', 'device_0');
+		await page.locator('button', { hasText: 'start camera' }).click();
+		await page.waitForFunction(() => /device_0/.test((document.querySelector('video.mirrored') as any)?.srcObject?.getVideoTracks()[0].label));
+
+		// Taken by another program: ours comes back.
+		await page.evaluate(async () => {
+			const all = await navigator.mediaDevices.enumerateDevices();
+			Reflect.set(window, 'busy', all.find((d) => d.label.includes('device_1'))!.deviceId);
+		});
+		await pick('camera', 'device_1');
+		await page.locator('.note', { hasText: "couldn't use that camera" }).waitFor();
+		await picked('camera', 'device_0');
+		await again();
+		await moves();
+	} finally {
+		await several.close();
+	}
+});

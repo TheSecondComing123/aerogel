@@ -1,0 +1,93 @@
+<script lang="ts">
+	import caret from '@phosphor-icons/core/assets/bold/caret-up-bold.svg?raw';
+	import check from '@phosphor-icons/core/assets/bold/check-bold.svg?raw';
+	import type { Call } from './call.svelte.ts';
+	import Icon from './Icon.svelte';
+
+	type Props = { call: Call; label: string; kinds: MediaDeviceKind[] };
+	let { call, label, kinds }: Props = $props();
+
+	const lists = $derived(
+		kinds.map((kind) => call.devices.filter((device) => device.kind === kind)).filter((list) => list.length)
+	);
+
+	const id = $props.id();
+	let button = $state<HTMLElement>();
+	let menu = $state<HTMLElement>();
+	function place(event: ToggleEvent) {
+		if (event.newState !== 'open') return;
+		const { left, top } = button!.getBoundingClientRect();
+		menu!.style.setProperty('--left', `${left}px`);
+		menu!.style.setProperty('--room', `${top - 4}px`);
+	}
+
+	/** Without the numbers USB devices come with. */
+	const nameOf = (device: MediaDeviceInfo) => device.label.replace(/ \([\da-f]{4}:[\da-f]{4}\)$/, '');
+	/** The browser's own default, until one is picked. */
+	const isUsed = ({ kind, deviceId }: MediaDeviceInfo) => deviceId === (call.used[kind] ?? 'default');
+</script>
+
+{#if lists.length}
+	<button type="button" class="arrow" bind:this={button} popovertarget={id} aria-label="choose {label}"><Icon svg={caret} /></button>
+	<div {id} class="menu" popover bind:this={menu} onbeforetoggle={place}>
+		{#each lists as list (list[0].kind)}
+			<div role="group" aria-label={{ audioinput: 'microphone', audiooutput: 'speaker', videoinput: 'camera' }[list[0].kind]}>
+				{#each list as device (device.deviceId)}
+					<button
+						type="button"
+						aria-pressed={isUsed(device)}
+						onclick={() => {
+							menu?.hidePopover();
+							call.change(device);
+						}}
+					>
+						<span class="check">{#if isUsed(device)}<Icon svg={check} />{/if}</span>
+						<span class="text">{nameOf(device)}</span>
+					</button>
+				{/each}
+			</div>
+		{/each}
+	</div>
+{/if}
+
+<style>
+	.arrow {
+		padding-inline: 6px;
+		font-size: 0.85em;
+	}
+
+	/* Over its arrow, and never off the screen. */
+	.menu {
+		--wide: min(320px, 100vw - 16px);
+		inset: auto auto calc(100dvh - var(--room)) clamp(8px, var(--left), 100vw - var(--wide) - 8px);
+		max-width: var(--wide);
+		max-height: calc(var(--room) - 8px);
+		overflow-y: auto;
+	}
+
+	div + div {
+		margin-top: 4px;
+		padding-top: 4px;
+		border-top: 1px solid rgb(from var(--ink) r g b / 0.14);
+	}
+
+	.menu button {
+		width: 100%;
+		justify-content: start;
+		gap: 8px;
+		padding: 5px 14px 5px 8px;
+	}
+
+	.check {
+		display: inline-flex;
+		flex: none;
+		width: 1em;
+		color: var(--accent);
+	}
+
+	.text {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+</style>
