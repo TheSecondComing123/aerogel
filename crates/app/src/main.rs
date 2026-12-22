@@ -20,6 +20,7 @@ mod ended;
 mod layout;
 mod menu;
 mod motion;
+mod picker;
 mod theme;
 
 use motion::Motion;
@@ -33,6 +34,8 @@ mod icon {
     pub const MIC_OFF_SMALL: &[u8] = include_bytes!("../icons/microphone-slash-fill.svg");
     pub const CAMERA: &[u8] = include_bytes!("../icons/video-camera-duotone.svg");
     pub const CAMERA_OFF: &[u8] = include_bytes!("../icons/video-camera-slash-duotone.svg");
+    pub const CARET: &[u8] = include_bytes!("../icons/caret-up.svg");
+    pub const CHECK: &[u8] = include_bytes!("../icons/check.svg");
     pub const LEAVE: &[u8] = include_bytes!("../icons/phone-disconnect-duotone.svg");
 }
 
@@ -54,6 +57,8 @@ struct Stage {
     invite: Option<String>,
     /// Set while the button says the link was copied.
     copied: Option<Task<()>>,
+    /// The open list of microphones or cameras.
+    picker: Option<picker::Picker>,
     /// Follow the current call; dropped with it.
     listening: Vec<Task<()>>,
     /// Lets go of people who didn't come back with us.
@@ -190,6 +195,7 @@ impl Stage {
             link,
             invite,
             copied: None,
+            picker: None,
             listening: Vec::new(),
             sweep: None,
             joined: Instant::now(),
@@ -358,6 +364,7 @@ impl Stage {
                     call::State::Ended(_) => {
                         self.lasted = self.connected.map(|at| at.elapsed());
                         self.sweep = None;
+                        self.picker = None;
                         self.tiles.clear();
                         self.drawn.clear();
                         self.leaving.clear();
@@ -407,6 +414,11 @@ impl Stage {
             call::Event::Voice { id, step } => {
                 if let Some(tile) = self.tiles.iter_mut().find(|t| t.id == id) {
                     tile.voice = step;
+                }
+            }
+            call::Event::Devices { mics, cameras } => {
+                if let Some(picker) = &mut self.picker {
+                    picker.fill(mics, cameras);
                 }
             }
             call::Event::MicUnavailable => self.mic = Device::Unavailable,
@@ -679,22 +691,28 @@ impl Render for Stage {
             .gap(px(6.))
             .relative()
             .children(self.waiting())
-            .child(
+            .child(self.with_picker(
+                picker::Kind::Mic,
                 button("mic", mic_icon, mic_word, mic_color, self.mic != Device::On).on_click(cx.listener(
                     |this, _, _, cx| {
                         this.toggle_mic();
                         cx.notify();
                     },
                 )),
-            )
-            .child(
+                window,
+                cx,
+            ))
+            .child(self.with_picker(
+                picker::Kind::Camera,
                 button("camera", camera_icon, camera_word, camera_color, self.camera != Device::On).on_click(cx.listener(
                     |this, _, _, cx| {
                         this.toggle_camera();
                         cx.notify();
                     },
                 )),
-            )
+                window,
+                cx,
+            ))
             .child(
                 button("leave", icon::LEAVE, "leave", theme.leave, false)
                     .on_click(cx.listener(|this, _, _, _| this.call.leave())),
@@ -944,6 +962,8 @@ fn main() {
         key: std::env::var("AEROGEL_KEY").ok(),
         mic: true,
         camera: true,
+        mic_device: None,
+        camera_device: None,
     };
     // ponytail: handed in until the app opens links itself and knows its own.
     let invite = std::env::var("AEROGEL_INVITE").ok();
