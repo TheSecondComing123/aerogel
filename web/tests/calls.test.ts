@@ -457,12 +457,14 @@ test('the front page leads back to a call, until it is forgotten', async () => {
 	await click(ana, 'leave');
 	await ana.locator('header a').click();
 	const back = ana.locator('a', { hasText: 'Ben' });
-	assert.match(await back.innerText(), /just now/);
+	await back.getByText('1 person there now').waitFor();
 	if (process.env.SHOTS) await ana.screenshot({ path: `${process.env.SHOTS}/recent.png` });
 	await back.click();
 	await ana.getByText('1 person is here').waitFor();
 	assert.equal(ana.url(), url);
+	await click(ben, 'leave');
 	await ana.goto(SITE);
+	await back.getByText('just now').waitFor();
 	await ana.getByLabel('forget').click();
 	await back.waitFor({ state: 'detached' });
 	await ana.reload();
