@@ -24,7 +24,7 @@
 		</div>
 		<div class="picture"><Picture {scene} /></div>
 	</main>
-	<footer>calls are encrypted. the key is the end of the link, and the server never gets it.</footer>
+	<footer>calls are encrypted end to end. nobody else can listen in, not even us.</footer>
 </div>
 
 <style>

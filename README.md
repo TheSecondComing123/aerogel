@@ -1,8 +1,6 @@
 # What is Aerogel?
 
-Aerogel is a native Mac video call app that gets out of your way. It opens instantly, stays light on battery, and keeps the screen on faces instead of features.
-
-Zoom grew into a suite of whiteboards and AI summaries, and the call itself got buried. Aerogel does the call, and only the call, very well.
+The world's fastest and lightest video call platform. Open it and you're in: no account, no install for your guests, and nobody can listen in, not even the server.
 
 - Calls that stay out of the way: the window folds into small floating bubbles when you switch apps
 - Guests by link: anyone joins from Safari or Chrome, no install
