@@ -11,21 +11,23 @@ use crate::Theme;
 pub fn picture(reason: Option<&Reason>, theme: &Theme) -> Div {
     let left = matches!(reason, Some(Reason::HungUp));
     let still = if reason.is_some() { EYES } else { "" };
-    let ours = match reason {
-        Some(Reason::Removed) => String::new(),
+    let turn = match reason {
+        None | Some(Reason::HungUp) => "",
+        _ => r#"transform="rotate(7 536 343) translate(18 14)""#,
+    };
+    let (ours, gap) = match reason {
+        Some(Reason::Removed) => (String::new(), String::new()),
         _ => {
             let block = if left { "" } else { &block("#c8e2f7", "#8cc4f0", still) };
-            let turn = if left || reason.is_none() { "" } else { r#"transform="rotate(7 536 343) translate(18 14)""# };
-            let base = theme.base;
-            let base = format!("rgb({},{},{})", (base.r * 255.) as u8, (base.g * 255.) as u8, (base.b * 255.) as u8);
-            format!(
-                r##"<g {turn}><rect x="368" y="210" width="336" height="266" rx="18" fill="{base}"/><g clip-path="url(#small)"><rect x="378" y="220" width="316" height="246" fill="#1d384b"/><svg x="378" y="220" width="316" height="246" viewBox="-40 340 930 704">{block}</svg></g></g>"##
-            )
+            let ours = format!(
+                r##"<g {turn} clip-path="url(#small)"><rect x="378" y="220" width="316" height="246" fill="#1d384b"/><svg x="378" y="220" width="316" height="246" viewBox="-40 340 930 704">{block}</svg></g>"##
+            );
+            (ours, format!(r#"<rect {turn} x="368" y="210" width="336" height="266" rx="18"/>"#))
         }
     };
     let theirs = block("#fff", "#eaf3fb", still);
     let svg = format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 740 510"><clipPath id="big"><rect width="592" height="400" rx="10"/></clipPath><clipPath id="small"><rect x="378" y="220" width="316" height="246" rx="10"/></clipPath><g clip-path="url(#big)"><rect width="592" height="400" fill="#8cc4f0"/><svg width="592" height="400" viewBox="70 190 1214 820">{theirs}<g fill="#121820"><ellipse cx="515" cy="528" rx="215" ry="58"/><path d="M369 253 382 519A133 36 0 0 0 648 519L661 253Z" fill="#f08a72"/><path d="M369 253 379 464A136 36 0 0 0 651 464L661 253Z"/><ellipse cx="515" cy="253" rx="146" ry="36" fill="#2b3846"/></g></svg></g>{ours}</svg>"##
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 740 510"><clipPath id="big"><rect width="592" height="400" rx="10"/></clipPath><clipPath id="small"><rect x="378" y="220" width="316" height="246" rx="10"/></clipPath><mask id="gap" maskUnits="userSpaceOnUse" width="740" height="510"><rect width="740" height="510" fill="#fff"/>{gap}</mask><g mask="url(#gap)"><g clip-path="url(#big)"><rect width="592" height="400" fill="#8cc4f0"/><svg width="592" height="400" viewBox="70 190 1214 820">{theirs}<g fill="#121820"><ellipse cx="515" cy="528" rx="215" ry="58"/><path d="M369 253 382 519A133 36 0 0 0 648 519L661 253Z" fill="#f08a72"/><path d="M369 253 379 464A136 36 0 0 0 651 464L661 253Z"/><ellipse cx="515" cy="253" rx="146" ry="36" fill="#2b3846"/></g></svg></g></g>{ours}</svg>"##
     );
     let (width, height) = (296., 204.);
     div()
