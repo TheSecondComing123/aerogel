@@ -111,6 +111,23 @@ test('clicking a button leaves the message alone', async () => {
 	await page.context().close();
 });
 
+test('a picture stays up while others mute', async () => {
+	const url = link();
+	const [ana, ben] = await Promise.all([join(url, 'Ana'), join(url, 'Ben')]);
+	const pictures = ana.locator('.place video');
+	await pictures.nth(1).waitFor();
+	await ana.waitForFunction(() => [...document.querySelectorAll('video')].every((video) => video.videoWidth));
+	await pictures.evaluateAll((videos) => {
+		for (const video of videos) video.addEventListener('emptied', () => (document.body.dataset.gone = 'yes'));
+	});
+	for (const [press, muted] of [['mute', 1], ['unmute', 0]] as const) {
+		await click(ben, press);
+		await ana.waitForFunction((n) => document.querySelectorAll('.place .name .hidden').length === n, muted);
+	}
+	assert.equal(await ana.evaluate(() => document.body.dataset.gone), undefined);
+	await Promise.all([ana, ben].map((page) => page.context().close()));
+});
+
 test('space talks after clicking mute or a link', async () => {
 	const page = await join(link(), 'Ana');
 	await says(page, 'mute');

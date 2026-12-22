@@ -41,6 +41,8 @@
 		offer(event.clientX, event.clientY);
 	}
 
+	// People are made anew whenever one of them talks. The same track mustn't be attached again: it blinks.
+	const track = $derived(video);
 	function show(track: Track) {
 		return (el: HTMLVideoElement) => {
 			track.attach(el);
@@ -58,9 +60,9 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions (the name does the same) -->
 <div class="tile" oncontextmenu={byRightClick} bind:clientWidth={tile.w} bind:clientHeight={tile.h}>
-	{#if video}
+	{#if track}
 		<video
-			{@attach show(video)}
+			{@attach show(track)}
 			class={{ mirrored, whole }}
 			muted
 			playsinline
