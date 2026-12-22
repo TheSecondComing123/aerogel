@@ -255,6 +255,20 @@ fn sharing_starts_with_a_pick(cx: &mut TestAppContext) {
     assert!(!sharing(cx));
 }
 
+#[gpui::test]
+fn the_bar_over_other_apps_works_by_itself(cx: &mut TestAppContext) {
+    let (stage, cx) = call(false, cx);
+    stage.update(cx, |stage, cx| stage.apply(call::Event::Sharing(true), cx));
+    let (_, bar) = cx.add_window_view(|_, _| strip::Strip(stage.clone()));
+    click("mic", bar);
+    assert!(!talking(&stage, bar));
+    assert_eq!(stage.read_with(bar, |stage, _| stage.pressed), None, "a click on the bar itself brings the app back");
+    click("change", bar);
+    assert!(stage.read_with(bar, |stage, _| stage.sharing), "goes on until something is picked");
+    click("share", bar);
+    assert!(!stage.read_with(bar, |stage, _| stage.sharing));
+}
+
 /// Ana shares her screen, a wide one. Returns where it is.
 fn share(stage: &Entity<Stage>, cx: &mut VisualTestContext) -> Bounds<Pixels> {
     let mut frame = std::ptr::null_mut();

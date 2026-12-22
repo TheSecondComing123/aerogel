@@ -183,8 +183,6 @@ impl Stage {
             div()
                 .id("clear drawings")
                 .debug_selector(|| "clear drawings".into())
-                .absolute()
-                .left(px(6.))
                 .px(px(8.))
                 .py(px(3.))
                 .rounded(px(5.))

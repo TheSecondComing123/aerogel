@@ -8,7 +8,7 @@ The world's fastest and lightest video call platform. Open it and you're in: no 
 - Start a call from the browser too, and lock it or remove people as its host
 - A link of your own that stays the same, so people can keep it, until you get a new one
 - Speaking shown in type: the speaker's name gets heavier as they talk, instead of a ring around their face
-- Share a screen or a window, sharp enough to read, and draw on it together: pen, highlighter, arrows and boxes that fade by themselves, or stay until you clear them
+- Share a screen or a window, sharp enough to read, with a small bar over your other apps to mute, change it or stop, and draw on it together: pen, highlighter, arrows and boxes that fade by themselves, or stay until you clear them
 - Chat that lasts as long as the call, with LaTeX
 - Whoever starts a call can lock it and remove people
 - Bring your own theme: colors live in a config file, reloaded the moment you save

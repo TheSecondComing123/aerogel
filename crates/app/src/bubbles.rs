@@ -2,7 +2,7 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, Bounds, Context, DisplayId, Entity, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Size, Task,
+    App, Bounds, Context, DisplayId, Div, Entity, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Size, Task,
     Window, WindowBounds, WindowHandle, WindowKind, WindowOptions, div, point, prelude::*, px, size,
 };
 use objc2::rc::Retained;
@@ -46,8 +46,6 @@ fn who(mut now: Vec<String>, people: &[(String, Option<Instant>)]) -> Vec<String
 
 pub struct Bubbles {
     stage: Entity<Stage>,
-    /// Where the mouse went down.
-    pressed: Option<Point<Pixels>>,
 }
 
 impl Stage {
@@ -69,6 +67,7 @@ impl Stage {
 
     /// Folds the window into bubbles or back, if that is due.
     pub fn refold(&mut self, cx: &mut Context<Self>) {
+        self.strip(cx);
         let calling = matches!(self.state, call::State::Connected | call::State::Reconnecting);
         let fold = self.away && self.folds && calling && !self.tiles.is_empty();
         if fold == self.folded {
@@ -102,8 +101,6 @@ impl Stage {
         let more = self.tiles.len().saturating_sub(MOST);
         if self.state == call::State::Reconnecting {
             Some(("reconnecting".into(), false))
-        } else if self.sharing {
-            Some(("you're sharing".into(), false))
         } else if self.mic != Device::On {
             Some((if self.mic == Device::Off { "you're muted" } else { "no mic" }.into(), true))
         } else if let Some(share) = self.shares.first() {
@@ -202,7 +199,7 @@ fn open(
                 this.stage.update(cx, |stage, _| stage.bubbles_at = Some(corner));
             })
             .detach();
-            Bubbles { stage, pressed: None }
+            Bubbles { stage }
         })
     })
 }
@@ -257,7 +254,7 @@ impl Render for Bubbles {
                     line.child(icon(icon::CHAT, theme.text + 3., theme.accent)).child(crate::chat::count(unread, theme))
                 })
         });
-        div()
+        let root = div()
             .size_full()
             .relative()
             .bg(theme.base)
@@ -266,28 +263,34 @@ impl Render for Bubbles {
             .text_color(theme.ink)
             .cursor_pointer()
             .children(tiles)
-            .children(line)
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, _| {
-                this.pressed = Some(event.position);
-            }))
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, _| {
-                let far = this.pressed.is_some_and(|from| (event.position - from).magnitude() > 4.);
-                if far && event.pressed_button == Some(MouseButton::Left) {
-                    this.pressed = None;
-                    // Returns once they are let go.
-                    window.start_window_move();
-                }
-            }))
-            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                if this.pressed.take().is_some() {
-                    let main = this.stage.read(cx).window;
-                    cx.activate(true);
-                    cx.defer(move |cx| {
-                        main.map(|main| main.update(cx, |_, window, _| window.activate_window()));
-                    });
-                }
-            }))
+            .children(line);
+        loose(root, &self.stage)
     }
+}
+
+/// What fills a small window of ours: dragging it moves the window, and a click brings the app back.
+pub fn loose(root: Div, stage: &Entity<Stage>) -> Div {
+    let (down, moved, up) = (stage.clone(), stage.clone(), stage.clone());
+    root.on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _, cx| {
+        down.update(cx, |stage, _| stage.pressed = Some(event.position));
+    })
+    .on_mouse_move(move |event: &MouseMoveEvent, window, cx| {
+        let far = moved.read(cx).pressed.is_some_and(|from| (event.position - from).magnitude() > 4.);
+        if far && event.pressed_button == Some(MouseButton::Left) {
+            moved.update(cx, |stage, _| stage.pressed = None);
+            // Returns once it is let go.
+            window.start_window_move();
+        }
+    })
+    .on_mouse_up(MouseButton::Left, move |_, _, cx| {
+        let (pressed, main) = up.update(cx, |stage, _| (stage.pressed.take(), stage.window));
+        if pressed.is_some() {
+            cx.activate(true);
+            cx.defer(move |cx| {
+                main.map(|main| main.update(cx, |_, window, _| window.activate_window()));
+            });
+        }
+    })
 }
 
 #[cfg(test)]

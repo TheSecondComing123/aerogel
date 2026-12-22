@@ -33,6 +33,7 @@ mod math;
 mod menu;
 mod motion;
 mod picker;
+mod strip;
 #[cfg(test)]
 mod tests;
 mod theme;
@@ -168,6 +169,13 @@ struct Stage {
     bubbled: Vec<String>,
     /// Where they were dragged: their bottom right.
     bubbles_at: Option<Point<Pixels>>,
+    /// The bar over other apps while we share.
+    strip: Option<AnyWindowHandle>,
+    strip_opening: Option<Task<()>>,
+    /// The middle of where it was dragged.
+    strip_at: Option<Point<Pixels>>,
+    /// Where the mouse went down on the bubbles or that bar.
+    pressed: Option<Point<Pixels>>,
     /// Waits to see which app stays in front.
     looking: Option<Task<()>>,
     /// Takes the keys that no text field wants.
@@ -352,6 +360,10 @@ impl Stage {
             opening: None,
             bubbled: Vec::new(),
             bubbles_at: None,
+            strip: None,
+            strip_opening: None,
+            strip_at: None,
+            pressed: None,
             looking: None,
             focus: cx.focus_handle(),
             held_open: false,
@@ -606,7 +618,11 @@ impl Stage {
             }
             call::Event::Sharing(sharing) => {
                 self.sharing = sharing;
-                self.wipe(cx);
+                match sharing {
+                    // Something else than before, maybe, and then nothing drawn is in its place.
+                    true => self.clear_lines(None, cx),
+                    false => self.wipe(cx),
+                }
             }
             call::Event::Drawn(mark) => self.drawn(mark, cx),
             call::Event::Cut { by, on, cut } => self.cut(Some(by), on, cut, cx),
@@ -1129,9 +1145,10 @@ impl Render for Stage {
             .justify_center()
             .gap(px(6.))
             .relative()
-            .children(self.wiper(cx))
+            .child(div().absolute().left(px(6.)).children(self.wiper(cx)))
             .children(self.hint(window))
             .children(self.switches(window, cx))
+            .when(self.sharing && window.viewport_size().width >= px(800.), |bar| bar.child(self.change_button(cx)))
             .child(self.share_button(cx))
             .child(self.chat_button(cx))
             .children(self.invite_button(window, cx))
@@ -1318,11 +1335,26 @@ impl Stage {
         // It starts once they have picked something.
         self.call.share(!self.sharing);
         self.sharing = false;
+        self.strip(cx);
         cx.notify();
     }
 
-    /// The microphone and camera buttons.
+    /// To share something else, with what we share now going on until it is picked.
+    fn change_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        self.button("change", icon::RENEW, "change screen", self.theme.ink, false)
+            .on_click(cx.listener(|this, _, _, _| this.call.share_other()))
+    }
+
+    /// The microphone and camera buttons, each with its list.
     fn switches(&self, window: &Window, cx: &mut Context<Self>) -> [AnyElement; 2] {
+        let (mic, camera) = (self.mic_button(cx), self.camera_button(cx));
+        [
+            self.with_picker(picker::Kind::Mic, mic, window, cx).into_any_element(),
+            self.with_picker(picker::Kind::Camera, camera, window, cx).into_any_element(),
+        ]
+    }
+
+    fn mic_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = &self.theme;
         // Coral only for our own mic and camera being off: that is the one worth a warning.
         let (mic_icon, mic_word, mic_color) = match self.mic {
@@ -1331,27 +1363,25 @@ impl Stage {
             Device::Off => (icon::MIC_OFF, "unmute", theme.leave),
             Device::Unavailable => (icon::MIC_OFF, "no mic", theme.leave),
         };
+        self.button("mic", mic_icon, mic_word, mic_color, self.mic != Device::On)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.toggle_mic();
+                cx.notify();
+            }))
+    }
+
+    fn camera_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let theme = &self.theme;
         let (camera_icon, camera_word, camera_color) = match self.camera {
             Device::On => (icon::CAMERA, "stop camera", theme.ink),
             Device::Off => (icon::CAMERA_OFF, "start camera", theme.leave),
             Device::Unavailable => (icon::CAMERA_OFF, "no camera", theme.leave),
         };
-        let mic = self
-            .button("mic", mic_icon, mic_word, mic_color, self.mic != Device::On)
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.toggle_mic();
-                cx.notify();
-            }));
-        let camera = self
-            .button("camera", camera_icon, camera_word, camera_color, self.camera != Device::On)
+        self.button("camera", camera_icon, camera_word, camera_color, self.camera != Device::On)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.toggle_camera();
                 cx.notify();
-            }));
-        [
-            self.with_picker(picker::Kind::Mic, mic, window, cx).into_any_element(),
-            self.with_picker(picker::Kind::Camera, camera, window, cx).into_any_element(),
-        ]
+            }))
     }
 
     fn button(&self, id: &'static str, svg: &[u8], word: &'static str, color: Rgba, off: bool) -> Stateful<Div> {
@@ -1591,6 +1621,19 @@ fn shot(window: &mut Window, cx: &mut App) {
                     .unwrap();
                     continue;
                 }
+                // "bar:x,y" clicks on the bar over other apps.
+                if let Some(at) = at.strip_prefix("bar:") {
+                    let strip = cx.update(|window, cx| window.root::<Stage>().flatten().unwrap().read(cx).strip);
+                    strip
+                        .unwrap()
+                        .expect("no bar")
+                        .update(cx, |_, window, cx| {
+                            window.draw(cx).clear(cx);
+                            click(at, window, cx);
+                        })
+                        .unwrap();
+                    continue;
+                }
                 if let Some((from, to)) = at.split_once('>') {
                     for step in 0..=DRAG {
                         cx.background_executor().timer(Duration::from_millis(12)).await;
@@ -1620,16 +1663,18 @@ fn shot(window: &mut Window, cx: &mut App) {
                 save(&path, window);
             })
             .unwrap();
-            let bubbles = cx.update(|window, cx| {
-                let stage = window.root::<Stage>().flatten().unwrap();
-                stage.read(cx).bubbles
+            let small = cx.update(|window, cx| {
+                let stage = window.root::<Stage>().flatten().unwrap().read(cx);
+                [("-bubbles.png", stage.bubbles), ("-bar.png", stage.strip)]
             });
-            if let Ok(Some(bubbles)) = bubbles {
-                bubbles
+            for (name, small) in small.unwrap() {
+                let Some(small) = small else { continue };
+                small
                     .update(cx, |_, window, cx| {
                         window.refresh();
                         window.draw(cx).clear(cx);
-                        save(&path.replace(".png", "-bubbles.png"), window);
+                        eprintln!("small {:?}", bubbles::ns_window(window).frame());
+                        save(&path.replace(".png", name), window);
                     })
                     .unwrap();
             }
