@@ -67,6 +67,7 @@ impl Stage {
             Some(call::Crowd { here: 0, .. }) if self.fresh => String::new(),
             None => String::new(),
             Some(call::Crowd { locked: true, .. }) if !ours => "this call is locked".into(),
+            Some(call::Crowd { full: true, .. }) => "this call is full".into(),
             Some(call::Crowd { here: 0, .. }) => "nobody's here yet".into(),
             Some(call::Crowd { here: 1, .. }) => "1 person is here".into(),
             Some(call::Crowd { here, .. }) => format!("{here} people are here"),

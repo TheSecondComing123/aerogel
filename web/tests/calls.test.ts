@@ -2,10 +2,13 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { after, before, test } from 'node:test';
+import { RoomServiceClient } from 'livekit-server-sdk';
 import { type Browser, chromium, type Page } from 'playwright-core';
 
 const SITE = process.env.SITE ?? 'http://localhost:5173';
 const KEY = 'k'.repeat(22);
+/** The server that --dev starts. */
+const rooms = new RoomServiceClient('http://localhost:7880', 'devkey', 'secret');
 const FORMULA = '$$\\frac{\\frac{a}{b}}{\\frac{c}{d}}$$';
 let browser: Browser;
 const errors: string[] = [];
@@ -416,7 +419,7 @@ test('the door says who is there', async () => {
 	await says('1 person is here');
 	if (process.env.SHOTS) await ben.screenshot({ path: `${process.env.SHOTS}/door.png` });
 	const answer = await fetch(`${SITE}/api/room/${/r\/(\w+)/.exec(url)![1]}`);
-	assert.deepEqual(await answer.json(), { here: 1, locked: false }, 'and nothing else');
+	assert.deepEqual(await answer.json(), { here: 1, locked: false, full: false }, 'and nothing else');
 	await fetch(`${SITE}/api/host`, {
 		method: 'POST',
 		headers: { 'content-type': 'application/json' },
@@ -425,6 +428,26 @@ test('the door says who is there', async () => {
 	await says('this call is locked');
 	assert.equal((await ben.locator('.mirror').boundingBox())!.y, top, 'nothing moved');
 	await Promise.all([ana.context().close(), ben.context().close()]);
+});
+
+test('a full call says so, and takes back who was in it', async () => {
+	const room = randomBytes(8).toString('hex');
+	await rooms.createRoom({ name: room, maxParticipants: 1 });
+	const ana = await join(link(room), 'Ana');
+	const ben = await open(link(room));
+	await ben.getByText('this call is full').waitFor();
+	await ben.fill('#name', 'Ben');
+	await ben.keyboard.press('Enter');
+	await ben.getByText('try again once someone leaves').waitFor();
+	await ana.reload();
+	await ana.locator('.mic', { hasText: 'mute' }).waitFor();
+	await ana.keyboard.press('Enter');
+	await ana.locator('.bar').waitFor();
+	await click(ana, 'leave');
+	await ben.waitForTimeout(500);
+	await ben.keyboard.press('Enter');
+	await ben.locator('.bar').waitFor();
+	for (const page of [ana, ben]) await page.context().close();
 });
 
 test('someone coming in makes a sound for those already there', async () => {

@@ -4,7 +4,7 @@ import { AccessToken, TokenVerifier, TrackSource } from 'livekit-server-sdk';
 import { readDoor } from '#lib/door.ts';
 import { refusal, roomOf } from '#lib/entry.ts';
 import { ROOM } from '#lib/link.ts';
-import { doorOf } from '#lib/livekit.ts';
+import { callOf } from '#lib/livekit.ts';
 import type { RequestHandler } from './$types';
 
 /** `again` is the last token someone had for this call, and `host` the secret of who started it. */
@@ -17,12 +17,14 @@ export const POST: RequestHandler = async ({ request }) => {
 
 	const before = typeof body.again === 'string' ? await identityIn(body.again, room) : undefined;
 	const host = typeof body.host === 'string' && roomOf(body.host) === room;
-	const door = await doorOf(room).catch((e) => {
+	const call = await callOf(room).catch((e) => {
 		console.error(e);
 		error(503, 'the call server is down');
 	});
-	const refused = refusal(door ?? readDoor(), before, host);
+	const refused = refusal(call?.door ?? readDoor(), before, host);
 	if (refused) error(refused.status, refused.message);
+	// Someone coming back takes their own place.
+	if (call?.full && !(before && call.here.includes(before))) error(409, 'the call is full');
 
 	const token = new AccessToken(LIVEKIT_API_KEY, LIVEKIT_API_SECRET, {
 		identity: before ?? crypto.randomUUID(),

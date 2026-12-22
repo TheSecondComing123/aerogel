@@ -95,6 +95,7 @@ export type Stage =
 /** Why the site won't let us in, by the status it answers with. */
 const REFUSED: Record<number, string> = {
 	403: 'you were removed from this call.',
+	409: 'this call is full. try again once someone leaves.',
 	423: 'this call is locked. ask whoever started it to unlock it.',
 	429: 'too many tries. wait a minute.'
 };

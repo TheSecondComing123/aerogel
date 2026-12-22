@@ -1,6 +1,6 @@
 import { error, json } from '@sveltejs/kit';
 import { ROOM } from '#lib/link.ts';
-import { doorOf, rooms } from '#lib/livekit.ts';
+import { callOf } from '#lib/livekit.ts';
 import type { RequestHandler } from './$types';
 
 /**
@@ -10,10 +10,9 @@ import type { RequestHandler } from './$types';
 export const GET: RequestHandler = async ({ params }) => {
 	if (!ROOM.test(params.room)) error(400, 'not a call link');
 	try {
-		const door = await doorOf(params.room);
-		// The count that comes with a room is some seconds old.
-		const here = door ? (await rooms.listParticipants(params.room)).length : 0;
-		return json({ here, locked: !!door?.locked }, { headers: { 'cache-control': 'no-store' } });
+		const call = await callOf(params.room);
+		const told = { here: call?.here.length ?? 0, locked: !!call?.door.locked, full: !!call?.full };
+		return json(told, { headers: { 'cache-control': 'no-store' } });
 	} catch (e) {
 		console.error(e);
 		error(503, 'the call server is down');

@@ -36,6 +36,7 @@ pub async fn ask(
 pub struct Crowd {
     pub here: usize,
     pub locked: bool,
+    pub full: bool,
 }
 
 pub async fn crowd(site: &str, room: &str) -> Result<Crowd, reqwest::Error> {
@@ -69,6 +70,7 @@ async fn post(site: &str, route: &str, body: Value) -> Result<reqwest::Response,
     eprintln!("ask: {route} {status}");
     Err(match status.as_u16() {
         403 => "you were removed from this call.",
+        409 => "this call is full. try again once someone leaves.",
         423 => "this call is locked. ask whoever started it to unlock it.",
         429 => "too many tries. wait a minute.",
         400..500 => "the server doesn't know this link.",
