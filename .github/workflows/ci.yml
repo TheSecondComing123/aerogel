@@ -1,0 +1,50 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: aerogel
+      # Cargo.toml looks for our copy of gpui next to this repository.
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ github.repository_owner }}/gpui
+          ref: aerogel
+          path: gpui
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            aerogel/target
+          key: app-${{ hashFiles('aerogel/Cargo.lock', 'aerogel/rust-toolchain.toml') }}
+      - run: cargo test --locked -p call -p aerogel
+        working-directory: aerogel
+      - run: cargo build --locked -p aerogel --features shot
+        working-directory: aerogel
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm install -g pnpm@10.28.1
+      - run: pnpm install --frozen-lockfile
+      - run: cp .env.example .env
+      - run: pnpm check
+      - run: pnpm test
+      - run: pnpm build
