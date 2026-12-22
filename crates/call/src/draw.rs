@@ -106,7 +106,7 @@ impl Desk {
                 let sent = match job {
                     Job::Line(mark, points) => send(&us, mark, points, &tx).await,
                     Job::Whole(mark, to) => whole(&us, &mark, to).await,
-                    Job::Say(what) => say(&us, " ", what, None).await,
+                    Job::Say(what) => say(&us, what).await,
                 };
                 if let Err(e) = sent {
                     eprintln!("draw: {e}");
@@ -161,15 +161,23 @@ impl Desk {
 
 type Sent = Result<(), Box<dyn std::error::Error + Send + Sync>>;
 
-async fn say(us: &LocalParticipant, text: &str, what: HashMap<String, String>, to: Option<String>) -> Sent {
-    let to = to.into_iter().map(ParticipantIdentity::from).collect();
-    let options = SendTextOptions::new_with_topic(TOPIC).with_attributes(what).with_destination_identities(to);
-    us.send_text(text, options).await?;
+async fn say(us: &LocalParticipant, what: HashMap<String, String>) -> Sent {
+    us.send_text(" ", SendTextOptions::new_with_topic(TOPIC).with_attributes(what)).await?;
     Ok(())
 }
 
 async fn whole(us: &LocalParticipant, mark: &Mark, to: Option<String>) -> Sent {
-    say(us, &write(&mark.points), describe(mark), to).await
+    let to = to.into_iter().map(ParticipantIdentity::from).collect();
+    let options = StreamTextOptions::new_with_topic(TOPIC)
+        .with_attributes(describe(mark))
+        .with_destination_identities(to);
+    let writer = us.stream_text(options).await?;
+    // In small pieces, or the SDK would cut it anywhere, inside a number too.
+    for points in mark.points.chunks(500) {
+        writer.write(&write(points)).await?;
+    }
+    writer.close().await?;
+    Ok(())
 }
 
 async fn send(
