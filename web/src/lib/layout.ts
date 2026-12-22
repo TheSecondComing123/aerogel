@@ -5,6 +5,9 @@ const ASPECT = 16 / 9;
 const CORNER = { w: 160, h: 90 };
 const INSET = 12;
 
+/** How many others get a tile. With us that is nine. */
+export const SHOWN = 8;
+
 /** Boxes for `others` people and then us. */
 export function people(others: number, w: number, h: number, gap: number): Box[] {
 	if (others !== 1) return grid(others + 1, w, h, gap);

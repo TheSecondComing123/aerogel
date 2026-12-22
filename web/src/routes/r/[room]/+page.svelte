@@ -6,7 +6,7 @@
 	import cameraOff from '@phosphor-icons/core/assets/duotone/video-camera-slash-duotone.svg?raw';
 	import { Call } from '#lib/call.svelte.ts';
 	import Icon from '#lib/Icon.svelte';
-	import { people } from '#lib/layout.ts';
+	import { people, SHOWN } from '#lib/layout.ts';
 	import { keyIn } from '#lib/link.ts';
 	import Tile from '#lib/Tile.svelte';
 	import type { PageProps } from './$types';
@@ -27,9 +27,9 @@
 	let size = $state({ w: 0, h: 0 });
 	/** The others in the order they came, then us. */
 	const seats = $derived(
-		people(call?.others.length ?? 0, size.w, size.h, 1).map((box, i) => ({
+		people(Math.min(call?.others.length ?? 0, SHOWN), size.w, size.h, 1).map((box, i) => ({
 			...box,
-			person: call?.others[i]
+			person: i < SHOWN ? call?.others[i] : undefined
 		}))
 	);
 	const onMac = navigator.platform.startsWith('Mac') && navigator.maxTouchPoints === 0;
@@ -111,6 +111,9 @@
 			{/if}
 			{@render switches(call)}
 			<button class="leave" onclick={() => call.leave()}><Icon svg={leave} /> leave</button>
+			{#if call.others.length > SHOWN}
+				<span class="note">+{call.others.length - SHOWN} more</span>
+			{/if}
 		</div>
 	</main>
 {:else}
