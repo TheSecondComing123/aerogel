@@ -15,6 +15,7 @@ import {
 } from 'livekit-client';
 import { SvelteSet } from 'svelte/reactivity';
 import { readDoor } from './door.ts';
+import { address } from './link.ts';
 import E2EEWorker from 'livekit-client/e2ee-worker?worker';
 
 export type Person = {
@@ -28,6 +29,23 @@ export type Person = {
 	/** Their screen. */
 	screen?: Track;
 };
+
+export type Message = {
+	/** None for our own. */
+	name?: string;
+	text: string;
+	/** The address, if the message is one and nothing else. */
+	link?: string;
+	/** It didn't get out. */
+	lost?: boolean;
+};
+
+/** What the chat's text streams are called, in the app too. */
+const CHAT = 'chat';
+/** The longest message, as in the app. */
+export const LONGEST = 500;
+/** More than anyone scrolls back, and a limit on what someone can fill our memory with. */
+const KEPT = 500;
 
 export type Stage =
 	| { at: 'door'; problem?: string }
@@ -79,6 +97,8 @@ export class Call {
 	/** Who shares theirs. Only one is shown; two people can start at the same moment. */
 	readonly sharer = $derived(this.others.find((person) => person.screen));
 	readonly canShare = $derived(this.sharing || (!this.sharer && !!navigator.mediaDevices?.getDisplayMedia));
+	/** What people wrote. It lasts as long as the call does. */
+	messages = $state.raw<Message[]>([]);
 	/** Nobody new gets in. */
 	shut = $state(false);
 	#room?: Room;
@@ -167,6 +187,20 @@ export class Call {
 			// Closing the picker without choosing lands here too.
 			console.error(e);
 		}
+	}
+
+	async say(text: string) {
+		try {
+			await this.#room!.localParticipant.sendText(text, { topic: CHAT });
+			this.#add({ text });
+		} catch (e) {
+			console.error(e);
+			this.#add({ text, lost: true });
+		}
+	}
+
+	#add(message: Message) {
+		this.messages = [...this.messages.slice(1 - KEPT), { ...message, link: address(message.text) }];
 	}
 
 	async join(name: string) {
@@ -261,6 +295,14 @@ export class Call {
 			})
 			.on(RoomEvent.Disconnected, (reason) => this.#over(reason));
 
+		room.registerTextStreamHandler(CHAT, async (reader, { identity }) => {
+			// Unencrypted (0) it could be from anyone. Three bytes is the most a letter's code takes.
+			if (!reader.info.encryptionType || !(reader.info.size! <= 3 * LONGEST)) return;
+			const text = await reader.readAll().catch(() => '');
+			if (!text.trim() || text.length > LONGEST) return;
+			this.#add({ name: room.remoteParticipants.get(identity)?.name || 'someone', text });
+		});
+
 		if (this.#gone) return;
 		// We pick what to take ourselves, see #take.
 		await room.connect(url, token, { autoSubscribe: false });
@@ -354,5 +396,6 @@ export class Call {
 		this.mic = this.camera = undefined;
 		this.micOn = this.cameraOn = this.sharing = false;
 		this.others = [];
+		this.messages = [];
 	}
 }

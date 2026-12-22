@@ -7,3 +7,8 @@ const KEY = /^#([A-Za-z0-9_-]{22,})$/;
 export function keyIn(hash: string): string | undefined {
 	return KEY.exec(hash)?.[1];
 }
+
+/** The address, if a message is one and nothing else. */
+export function address(text: string) {
+	return /^https?:\/\/\S+$/.exec(text.trim())?.[0];
+}

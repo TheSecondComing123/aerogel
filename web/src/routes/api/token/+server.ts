@@ -35,7 +35,8 @@ export const POST: RequestHandler = async ({ request }) => {
 		room,
 		// All that both ends show. Anything else would be there without anyone knowing.
 		canPublishSources: [TrackSource.CAMERA, TrackSource.MICROPHONE, TrackSource.SCREEN_SHARE],
-		canPublishData: false
+		// For the chat. Both ends drop what isn't encrypted.
+		canPublishData: true
 	});
 	return json({ url: LIVEKIT_URL, token: await token.toJwt() });
 };

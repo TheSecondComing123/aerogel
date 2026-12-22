@@ -1,4 +1,5 @@
 <script lang="ts">
+	import chat from '@phosphor-icons/core/assets/duotone/chat-duotone.svg?raw';
 	import share from '@phosphor-icons/core/assets/duotone/monitor-arrow-up-duotone.svg?raw';
 	import mic from '@phosphor-icons/core/assets/duotone/microphone-duotone.svg?raw';
 	import micOff from '@phosphor-icons/core/assets/duotone/microphone-slash-duotone.svg?raw';
@@ -6,6 +7,7 @@
 	import camera from '@phosphor-icons/core/assets/duotone/video-camera-duotone.svg?raw';
 	import cameraOff from '@phosphor-icons/core/assets/duotone/video-camera-slash-duotone.svg?raw';
 	import { Call } from '#lib/call.svelte.ts';
+	import Chat from '#lib/Chat.svelte';
 	import Icon from '#lib/Icon.svelte';
 	import { people, SHOWN, withShare } from '#lib/layout.ts';
 	import { keyIn } from '#lib/link.ts';
@@ -22,6 +24,16 @@
 		const now = call;
 		if (now?.supported) now.prepare();
 		return () => now?.close();
+	});
+
+	let chatting = $state(false);
+	let read = $state(0);
+	const unread = $derived((call?.messages.length ?? 0) > read);
+	$effect(() => {
+		// Emptied with the call, or on show.
+		const { length } = call?.messages ?? [];
+		if (chatting || !length) read = length;
+		if (call?.stage.at === 'over') chatting = false;
 	});
 
 	let name = $state(localStorage.getItem('name') ?? '');
@@ -95,6 +107,7 @@
 	</main>
 {:else if call.stage.at === 'call'}
 	<main class="call">
+		<div class="middle">
 		<div class="stage" bind:clientWidth={size.w} bind:clientHeight={size.h}>
 			{#if call.sharer}
 				<div class="place" style:width="{screen.w}px" style:height="{screen.h}px">
@@ -127,6 +140,8 @@
 				</div>
 			{/each}
 		</div>
+		{#if chatting}<Chat messages={call.messages} say={(text) => call.say(text)} />{/if}
+		</div>
 		<div class="bar">
 			<!-- Always here, so screen readers notice when it starts to say something. -->
 			<span class="note" role="status">{call.stage.back ? word : 'reconnecting'}</span>
@@ -140,6 +155,11 @@
 					{call.sharing ? 'stop sharing' : 'share'}
 				</button>
 			{/if}
+			<button class={{ on: chatting }} aria-expanded={chatting} onclick={() => (chatting = !chatting)}>
+				<Icon svg={chat} />
+				chat
+				{#if unread}<span class="dot"><span class="hidden">, something new</span></span>{/if}
+			</button>
 			<button class="leave" onclick={() => call.leave()}><Icon svg={leave} /> leave</button>
 			{#if call.others.length > SHOWN}
 				<span class="note">+{call.others.length - SHOWN} more</span>
@@ -249,10 +269,17 @@
 		flex-direction: column;
 	}
 
+	.middle {
+		position: relative;
+		display: flex;
+		flex: 1;
+		min-height: 0;
+	}
+
 	.stage {
 		position: relative;
 		flex: 1;
-		min-height: 0;
+		min-width: 0;
 		overflow: hidden;
 	}
 
@@ -276,7 +303,15 @@
 		padding-bottom: env(safe-area-inset-bottom);
 	}
 
-	.sharing {
+	.dot {
+		width: 6px;
+		height: 6px;
+		border-radius: 3px;
+		background: var(--accent);
+	}
+
+	.sharing,
+	.on {
 		color: var(--accent);
 	}
 

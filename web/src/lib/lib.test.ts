@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { people, withShare } from './layout.ts';
-import { keyIn } from './link.ts';
+import { address, keyIn } from './link.ts';
 
 test('one other person fills the stage with us in the corner', () => {
 	assert.deepEqual(people(1, 960, 520, 1), [
@@ -14,6 +14,13 @@ test('five tiles sit three over two, the short row centered', () => {
 	const boxes = people(4, 1002, 501, 1);
 	assert.equal(new Set(boxes.map((b) => b.y)).size, 2);
 	assert.equal(boxes[3].x, 1002 - boxes[4].x - boxes[4].w);
+});
+
+test('only a whole address is a link', () => {
+	assert.equal(address(' https://example.com/a?b '), 'https://example.com/a?b');
+	assert.equal(address('see https://example.com'), undefined);
+	assert.equal(address('https://example.com and'), undefined);
+	assert.equal(address('javascript:alert(1)'), undefined);
 });
 
 test('a shared screen leaves a column for people, as in the app', () => {
