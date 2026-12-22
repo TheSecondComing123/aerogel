@@ -370,3 +370,13 @@ test('alone there is a link to send', async () => {
 	await alone('everyone left');
 	await Promise.all([ana.context().close(), ben.context().close()]);
 });
+
+test('a pasted link has a preview that says nothing about the call', async () => {
+	const room = randomBytes(8).toString('hex');
+	const page = await (await fetch(`${SITE}/r/${room}`)).text();
+	const tags = page.match(/<meta (property="og|name="twitter)[^>]*>/g)!;
+	assert.ok(tags.length > 4);
+	assert.ok(!tags.join().includes(room));
+	const picture = await fetch(/og:image" content="([^"]*)"/.exec(page)![1]);
+	assert.equal(picture.headers.get('content-type'), 'image/png');
+});

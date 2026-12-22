@@ -10,7 +10,10 @@ const tooMany = limiter(30, 60_000);
 export const handle: Handle = async ({ event, resolve }) => {
 	if (!dev && event.url.pathname.startsWith('/api/') && tooMany(network(event.getClientAddress())))
 		error(429, 'too many tries. wait a minute.');
-	const response = await resolve(event);
+	const response = await resolve(event, {
+		// Previews want the whole address of their picture.
+		transformPageChunk: ({ html }) => html.replaceAll('%origin%', event.url.origin)
+	});
 	response.headers.set('referrer-policy', 'no-referrer');
 	// Only known when it runs, and vite.config.ts is read when it's built.
 	const policy = response.headers.get('content-security-policy');
