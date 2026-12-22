@@ -58,7 +58,7 @@ impl Stage {
         .detach();
     }
 
-    fn enter(&mut self, window: &Window, cx: &mut Context<Self>) {
+    fn enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.name.read(cx).text().trim().to_string();
         let Some(link) = self.invite.as_ref().filter(|_| !name.is_empty()) else {
             return;
@@ -68,6 +68,7 @@ impl Stage {
             key: Some(link.key.clone()),
         };
         remember(&name);
+        window.focus(&self.focus.clone(), cx);
         self.join.entry = Some(entry.clone());
         self.call.enter(entry);
         // Not when the call says so: a second press must not find us still waiting.

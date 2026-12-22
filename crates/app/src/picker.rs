@@ -5,32 +5,35 @@ use gpui::{
     deferred, div, point, prelude::*, px,
 };
 
+use crate::kept::Kept;
 use crate::theme::Edge;
 use crate::{Device, Stage, icon};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
+    /// Its list has the speakers too.
     Mic,
+    Speaker,
     Camera,
 }
 
 pub struct Picker {
     kind: Kind,
     /// None until the call answers.
-    choices: Option<Vec<Choice>>,
+    choices: Option<Vec<(Kind, Vec<Choice>)>>,
 }
 
 impl Picker {
-    pub fn fill(&mut self, mics: Vec<Choice>, cameras: Vec<Choice>) {
+    pub fn fill(&mut self, mics: Vec<Choice>, cameras: Vec<Choice>, speakers: Vec<Choice>) {
         self.choices = Some(match self.kind {
-            Kind::Mic => mics,
-            Kind::Camera => cameras,
+            Kind::Mic | Kind::Speaker => vec![(Kind::Mic, mics), (Kind::Speaker, speakers)],
+            Kind::Camera => vec![(Kind::Camera, cameras)],
         });
     }
 }
 
 impl Stage {
-    fn pick(&mut self, kind: Kind, id: String) {
+    fn pick(&mut self, kind: Kind, id: String, keep: String) {
         // One that couldn't be used gets a fresh start with the new device.
         let revive = |device| match device {
             Device::Unavailable => Device::On,
@@ -38,16 +41,22 @@ impl Stage {
         };
         match kind {
             Kind::Mic => {
-                self.call.use_mic(id.clone());
-                self.join.mic_device = Some(id);
+                self.call.use_mic(id);
+                self.join.mic_device = Some(keep);
+            }
+            Kind::Speaker => {
+                self.call.use_speaker(id);
+                self.join.speaker_device = Some(keep);
             }
             Kind::Camera => {
-                self.call.use_camera(id.clone());
-                self.join.camera_device = Some(id);
+                self.call.use_camera(id);
+                self.join.camera_device = Some(keep);
                 self.camera = revive(self.camera);
                 self.call.set_camera(self.camera == Device::On);
             }
         }
+        let join = self.join.clone();
+        Kept { mic: join.mic_device, camera: join.camera_device, speaker: join.speaker_device }.save();
         self.picker = None;
     }
 
@@ -61,7 +70,7 @@ impl Stage {
     ) -> impl IntoElement {
         let theme = &self.theme;
         let id = match kind {
-            Kind::Mic => "pick mic",
+            Kind::Mic | Kind::Speaker => "pick mic",
             Kind::Camera => "pick camera",
         };
         let arrow = div()
@@ -104,7 +113,7 @@ impl Stage {
                 let list = anchored()
                     .anchor(corner)
                     .snap_to_window_with_margin(px(8.))
-                    .child(self.list(kind, choices, cx));
+                    .child(self.list(choices, cx));
                 spot.absolute()
                     .left_0()
                     .child(deferred(backdrop))
@@ -112,30 +121,42 @@ impl Stage {
             }))
     }
 
-    fn list(&self, kind: Kind, choices: &[Choice], cx: &mut Context<Self>) -> impl IntoElement {
+    fn list(&self, sections: &[(Kind, Vec<Choice>)], cx: &mut Context<Self>) -> impl IntoElement {
         let theme = &self.theme;
-        let none = match kind {
-            Kind::Mic => "no microphones found",
-            Kind::Camera => "no cameras found",
-        };
+        let line = Rgba { a: 0.14, ..theme.ink };
         div()
             .occlude()
             .p(px(4.))
             .rounded(px(6.))
             .border_1()
-            .border_color(Rgba { a: 0.14, ..theme.ink })
+            .border_color(line)
             .bg(theme.base)
             .font_family(theme.font.clone())
             .font_weight(FontWeight(theme.weight))
             .text_size(px(theme.text))
             .text_color(theme.ink)
+            .children(sections.iter().enumerate().map(|(i, (kind, choices))| {
+                div()
+                    .when(i > 0, |section| section.mt(px(4.)).pt(px(4.)).border_t_1().border_color(line))
+                    .child(self.section(*kind, choices, cx))
+            }))
+    }
+
+    fn section(&self, kind: Kind, choices: &[Choice], cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = &self.theme;
+        let (name, none) = match kind {
+            Kind::Mic => ("mic", "no microphones found"),
+            Kind::Speaker => ("speaker", "no speakers found"),
+            Kind::Camera => ("camera", "no cameras found"),
+        };
+        div()
             .when(choices.is_empty(), |list| {
                 list.child(div().px(px(8.)).py(px(5.)).text_color(theme.quiet).child(none))
             })
             .children(choices.iter().enumerate().map(|(i, choice)| {
-                let id = choice.id.clone();
+                let (id, keep) = (choice.id.clone(), choice.keep.clone());
                 div()
-                    .id(i)
+                    .id((name, i))
                     .flex()
                     .items_center()
                     .gap(px(8.))
@@ -150,7 +171,7 @@ impl Stage {
                     }))
                     .child(choice.name.clone())
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.pick(kind, id.clone());
+                        this.pick(kind, id.clone(), keep.clone());
                         cx.notify();
                     }))
             }))

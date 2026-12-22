@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use call::FrameStats;
 use futures_util::StreamExt;
 use gpui::{
-    Animation, AnimationExt, AnyElement, CursorStyle, Div, MouseButton, MouseDownEvent, Entity, Stateful, Task, pulsating_between,
+    Animation, AnimationExt, AnyElement, CursorStyle, Div, FocusHandle, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, Entity, Stateful, Task, pulsating_between,
     App, Bounds, ClipboardItem, FontWeight, Context, QuitMode, TitlebarOptions, Window, WindowBackgroundAppearance,
     WindowBounds, WindowOptions, div, point, ObjectFit, Pixels, Rgba, Size, Svg, prelude::*, px, size,
     surface, svg,
@@ -20,6 +20,7 @@ mod door;
 mod ended;
 mod field;
 mod grab;
+mod kept;
 mod layout;
 mod link;
 mod menu;
@@ -103,6 +104,10 @@ struct Stage {
     drawn: Vec<Tile>,
     /// People who left, still fading out.
     leaving: Vec<Tile>,
+    /// Takes the keys that no text field wants.
+    focus: FocusHandle,
+    /// Unmuted only for as long as the space bar is down.
+    held_open: bool,
     /// Our own picture, while it is held.
     grab: Option<grab::Grab>,
     /// Where we sit in a call of two.
@@ -254,6 +259,8 @@ impl Stage {
             },
             drawn: Vec::new(),
             leaving: Vec::new(),
+            focus: cx.focus_handle(),
+            held_open: false,
             grab: None,
             corner: layout::Corner::BOTTOM_RIGHT,
             room: Default::default(),
@@ -472,9 +479,9 @@ impl Stage {
                     tile.voice = step;
                 }
             }
-            call::Event::Devices { mics, cameras } => {
+            call::Event::Devices { mics, cameras, speakers } => {
                 if let Some(picker) = &mut self.picker {
-                    picker.fill(mics, cameras);
+                    picker.fill(mics, cameras, speakers);
                 }
             }
             call::Event::OwnVoice { step } => self.me.voice = step,
@@ -529,6 +536,7 @@ impl Stage {
         self.drawn.clear();
         self.leaving.clear();
         self.grab = None;
+        self.hush();
         self.me.frame = None;
         self.me.voice = 0;
         self.me.motion = None;
@@ -657,7 +665,22 @@ impl Stage {
         cx.notify();
     }
 
+    /// Push to talk: holding space while muted.
+    fn speak(&mut self) {
+        if self.in_call() && self.mic == Device::Off {
+            self.toggle_mic();
+            self.held_open = true;
+        }
+    }
+
+    fn hush(&mut self) {
+        if std::mem::take(&mut self.held_open) && self.mic == Device::On {
+            self.toggle_mic();
+        }
+    }
+
     fn toggle_mic(&mut self) {
+        self.held_open = false;
         self.mic = match self.mic {
             Device::On => Device::Off,
             Device::Off => Device::On,
@@ -750,6 +773,20 @@ impl Render for Stage {
             .text_color(theme.ink)
             .text_size(px(theme.text))
             .on_mouse_move(cx.listener(|this, _, _, cx| this.stir(cx)))
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                let space = event.keystroke.key == "space" && !event.keystroke.modifiers.modified();
+                if space && !event.is_held && this.focus.is_focused(window) {
+                    this.speak();
+                    this.stir(cx);
+                }
+            }))
+            .on_key_up(cx.listener(|this, event: &KeyUpEvent, _, cx| {
+                if event.keystroke.key == "space" {
+                    this.hush();
+                    cx.notify();
+                }
+            }))
             .child(header.opacity(bars));
         if let call::State::Ended(reason) = &self.state {
             let reason = reason.clone();
@@ -1098,6 +1135,24 @@ fn shot(window: &mut Window, cx: &mut App) {
                 let (at, when) = at.split_once('@').unwrap_or((at, ""));
                 let when = when.parse().unwrap_or(after / 2.);
                 cx.background_executor().timer(until(when)).await;
+                // "+space" holds a key down and "-space" lets it go.
+                if let Some(key) = at.strip_prefix(['+', '-']) {
+                    let keystroke = gpui::Keystroke::parse(key).unwrap();
+                    let event = match at.starts_with('+') {
+                        true => gpui::PlatformInput::KeyDown(KeyDownEvent {
+                            keystroke,
+                            is_held: false,
+                            prefer_character_input: false,
+                        }),
+                        false => gpui::PlatformInput::KeyUp(KeyUpEvent { keystroke }),
+                    };
+                    cx.update(|window, cx| {
+                        window.draw(cx).clear(cx);
+                        window.dispatch_event(event, cx);
+                    })
+                    .unwrap();
+                    continue;
+                }
                 if let Some(keys) = at.strip_prefix('=') {
                     let keys: Vec<_> = match keys.contains('-') {
                         true => vec![keys],
@@ -1270,6 +1325,7 @@ fn main() {
     let launched = Instant::now();
     env_logger::init();
     let var = |name| std::env::var(name).ok();
+    let kept = kept::Kept::load();
     let join = call::Join {
         // Dev only: straight into a room, without a link, and unencrypted without a key.
         entry: var("AEROGEL_TOKEN").filter(|_| cfg!(any(debug_assertions, feature = "shot"))).map(|token| call::Entry {
@@ -1281,8 +1337,9 @@ fn main() {
         }),
         mic: true,
         camera: true,
-        mic_device: None,
-        camera_device: None,
+        mic_device: kept.mic,
+        speaker_device: kept.speaker,
+        camera_device: kept.camera,
     };
     let theme = Theme::load(&Theme::path()).unwrap_or_else(|e| {
         eprintln!("theme: {e}");
@@ -1338,7 +1395,17 @@ fn main() {
                     stage.update(cx, |stage, cx| {
                         if stage.state == call::State::Waiting {
                             stage.wait_at(Link::fresh(&host()), true, window, cx);
+                        } else {
+                            window.focus(&stage.focus.clone(), cx);
                         }
+                        // The key can come up while another window has the keyboard.
+                        cx.observe_window_activation(window, |stage, window, cx| {
+                            if !window.is_window_active() {
+                                stage.hush();
+                                cx.notify();
+                            }
+                        })
+                        .detach();
                         cx.spawn_in(window, async move |stage, cx| {
                             while let Some(urls) = opened.next().await {
                                 let visited = stage.update_in(cx, |stage, window, cx| {
