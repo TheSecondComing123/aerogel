@@ -3,8 +3,8 @@ use std::time::Instant;
 
 use call::Tool;
 use gpui::{
-    Anchor, Context, Div, IntoElement, MouseButton, Rgba, SharedString, Stateful, Window, anchored, deferred, div,
-    prelude::*, px, rgb,
+    Anchor, AnyView, App, Context, Div, IntoElement, MouseButton, Rgba, SharedString, Stateful, Window, anchored,
+    deferred, div, prelude::*, px, rgb,
 };
 
 use crate::draw::COLORS;
@@ -38,10 +38,14 @@ impl Render for Tip {
     }
 }
 
+pub fn tip(words: &'static str, theme: &Theme) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let theme = theme.clone();
+    move |_, cx| cx.new(|_| Tip(words.into(), theme.clone())).into()
+}
+
 impl Stage {
-    fn tool(&self, id: &'static str, tip: &'static str, on: bool) -> Stateful<Div> {
+    pub fn tool(&self, id: &'static str, words: &'static str, on: bool) -> Stateful<Div> {
         let theme = &self.theme;
-        let look = theme.clone();
         div()
             .id(id)
             .debug_selector(|| id.into())
@@ -55,9 +59,7 @@ impl Stage {
             .when(on, |button| button.bg(Rgba { a: 0.12, ..theme.ink }))
             .hover(|button| button.bg(Rgba { a: if on { 0.16 } else { 0.08 }, ..theme.ink }))
             // It would lie over the open colors.
-            .when(!self.drawing.inking, |button| {
-                button.tooltip(move |_, cx| cx.new(|_| Tip(tip.into(), look.clone())).into())
-            })
+            .when(!self.drawing.inking, |button| button.tooltip(tip(words, theme)))
     }
 
     /// For the screen `on` shares.

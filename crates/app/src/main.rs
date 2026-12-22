@@ -53,6 +53,7 @@ mod icon {
     pub const CAMERA_OFF: &[u8] = include_bytes!("../icons/video-camera-slash-duotone.svg");
     pub const CARET: &[u8] = include_bytes!("../icons/caret-up.svg");
     pub const CHECK: &[u8] = include_bytes!("../icons/check.svg");
+    pub const COPY: &[u8] = include_bytes!("../icons/copy-duotone.svg");
     pub const CHAT: &[u8] = include_bytes!("../icons/chat-duotone.svg");
     pub const SHARE: &[u8] = include_bytes!("../icons/monitor-arrow-up-duotone.svg");
     pub const PEN: &[u8] = include_bytes!("../icons/pencil-simple-duotone.svg");
@@ -68,7 +69,7 @@ mod icon {
 /// How long joining takes before it says so.
 const SLOW_JOIN: Duration = Duration::from_millis(400);
 
-/// How long "copy link" says it did.
+/// How long the copy button says it did.
 const COPIED: Duration = Duration::from_millis(1500);
 
 /// The voice step that counts as talking. The one below it is often just the room.
@@ -841,6 +842,10 @@ impl Stage {
         self.in_call() && self.invite.as_ref().is_some_and(|link| link.secret.is_some())
     }
 
+    fn copy_icon(&self, color: Rgba) -> Svg {
+        icon(if self.copied.is_some() { icon::CHECK } else { icon::COPY }, self.theme.text + 3., color)
+    }
+
     fn copy_invite(&mut self, cx: &mut Context<Self>) {
         let Some(invite) = self.invite.as_ref().map(Link::web) else {
             return;
@@ -972,17 +977,10 @@ impl Render for Stage {
             .children(self.aside_word())
             .when(self.live() && self.invite.is_some() && !self.alone(), |header| {
                 header.child(
-                    div()
-                        .id("copy link")
+                    self.tool("copy", "copy link", false)
                         .absolute()
                         .right(px(6.))
-                        .px(px(8.))
-                        .py(px(3.))
-                        .rounded(px(5.))
-                        .cursor_pointer()
-                        .text_color(theme.accent)
-                        .hover(|button| button.bg(Rgba { a: 0.08, ..theme.ink }))
-                        .child(if self.copied.is_some() { "copied" } else { "copy link" })
+                        .child(self.copy_icon(theme.accent))
                         .on_click(cx.listener(|this, _, _, cx| this.copy_invite(cx))),
                 )
             });

@@ -1,6 +1,7 @@
 //! What we see while nobody else is in the call, and the link to get them here.
 use gpui::{Context, FontWeight, IntoElement, MouseButton, div, prelude::*, px};
 
+use crate::tools::tip;
 use crate::{Stage, stay};
 
 impl Stage {
@@ -25,24 +26,14 @@ impl Stage {
         let copy = div()
             .id("invite")
             .debug_selector(|| "invite".into())
-            .relative()
             .flex_none()
-            .px(px(14.))
-            .py(px(7.))
+            .p(px(8.))
             .rounded(px(5.))
             .cursor_pointer()
             .bg(theme.accent)
-            .text_color(theme.base)
-            .font_weight(FontWeight(500.))
             .hover(|button| button.opacity(0.88))
-            // As wide as its longest word, so it holds still when it changes.
-            .child(div().invisible().child("copy link"))
-            .child(
-                div().absolute().inset_0().flex().items_center().justify_center().child(match self.copied {
-                    Some(_) => "copied",
-                    None => "copy link",
-                }),
-            )
+            .tooltip(tip("copy link", theme))
+            .child(self.copy_icon(theme.base))
             .on_click(cx.listener(|this, _, _, cx| this.copy_invite(cx)));
         div()
             .absolute()
