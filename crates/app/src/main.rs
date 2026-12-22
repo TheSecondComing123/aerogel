@@ -6,7 +6,7 @@ use call::FrameStats;
 use futures_util::StreamExt;
 use gpui::{
     Animation, AnimationExt, AnyElement, Task, pulsating_between,
-    App, Bounds, FontWeight, Context, QuitMode, TitlebarOptions, Window, WindowBackgroundAppearance,
+    App, Bounds, ClipboardItem, FontWeight, Context, QuitMode, TitlebarOptions, Window, WindowBackgroundAppearance,
     WindowBounds, WindowOptions, div, point, ObjectFit, Pixels, Rgba, Size, Svg, prelude::*, px, size,
     surface, svg,
 };
@@ -38,6 +38,9 @@ mod icon {
 /// How long joining takes before it says so.
 const SLOW_JOIN: Duration = Duration::from_millis(400);
 
+/// How long "copy link" says it did.
+const COPIED: Duration = Duration::from_millis(1500);
+
 /// How long others get to come back after we do; a server restart cuts everyone off.
 const COME_BACK: Duration = Duration::from_secs(5);
 
@@ -46,6 +49,10 @@ struct Stage {
     call: Arc<call::Call>,
     /// What we joined, to join it again.
     link: call::Join,
+    /// The link that lets others in, if we have one.
+    invite: Option<String>,
+    /// Set while the button says the link was copied.
+    copied: Option<Task<()>>,
     /// Follow the current call; dropped with it.
     listening: Vec<Task<()>>,
     /// Lets go of people who didn't come back with us.
@@ -111,6 +118,7 @@ struct Tile {
 impl Stage {
     fn new(
         link: call::Join,
+        invite: Option<String>,
         launched: Instant,
         theme: Theme,
         cx: &mut Context<Self>,
@@ -179,6 +187,8 @@ impl Stage {
         let mut stage = Self {
             call: Arc::new(call),
             link,
+            invite,
+            copied: None,
             listening: Vec::new(),
             sweep: None,
             joined: Instant::now(),
@@ -446,6 +456,26 @@ impl Stage {
         moving
     }
 
+    fn live(&self) -> bool {
+        !matches!(self.state, call::State::Ended(_))
+    }
+
+    fn copy_invite(&mut self, cx: &mut Context<Self>) {
+        let Some(invite) = self.invite.clone() else {
+            return;
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string(invite));
+        self.copied = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(COPIED).await;
+            this.update(cx, |this, cx| {
+                this.copied = None;
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
     fn toggle_mic(&mut self) {
         self.mic = match self.mic {
             Device::On => Device::Off,
@@ -506,7 +536,24 @@ impl Render for Stage {
             .items_center()
             .justify_center()
             .text_color(theme.quiet)
-            .child("aerogel");
+            .relative()
+            .child("aerogel")
+            .when(self.live() && self.invite.is_some(), |header| {
+                header.child(
+                    div()
+                        .id("copy link")
+                        .absolute()
+                        .right(px(6.))
+                        .px(px(8.))
+                        .py(px(3.))
+                        .rounded(px(5.))
+                        .cursor_pointer()
+                        .text_color(theme.accent)
+                        .hover(|button| button.bg(Rgba { a: 0.08, ..theme.ink }))
+                        .child(if self.copied.is_some() { "copied" } else { "copy link" })
+                        .on_click(cx.listener(|this, _, _, cx| this.copy_invite(cx))),
+                )
+            });
         let root = div()
             .size_full()
             .flex()
@@ -875,6 +922,8 @@ fn main() {
         mic: true,
         camera: true,
     };
+    // ponytail: handed in until the app opens links itself and knows its own.
+    let invite = std::env::var("AEROGEL_INVITE").ok();
     let theme = Theme::load(&Theme::path()).unwrap_or_else(|e| {
         eprintln!("theme: {e}");
         Theme::default()
@@ -913,7 +962,7 @@ fn main() {
                             eprintln!("window {visibility:?}")
                         })
                         .detach();
-                        Stage::new(link, launched, theme, cx)
+                        Stage::new(link, invite, launched, theme, cx)
                     })
                 },
             )
