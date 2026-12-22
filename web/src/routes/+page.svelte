@@ -1,6 +1,8 @@
 <script lang="ts">
-	import Copy from '#lib/Copy.svelte';
+	import again from '@phosphor-icons/core/assets/duotone/arrows-clockwise-duotone.svg?raw';
 	import Front from '#lib/Front.svelte';
+	import Icon from '#lib/Icon.svelte';
+	import Link from '#lib/Link.svelte';
 	import { mine, renew } from '#lib/link.ts';
 	import Paste from '#lib/Paste.svelte';
 	import Start from '#lib/Start.svelte';
@@ -20,31 +22,34 @@
 <Front title="the world's fastest and lightest video call platform." scene="whole">
 	<div class="acts"><Start text="start a call" main /></div>
 	{#if ours}
-		<p class="ours">
-			<span role="status">{done || 'your link stays the same.'}</span>
-			<Copy link={`${location.origin}/r/${ours.room}#${ours.key}`} />
-			<button onclick={change}>get a new one</button>
-		</p>
+		<div class="ours">
+			<p role="status">{done || 'your link, the same every time'}</p>
+			<div>
+				<Link link={`${location.origin}/r/${ours.room}#${ours.key}`} />
+				<button class="second" title="get a new link" aria-label="get a new link" onclick={change}><Icon svg={again} /></button>
+			</div>
+		</div>
 	{/if}
 	<Paste label="got a link?" />
 </Front>
 
 <style>
 	.ours {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		margin-top: 12px;
+		margin-top: 24px;
+	}
+
+	.ours p {
+		margin-bottom: 5px;
 		color: var(--quiet);
-		font-size: 13px;
 	}
 
-	.ours :global(button) {
-		padding: 4px 6px;
-		color: var(--accent);
+	.ours div {
+		display: flex;
+		gap: 8px;
 	}
 
-	.ours :global(button:first-of-type) {
-		margin-left: 2px;
+	.ours .second {
+		padding: 8px;
+		aspect-ratio: 1;
 	}
 </style>

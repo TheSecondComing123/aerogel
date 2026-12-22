@@ -1,4 +1,5 @@
 <script lang="ts">
+	import more from '@phosphor-icons/core/assets/bold/dots-three-bold.svg?raw';
 	import micOff from '@phosphor-icons/core/assets/fill/microphone-slash-fill.svg?raw';
 	import type { Track } from 'livekit-client';
 	import type { Snippet } from 'svelte';
@@ -73,7 +74,7 @@
 		{/if}
 	{/if}
 	{#if name && remove}
-		<button class={['name', { talking }]} aria-haspopup="true" onclick={byName}>{@render label()}</button>
+		<button class={['name', { talking }]} aria-haspopup="true" onclick={byName}>{@render label()}<Icon svg={more} /></button>
 		<div class="menu" popover bind:this={menu}>
 			<button class="leave" onclick={() => { menu?.hidePopover(); remove(); }}>remove {name}</button>
 		</div>

@@ -221,7 +221,7 @@ test('the buttons hold still', async () => {
 		body: JSON.stringify({ host: secret, locked: true })
 	});
 	assert.ok(locked.ok, `lock: ${locked.status}`);
-	await ana.locator('.note', { hasText: 'locked' }).waitFor();
+	await ana.locator('.bar button', { hasText: 'locked' }).waitFor();
 	assert.deepEqual(await places(), was);
 	await share(ben);
 	await ana.locator('.note', { hasText: 'Ben is sharing' }).waitFor();
@@ -468,17 +468,19 @@ test('whoever starts a call in the browser can lock it and remove people', async
 	await ana.keyboard.press('Enter');
 	await ana.locator('.bar').waitFor();
 	const ben = await join(link(room), 'Ben');
-	assert.equal(await ben.locator('button', { hasText: 'lock' }).count(), 0, 'a guest has no lock');
+	assert.equal(await ben.locator('.rows').count(), 0, 'a guest has no lock');
 	assert.equal(await ben.locator('button.name').count(), 0, 'nor anyone to remove');
 
-	await click(ana, 'lock');
-	await ben.locator('.note', { hasText: 'locked' }).waitFor();
+	await click(ana, 'invite');
+	await click(ana, 'lock the call');
+	await ben.locator('.bar button', { hasText: 'locked' }).waitFor();
 	const eve = await open(link(room));
 	await eve.fill('#name', 'Eve');
 	await eve.keyboard.press('Enter');
 	await eve.locator('.problem', { hasText: 'locked' }).waitFor();
-	await click(ana, 'unlock');
-	await ben.locator('.note', { hasText: 'locked' }).waitFor({ state: 'detached' });
+	await click(ana, 'let new people in');
+	await ana.keyboard.press('Escape');
+	await ben.locator('.bar button', { hasText: 'locked' }).waitFor({ state: 'detached' });
 	await eve.keyboard.press('Enter');
 	await eve.locator('.bar').waitFor();
 	await ana.locator('button.name', { hasText: 'Eve' }).waitFor();
@@ -489,7 +491,7 @@ test('whoever starts a call in the browser can lock it and remove people', async
 	if (process.env.SHOTS) await ana.screenshot({ path: `${process.env.SHOTS}/remove.png` });
 	await ana.locator('.menu:popover-open button').click();
 	await ben.locator('h1', { hasText: 'you were removed' }).waitFor();
-	await ana.locator('.note', { hasText: 'locked' }).waitFor();
+	await ana.locator('.bar button', { hasText: 'locked' }).waitFor();
 	assert.equal(await ana.locator('button.name').count(), 1, 'Eve is still in');
 
 	// Nor is it in the way of someone who was in, and only of them.
@@ -514,7 +516,7 @@ test('whoever starts a call in the browser can lock it and remove people', async
 	await ana.locator('.word', { hasText: 'mute' }).waitFor();
 	await ana.fill('#name', 'Ana');
 	await ana.keyboard.press('Enter');
-	await ana.locator('button', { hasText: 'unlock' }).waitFor();
+	await ana.locator('.bar button', { hasText: 'locked' }).waitFor();
 	await Promise.all([ana, ben, eve].map((page) => page.context().close()));
 });
 
@@ -527,7 +529,7 @@ test('a call starts from the front page, and another once it is over', async () 
 		await page.locator('.word', { hasText: 'mute' }).waitFor();
 		await page.fill('#name', 'Ana');
 		await page.keyboard.press('Enter');
-		await page.locator('.bar button', { hasText: 'lock' }).waitFor();
+		await page.locator('.rows button', { hasText: 'lock the call' }).waitFor({ state: 'attached' });
 		return page.url();
 	};
 	await page.goto(SITE);
@@ -544,7 +546,7 @@ test('a call starts from the front page, and another once it is over', async () 
 	await click(page, 'leave');
 	await page.locator('header a').click();
 	page.once('dialog', (dialog) => dialog.accept());
-	await click(page, 'get a new one');
+	await page.getByLabel('get a new link').click();
 	await page.locator('.ours', { hasText: 'you have a new link' }).waitFor();
 	await click(page, 'start a call');
 	assert.notEqual(await enter(), first);

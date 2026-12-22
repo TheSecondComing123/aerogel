@@ -2,8 +2,6 @@
 	import again from '@phosphor-icons/core/assets/duotone/arrow-counter-clockwise-duotone.svg?raw';
 	import chat from '@phosphor-icons/core/assets/duotone/chat-duotone.svg?raw';
 	import share from '@phosphor-icons/core/assets/duotone/monitor-arrow-up-duotone.svg?raw';
-	import lock from '@phosphor-icons/core/assets/duotone/lock-simple-duotone.svg?raw';
-	import unlock from '@phosphor-icons/core/assets/duotone/lock-simple-open-duotone.svg?raw';
 	import mic from '@phosphor-icons/core/assets/duotone/microphone-duotone.svg?raw';
 	import micOff from '@phosphor-icons/core/assets/duotone/microphone-slash-duotone.svg?raw';
 	import leave from '@phosphor-icons/core/assets/duotone/phone-disconnect-duotone.svg?raw';
@@ -19,6 +17,7 @@
 	import { keyIn, mine } from '#lib/link.ts';
 	import Copy from '#lib/Copy.svelte';
 	import Devices from '#lib/Devices.svelte';
+	import Invite from '#lib/Invite.svelte';
 	import Paste from '#lib/Paste.svelte';
 	import Start from '#lib/Start.svelte';
 	import Tile from '#lib/Tile.svelte';
@@ -48,7 +47,7 @@
 	/** What they are writing. It stays when the chat is closed. */
 	let draft = $state('');
 	let read = $state(0);
-	const unread = $derived((call?.written ?? 0) > read);
+	const unread = $derived((call?.written ?? 0) - read);
 	$effect(() => {
 		// Emptied with the call, or on show.
 		const written = call?.written ?? 0;
@@ -170,11 +169,11 @@
 {/snippet}
 
 {#if !call}
-	<Front title="this link is cut off" detail="the end of it is missing, and that part is the key. copy the whole link and paste it here." scene="cut">
+	<Front title="this link is cut off" detail="the end of it is missing. copy the whole link and paste it here." scene="cut">
 		<Paste label="the whole link" />
 	</Front>
 {:else if !call.supported}
-	<Front title="this browser can't join" detail="it can't encrypt calls. try a newer chrome or safari." scene="left">
+	<Front title="this browser can't join" detail="it's too old to keep your call private. try a newer chrome or safari." scene="left">
 		<div class="acts">
 			<Copy link={location.href} main />
 		</div>
@@ -254,9 +253,15 @@
 		</div>
 		<div class="bar">
 			<!-- Always here, so screen readers notice when it starts to say something. -->
-			<span class="note" role="status">{call.stage.back ? word : 'reconnecting'}</span>
+			<span class="note" role="status">
+				<!-- Everyone else sees the lock on its button. -->
+				<span class={{ loud: call.stage.back && call.sharing && !call.failed && !call.mismatch, hidden: call.stage.back && word === 'locked' }}>
+					{call.stage.back ? word : 'reconnecting'}
+				</span>
+				{#if call.stage.back && (!word || word === 'locked') && call.mic && !call.micOn}<span class="hint">hold space to talk</span>{/if}
+			</span>
 			<div class="buttons">
-			<span class="hidden" role="status">{unread ? 'new message in the chat' : ''}</span>
+			<span class="hidden" role="status">{unread > 0 ? 'new message in the chat' : ''}</span>
 			{#if call.silent}
 				<button class="main" onclick={() => call.hear()}>turn on sound</button>
 			{/if}
@@ -270,14 +275,9 @@
 			<button class={{ on: chatting }} aria-expanded={chatting} onclick={() => (chatting = !chatting)}>
 				<Icon svg={chat} />
 				chat
-				{#if unread}<span class="dot"></span>{/if}
+				{#if unread > 0}<span class="count">{unread > 99 ? '99+' : unread}</span>{/if}
 			</button>
-			{#if call.hosting}
-				<button onclick={() => call.lock(!call.shut)}>
-					<Icon svg={call.shut ? unlock : lock} />
-					<span class="longest" data-longest="unlock">{call.shut ? 'unlock' : 'lock'}</span>
-				</button>
-			{/if}
+			<Invite {call} />
 			<button class="leave" onclick={() => call.leave()}><Icon svg={leave} /> leave</button>
 			</div>
 			<span class="more">{call.others.length > others ? `+${call.others.length - others} more` : ''}</span>
@@ -490,11 +490,14 @@
 		gap: 2px 8px;
 	}
 
-	.dot {
-		width: 6px;
-		height: 6px;
-		border-radius: 3px;
+	.count {
+		min-width: 18px;
+		padding: 0 5px;
+		border-radius: 4px;
 		background: var(--accent);
+		color: var(--base);
+		font-size: 12px;
+		font-weight: 600;
 	}
 
 	.word,
@@ -525,13 +528,32 @@
 		color: var(--quiet);
 	}
 
+	.loud {
+		padding: 3px 10px 4px;
+		border-radius: 4px;
+		background: var(--accent);
+		color: var(--base);
+		font-weight: 600;
+	}
+
+	/* No space bar to hold. */
+	@media (pointer: coarse) {
+		.hint {
+			display: none;
+		}
+	}
+
 	@media (max-width: 800px) {
+		.hint {
+			display: none;
+		}
+
 		.bar {
 			grid-template-columns: 1fr;
 			text-align: center;
 		}
 
-		.note:empty,
+		.note:not(:has(span:not(:empty, .hint))),
 		.more:empty {
 			display: none;
 		}
