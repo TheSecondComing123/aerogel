@@ -10,6 +10,7 @@ import {
 	Room,
 	RoomEvent,
 	Track,
+	TrackEvent,
 	VideoPresets
 } from 'livekit-client';
 import { SvelteSet } from 'svelte/reactivity';
@@ -21,6 +22,8 @@ export type Person = {
 	video?: Track;
 	muted: boolean;
 	talking: boolean;
+	/** Sends something unencrypted, which we don't take. */
+	open: boolean;
 };
 
 export type Stage =
@@ -38,10 +41,15 @@ export class Call {
 	camera = $state.raw<LocalVideoTrack>();
 	micOn = $state(false);
 	cameraOn = $state(false);
+	/** The browser is still starting them, or asking. */
+	starting = $state(false);
 	/** What the browser wouldn't give us. */
 	missing = $state<string>();
-	/** Said while we can't decrypt someone: one of us has a different key. */
+	/** Said while we can't see or hear someone, because of a different key or none. */
 	readonly mismatch = $derived.by(() => {
+		const open = this.others.filter((person) => person.open);
+		if (open.length)
+			return `${open.map((person) => person.name).join(', ')} isn't encrypted, so you can't see or hear them.`;
 		const locked = this.others.filter((person) => this.#locked.has(person.id));
 		if (!locked.length) return;
 		if (this.others.length === 1)
@@ -56,6 +64,9 @@ export class Call {
 	readonly supported = isE2EESupported();
 	#room?: Room;
 	#gone = false;
+	/** Counts goes at the camera and microphone, so a late answer can't turn them on again. */
+	#turn = 0;
+	#ready = Promise.resolve();
 	#locked = new SvelteSet<string>();
 	#speakers = document.createElement('div');
 
@@ -65,7 +76,13 @@ export class Call {
 	) {}
 
 	/** Turns on the camera and microphone, only shown to us until we join. */
-	async prepare() {
+	prepare() {
+		return (this.#ready = this.#prepare());
+	}
+
+	async #prepare() {
+		const turn = ++this.#turn;
+		this.starting = true;
 		const video = { resolution: VideoPresets.h720.resolution };
 		// Together, so the browser asks once. One of them missing must not cost us the other.
 		const tracks = await createLocalTracks({ audio: true, video }).catch(async () => {
@@ -75,7 +92,8 @@ export class Call {
 			]);
 			return each.flatMap((got) => (got.status === 'fulfilled' ? got.value : []));
 		});
-		if (this.#gone) return tracks.forEach((track) => track.stop());
+		if (turn !== this.#turn) return tracks.forEach((track) => track.stop());
+		this.starting = false;
 		for (const track of tracks) this.#own(track);
 		this.missing =
 			this.mic && this.camera
@@ -86,18 +104,34 @@ export class Call {
 	#own(track: LocalTrack) {
 		if (track.kind === Track.Kind.Audio) this.mic = track as LocalAudioTrack;
 		else this.camera = track as LocalVideoTrack;
+		// Unplugged. Once it is published the SDK looks for another one itself.
+		track.on(TrackEvent.Ended, () => {
+			if (!this.#room?.localParticipant.trackPublications.size) this.#drop(track);
+		});
+		this.#lookAtUs();
+	}
+
+	#drop(track: LocalTrack) {
+		track.stop();
+		if (this.mic === track) this.mic = undefined;
+		if (this.camera === track) this.camera = undefined;
+		this.#lookAtUs();
+	}
+
+	/** The browser can mute a track by itself, so ask the tracks. */
+	#lookAtUs() {
 		this.micOn = !!this.mic && !this.mic.isMuted;
 		this.cameraOn = !!this.camera && !this.camera.isMuted;
 	}
 
 	async toggleMic() {
 		await (this.micOn ? this.mic?.mute() : this.mic?.unmute());
-		this.micOn = !!this.mic && !this.mic.isMuted;
+		this.#lookAtUs();
 	}
 
 	async toggleCamera() {
 		await (this.cameraOn ? this.camera?.mute() : this.camera?.unmute());
-		this.cameraOn = !!this.camera && !this.camera.isMuted;
+		this.#lookAtUs();
 	}
 
 	async join(name: string) {
@@ -108,6 +142,22 @@ export class Call {
 			console.error(e);
 			this.#room?.disconnect();
 			this.stage = { at: 'door', problem: "couldn't get in. try again in a moment." };
+			return;
+		}
+		// The prompt may still be waiting for an answer.
+		await this.#ready;
+		await Promise.all([this.#publish(this.mic), this.#publish(this.camera)]);
+	}
+
+	async #publish(track?: LocalTrack) {
+		const room = this.#room;
+		if (!track || !room || this.stage.at !== 'call') return;
+		try {
+			await room.localParticipant.publishTrack(track);
+		} catch (e) {
+			console.error(e);
+			// Better to say there is none than to look live while nobody hears us.
+			this.#drop(track);
 		}
 	}
 
@@ -144,7 +194,8 @@ export class Call {
 			RoomEvent.TrackUnpublished,
 			RoomEvent.TrackMuted,
 			RoomEvent.TrackUnmuted,
-			RoomEvent.ActiveSpeakersChanged
+			RoomEvent.ActiveSpeakersChanged,
+			RoomEvent.ParticipantEncryptionStatusChanged
 		] as const)
 			room.on(event, look);
 		room
@@ -168,16 +219,27 @@ export class Call {
 			})
 			.on(RoomEvent.Disconnected, (reason) => this.#over(reason));
 
-		await room.connect(url, token);
+		if (this.#gone) return;
+		// We pick what to take ourselves, see #take.
+		await room.connect(url, token, { autoSubscribe: false });
 		if (this.#gone) return void room.disconnect();
 		this.stage = { at: 'call', back: true };
 		look();
-		await Promise.all(
-			[this.mic, this.camera].map((track) => track && room.localParticipant.publishTrack(track))
-		);
+	}
+
+	/**
+	 * Takes only what is encrypted. Whoever runs the server, or knows the room without the key,
+	 * could otherwise join in unencrypted and look like anyone else.
+	 */
+	#take(room: Room) {
+		for (const person of room.remoteParticipants.values())
+			for (const track of person.trackPublications.values())
+				if (track.isDesired !== track.isEncrypted) track.setSubscribed(track.isEncrypted);
 	}
 
 	#look(room: Room) {
+		this.#take(room);
+		this.#lookAtUs();
 		const person = (p: Participant): Person => {
 			const camera = p.getTrackPublication(Track.Source.Camera);
 			return {
@@ -185,7 +247,8 @@ export class Call {
 				name: p.name || 'someone',
 				video: camera?.isMuted ? undefined : camera?.track,
 				muted: !p.isMicrophoneEnabled,
-				talking: p.isSpeaking && p.isMicrophoneEnabled
+				talking: p.isSpeaking && p.isMicrophoneEnabled,
+				open: [...p.trackPublications.values()].some((track) => !track.isEncrypted)
 			};
 		};
 		this.others = [...room.remoteParticipants.values()]
@@ -232,6 +295,8 @@ export class Call {
 	}
 
 	#stop() {
+		this.#turn++;
+		this.starting = false;
 		this.mic?.stop();
 		this.camera?.stop();
 		this.mic = this.camera = undefined;

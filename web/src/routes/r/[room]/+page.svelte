@@ -48,7 +48,7 @@
 {#snippet switches(call: Call)}
 	<button type="button" class={{ off: !call.micOn }} disabled={!call.mic} onclick={() => call.toggleMic()}>
 		<Icon svg={call.micOn ? mic : micOff} />
-		{!call.mic ? 'no mic' : call.micOn ? 'mute' : 'unmute'}
+		{!call.mic ? (call.starting ? 'starting' : 'no mic') : call.micOn ? 'mute' : 'unmute'}
 	</button>
 	<button
 		type="button"
@@ -57,7 +57,7 @@
 		onclick={() => call.toggleCamera()}
 	>
 		<Icon svg={call.cameraOn ? camera : cameraOff} />
-		{!call.camera ? 'no camera' : call.cameraOn ? 'stop camera' : 'start camera'}
+		{!call.camera ? (call.starting ? 'starting' : 'no camera') : call.cameraOn ? 'stop camera' : 'start camera'}
 	</button>
 {/snippet}
 
@@ -91,7 +91,12 @@
 					style:translate="{x}px {y}px"
 				>
 					{#if person}
-						<Tile {...person} />
+						<Tile
+							name={person.name}
+							video={person.video}
+							muted={person.muted}
+							talking={person.talking}
+						/>
 					{:else}
 						<Tile
 							name="you"
