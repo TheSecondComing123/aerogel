@@ -10,10 +10,7 @@
 <div class="page">
 	<header>
 		<a href="/">
-			<svg viewBox="172 286 694 466" aria-hidden="true">
-				<rect x="172" y="286" width="592" height="400" rx="70" fill="#8cc4f0" />
-				<rect x="556" y="514" width="296" height="224" rx="60" fill="#dce4ec" stroke="#121820" stroke-width="44" />
-			</svg>
+			<img src="/icon.svg" alt="" />
 			aerogel
 		</a>
 	</header>
@@ -55,9 +52,9 @@
 		text-decoration: none;
 	}
 
-	svg {
-		width: 22px;
-		height: 15px;
+	img {
+		width: 24px;
+		height: 24px;
 	}
 
 	main {

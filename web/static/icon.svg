@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="100 100 824 824">
+	<!-- A block of aerogel looking in, in its good hat. Drawn on Apple's 824 grid. -->
+	<clipPath id="tile"><rect x="100" y="100" width="824" height="824" rx="186" /></clipPath>
+	<g clip-path="url(#tile)">
+		<rect x="100" y="100" width="824" height="824" fill="#8cc4f0" />
+		<path d="M180 590 320 470H860L720 590Z" fill="#fff" />
+		<path d="M720 590 860 470V1200H720Z" fill="#3d7fb8" />
+		<path d="M180 590H720V1200H180Z" fill="#eaf3fb" />
+		<g fill="#121820">
+			<rect x="416" y="664" width="72" height="142" rx="36" />
+			<rect x="572" y="664" width="72" height="142" rx="36" />
+			<ellipse cx="515" cy="528" rx="215" ry="58" />
+			<path d="M369 253 382 519A133 36 0 0 0 648 519L661 253Z" fill="#f08a72" />
+			<path d="M369 253 379 464A136 36 0 0 0 651 464L661 253Z" />
+			<ellipse cx="515" cy="253" rx="146" ry="36" fill="#2b3846" />
+		</g>
+	</g>
+</svg>

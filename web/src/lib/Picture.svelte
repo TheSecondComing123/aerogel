@@ -4,51 +4,53 @@
 </script>
 
 <script lang="ts">
-	import { haze } from './haze.ts';
-
 	let { scene }: { scene: Scene } = $props();
-
-	let drawn = $state(false);
-
-	function slab(...look: [color: number[], thin: number, thick: number, seed: number]) {
-		return (canvas: HTMLCanvasElement) => {
-			let timer: ReturnType<typeof setTimeout>;
-			const draw = () => haze(canvas, ...look);
-			draw();
-			drawn = true;
-			const watch = new ResizeObserver(() => {
-				if (canvas.width === canvas.clientWidth) return;
-				clearTimeout(timer);
-				timer = setTimeout(draw, 150);
-			});
-			watch.observe(canvas);
-			return () => {
-				clearTimeout(timer);
-				watch.disconnect();
-			};
-		};
-	}
 </script>
 
-<!-- The app's icon: someone large, and you in the corner. Each is a slab of frozen smoke. -->
-<div class={['picture', scene, { drawn }]} aria-hidden="true">
-	<div class="slab big"><canvas {@attach slab([140, 196, 240], 0.1, 1.05, 4)}></canvas></div>
-	<div class="slab small"><canvas {@attach slab([220, 228, 236], 0.5, 1.1, 11)}></canvas><span>you</span></div>
+{#snippet block(top: string, front: string, side: string)}
+	<g class="block">
+		<path d="M180 590 320 470H860L720 590Z" fill={top} />
+		<path d="M720 590 860 470V1200H720Z" fill={side} />
+		<path d="M180 590H720V1200H180Z" fill={front} />
+		<g fill="#121820">
+			<rect x="416" y="664" width="72" height="142" rx="36" />
+			<rect x="572" y="664" width="72" height="142" rx="36" />
+		</g>
+	</g>
+{/snippet}
+
+<!-- A call between two blocks of aerogel. The one in the hat is from bundle/icon.svg. -->
+<div class={['picture', scene]} aria-hidden="true">
+	<div class="tile big">
+		<svg viewBox="70 190 1214 820">
+			{@render block('#fff', '#eaf3fb', '#3d7fb8')}
+			<g class="hat" fill="#121820">
+				<ellipse cx="515" cy="528" rx="215" ry="58" />
+				<path d="M369 253 382 519A133 36 0 0 0 648 519L661 253Z" fill="#f08a72" />
+				<path d="M369 253 379 464A136 36 0 0 0 651 464L661 253Z" />
+				<ellipse cx="515" cy="253" rx="146" ry="36" fill="#2b3846" />
+			</g>
+		</svg>
+	</div>
+	<div class="tile small">
+		<svg viewBox="-40 340 930 704">{@render block('#c8e2f7', '#8cc4f0', '#3d7fb8')}</svg>
+		<span>you</span>
+	</div>
 </div>
 
 <style>
 	.picture {
+		--spring: cubic-bezier(0.3, 1.35, 0.45, 1);
 		position: relative;
-		/* As in bundle/icon.svg. */
 		aspect-ratio: 694 / 466;
 	}
 
 	/* Every scene but the first starts from the whole picture, so that you see what happened. */
-	.slab {
+	.tile {
 		position: absolute;
 		border-radius: clamp(5px, 0.7vw, 10px);
 		transition:
-			transform 800ms cubic-bezier(0.3, 1.35, 0.45, 1),
+			transform 800ms var(--spring),
 			opacity 500ms;
 
 		@starting-style {
@@ -57,7 +59,7 @@
 		}
 	}
 
-	.slab::before {
+	.tile::before {
 		content: '';
 		position: absolute;
 		inset: 0;
@@ -65,27 +67,64 @@
 		border: 1px solid rgb(from var(--ink) r g b / 0.28);
 	}
 
-	canvas {
+	svg {
 		position: absolute;
 		inset: 0;
 		width: 100%;
 		height: 100%;
 		border-radius: inherit;
 		clip-path: inset(0);
-		transition:
-			opacity 900ms cubic-bezier(0.2, 0, 0, 1),
-			clip-path 700ms cubic-bezier(0.2, 0, 0, 1);
+		transition: clip-path 700ms cubic-bezier(0.2, 0, 0, 1);
 	}
 
 	.big {
 		inset: 0 14.7% 14.2% 0;
 	}
 
+	.big svg {
+		background: #8cc4f0;
+	}
+
 	.small {
 		inset: 47.2% 0 0 54.5%;
 		background: var(--base);
-		/* The gap around it in the icon. */
 		box-shadow: 0 0 0 clamp(5px, 0.8vw, 12px) var(--base);
+	}
+
+	.small svg {
+		background: #27475f;
+	}
+
+	/* In the drawing's own units, as are the hat's. */
+	.block,
+	.hat {
+		transition: transform 700ms var(--spring);
+
+		@starting-style {
+			transform: none;
+		}
+	}
+
+	/* They come up into the call one after the other. */
+	.whole :is(.block, .hat) {
+		@starting-style {
+			transform: translateY(800px);
+		}
+	}
+
+	.whole .small .block {
+		transition-delay: 180ms;
+	}
+
+	:is(.left, .cut, .empty) .small .block,
+	.empty .big .block {
+		transform: translateY(620px);
+		transition-timing-function: cubic-bezier(0.5, 0, 0.75, 0.4);
+	}
+
+	/* Nobody under it. */
+	.empty .hat {
+		transform: translateY(385px);
 	}
 
 	span {
@@ -96,31 +135,6 @@
 		border-radius: 4px;
 		background: var(--label);
 		font-size: 12px;
-		transition:
-			color 500ms,
-			background 500ms;
-	}
-
-	.whole:not(.drawn) canvas {
-		opacity: 0;
-	}
-
-	.whole .small canvas {
-		transition-delay: 160ms;
-	}
-
-	:is(.left, .cut, .empty) .small canvas,
-	.empty .big canvas {
-		opacity: 0;
-
-		@starting-style {
-			opacity: 1;
-		}
-	}
-
-	:is(.left, .cut, .empty) span {
-		background: none;
-		color: var(--quiet);
 	}
 
 	.lost .small {
@@ -132,7 +146,7 @@
 		opacity: 0;
 	}
 
-	.cut .big canvas {
+	.cut .big svg {
 		clip-path: inset(0 42% 0 0);
 
 		@starting-style {
@@ -142,27 +156,18 @@
 
 	/* Reaching for rejoin puts you back. */
 	@media (hover: hover) {
-		:global(.front:has(.rejoin:hover)) {
-			.small {
-				transform: none;
-			}
-
-			.small canvas {
-				opacity: 1;
-				transition-duration: 300ms;
-			}
-
-			span {
-				background: var(--label);
-				color: inherit;
-			}
+		:global(.front:has(.rejoin:hover)) .small,
+		:global(.front:has(.rejoin:hover)) .small .block {
+			transform: none;
+			transition-timing-function: var(--spring);
 		}
 	}
 
 	@media (prefers-reduced-motion: reduce) {
-		.slab,
-		canvas,
-		span {
+		.tile,
+		svg,
+		.block,
+		.hat {
 			transition: none;
 		}
 	}
