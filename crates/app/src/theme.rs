@@ -15,6 +15,8 @@ pub struct Theme {
     pub ink: Rgba,
     pub quiet: Rgba,
     pub leave: Rgba,
+    /// The main button of a screen.
+    pub accent: Rgba,
     pub window: Background,
     /// How opaque `base` is when the window lets the desktop through, 0 to 1.
     pub veil: f32,
@@ -59,6 +61,7 @@ impl Default for Theme {
             ink: rgb(0xdce4ec),
             quiet: rgb(0x8a96a3),
             leave: rgb(0xf08a72),
+            accent: rgb(0x8cc4f0),
             window: Background::Opaque,
             veil: 0.64,
             font: ".SF NS".into(),

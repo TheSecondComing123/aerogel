@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use call::FrameStats;
 use futures_util::StreamExt;
 use gpui::{
+    Animation, AnimationExt, AnyElement, Task, pulsating_between,
     App, Bounds, FontWeight, Context, QuitMode, TitlebarOptions, Window, WindowBackgroundAppearance,
     WindowBounds, WindowOptions, div, point, ObjectFit, Pixels, Rgba, Size, Svg, prelude::*, px, size,
     surface, svg,
@@ -15,6 +16,7 @@ use objc2_core_video::{
     CVPixelBuffer, CVPixelBufferGetHeight, CVPixelBufferGetPixelFormatType, CVPixelBufferGetWidth,
 };
 
+mod ended;
 mod layout;
 mod motion;
 mod theme;
@@ -33,14 +35,29 @@ mod icon {
     pub const LEAVE: &[u8] = include_bytes!("../icons/phone-disconnect-duotone.svg");
 }
 
+/// How long joining takes before it says so.
+const SLOW_JOIN: Duration = Duration::from_millis(400);
+
+/// How long others get to come back after we do; a server restart cuts everyone off.
+const COME_BACK: Duration = Duration::from_secs(5);
+
 /// One tile per person in the room, camera or not.
 struct Stage {
     call: Arc<call::Call>,
+    /// What we joined, to join it again.
+    link: call::Join,
+    /// Follow the current call; dropped with it.
+    listening: Vec<Task<()>>,
+    /// Lets go of people who didn't come back with us.
+    sweep: Option<Task<()>>,
+    joined: Instant,
+    connected: Option<Instant>,
+    /// How long the call that ended was.
+    lasted: Option<Duration>,
+    stats: Arc<FrameStats>,
     mic: Device,
     camera: Device,
     state: call::State,
-    /// The title last set, so render only touches the window when the state changed.
-    title: String,
     tiles: Vec<Tile>,
     /// Our own tile.
     me: Tile,
@@ -82,6 +99,8 @@ struct Tile {
     /// How loud they are talking, 0 to `call::VOICE_STEPS`.
     voice: u8,
     camera_off: bool,
+    /// Reported gone while we were cut off. A reconnect reports everyone as gone, then as here.
+    missing: bool,
     /// The camera track subscribed, if any.
     track: Option<String>,
     frame: Option<CFRetained<CVPixelBuffer>>,
@@ -91,35 +110,109 @@ struct Tile {
 
 impl Stage {
     fn new(
-        url: String,
-        token: String,
-        key: Option<String>,
+        link: call::Join,
         launched: Instant,
         theme: Theme,
         cx: &mut Context<Self>,
     ) -> Self {
         let stats = Arc::new(FrameStats::default());
+        let counted = stats.clone();
 
-        let joined = Instant::now();
-        let (call, mut events) = call::join(call::Join {
-            url,
-            token,
-            key,
-            mic: true,
-            camera: true,
-        });
-        let call = Arc::new(call);
         // Leave so the far side sees us go at once instead of after a timeout.
-        let leaving = call.clone();
-        cx.on_app_quit(move |_, _| {
-            leaving.leave();
-            let leaving = leaving.clone();
-            async move { leaving.ended().await }
+        cx.on_app_quit(|this: &mut Self, _| {
+            let call = this.call.clone();
+            call.leave();
+            async move { call.ended().await }
         })
         .detach();
 
-        let mut own_video = call.own_video();
+        let path = Theme::path();
         cx.spawn(async move |this, cx| {
+            // ponytail: polls the file's mtime twice a second; a file watcher if this ever shows in CPU.
+            let modified = |path: &std::path::Path| std::fs::metadata(path).and_then(|m| m.modified()).ok();
+            let mut seen = modified(&path);
+            loop {
+                cx.background_executor().timer(Duration::from_millis(500)).await;
+                let now = modified(&path);
+                if now == seen {
+                    continue;
+                }
+                seen = now;
+                // A broken file keeps the last good theme.
+                let theme = match Theme::load(&path) {
+                    Ok(theme) => theme,
+                    Err(e) => {
+                        eprintln!("theme: {e}");
+                        continue;
+                    }
+                };
+                eprintln!("theme reloaded");
+                let alive = this.update(cx, |this, cx| {
+                    this.theme = theme;
+                    cx.notify();
+                });
+                if alive.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+
+        let renders = Arc::new(AtomicU64::new(0));
+        let paints = renders.clone();
+        let executor = cx.background_executor().clone();
+        cx.background_executor()
+            .spawn(async move {
+                loop {
+                    executor.timer(Duration::from_secs(2)).await;
+                    eprintln!(
+                        "frames: native {} needs_copy {} renders {}",
+                        counted.native.load(Relaxed),
+                        counted.needs_copy.load(Relaxed),
+                        paints.load(Relaxed)
+                    );
+                }
+            })
+            .detach();
+
+        let (call, events) = call::join(link.clone());
+        let mut stage = Self {
+            call: Arc::new(call),
+            link,
+            listening: Vec::new(),
+            sweep: None,
+            joined: Instant::now(),
+            connected: None,
+            lasted: None,
+            stats,
+            mic: Device::On,
+            camera: Device::On,
+            state: call::State::Connecting,
+            tiles: Vec::new(),
+            me: Tile {
+                name: "you".into(),
+                ..Default::default()
+            },
+            drawn: Vec::new(),
+            leaving: Vec::new(),
+            room: Default::default(),
+            moved: None,
+            launched,
+            background: theme.appearance(),
+            theme,
+            painted: false,
+            renders,
+        };
+        stage.listen(events, cx);
+        stage
+    }
+}
+
+impl Stage {
+    /// Follows the call just joined.
+    fn listen(&mut self, mut events: call::Events, cx: &mut Context<Self>) {
+        let mut own_video = self.call.own_video();
+        let own = cx.spawn(async move |this, cx| {
             while own_video.changed().await.is_ok() {
                 let picture = own_video.borrow_and_update().clone();
                 let alive = this.update(cx, |this, cx| {
@@ -132,11 +225,11 @@ impl Stage {
                     return;
                 }
             }
-        })
-        .detach();
+        });
 
-        let frame_stats = stats.clone();
-        cx.spawn(async move |this, cx| {
+        let joined = self.joined;
+        let frame_stats = self.stats.clone();
+        let events = cx.spawn(async move |this, cx| {
             while let Some(event) = events.recv().await {
                 let (participant, track, mut stream) = match event {
                     call::Event::VideoAdded {
@@ -146,7 +239,7 @@ impl Stage {
                     } => (participant, track, stream),
                     event => {
                         let alive = this.update(cx, |this, cx| {
-                            this.apply(event);
+                            this.apply(event, cx);
                             cx.notify();
                         });
                         if alive.is_err() {
@@ -196,111 +289,91 @@ impl Stage {
                 })
                 .detach();
             }
-        })
-        .detach();
+        });
 
-        let path = Theme::path();
-        cx.spawn(async move |this, cx| {
-            // ponytail: polls the file's mtime twice a second; a file watcher if this ever shows in CPU.
-            let modified = |path: &std::path::Path| std::fs::metadata(path).and_then(|m| m.modified()).ok();
-            let mut seen = modified(&path);
-            loop {
-                cx.background_executor().timer(Duration::from_millis(500)).await;
-                let now = modified(&path);
-                if now == seen {
-                    continue;
-                }
-                seen = now;
-                // A broken file keeps the last good theme.
-                let theme = match Theme::load(&path) {
-                    Ok(theme) => theme,
-                    Err(e) => {
-                        eprintln!("theme: {e}");
-                        continue;
-                    }
-                };
-                eprintln!("theme reloaded");
-                let alive = this.update(cx, |this, cx| {
-                    this.theme = theme;
-                    cx.notify();
-                });
-                if alive.is_err() {
-                    return;
-                }
-            }
-        })
-        .detach();
+        // Most joins are over before a word could be read.
+        let slow = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SLOW_JOIN).await;
+            this.update(cx, |_, cx| cx.notify()).ok();
+        });
+        self.listening = vec![own, events, slow];
+    }
 
-        let renders = Arc::new(AtomicU64::new(0));
-        let paints = renders.clone();
-        let executor = cx.background_executor().clone();
-        cx.background_executor()
-            .spawn(async move {
-                loop {
-                    executor.timer(Duration::from_secs(2)).await;
-                    eprintln!(
-                        "frames: native {} needs_copy {} renders {}",
-                        stats.native.load(Relaxed),
-                        stats.needs_copy.load(Relaxed),
-                        paints.load(Relaxed)
-                    );
-                }
-            })
-            .detach();
-
-        Self {
-            call,
-            mic: Device::On,
-            camera: Device::On,
-            state: call::State::Connecting,
-            title: String::new(),
-            tiles: Vec::new(),
-            me: Tile {
-                name: "you".into(),
-                ..Default::default()
-            },
-            drawn: Vec::new(),
-            leaving: Vec::new(),
-            room: Default::default(),
-            moved: None,
-            launched,
-            background: theme.appearance(),
-            theme,
-            painted: false,
-            renders,
-        }
+    /// Joins the same call again, with the microphone and camera as we left them.
+    fn rejoin(&mut self, cx: &mut Context<Self>) {
+        // One that didn't work gets another try.
+        let again = |device| match device {
+            Device::Off => Device::Off,
+            _ => Device::On,
+        };
+        self.mic = again(self.mic);
+        self.camera = again(self.camera);
+        self.link.mic = self.mic == Device::On;
+        self.link.camera = self.camera == Device::On;
+        let (call, events) = call::join(self.link.clone());
+        self.call = Arc::new(call);
+        self.state = call::State::Connecting;
+        self.joined = Instant::now();
+        self.connected = None;
+        self.listen(events, cx);
+        cx.notify();
     }
 }
 
 impl Stage {
-    fn apply(&mut self, event: call::Event) {
+    fn apply(&mut self, event: call::Event, cx: &mut Context<Self>) {
         match event {
             call::Event::State(state) => {
                 eprintln!("state {state:?}");
-                if matches!(state, call::State::Ended(_)) {
-                    self.tiles.clear();
-                    self.drawn.clear();
-                    self.leaving.clear();
+                match state {
+                    call::State::Connected => {
+                        self.connected.get_or_insert_with(Instant::now);
+                        self.sweep = Some(cx.spawn(async move |this, cx| {
+                            cx.background_executor().timer(COME_BACK).await;
+                            this.update(cx, |this, cx| {
+                                let missing = this.tiles.iter().filter(|t| t.missing);
+                                let missing: Vec<_> = missing.map(|t| t.id.clone()).collect();
+                                missing.iter().for_each(|id| this.depart(id));
+                                cx.notify();
+                            })
+                            .ok();
+                        }));
+                    }
+                    // Blank, not frozen, until pictures come again.
+                    call::State::Reconnecting => {
+                        self.tiles.iter_mut().for_each(|tile| tile.frame = None);
+                        self.sweep = None;
+                    }
+                    call::State::Ended(_) => {
+                        self.lasted = self.connected.map(|at| at.elapsed());
+                        self.sweep = None;
+                        self.tiles.clear();
+                        self.drawn.clear();
+                        self.leaving.clear();
+                        self.me.frame = None;
+                        self.me.motion = None;
+                    }
+                    call::State::Connecting => {}
                 }
                 self.state = state;
             }
             call::Event::ParticipantJoined { id, name } => {
                 let tile = self.tile(&id);
+                tile.missing = false;
                 if !name.is_empty() {
                     tile.name = name;
                 }
                 eprintln!("tiles {}", self.tiles.len());
             }
             call::Event::ParticipantLeft { id } => {
-                self.tiles.retain(|t| t.id != id);
-                // Their tracks were removed just before this, so the current tile is already
-                // blank and muted. They fade out as they last looked.
-                if let Some(index) = self.drawn.iter().position(|t| t.id == id) {
-                    let mut tile = self.drawn.remove(index);
-                    if let Some(motion) = &mut tile.motion {
-                        motion.leave();
-                    }
-                    self.leaving.push(tile);
+                if self.state == call::State::Reconnecting {
+                    // Losing their tracks also marked them muted, which we can't know.
+                    let was = self.drawn.iter().find(|t| t.id == id).map(|t| t.mic_off);
+                    let tile = self.tile(&id);
+                    tile.missing = true;
+                    tile.mic_off = was.unwrap_or(tile.mic_off);
+                } else {
+                    self.depart(&id);
                 }
                 eprintln!("tiles {}", self.tiles.len());
             }
@@ -328,6 +401,20 @@ impl Stage {
             call::Event::MicUnavailable => self.mic = Device::Unavailable,
             call::Event::CameraUnavailable => self.camera = Device::Unavailable,
             call::Event::VideoAdded { .. } => unreachable!("handled by the event loop"),
+        }
+    }
+
+    /// Takes someone out of the call.
+    fn depart(&mut self, id: &str) {
+        self.tiles.retain(|t| t.id != id);
+        // Their tracks were removed just before this, so the current tile is already
+        // blank and muted. They fade out as they last looked.
+        if let Some(index) = self.drawn.iter().position(|t| t.id == id) {
+            let mut tile = self.drawn.remove(index);
+            if let Some(motion) = &mut tile.motion {
+                motion.leave();
+            }
+            self.leaving.push(tile);
         }
     }
 
@@ -404,12 +491,6 @@ impl Stage {
 impl Render for Stage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders.fetch_add(1, Relaxed);
-        // ponytail: the state in the title until Phase 3 draws real call states.
-        let title = format!("Aerogel: {:?}", self.state);
-        if title != self.title {
-            window.set_window_title(&title);
-            self.title = title;
-        }
         if !self.painted {
             self.painted = true;
             call::mark("first render", self.launched);
@@ -417,6 +498,27 @@ impl Render for Stage {
         if self.theme.appearance() != self.background {
             self.background = self.theme.appearance();
             window.set_background_appearance(self.background);
+        }
+        let theme = &self.theme;
+        let header = div()
+            .h(px(theme.header))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_color(theme.quiet)
+            .child("aerogel");
+        let root = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(theme.background())
+            .font_family(theme.font.clone())
+            .font_weight(FontWeight(theme.weight))
+            .text_color(theme.ink)
+            .text_size(px(theme.text))
+            .child(header);
+        if let call::State::Ended(reason) = &self.state {
+            return root.child(self.ended(reason, cx));
         }
         let viewport = window.viewport_size();
         let edges = px(self.theme.header + self.theme.bar);
@@ -431,9 +533,7 @@ impl Render for Stage {
             .collect();
         tiles.sort_by_key(|(_, motion)| motion.opacity() == 1.);
         // Over the others: with one of them we sit in their corner.
-        if !matches!(self.state, call::State::Ended(_)) {
-            tiles.extend(self.me.motion.map(|motion| (&self.me, motion)));
-        }
+        tiles.extend(self.me.motion.map(|motion| (&self.me, motion)));
         let stage = div().relative().flex_1().children(tiles.into_iter().map(
             |(tile, motion)| {
                 let mine = std::ptr::eq(tile, &self.me);
@@ -491,13 +591,6 @@ impl Render for Stage {
                 }
             },
         ));
-        let header = div()
-            .h(px(theme.header))
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_color(theme.quiet)
-            .child("aerogel");
         // Coral only for our own mic and camera being off: that is the one worth a warning.
         let (mic_icon, mic_word, mic_color) = match self.mic {
             Device::On => (icon::MIC, "mute", theme.ink),
@@ -536,6 +629,8 @@ impl Render for Stage {
             .items_center()
             .justify_center()
             .gap(px(6.))
+            .relative()
+            .children(self.waiting())
             .child(
                 button("mic", mic_icon, mic_word, mic_color, self.mic != Device::On).on_click(cx.listener(
                     |this, _, _, cx| {
@@ -556,20 +651,108 @@ impl Render for Stage {
                 button("leave", icon::LEAVE, "leave", theme.leave, false)
                     .on_click(cx.listener(|this, _, _, _| this.call.leave())),
             );
-        let root = div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(theme.background())
-            .font_family(theme.font.clone())
-            .font_weight(FontWeight(theme.weight))
-            .text_color(theme.ink)
-            .text_size(px(theme.text))
-            .child(header);
         match theme.bar_at {
             Edge::Top => root.child(bar).child(stage),
             Edge::Bottom => root.child(stage).child(bar),
         }
+    }
+}
+
+impl Stage {
+    /// The word at the start of the bar while there is no connection.
+    fn waiting(&self) -> Option<AnyElement> {
+        let word = div().absolute().left(px(14.)).text_color(self.theme.quiet);
+        match self.state {
+            call::State::Connecting if self.joined.elapsed() >= SLOW_JOIN => {
+                Some(word.child("connecting").into_any_element())
+            }
+            call::State::Reconnecting => {
+                let breath = Animation::new(Duration::from_millis(2400))
+                    .repeat()
+                    .with_easing(pulsating_between(0.55, 1.))
+                    .with_max_fps(30.);
+                Some(
+                    word.child("reconnecting")
+                        .with_animation("reconnecting", breath, |word, opacity| word.opacity(opacity))
+                        .into_any_element(),
+                )
+            }
+            _ => None,
+        }
+    }
+
+    /// What fills the window once the call is over: what happened, and what to do now.
+    fn ended(&self, reason: &call::Reason, cx: &mut Context<Self>) -> impl IntoElement {
+        use call::Reason;
+        let theme = &self.theme;
+        let (title, detail, again) = match reason {
+            Reason::HungUp => {
+                let detail = match self.lasted {
+                    Some(time) => format!("the call lasted {}.", ended::spoken(time)),
+                    None => "before the call connected.".into(),
+                };
+                ("you left", detail, Some("rejoin"))
+            }
+            Reason::ConnectionLost => (
+                "connection lost",
+                "it dropped, and couldn't get back in.".into(),
+                Some("try again"),
+            ),
+            Reason::Removed => (
+                "you were removed",
+                "the call was closed, or this name joined from somewhere else.".into(),
+                None,
+            ),
+            Reason::JoinFailed(why) => ("couldn't join", why.to_string(), Some("try again")),
+            Reason::Failed => (
+                "aerogel broke",
+                "that's a bug, not you. the call is gone.".into(),
+                Some("rejoin"),
+            ),
+        };
+        let button = |id: &'static str, word: &'static str| {
+            div()
+                .id(id)
+                .px(px(12.))
+                .py(px(5.))
+                .rounded(px(5.))
+                .cursor_pointer()
+                .child(word)
+        };
+        let words = div()
+            .w(px(300.))
+            .flex()
+            .flex_col()
+            .child(div().text_size(px(theme.text + 4.)).font_weight(FontWeight(500.)).child(title))
+            .child(div().mt(px(5.)).text_color(theme.quiet).child(detail))
+            .child(
+                div()
+                    .mt(px(18.))
+                    .flex()
+                    .gap(px(8.))
+                    .children(again.map(|word| {
+                        button("again", word)
+                            .bg(theme.accent)
+                            .text_color(theme.base)
+                            .hover(|button| button.opacity(0.88))
+                            .on_click(cx.listener(|this, _, _, cx| this.rejoin(cx)))
+                    }))
+                    .child(
+                        button("close", "close")
+                            // Lines its word up with the ones above when it is alone.
+                            .when(again.is_none(), |button| button.ml(px(-12.)))
+                            .hover(|button| button.bg(Rgba { a: 0.08, ..theme.ink }))
+                            .on_click(|_, window, _| window.remove_window()),
+                    ),
+            );
+        div()
+            .flex_1()
+            .flex()
+            .items_center()
+            .justify_center()
+            // Level with the middle of the window, not of what the header leaves.
+            .pb(px(theme.header))
+            .child(words)
     }
 }
 
@@ -685,9 +868,13 @@ fn fit(frame: &CVPixelBuffer, tile: Size<Pixels>) -> ObjectFit {
 fn main() {
     let launched = Instant::now();
     env_logger::init();
-    let url = std::env::var("AEROGEL_URL").unwrap_or_else(|_| "ws://localhost:7880".into());
-    let token = std::env::var("AEROGEL_TOKEN").expect("set AEROGEL_TOKEN");
-    let key = std::env::var("AEROGEL_KEY").ok();
+    let link = call::Join {
+        url: std::env::var("AEROGEL_URL").unwrap_or_else(|_| "ws://localhost:7880".into()),
+        token: std::env::var("AEROGEL_TOKEN").expect("set AEROGEL_TOKEN"),
+        key: std::env::var("AEROGEL_KEY").ok(),
+        mic: true,
+        camera: true,
+    };
     let theme = Theme::load(&Theme::path()).unwrap_or_else(|e| {
         eprintln!("theme: {e}");
         Theme::default()
@@ -726,7 +913,7 @@ fn main() {
                             eprintln!("window {visibility:?}")
                         })
                         .detach();
-                        Stage::new(url, token, key, launched, theme, cx)
+                        Stage::new(link, launched, theme, cx)
                     })
                 },
             )
