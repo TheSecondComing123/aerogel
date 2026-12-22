@@ -6,6 +6,9 @@ const ASPECT: f32 = 16. / 9.;
 const CORNER: Size<Pixels> = size(px(160.), px(90.));
 const INSET: Pixels = px(12.);
 
+/// How many others get a tile. With us that is nine; more would be too small to see.
+pub const SHOWN: usize = 8;
+
 /// How wide our own picture is before a call, and the room the controls under it need.
 const MIRROR: Pixels = px(412.);
 const CONTROLS: Pixels = px(160.);

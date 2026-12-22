@@ -131,6 +131,11 @@ impl Call {
         self.commands.send(Command::Device(DeviceCommand::Camera(id))).ok();
     }
 
+    /// Whether someone's video is on show. The server stops sending it while it isn't.
+    pub fn watch(&self, id: String, on: bool) {
+        self.commands.send(Command::Watch(id, on)).ok();
+    }
+
     /// Our own camera's latest picture, not mirrored. None until it starts and while it is off.
     pub fn own_video(&self) -> watch::Receiver<Option<Picture>> {
         self.own_video.clone()
@@ -149,6 +154,7 @@ enum Command {
     Mic(bool),
     Camera(bool),
     Device(DeviceCommand),
+    Watch(String, bool),
 }
 
 enum DeviceCommand {
@@ -508,6 +514,16 @@ async fn run(
                     devices.handle(command);
                     continue;
                 }
+                Some(Command::Watch(id, on)) => {
+                    let publications = room.remote_participants().get(&id.into())
+                        .map(|p| p.track_publications()).unwrap_or_default();
+                    for publication in publications.values() {
+                        if publication.source() == TrackSource::Camera {
+                            publication.set_enabled(on);
+                        }
+                    }
+                    continue;
+                }
                 Some(Command::Enter(_)) => continue,
                 // A closed channel means the Call was dropped, which also leaves.
                 Some(Command::Leave) | None => {
@@ -548,6 +564,7 @@ fn early(command: Option<Command>, join: &mut Join, devices: &mut Devices) -> bo
             join.camera = on;
         }
         Some(Command::Device(command)) => devices.handle(command),
+        Some(Command::Watch(..)) => {}
         Some(Command::Leave) | None => return false,
     }
     true

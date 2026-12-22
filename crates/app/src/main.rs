@@ -140,6 +140,8 @@ struct Tile {
     missing: bool,
     /// The camera track subscribed, if any.
     track: Option<String>,
+    /// We asked the server not to send it, because there is no room to show it.
+    unwatched: bool,
     frame: Option<CFRetained<CVPixelBuffer>>,
     /// None until first laid out.
     motion: Option<Motion>,
@@ -299,7 +301,10 @@ impl Stage {
                     }
                 };
                 let added = this.update(cx, |this, _| {
-                    this.tile(&participant).track = Some(track.clone());
+                    let tile = this.tile(&participant);
+                    tile.track = Some(track.clone());
+                    tile.unwatched = false;
+                    this.watch();
                 });
                 if added.is_err() {
                     return;
@@ -482,6 +487,17 @@ impl Stage {
         self.me.motion = None;
     }
 
+    /// Has the server send only the video there is room for.
+    fn watch(&mut self) {
+        for (i, tile) in self.tiles.iter_mut().enumerate() {
+            let unwatched = i >= layout::SHOWN;
+            if tile.track.is_some() && tile.unwatched != unwatched {
+                tile.unwatched = unwatched;
+                self.call.watch(tile.id.clone(), !unwatched);
+            }
+        }
+    }
+
     /// Takes someone out of the call.
     fn depart(&mut self, id: &str) {
         self.tiles.retain(|t| t.id != id);
@@ -494,6 +510,7 @@ impl Stage {
             }
             self.leaving.push(tile);
         }
+        self.watch();
     }
 
     /// Moves every tile toward its place in `stage`. Returns whether any are still moving.
@@ -502,8 +519,9 @@ impl Stage {
         // Tiles stay glued to the window while it is resized.
         let jump = reduce_motion || room != self.room;
         self.room = room;
-        let slots = layout::people(self.tiles.len(), room.0, room.1);
-        for (tile, slot) in self.tiles.iter_mut().chain([&mut self.me]).zip(slots) {
+        let shown = self.tiles.len().min(layout::SHOWN);
+        let slots = layout::people(shown, room.0, room.1);
+        for (tile, slot) in self.tiles[..shown].iter_mut().chain([&mut self.me]).zip(slots) {
             tile.motion.get_or_insert_with(|| Motion::enter(slot)).go(slot);
         }
         // Time spent at rest doesn't count, or the first step would skip the whole move.
@@ -719,7 +737,11 @@ impl Render for Stage {
             .child(
                 self.button("leave", icon::LEAVE, "leave", theme.leave, false)
                     .on_click(cx.listener(|this, _, _, _| this.call.leave())),
-            );
+            )
+            .when(self.tiles.len() > layout::SHOWN, |bar| {
+                let more = format!("+{} more", self.tiles.len() - layout::SHOWN);
+                bar.child(div().absolute().right(px(14.)).text_color(theme.quiet).child(more))
+            });
         match theme.bar_at {
             Edge::Top => root.child(bar).child(stage),
             Edge::Bottom => root.child(stage).child(bar),
