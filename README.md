@@ -22,12 +22,12 @@ Licensed under GPL-3.0.
 docker run --rm -p 7880:7880 -p 7881:7881 -p 7882:7882/udp -v "$PWD/dev/livekit.yaml:/livekit.yaml" livekit/livekit-server --dev --config /livekit.yaml --bind 0.0.0.0
 ```
 
-```bash
-cargo run -p aerogel
-```
-
-The page guests join from, and the route that lets people in, are in `web`:
+`web` is the page guests join from. It also lets the app into calls, so it has to be running:
 
 ```bash
 cd web && cp .env.example .env && pnpm install && pnpm dev
+```
+
+```bash
+cargo run -p aerogel
 ```
