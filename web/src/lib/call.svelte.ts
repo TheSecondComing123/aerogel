@@ -176,6 +176,8 @@ export class Call {
 	shut = $state(false);
 	/** Someone else has been in this call. */
 	met = $state(false);
+	/** We closed what says that nobody is here. It comes back once someone has been here since. */
+	aloneClosed = $state(false);
 	/** Who is in it, before we are. */
 	crowd = $state<string>();
 	/** Set if we started this call: we can lock it and take people out. */
@@ -716,7 +718,10 @@ export class Call {
 		this.others = [...room.remoteParticipants.values()]
 			.sort((a, b) => (a.joinedAt?.getTime() ?? 0) - (b.joinedAt?.getTime() ?? 0))
 			.map(person);
-		this.met ||= this.others.length > 0;
+		if (this.others.length) {
+			this.met = true;
+			this.aloneClosed = false;
+		}
 		this.sharing = room.localParticipant.isScreenShareEnabled;
 		this.screen = room.localParticipant.getTrackPublication(Track.Source.ScreenShare)?.track;
 		this.talking = room.localParticipant.isSpeaking && this.micOn;
@@ -778,6 +783,7 @@ export class Call {
 		this.#answered.clear();
 		this.others = [];
 		this.met = false;
+		this.aloneClosed = false;
 		this.messages = [];
 		this.written = 0;
 	}

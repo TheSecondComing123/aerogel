@@ -11,6 +11,7 @@
 	import { Call } from '#lib/call.svelte.ts';
 	import Brand from '#lib/Brand.svelte';
 	import Chat from '#lib/Chat.svelte';
+	import Close from '#lib/Close.svelte';
 	import Drawing from '#lib/Drawing.svelte';
 	import Front from '#lib/Front.svelte';
 	import Icon from '#lib/Icon.svelte';
@@ -240,15 +241,18 @@
 					{/if}
 				</div>
 			{/each}
-			{#if call.stage.back && !call.others.length}
+			{#if call.stage.back && !call.others.length && !call.aloneClosed}
 				<div class={['alone', { higher: call.shown }]}>
 					<div>
 						<h1>{call.met ? 'everyone left' : "you're the only one here"}</h1>
 						<p>{call.shut ? 'the call is locked, so nobody new can join.' : 'anyone with the link can join.'}</p>
 					</div>
-					{#if !call.shut}
-						<Copy link={location.href} main />
-					{/if}
+					<div class="acts">
+						{#if !call.shut}
+							<Copy link={location.href} main />
+						{/if}
+						<Close onclick={() => (call.aloneClosed = true)} />
+					</div>
 				</div>
 			{/if}
 		</div>
@@ -261,6 +265,7 @@
 				<span class={{ loud: call.stage.back && call.sharing && !call.failed && !call.mismatch, hidden: call.stage.back && shown }}>
 					{call.stage.back ? word : 'reconnecting'}
 				</span>
+				{#if call.stage.back && call.failed}<Close onclick={() => (call.failed = undefined)} />{/if}
 				{#if call.stage.back && (!word || shown) && call.mic && !call.micOn}<span class="hint">hold space to talk</span>{/if}
 			</span>
 			<div class="buttons">
@@ -488,7 +493,7 @@
 		display: flex;
 		align-items: center;
 		gap: 10px 24px;
-		padding: 12px 12px 12px 16px;
+		padding: 12px 8px 12px 16px;
 		border-radius: 5px;
 		background: var(--label);
 		transition: opacity 600ms;
@@ -496,6 +501,11 @@
 		@starting-style {
 			opacity: 0;
 		}
+	}
+
+	.acts {
+		display: flex;
+		gap: 4px;
 	}
 
 	/* Clear of the drawing tools too. */
@@ -577,6 +587,12 @@
 		color: var(--quiet);
 	}
 
+	.note {
+		display: flex;
+		align-items: center;
+		line-height: 1.25;
+	}
+
 	.loud {
 		color: var(--ink);
 		font-weight: 600;
@@ -597,6 +613,10 @@
 		.bar {
 			grid-template-columns: 1fr;
 			text-align: center;
+		}
+
+		.note {
+			justify-content: center;
 		}
 
 		/* Still read out by a screen reader. */

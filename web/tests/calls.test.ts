@@ -385,6 +385,8 @@ test('alone there is a link to send', async () => {
 	assert.equal(await ben.locator('.alone').count(), 0);
 	await click(ben, 'leave');
 	await alone('everyone left');
+	await ana.locator('.alone').getByLabel('close').click();
+	await ana.locator('.alone').waitFor({ state: 'detached' });
 	await Promise.all([ana.context().close(), ben.context().close()]);
 });
 
