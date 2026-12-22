@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use call::FrameStats;
 use futures_util::StreamExt;
 use gpui::{
-    Animation, AnimationExt, AnyElement, Task, pulsating_between,
+    Animation, AnimationExt, AnyElement, Div, Entity, Stateful, Task, pulsating_between,
     App, Bounds, ClipboardItem, FontWeight, Context, QuitMode, TitlebarOptions, Window, WindowBackgroundAppearance,
     WindowBounds, WindowOptions, div, point, ObjectFit, Pixels, Rgba, Size, Svg, prelude::*, px, size,
     surface, svg,
@@ -16,13 +16,18 @@ use objc2_core_video::{
     CVPixelBuffer, CVPixelBufferGetHeight, CVPixelBufferGetPixelFormatType, CVPixelBufferGetWidth,
 };
 
+mod door;
 mod ended;
+mod field;
 mod layout;
+mod link;
 mod menu;
 mod motion;
 mod picker;
 mod theme;
 
+use field::Field;
+use link::Link;
 use motion::{Fade, Motion};
 use theme::{Edge, Theme};
 
@@ -60,9 +65,15 @@ const COME_BACK: Duration = Duration::from_secs(5);
 struct Stage {
     call: Arc<call::Call>,
     /// What we joined, to join it again.
-    link: call::Join,
-    /// The link that lets others in, if we have one.
-    invite: Option<String>,
+    join: call::Join,
+    /// The link to this call. None if we came in with only a token.
+    invite: Option<Link>,
+    /// The call is our own, not one we were sent.
+    fresh: bool,
+    /// The name others see.
+    name: Entity<Field>,
+    /// What went wrong with the last link opened.
+    trouble: Option<&'static str>,
     /// Set while the button says the link was copied.
     copied: Option<Task<()>>,
     /// The open list of microphones or cameras.
@@ -136,8 +147,7 @@ struct Tile {
 
 impl Stage {
     fn new(
-        link: call::Join,
-        invite: Option<String>,
+        join: call::Join,
         launched: Instant,
         theme: Theme,
         cx: &mut Context<Self>,
@@ -202,11 +212,18 @@ impl Stage {
             })
             .detach();
 
-        let (call, events) = call::join(link.clone());
+        let state = match join.entry {
+            Some(_) => call::State::Connecting,
+            None => call::State::Waiting,
+        };
+        let (call, events) = call::join(join.clone());
         let mut stage = Self {
             call: Arc::new(call),
-            link,
-            invite,
+            join,
+            invite: None,
+            fresh: true,
+            name: cx.new(|cx| Field::new(door::remembered(), door::LONGEST_NAME, cx)),
+            trouble: None,
             copied: None,
             picker: None,
             bars: Fade::still(1.),
@@ -220,7 +237,7 @@ impl Stage {
             stats,
             mic: Device::On,
             camera: Device::On,
-            state: call::State::Connecting,
+            state,
             tiles: Vec::new(),
             me: Tile {
                 name: "you".into(),
@@ -324,16 +341,26 @@ impl Stage {
             }
         });
 
-        // Most joins are over before a word could be read.
-        let slow = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(SLOW_JOIN).await;
-            this.update(cx, |_, cx| cx.notify()).ok();
-        });
-        self.listening = vec![own, events, slow];
+        self.listening = vec![own, events];
+        self.follow_slow_join(cx);
     }
 
-    /// Joins the same call again, with the microphone and camera as we left them.
+    /// Says "connecting" once it has taken a while. Most joins are over before it could be read.
+    fn follow_slow_join(&mut self, cx: &mut Context<Self>) {
+        self.listening.push(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SLOW_JOIN).await;
+            this.update(cx, |_, cx| cx.notify()).ok();
+        }));
+    }
+
+    /// Joins the same call again.
     fn rejoin(&mut self, cx: &mut Context<Self>) {
+        self.start(self.join.entry.clone(), cx);
+    }
+
+    /// Leaves whatever call there is for a new one, with the microphone and camera as they were.
+    /// Without an entry it waits.
+    fn start(&mut self, entry: Option<call::Entry>, cx: &mut Context<Self>) {
         // One that didn't work gets another try.
         let again = |device| match device {
             Device::Off => Device::Off,
@@ -341,11 +368,15 @@ impl Stage {
         };
         self.mic = again(self.mic);
         self.camera = again(self.camera);
-        self.link.mic = self.mic == Device::On;
-        self.link.camera = self.camera == Device::On;
-        let (call, events) = call::join(self.link.clone());
+        self.join.mic = self.mic == Device::On;
+        self.join.camera = self.camera == Device::On;
+        self.state = match entry {
+            Some(_) => call::State::Connecting,
+            None => call::State::Waiting,
+        };
+        self.join.entry = entry;
+        let (call, events) = call::join(self.join.clone());
         self.call = Arc::new(call);
-        self.state = call::State::Connecting;
         self.joined = Instant::now();
         self.connected = None;
         self.listen(events, cx);
@@ -379,16 +410,9 @@ impl Stage {
                     }
                     call::State::Ended(_) => {
                         self.lasted = self.connected.map(|at| at.elapsed());
-                        self.sweep = None;
-                        self.picker = None;
-                        self.tiles.clear();
-                        self.drawn.clear();
-                        self.leaving.clear();
-                        self.me.frame = None;
-                        self.me.voice = 0;
-                        self.me.motion = None;
+                        self.clear();
                     }
-                    call::State::Connecting => {}
+                    call::State::Waiting | call::State::Connecting => {}
                 }
                 self.state = state;
                 self.stir(cx);
@@ -444,6 +468,18 @@ impl Stage {
             call::Event::CameraUnavailable => self.camera = Device::Unavailable,
             call::Event::VideoAdded { .. } => unreachable!("handled by the event loop"),
         }
+    }
+
+    /// Forgets everyone in the call.
+    fn clear(&mut self) {
+        self.sweep = None;
+        self.picker = None;
+        self.tiles.clear();
+        self.drawn.clear();
+        self.leaving.clear();
+        self.me.frame = None;
+        self.me.voice = 0;
+        self.me.motion = None;
     }
 
     /// Takes someone out of the call.
@@ -523,8 +559,12 @@ impl Stage {
         !matches!(self.state, call::State::Ended(_))
     }
 
+    fn in_call(&self) -> bool {
+        self.live() && self.state != call::State::Waiting
+    }
+
     fn copy_invite(&mut self, cx: &mut Context<Self>) {
-        let Some(invite) = self.invite.clone() else {
+        let Some(invite) = self.invite.as_ref().map(Link::web) else {
             return;
         };
         cx.write_to_clipboard(ClipboardItem::new_string(invite));
@@ -636,6 +676,9 @@ impl Render for Stage {
         if let call::State::Ended(reason) = &self.state {
             return root.child(self.ended(reason, cx));
         }
+        if self.state == call::State::Waiting {
+            return root.child(self.door(window, cx));
+        }
         let viewport = window.viewport_size();
         let edges = px(self.theme.header + self.theme.bar);
         let room = size(viewport.width, viewport.height - edges);
@@ -652,56 +695,7 @@ impl Render for Stage {
         tiles.extend(self.me.motion.map(|motion| (&self.me, motion)));
         let stage = div().relative().flex_1().children(tiles.into_iter().map(
             |(tile, motion)| {
-                let mine = std::ptr::eq(tile, &self.me);
-                let mic_off = if mine { self.mic != Device::On } else { tile.mic_off };
-                let bounds = motion.bounds();
-                let cell = div()
-                    .absolute()
-                    .left(bounds.origin.x)
-                    .top(bounds.origin.y)
-                    .w(bounds.size.width)
-                    .h(bounds.size.height)
-                    .overflow_hidden()
-                    .bg(theme.tints[tile.tint % theme.tints.len()])
-                    // The gap other tiles have between them, where we sit on top of one.
-                    .when(mine && self.tiles.len() == 1, |cell| {
-                        cell.border(px(theme.gap)).border_color(theme.base)
-                    });
-                let loudness = tile.voice as f32 / call::VOICE_STEPS as f32;
-                let weight = theme.weight + (theme.loud - theme.weight) * loudness;
-                let (label, ink) = match tile.voice >= TALKING {
-                    true => (theme.accent, theme.base),
-                    false => (theme.label, theme.ink),
-                };
-                let label = div()
-                    .absolute()
-                    .left(px(8.))
-                    .bottom(px(8.))
-                    .flex()
-                    .items_center()
-                    .gap(px(5.))
-                    .px(px(7.))
-                    .pt(px(2.))
-                    .pb(px(3.))
-                    .rounded(px(4.))
-                    .bg(label)
-                    .text_color(ink)
-                    .text_size(px(theme.name))
-                    .font_weight(FontWeight(weight))
-                    .when(mic_off, |label| {
-                        label.child(icon(icon::MIC_OFF_SMALL, theme.name + 2., ink))
-                    })
-                    .child(tile.name.clone());
-                let cell = match &tile.frame {
-                    Some(frame) => cell.child(
-                        surface(frame.clone())
-                            .object_fit(fit(frame, bounds.size))
-                            .mirrored(mine)
-                            .size_full(),
-                    ),
-                    None => cell,
-                };
-                let cell = cell.child(label);
+                let cell = self.draw(tile, motion.bounds(), std::ptr::eq(tile, &self.me));
                 match motion.opacity() {
                     1. => cell,
                     // GPUI draws video at full strength whatever the opacity, so it is covered.
@@ -712,6 +706,84 @@ impl Render for Stage {
                 }
             },
         ));
+        let bar = div()
+            .opacity(bars)
+            .h(px(theme.bar))
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(6.))
+            .relative()
+            .children(self.waiting())
+            .children(self.switches(window, cx))
+            .child(
+                self.button("leave", icon::LEAVE, "leave", theme.leave, false)
+                    .on_click(cx.listener(|this, _, _, _| this.call.leave())),
+            );
+        match theme.bar_at {
+            Edge::Top => root.child(bar).child(stage),
+            Edge::Bottom => root.child(stage).child(bar),
+        }
+    }
+}
+
+impl Stage {
+    /// Someone's picture and name, at `bounds`.
+    fn draw(&self, tile: &Tile, bounds: Bounds<Pixels>, mine: bool) -> Div {
+        let theme = &self.theme;
+        let mic_off = if mine { self.mic != Device::On } else { tile.mic_off };
+        let cell = div()
+            .absolute()
+            .left(bounds.origin.x)
+            .top(bounds.origin.y)
+            .w(bounds.size.width)
+            .h(bounds.size.height)
+            .overflow_hidden()
+            .bg(theme.tints[tile.tint % theme.tints.len()])
+            // The gap other tiles have between them, where we sit on top of one.
+            .when(mine && self.tiles.len() == 1, |cell| {
+                cell.border(px(theme.gap)).border_color(theme.base)
+            });
+        let loudness = tile.voice as f32 / call::VOICE_STEPS as f32;
+        let weight = theme.weight + (theme.loud - theme.weight) * loudness;
+        let (label, ink) = match tile.voice >= TALKING {
+            true => (theme.accent, theme.base),
+            false => (theme.label, theme.ink),
+        };
+        let label = div()
+            .absolute()
+            .left(px(8.))
+            .bottom(px(8.))
+            .flex()
+            .items_center()
+            .gap(px(5.))
+            .px(px(7.))
+            .pt(px(2.))
+            .pb(px(3.))
+            .rounded(px(4.))
+            .bg(label)
+            .text_color(ink)
+            .text_size(px(theme.name))
+            .font_weight(FontWeight(weight))
+            .when(mic_off, |label| {
+                label.child(icon(icon::MIC_OFF_SMALL, theme.name + 2., ink))
+            })
+            .child(tile.name.clone());
+        let cell = match &tile.frame {
+            Some(frame) => cell.child(
+                surface(frame.clone())
+                    .object_fit(fit(frame, bounds.size))
+                    .mirrored(mine)
+                    .size_full(),
+            ),
+            None => cell,
+        };
+        cell.child(label)
+    }
+
+    /// The microphone and camera buttons.
+    fn switches(&self, window: &Window, cx: &mut Context<Self>) -> [AnyElement; 2] {
+        let theme = &self.theme;
         // Coral only for our own mic and camera being off: that is the one worth a warning.
         let (mic_icon, mic_word, mic_color) = match self.mic {
             Device::On => (icon::MIC, "mute", theme.ink),
@@ -723,70 +795,47 @@ impl Render for Stage {
             Device::Off => (icon::CAMERA_OFF, "start camera", theme.leave),
             Device::Unavailable => (icon::CAMERA_OFF, "no camera", theme.leave),
         };
-        let button = |id: &'static str, svg, word: &'static str, color, off: bool| {
-            div()
-                .id(id)
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .px(px(10.))
-                .py(px(5.))
-                .rounded(px(5.))
-                .cursor_pointer()
-                // The tint sets a device that is off apart from leave, which is coral too.
-                .map(|button| match off {
-                    true => button
-                        .bg(Rgba { a: 0.16, ..theme.leave })
-                        .hover(|button| button.bg(Rgba { a: 0.24, ..theme.leave })),
-                    false => button.hover(|button| button.bg(Rgba { a: 0.08, ..theme.ink })),
-                })
-                .text_color(color)
-                .child(icon(svg, theme.text + 5., color))
-                .child(word)
-        };
-        let bar = div()
-            .opacity(bars)
-            .h(px(theme.bar))
+        let mic = self
+            .button("mic", mic_icon, mic_word, mic_color, self.mic != Device::On)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.toggle_mic();
+                cx.notify();
+            }));
+        let camera = self
+            .button("camera", camera_icon, camera_word, camera_color, self.camera != Device::On)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.toggle_camera();
+                cx.notify();
+            }));
+        [
+            self.with_picker(picker::Kind::Mic, mic, window, cx).into_any_element(),
+            self.with_picker(picker::Kind::Camera, camera, window, cx).into_any_element(),
+        ]
+    }
+
+    fn button(&self, id: &'static str, svg: &[u8], word: &'static str, color: Rgba, off: bool) -> Stateful<Div> {
+        let theme = &self.theme;
+        div()
+            .id(id)
             .flex()
             .items_center()
-            .justify_center()
             .gap(px(6.))
-            .relative()
-            .children(self.waiting())
-            .child(self.with_picker(
-                picker::Kind::Mic,
-                button("mic", mic_icon, mic_word, mic_color, self.mic != Device::On).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.toggle_mic();
-                        cx.notify();
-                    },
-                )),
-                window,
-                cx,
-            ))
-            .child(self.with_picker(
-                picker::Kind::Camera,
-                button("camera", camera_icon, camera_word, camera_color, self.camera != Device::On).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.toggle_camera();
-                        cx.notify();
-                    },
-                )),
-                window,
-                cx,
-            ))
-            .child(
-                button("leave", icon::LEAVE, "leave", theme.leave, false)
-                    .on_click(cx.listener(|this, _, _, _| this.call.leave())),
-            );
-        match theme.bar_at {
-            Edge::Top => root.child(bar).child(stage),
-            Edge::Bottom => root.child(stage).child(bar),
-        }
+            .px(px(10.))
+            .py(px(5.))
+            .rounded(px(5.))
+            .cursor_pointer()
+            // The tint sets a device that is off apart from leave, which is coral too.
+            .map(|button| match off {
+                true => button
+                    .bg(Rgba { a: 0.16, ..theme.leave })
+                    .hover(|button| button.bg(Rgba { a: 0.24, ..theme.leave })),
+                false => button.hover(|button| button.bg(Rgba { a: 0.08, ..theme.ink })),
+            })
+            .text_color(color)
+            .child(icon(svg, theme.text + 5., color))
+            .child(word)
     }
-}
 
-impl Stage {
     /// The word at the start of the bar while there is no connection.
     fn waiting(&self) -> Option<AnyElement> {
         let word = div().absolute().left(px(14.)).text_color(self.theme.quiet);
@@ -906,10 +955,25 @@ fn shot(window: &mut Window, cx: &mut App) {
         .spawn(cx, async move |cx| {
             let start = Instant::now();
             let until = |seconds: f32| Duration::from_secs_f32(seconds).saturating_sub(start.elapsed());
-            for at in std::env::var("AEROGEL_SHOT_CLICK").unwrap_or_default().split_whitespace() {
+            for at in std::env::var("AEROGEL_SHOT_CLICK").unwrap_or_default().leak().split_whitespace() {
                 let (at, when) = at.split_once('@').unwrap_or((at, ""));
                 let when = when.parse().unwrap_or(after / 2.);
                 cx.background_executor().timer(until(when)).await;
+                if let Some(keys) = at.strip_prefix('=') {
+                    let keys: Vec<_> = match keys.contains('-') {
+                        true => vec![keys],
+                        false => keys.split_terminator("").skip(1).collect(),
+                    };
+                    for key in keys {
+                        let key = gpui::Keystroke::parse(key.trim_end_matches('-')).unwrap();
+                        cx.update(|window, cx| {
+                            window.draw(cx).clear(cx);
+                            window.dispatch_keystroke(key, cx);
+                        })
+                        .unwrap();
+                    }
+                    continue;
+                }
                 if let Some((menu, item)) = at.split_once('/') {
                     press(menu, &item.replace('_', " "));
                     continue;
@@ -963,7 +1027,8 @@ fn save(path: &str, window: &Window) {
 }
 
 /// Clicks at "x,y". AEROGEL_SHOT_CLICK lists clicks as "x,y" or "x,y@seconds"; without a time
-/// they come halfway to the shot. "Call/Copy_Link" picks a menu item instead.
+/// they come halfway to the shot. "Call/Copy_Link" picks a menu
+/// item, "=maya" types and "=cmd-a" or "=enter-" presses a key instead.
 #[cfg(feature = "shot")]
 fn click(at: &str, window: &mut Window, cx: &mut App) {
     use gpui::{MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput};
@@ -1017,27 +1082,45 @@ fn fit(frame: &CVPixelBuffer, tile: Size<Pixels>) -> ObjectFit {
     }
 }
 
+/// Where calls of our own are.
+fn host() -> String {
+    // ponytail: the dev server until there is a public one to name here.
+    std::env::var("AEROGEL_HOST").unwrap_or_else(|_| "localhost:5173".into())
+}
+
 fn main() {
     let launched = Instant::now();
     env_logger::init();
-    let link = call::Join {
-        url: std::env::var("AEROGEL_URL").unwrap_or_else(|_| "ws://localhost:7880".into()),
-        token: std::env::var("AEROGEL_TOKEN").expect("set AEROGEL_TOKEN"),
-        key: std::env::var("AEROGEL_KEY").ok(),
+    let var = |name| std::env::var(name).ok();
+    let join = call::Join {
+        // Dev only: straight into a room, without a link.
+        entry: var("AEROGEL_TOKEN").map(|token| call::Entry {
+            door: call::Door::Token {
+                url: var("AEROGEL_URL").unwrap_or_else(|| "ws://localhost:7880".into()),
+                token,
+            },
+            key: var("AEROGEL_KEY"),
+        }),
         mic: true,
         camera: true,
         mic_device: None,
         camera_device: None,
     };
-    // ponytail: handed in until the app opens links itself and knows its own.
-    let invite = std::env::var("AEROGEL_INVITE").ok();
     let theme = Theme::load(&Theme::path()).unwrap_or_else(|e| {
         eprintln!("theme: {e}");
         Theme::default()
     });
 
-    gpui_platform::application()
-        .with_quit_mode(QuitMode::LastWindowClosed)
+    let (open, mut opened) = futures_channel::mpsc::unbounded();
+    // A link given at launch, as macOS would hand it over.
+    if let Some(link) = std::env::args().nth(1) {
+        open.unbounded_send(vec![link]).ok();
+    }
+    let app = gpui_platform::application();
+    app.on_open_urls(move |urls| {
+        open.unbounded_send(urls).ok();
+    });
+    app.with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx: &mut App| {
             match std::fs::read(theme::FONT_FILE) {
                 Ok(font) => cx.text_system().add_fonts(vec![font.into()]).unwrap(),
@@ -1069,8 +1152,25 @@ fn main() {
                             eprintln!("window {visibility:?}")
                         })
                         .detach();
-                        Stage::new(link, invite, launched, theme, cx)
+                        Stage::new(join, launched, theme, cx)
                     });
+                    stage.update(cx, |stage, cx| {
+                        if stage.state == call::State::Waiting {
+                            stage.wait_at(Link::fresh(&host()), true, window, cx);
+                        }
+                        cx.spawn_in(window, async move |stage, cx| {
+                            while let Some(urls) = opened.next().await {
+                                let visited = stage.update_in(cx, |stage, window, cx| {
+                                    urls.iter().for_each(|url| stage.visit(url, window, cx));
+                                });
+                                if visited.is_err() {
+                                    return;
+                                }
+                            }
+                        })
+                        .detach();
+                    });
+                    field::bind_keys(cx);
                     menu::install(&stage, window.window_handle(), cx);
                     stage
                 },

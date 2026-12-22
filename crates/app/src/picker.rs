@@ -39,11 +39,11 @@ impl Stage {
         match kind {
             Kind::Mic => {
                 self.call.use_mic(id.clone());
-                self.link.mic_device = Some(id);
+                self.join.mic_device = Some(id);
             }
             Kind::Camera => {
                 self.call.use_camera(id.clone());
-                self.link.camera_device = Some(id);
+                self.join.camera_device = Some(id);
                 self.camera = revive(self.camera);
             }
         }

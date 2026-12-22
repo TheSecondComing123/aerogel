@@ -1,4 +1,5 @@
 // Call core. Must not depend on GPUI, so it can run headless.
+mod ask;
 mod camera;
 #[cfg(feature = "fake-camera")]
 mod fake_camera;
@@ -97,6 +98,11 @@ pub struct Call {
 }
 
 impl Call {
+    /// Goes in, if the call is still waiting.
+    pub fn enter(&self, entry: Entry) {
+        self.commands.send(Command::Enter(entry)).ok();
+    }
+
     pub fn leave(&self) {
         self.commands.send(Command::Leave).ok();
     }
@@ -138,6 +144,7 @@ impl Call {
 }
 
 enum Command {
+    Enter(Entry),
     Leave,
     Mic(bool),
     Camera(bool),
@@ -220,13 +227,26 @@ impl Drop for EndOnPanic {
     }
 }
 
+/// The way into one call.
+#[derive(Clone)]
+pub struct Entry {
+    pub door: Door,
+    /// Media is end-to-end encrypted with it.
+    pub key: Option<String>,
+}
+
+#[derive(Clone)]
+pub enum Door {
+    Token { url: String, token: String },
+    /// Ask `site`, such as "https://example.com", for a token under this name.
+    Ask { site: String, room: String, name: String },
+}
+
 /// What to join, and how.
 #[derive(Clone)]
 pub struct Join {
-    pub url: String,
-    pub token: String,
-    /// Media is end-to-end encrypted with it.
-    pub key: Option<String>,
+    /// None waits for `Call::enter`.
+    pub entry: Option<Entry>,
     /// Whether each starts on. The camera's light stays out until it does.
     pub mic: bool,
     pub camera: bool,
@@ -235,10 +255,9 @@ pub struct Join {
     pub camera_device: Option<String>,
 }
 
-/// Joins the room, publishes the default camera and microphone, and reports state and
+/// Turns on the camera, joins the room, publishes camera and microphone, and reports state and
 /// remote video as events. Remote audio plays on the default output device.
 pub fn join(join: Join) -> (Call, Events) {
-    let started = Instant::now();
     let (tx, rx) = mpsc::unbounded_channel();
     let (commands, command_rx) = mpsc::unbounded_channel();
     let (_running, running) = watch::channel(());
@@ -246,7 +265,8 @@ pub fn join(join: Join) -> (Call, Events) {
     std::thread::spawn(move || {
         let _running = _running;
         let _end_on_panic = EndOnPanic(tx.clone());
-        tx.send(Event::State(State::Connecting)).ok();
+        let first = if join.entry.is_some() { State::Connecting } else { State::Waiting };
+        tx.send(Event::State(first)).ok();
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
@@ -301,7 +321,6 @@ pub fn join(join: Join) -> (Call, Events) {
                 join,
                 source,
                 camera_orders,
-                started,
                 tx.clone(),
                 command_rx,
             ))
@@ -340,20 +359,9 @@ async fn run(
     mut join: Join,
     source: NativeVideoSource,
     camera_orders: std::sync::mpsc::Sender<CameraOrder>,
-    started: Instant,
     tx: mpsc::UnboundedSender<Event>,
     mut commands: mpsc::UnboundedReceiver<Command>,
 ) -> Result<Reason, &'static str> {
-    let mut options = RoomOptions::default();
-    options.dynacast = true;
-    // With one connection for both ways, someone's video sometimes froze on its first frame:
-    // libwebrtc logs "Receive stream for SSRC already exists". Two cost about 90 ms at the start.
-    options.single_peer_connection = false;
-    // Same text on both sides: the browser derives the key with PBKDF2 only from a string.
-    options.encryption = join.key.map(|key| E2eeOptions {
-        encryption_type: EncryptionType::Gcm,
-        key_provider: KeyProvider::with_shared_key(KeyProviderOptions::default(), key.into_bytes()),
-    });
     // Playout needs no permission, so remote audio plays from the start; recording
     // starts only with a published track. Opened before connect because opening the
     // output device holds libwebrtc's worker thread, which would delay the first frame.
@@ -367,44 +375,79 @@ async fn run(
     };
     let mut devices = Devices {
         audio: audio.clone(),
-        mic: join.mic_device,
-        camera: join.camera_device,
-        orders: camera_orders.clone(),
+        mic: join.mic_device.take(),
+        camera: join.camera_device.take(),
+        orders: camera_orders,
         tx: tx.clone(),
     };
     devices.apply_mic();
+    // Asked for now, so both prompts come before the call and not in it. Opening the mic before
+    // this is decided blocks libwebrtc's worker thread in CoreAudio, stalling received video too.
+    let (allow, access) = tokio::sync::oneshot::channel();
+    if audio.is_some() {
+        let answer = camera::request_access(unsafe { AVMediaTypeAudio }.unwrap());
+        let tx = tx.clone();
+        tokio::spawn(async move {
+            let granted = answer.await.unwrap_or(false);
+            if !granted {
+                tx.send(Event::MicUnavailable).ok();
+            }
+            allow.send(granted).ok();
+        });
+    }
+    let entry = loop {
+        if let Some(entry) = join.entry.take() {
+            break entry;
+        }
+        if !early(commands.recv().await, &mut join, &mut devices) {
+            return Ok(Reason::HungUp);
+        }
+    };
+    let started = Instant::now();
+    let mut options = RoomOptions::default();
+    options.dynacast = true;
+    // With one connection for both ways, someone's video sometimes froze on its first frame:
+    // libwebrtc logs "Receive stream for SSRC already exists". Two cost about 90 ms at the start.
+    options.single_peer_connection = false;
+    // Same text on both sides: the browser derives the key with PBKDF2 only from a string.
+    options.encryption = entry.key.map(|key| E2eeOptions {
+        encryption_type: EncryptionType::Gcm,
+        key_provider: KeyProvider::with_shared_key(KeyProviderOptions::default(), key.into_bytes()),
+    });
     // The SDK's own timeouts are per attempt and per step, so one bound for the whole join.
-    let connect = tokio::time::timeout(
-        Duration::from_secs(15),
-        Room::connect(&join.url, &join.token, options),
-    );
+    let connect = tokio::time::timeout(Duration::from_secs(15), async {
+        let (url, token) = match entry.door {
+            Door::Token { url, token } => (url, token),
+            Door::Ask { site, room, name } => {
+                let pass = ask::ask(&site, &room, &name).await?;
+                mark("token", started);
+                (pass.url, pass.token)
+            }
+        };
+        Room::connect(&url, &token, options).await.map_err(|e| {
+            eprintln!("join: {e}");
+            why(&e)
+        })
+    });
     tokio::pin!(connect);
     let connected = loop {
         tokio::select! {
             connected = &mut connect => break connected,
-            command = commands.recv() => match command {
-                Some(Command::Mic(on)) => join.mic = on,
-                Some(Command::Camera(on)) => {
-                    camera_orders.send(CameraOrder::On(on)).ok();
-                    join.camera = on;
-                }
-                Some(Command::Device(command)) => devices.handle(command),
-                Some(Command::Leave) | None => return Ok(Reason::HungUp),
+            command = commands.recv() => if !early(command, &mut join, &mut devices) {
+                return Ok(Reason::HungUp);
             },
         }
     };
     let (room, mut events) = connected
-        .map_err(|_| "the server didn't answer in 15 seconds.")?
-        .map_err(|e| {
-            eprintln!("join: {e}");
-            why(&e)
-        })?;
+        .map_err(|_| "the server didn't answer in 15 seconds.")??;
     let room = std::sync::Arc::new(room);
     mark("connected", started);
     let mut state = State::Connected;
     tx.send(Event::State(state.clone())).ok();
-    // People already in the room come with the join, not as events.
-    for participant in room.remote_participants().values() {
+    // People already in the room come with the join, not as events. Oldest first, as for those to come.
+    let mut here: Vec<_> = room.remote_participants().into_values().collect();
+    here.sort_by_key(|participant| participant.joined_at());
+    for participant in &here {
         joined(participant, &tx);
     }
     let camera = LocalVideoTrack::create_video_track("camera", RtcVideoSource::Native(source));
@@ -425,7 +468,6 @@ async fn run(
         })?;
 
     let mic = audio.map(|audio| {
-        let access = camera::request_access(unsafe { AVMediaTypeAudio }.unwrap());
         publish_mic(&room, audio.rtc_source(), access, join.mic, &tx)
     });
     #[cfg(feature = "fake-camera")]
@@ -458,7 +500,7 @@ async fn run(
                     continue;
                 }
                 Some(Command::Camera(on)) => {
-                    camera_orders.send(CameraOrder::On(on)).ok();
+                    devices.orders.send(CameraOrder::On(on)).ok();
                     if on { camera.unmute() } else { camera.mute() }
                     continue;
                 }
@@ -466,6 +508,7 @@ async fn run(
                     devices.handle(command);
                     continue;
                 }
+                Some(Command::Enter(_)) => continue,
                 // A closed channel means the Call was dropped, which also leaves.
                 Some(Command::Leave) | None => {
                     // ponytail: close can await many tasks during a reconnect; bounded so
@@ -493,6 +536,21 @@ async fn run(
         }
         tx.send(Event::State(state.clone())).ok();
     }
+}
+
+/// Handles a command given before there is a room. False means leave.
+fn early(command: Option<Command>, join: &mut Join, devices: &mut Devices) -> bool {
+    match command {
+        Some(Command::Enter(entry)) => join.entry = Some(entry),
+        Some(Command::Mic(on)) => join.mic = on,
+        Some(Command::Camera(on)) => {
+            devices.orders.send(CameraOrder::On(on)).ok();
+            join.camera = on;
+        }
+        Some(Command::Device(command)) => devices.handle(command),
+        Some(Command::Leave) | None => return false,
+    }
+    true
 }
 
 /// Why joining failed, as a sentence to show.
@@ -527,11 +585,8 @@ fn publish_mic(
     let mic_track = mic.clone();
     let tx = tx.clone();
     tokio::spawn(async move {
-        // Opening the mic before the permission is decided blocks libwebrtc's worker thread
-        // in CoreAudio, stalling received video too. So the mic is published only once granted.
         if !access.await.unwrap_or(false) {
             eprintln!("microphone access denied, not publishing audio");
-            tx.send(Event::MicUnavailable).ok();
             return;
         }
         let options = TrackPublishOptions {

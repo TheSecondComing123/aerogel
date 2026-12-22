@@ -6,6 +6,19 @@ const ASPECT: f32 = 16. / 9.;
 const CORNER: Size<Pixels> = size(px(160.), px(90.));
 const INSET: Pixels = px(12.);
 
+/// How wide our own picture is before a call, and the room the controls under it need.
+const MIRROR: Pixels = px(412.);
+const CONTROLS: Pixels = px(160.);
+
+/// Our own picture before a call, so that it and the controls under it are centered in `stage`.
+pub fn mirror(stage: Size<Pixels>) -> Bounds<Pixels> {
+    let tallest = (stage.height - CONTROLS).max(px(90.));
+    let width = MIRROR.min(stage.width - px(48.)).min(tallest * ASPECT);
+    let height = width / ASPECT;
+    let top = ((stage.height - height - CONTROLS) / 2.).max(px(0.));
+    Bounds::new(point((stage.width - width) / 2., top), size(width, height))
+}
+
 /// Bounds for `others` people and then us: alone we fill the stage, with one other we sit in the
 /// corner over them, and past that we are the last tile of the grid.
 pub fn people(others: usize, stage: Size<Pixels>, gap: Pixels) -> Vec<Bounds<Pixels>> {

@@ -24,6 +24,12 @@ impl Motion {
         }
     }
 
+    /// Already in view at `slot`.
+    pub fn at(slot: Bounds<Pixels>) -> Self {
+        let to = values(slot, 1.);
+        Self { now: to.map(at_rest), to }
+    }
+
     pub fn leave(&mut self) {
         let [x, y, w, h, _] = self.to.map(px);
         self.to = values(small(Bounds::new(point(x, y), size(w, h))), 0.);

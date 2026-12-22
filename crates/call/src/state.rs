@@ -3,6 +3,8 @@ use livekit::DisconnectReason;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum State {
+    /// Getting ready: devices can be tried and picked, nothing is sent.
+    Waiting,
     Connecting,
     Connected,
     Reconnecting,

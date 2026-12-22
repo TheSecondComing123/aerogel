@@ -71,7 +71,9 @@ version = "0.1.0"
 dependencies = [
  "call",
  "env_logger",
+ "futures-channel",
  "futures-util",
+ "getrandom 0.4.4",
  "gpui",
  "gpui_platform",
  "image",
@@ -81,6 +83,7 @@ dependencies = [
  "objc2-core-video",
  "serde",
  "toml 1.2.3+spec-1.1.0",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -684,6 +687,9 @@ dependencies = [
  "objc2-core-media",
  "objc2-core-video",
  "objc2-foundation 0.3.2",
+ "reqwest",
+ "serde",
+ "serde_json",
  "tokio",
 ]
 
@@ -3444,7 +3450,9 @@ dependencies = [
  "http",
  "log",
  "reqwest",
+ "rustls-native-certs",
  "tokio",
+ "tokio-rustls",
  "tokio-tungstenite",
  "url",
 ]
@@ -5494,6 +5502,7 @@ version = "0.23.49"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4f50569e424c72a5b49c9f321ca3ecde65f8eb362d4e4c97d651575eb6bec11f"
 dependencies = [
+ "log",
  "once_cell",
  "ring",
  "rustls-pki-types",
@@ -6314,7 +6323,11 @@ checksum = "8f72a05e828585856dacd553fba484c242c46e391fb0e58917c942ee9202915c"
 dependencies = [
  "futures-util",
  "log",
+ "rustls",
+ "rustls-native-certs",
+ "rustls-pki-types",
  "tokio",
+ "tokio-rustls",
  "tungstenite",
 ]
 
@@ -6508,6 +6521,8 @@ dependencies = [
  "httparse",
  "log",
  "rand 0.9.5",
+ "rustls",
+ "rustls-pki-types",
  "sha1",
  "thiserror 2.0.21",
  "url",

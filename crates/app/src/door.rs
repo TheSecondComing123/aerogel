@@ -1,0 +1,187 @@
+//! The screen before a call: how we look, which devices, and under what name.
+use gpui::{Context, FontWeight, IntoElement, Rgba, Window, div, prelude::*, px, size};
+
+use crate::field::{self, field};
+use crate::link::Link;
+use crate::motion::Motion;
+use crate::theme::Edge;
+use crate::{Stage, layout};
+
+/// As many letters as the site takes.
+pub const LONGEST_NAME: usize = 40;
+
+impl Stage {
+    /// Gets ready for `link`, whatever we were doing. `fresh` if it's a call of our own.
+    pub fn wait_at(&mut self, link: Link, fresh: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state != call::State::Waiting {
+            self.clear();
+            self.start(None, cx);
+        }
+        self.invite = Some(link);
+        self.fresh = fresh;
+        self.trouble = None;
+        window.focus(&self.name.read(cx).focus.clone(), cx);
+        self.stir(cx);
+    }
+
+    /// Someone opened or pasted this. In a call, it asks before leaving that one.
+    pub fn visit(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        window.activate_window();
+        let Some(link) = Link::read(text) else {
+            self.trouble = Some("that isn't a whole call link. copy it again.");
+            return cx.notify();
+        };
+        if !self.in_call() {
+            return self.wait_at(link, false, window, cx);
+        }
+        if self.invite.as_ref() == Some(&link) {
+            return;
+        }
+        let answer = window.prompt(
+            gpui::PromptLevel::Info,
+            "Leave this call?",
+            Some("The link you opened is for another one."),
+            &["Leave", "Stay"],
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            if answer.await == Ok(0) {
+                this.update_in(cx, |this, window, cx| this.wait_at(link, false, window, cx)).ok();
+            }
+        })
+        .detach();
+    }
+
+    fn enter(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let name = self.name.read(cx).text().trim().to_string();
+        let Some(link) = self.invite.as_ref().filter(|_| !name.is_empty()) else {
+            return;
+        };
+        let entry = call::Entry {
+            door: call::Door::Ask { site: link.site(), room: link.room.clone(), name: name.clone() },
+            key: Some(link.key.clone()),
+        };
+        remember(&name);
+        self.join.entry = Some(entry.clone());
+        self.call.enter(entry);
+        // Not when the call says so: a second press must not find us still waiting.
+        self.state = call::State::Connecting;
+        self.joined = std::time::Instant::now();
+        self.follow_slow_join(cx);
+        // Our picture grows from here to its place in the call.
+        let theme = &self.theme;
+        let window = window.viewport_size();
+        let mut from = layout::mirror(size(window.width, window.height - px(theme.header)));
+        if theme.bar_at == Edge::Top {
+            from.origin.y -= px(theme.bar);
+        }
+        self.me.motion = Some(Motion::at(from));
+        self.room = (size(window.width, window.height - px(theme.header + theme.bar)), px(theme.gap));
+        self.stir(cx);
+    }
+
+    pub fn door(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = &self.theme;
+        let viewport = window.viewport_size();
+        let mirror = layout::mirror(size(viewport.width, viewport.height - px(theme.header)));
+        let ready = !self.name.read(cx).text().trim().is_empty();
+        let link = |id: &'static str, word: &'static str| {
+            div()
+                .id(id)
+                .cursor_pointer()
+                .text_color(theme.accent)
+                .hover(|link| link.opacity(0.8))
+                .child(word)
+        };
+        let go = div()
+            .id("enter")
+            .px(px(14.))
+            .py(px(6.))
+            .rounded(px(5.))
+            .bg(theme.accent)
+            .text_color(theme.base)
+            .font_weight(FontWeight(500.))
+            .child(if self.fresh { "start" } else { "join" })
+            .map(|button| match ready {
+                true => button.cursor_pointer().hover(|button| button.opacity(0.88)),
+                false => button.opacity(0.45),
+            })
+            .on_click(cx.listener(|this, _, window, cx| this.enter(window, cx)));
+        let below = div()
+            .absolute()
+            .left(mirror.left())
+            .top(mirror.bottom() + px(8.))
+            .w(mirror.size.width)
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .flex()
+                    .gap(px(6.))
+                    // Lines the first icon up with the picture.
+                    .ml(px(-10.))
+                    .children(self.switches(window, cx)),
+            )
+            .child(div().mt(px(14.)).text_color(theme.quiet).child("your name"))
+            .child(
+                div()
+                    .mt(px(5.))
+                    .flex()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .px(px(9.))
+                            .py(px(5.))
+                            .rounded(px(5.))
+                            .border_1()
+                            .border_color(Rgba { a: 0.4, ..theme.ink })
+                            .child(field(&self.name, theme.accent, window, cx)),
+                    )
+                    .child(go),
+            )
+            .child(
+                div()
+                    .mt(px(12.))
+                    .flex()
+                    .gap(px(5.))
+                    .text_color(theme.quiet)
+                    .when_some(self.trouble, |line, trouble| {
+                        line.child(div().text_color(theme.leave).child(trouble))
+                    })
+                    .when(self.trouble.is_none(), |line| {
+                        line.child(if self.fresh { "got a link?" } else { "not this one?" })
+                    })
+                    .child(link("paste", "open the one you copied").on_click(cx.listener(
+                        |this, _, window, cx| {
+                            let copied = cx.read_from_clipboard().and_then(|item| item.text());
+                            this.visit(&copied.unwrap_or_default(), window, cx);
+                        },
+                    ))),
+            );
+        div()
+            .flex_1()
+            .relative()
+            .on_action(cx.listener(|this, _: &field::Submit, window, cx| this.enter(window, cx)))
+            .child(self.draw(&self.me, mirror, true))
+            .child(below)
+    }
+}
+
+fn name_file() -> std::path::PathBuf {
+    crate::Theme::path().with_file_name("name")
+}
+
+/// The name last used.
+pub fn remembered() -> String {
+    std::fs::read_to_string(name_file()).unwrap_or_default().trim().into()
+}
+
+fn remember(name: &str) {
+    let file = name_file();
+    let saved = std::fs::create_dir_all(file.parent().unwrap()).and_then(|_| std::fs::write(&file, name));
+    if let Err(e) = saved {
+        eprintln!("name: {e}");
+    }
+}

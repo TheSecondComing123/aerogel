@@ -1,12 +1,13 @@
 // The menu bar. Its actions are global, so they work while the window is minimized or covered.
 use gpui::{AnyWindowHandle, App, Entity, KeyBinding, Menu, MenuItem, Window, actions};
 
-use crate::{Device, Stage};
+use crate::link::Link;
+use crate::{Device, Stage, host};
 
 actions!(
     aerogel,
     [
-        Hide, HideOthers, ShowAll, Quit, ToggleMic, ToggleCamera, CopyInvite, Leave, Minimize, Zoom,
+        Hide, HideOthers, ShowAll, Quit, ToggleMic, ToggleCamera, NewCall, CopyInvite, Leave, Minimize, Zoom,
         FullScreen, Close
     ]
 );
@@ -17,6 +18,7 @@ struct Look {
     mic: Device,
     camera: Device,
     live: bool,
+    in_call: bool,
     invite: bool,
 }
 
@@ -27,6 +29,7 @@ pub fn install(stage: &Entity<Stage>, window: AnyWindowHandle, cx: &mut App) {
         KeyBinding::new("cmd-q", Quit, None),
         KeyBinding::new("cmd-d", ToggleMic, None),
         KeyBinding::new("cmd-e", ToggleCamera, None),
+        KeyBinding::new("cmd-n", NewCall, None),
         KeyBinding::new("shift-cmd-c", CopyInvite, None),
         KeyBinding::new("cmd-m", Minimize, None),
         KeyBinding::new("ctrl-cmd-f", FullScreen, None),
@@ -61,7 +64,27 @@ pub fn install(stage: &Entity<Stage>, window: AnyWindowHandle, cx: &mut App) {
     on_stage::<ToggleMic>(stage, cx, |stage, _| stage.toggle_mic());
     on_stage::<ToggleCamera>(stage, cx, |stage, _| stage.toggle_camera());
     on_stage::<CopyInvite>(stage, cx, Stage::copy_invite);
-    on_stage::<Leave>(stage, cx, |stage, _| stage.call.leave());
+    on_stage::<Leave>(stage, cx, |stage, _| {
+        if stage.in_call() {
+            stage.call.leave();
+        }
+    });
+
+    let weak = stage.downgrade();
+    cx.on_action(move |_: &NewCall, cx| {
+        let stage = weak.clone();
+        cx.defer(move |cx| {
+            window
+                .update(cx, |_, window, cx| {
+                    stage.update(cx, |stage, cx| {
+                        if !stage.in_call() {
+                            stage.wait_at(Link::fresh(&host()), true, window, cx);
+                        }
+                    })
+                })
+                .ok();
+        });
+    });
 
     fn on_window<A: gpui::Action>(window: AnyWindowHandle, cx: &mut App, act: fn(&mut Window)) {
         cx.on_action(move |_: &A, cx| {
@@ -80,6 +103,7 @@ pub fn install(stage: &Entity<Stage>, window: AnyWindowHandle, cx: &mut App) {
         mic: stage.mic,
         camera: stage.camera,
         live: stage.live(),
+        in_call: stage.in_call(),
         invite: stage.invite.is_some(),
     };
     let mut shown = look(stage.read(cx));
@@ -108,12 +132,14 @@ fn menus(look: Look) -> [Menu; 3] {
             MenuItem::action("Quit Aerogel", Quit),
         ]),
         Menu::new("Call").items([
+            MenuItem::action("New Call", NewCall).disabled(look.in_call),
+            MenuItem::separator(),
             MenuItem::action(mic, ToggleMic).disabled(!usable(look.mic)),
             MenuItem::action(camera, ToggleCamera).disabled(!usable(look.camera)),
             MenuItem::separator(),
             MenuItem::action("Copy Link", CopyInvite).disabled(!(look.live && look.invite)),
             MenuItem::separator(),
-            MenuItem::action("Leave", Leave).disabled(!look.live),
+            MenuItem::action("Leave", Leave).disabled(!look.in_call),
         ]),
         // macOS adds the list of windows to a menu with this name.
         Menu::new("Window").items([
