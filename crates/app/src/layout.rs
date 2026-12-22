@@ -38,13 +38,16 @@ pub const SHOWN: usize = 8;
 /// How wide someone is beside a shared screen, at most.
 const BESIDE: Pixels = px(192.);
 /// And at least. A name needs that much.
-const NARROWEST: Pixels = px(96.);
+pub const NARROWEST: Pixels = px(96.);
 
 /// How wide our own picture is before a call, and the room the controls under it need.
 const MIRROR: Pixels = px(412.);
 const CONTROLS: Pixels = px(180.);
 /// And the line over it.
-pub const TITLE: Pixels = px(34.);
+pub const TITLE: Pixels = px(54.);
+
+/// The room the drawing tools have under a shared screen.
+pub const TOOLS: Pixels = px(52.);
 
 /// Our own picture before a call, so that it and what is around it are centered in `stage`.
 pub fn mirror(stage: Size<Pixels>) -> Bounds<Pixels> {

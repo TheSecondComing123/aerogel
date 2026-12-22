@@ -3,7 +3,7 @@ use gpui::{Anchor, Context, Div, FontWeight, IntoElement, Rgba, SharedString, St
 
 use crate::theme::Edge;
 use crate::tools::tip;
-use crate::{Stage, icon};
+use crate::{Look, Stage, icon};
 
 impl Stage {
     /// The button that opens it. None if we came in with only a token.
@@ -14,8 +14,8 @@ impl Stage {
             true => (icon::LOCK, "locked"),
             false => (icon::INVITE, "invite"),
         };
-        let color = if self.inviting || self.shut { theme.accent } else { theme.ink };
-        let button = self.button("invite", svg, word, color, false).on_click(cx.listener(|this, _, _, cx| {
+        let look = if self.inviting || self.shut { Look::Open } else { Look::Plain };
+        let button = self.button("invite", svg, word, look).on_click(cx.listener(|this, _, _, cx| {
             this.inviting = true;
             cx.notify();
         }));
@@ -59,7 +59,7 @@ impl Stage {
             .hover(|link| link.bg(Rgba { a: 0.06, ..theme.ink }))
             .tooltip(tip("copy link", theme))
             .child(div().flex_1().min_w_0().truncate().child(self.address()))
-            .child(div().flex_none().p(px(6.)).rounded(px(4.)).bg(theme.accent).child(self.copy_icon(theme.base)))
+            .child(div().flex_none().p(px(6.)).rounded(px(4.)).bg(theme.ink).child(self.copy_icon(theme.dark)))
             .on_click(cx.listener(|this, _, _, cx| this.copy_invite(cx)));
         let rows = div()
             .mt(px(12.))

@@ -251,7 +251,7 @@ impl Render for Bubbles {
                 .when(off, |line| line.child(icon(icon::MIC_OFF_SMALL, theme.text, color)))
                 .child(div().flex_1().min_w_0().truncate().child(words))
                 .when(unread > 0, |line| {
-                    line.child(icon(icon::CHAT, theme.text + 3., theme.accent)).child(crate::chat::count(unread, theme))
+                    line.child(icon(icon::CHAT, theme.text + 3., theme.ink)).child(crate::chat::count(unread, theme))
                 })
         });
         let root = div()

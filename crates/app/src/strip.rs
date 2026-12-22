@@ -88,7 +88,7 @@ async fn open(stage: Entity<Stage>, cx: &mut gpui::AsyncApp) -> gpui::Result<()>
 }
 
 impl Render for Strip {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (buttons, theme) = self.0.update(cx, |stage, cx| {
             let buttons = div()
                 .flex()
@@ -98,6 +98,7 @@ impl Render for Strip {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .children(stage.wiper(cx))
                 .child(stage.mic_button(cx))
+                .child(div().w(stage.mic_slack(window)))
                 .child(stage.camera_button(cx))
                 .child(stage.change_button(cx))
                 .child(stage.share_button(cx));

@@ -3,9 +3,8 @@ use std::path::{Path, PathBuf};
 use gpui::{Rgba, WindowBackgroundAppearance, rgb, rgba};
 use serde::Deserialize;
 
-/// The installed SF snaps to its named weights; the same font added from its file gets the full
-/// weight axis, which the speaking weight needs.
-pub const FONT_FILE: &str = "/System/Library/Fonts/SFNS.ttf";
+/// With its full weight axis, which an installed font may not have.
+pub const FONT: &[u8] = include_bytes!("../fonts/MonaSans.ttf");
 
 /// Everything a user can change in `theme.toml`. Keys left out keep their default.
 #[derive(Clone, Deserialize)]
@@ -14,24 +13,29 @@ pub struct Theme {
     pub base: Rgba,
     pub ink: Rgba,
     pub quiet: Rgba,
+    /// Leaving, and what of ours others should know about: a mic that is off, a shared screen.
     pub leave: Rgba,
-    /// The main button of a screen, and the name of whoever is talking.
+    /// The name of whoever is talking.
     pub accent: Rgba,
+    /// Words on a button or name filled with one of the light colors.
+    pub dark: Rgba,
     pub window: Background,
     /// How opaque `base` is when the window lets the desktop through, 0 to 1.
     pub veil: f32,
     pub font: String,
     /// Weight of all text at rest, 100 to 900.
     pub weight: f32,
-    /// Weight of a name at its owner's loudest. It moves there from `weight` as they talk.
+    /// Weight of the large words: titles, and names without a video.
+    pub light: f32,
+    /// Weight of a name at its owner's loudest. It moves there as they talk. Open buttons have it too.
     pub loud: f32,
     pub text: f32,
     /// Size of the names on tiles.
     pub name: f32,
     /// Behind each name, so it reads over any video.
     pub label: Rgba,
-    /// One per person, given in order as people join, behind their video and filling
-    /// their tile when the camera is off. Reused after nine.
+    /// Behind someone's video, and filling their tile when the camera is off. With more than one,
+    /// people get them in the order they join.
     pub tints: Vec<Rgba>,
     pub header: f32,
     pub bar: f32,
@@ -59,25 +63,22 @@ pub enum Edge {
 impl Default for Theme {
     fn default() -> Self {
         Self {
-            base: rgb(0x121820),
-            ink: rgb(0xdce4ec),
-            quiet: rgb(0x8a96a3),
-            leave: rgb(0xf08a72),
+            base: rgb(0x27475e),
+            ink: rgb(0xeaf2fc),
+            quiet: rgb(0xa9c0d0),
+            leave: rgb(0xf59b86),
             accent: rgb(0x8cc4f0),
+            dark: rgb(0x11181f),
             window: Background::Opaque,
             veil: 0.64,
-            font: ".SF NS".into(),
+            font: "Mona Sans".into(),
             weight: 400.,
-            loud: 800.,
+            light: 250.,
+            loud: 850.,
             text: 13.,
             name: 15.,
-            label: rgba(0x0c1016b3),
-            tints: [
-                0x5f7f8c, 0x8c6f5a, 0x6d8a5e, 0x8a5f6b, 0x5f6f8f, 0x8a835c, 0x4f807a, 0x7f6a55,
-                0x6a7f93,
-            ]
-            .map(rgb)
-            .into(),
+            label: rgba(0x1d384be6),
+            tints: vec![rgb(0x1d384b)],
             header: 36.,
             bar: 44.,
             bar_at: Edge::Bottom,
@@ -112,6 +113,11 @@ impl Theme {
         }
     }
 
+    /// Size of a screen's title.
+    pub fn title(&self) -> f32 {
+        self.text + 21.
+    }
+
     /// For the chat, which is read rather than glanced at.
     pub fn chat(&self) -> Self {
         Self { text: self.text + 2., ..self.clone() }
@@ -143,7 +149,7 @@ mod tests {
         assert!(theme.ink == rgb(0xff0000));
         assert_eq!(theme.bar_at, Edge::Top);
         assert_eq!(theme.gap, 4.);
-        assert!(theme.base == rgb(0x121820));
+        assert!(theme.base == rgb(0x27475e));
     }
 
     #[test]

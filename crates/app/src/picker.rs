@@ -90,7 +90,7 @@ impl Stage {
         };
         let arrow = div()
             .id(id)
-            .px(px(6.))
+            .px(px(5.))
             .py(px(8.))
             .rounded(px(5.))
             .cursor_pointer()
@@ -107,8 +107,9 @@ impl Stage {
             .relative()
             .flex()
             .items_center()
-            .child(button)
+            .child(button.pr(px(5.)))
             .child(arrow)
+            .when(kind == Kind::Mic, |mic| mic.child(div().w(self.mic_slack(window))))
             .children(choices.map(|choices| {
                 let backdrop = self.backdrop(window, cx);
                 let (spot, corner) = match theme.bar_at {
@@ -222,7 +223,7 @@ impl Stage {
                     .cursor_pointer()
                     .hover(|row| row.bg(Rgba { a: 0.08, ..theme.ink }))
                     .child(div().size(px(theme.text)).when(choice.used, |mark| {
-                        mark.child(icon(icon::CHECK, theme.text, theme.accent))
+                        mark.child(icon(icon::CHECK, theme.text, theme.ink))
                     }))
                     .child(choice.name.clone())
                     .on_click(cx.listener(move |this, _, _, cx| {

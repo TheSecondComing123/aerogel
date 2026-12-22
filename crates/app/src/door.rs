@@ -4,7 +4,7 @@ use gpui::{Context, FontWeight, IntoElement, PromptButton, Rgba, Window, div, pr
 use crate::field::{self, field};
 use crate::link::Link;
 use crate::motion::Motion;
-use crate::{Device, Stage, host, icon, layout};
+use crate::{Device, Look, Stage, host, icon, layout};
 
 /// As many letters as the site takes.
 pub const LONGEST_NAME: usize = 40;
@@ -21,6 +21,7 @@ impl Stage {
         self.invite = Some(link);
         self.fresh = fresh;
         self.trouble = None;
+        self.nameless = false;
         self.crowd = None;
         self.look();
         window.focus(&self.name.read(cx).focus.clone(), cx);
@@ -59,11 +60,11 @@ impl Stage {
         }
     }
 
-    /// What is behind the door. The browser says the same, web/src/lib/door.ts.
-    fn title(&self) -> String {
+    /// Who is behind the door. The browser says the same, web/src/lib/door.ts.
+    fn crowd_words(&self) -> String {
         let ours = self.invite.as_ref().is_some_and(|link| link.secret.is_some());
         match self.crowd {
-            None | Some(call::Crowd { here: 0, .. }) if self.fresh => "start a call".into(),
+            Some(call::Crowd { here: 0, .. }) if self.fresh => String::new(),
             None => String::new(),
             Some(call::Crowd { locked: true, .. }) if !ours => "this call is locked".into(),
             Some(call::Crowd { here: 0, .. }) => "nobody's here yet".into(),
@@ -113,7 +114,12 @@ impl Stage {
 
     fn enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.name.read(cx).text().trim().to_string();
-        let Some(link) = self.invite.as_ref().filter(|_| !name.is_empty()) else {
+        if name.is_empty() {
+            self.nameless = true;
+            window.focus(&self.name.read(cx).focus.clone(), cx);
+            return cx.notify();
+        }
+        let Some(link) = &self.invite else {
             return;
         };
         let entry = call::Entry {
@@ -158,12 +164,14 @@ impl Stage {
         let theme = &self.theme;
         let viewport = window.viewport_size();
         let mirror = layout::mirror(size(viewport.width, viewport.height - px(theme.header)));
-        let ready = !self.name.read(cx).text().trim().is_empty();
+        let first = self.fresh && self.crowd.is_none_or(|crowd| crowd.here == 0);
+        let nameless = self.nameless && self.name.read(cx).text().trim().is_empty();
         let link = |id: &'static str, word: &'static str| {
             div()
                 .id(id)
                 .cursor_pointer()
-                .text_color(theme.accent)
+                .text_color(theme.ink)
+                .underline()
                 .hover(|link| link.opacity(0.8))
                 .child(word)
         };
@@ -172,14 +180,12 @@ impl Stage {
             .px(px(14.))
             .py(px(6.))
             .rounded(px(5.))
-            .bg(theme.accent)
-            .text_color(theme.base)
-            .font_weight(FontWeight(500.))
-            .child(if self.fresh && self.crowd.is_none_or(|crowd| crowd.here == 0) { "start" } else { "join" })
-            .map(|button| match ready {
-                true => button.cursor_pointer().hover(|button| button.opacity(0.88)),
-                false => button.opacity(0.45),
-            })
+            .bg(theme.ink)
+            .text_color(theme.dark)
+            .font_weight(FontWeight(650.))
+            .cursor_pointer()
+            .hover(|button| button.opacity(0.88))
+            .child(if first { "start" } else { "join" })
             .on_click(cx.listener(|this, _, window, cx| this.enter(window, cx)));
         let below = div()
             .absolute()
@@ -217,7 +223,7 @@ impl Stage {
                             .py(px(5.))
                             .rounded(px(5.))
                             .border_1()
-                            .border_color(Rgba { a: 0.4, ..theme.ink })
+                            .border_color(if nameless { theme.leave } else { Rgba { a: 0.4, ..theme.ink } })
                             .child(field(&self.name, theme.accent, window, cx)),
                     )
                     .child(go),
@@ -229,7 +235,7 @@ impl Stage {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(self.button("paste", icon::LINK, "paste a link to join", theme.ink, false).on_click(cx.listener(
+                    .child(self.button("paste", icon::LINK, "paste a link to join", Look::Plain).on_click(cx.listener(
                         |this, _, window, cx| {
                             let copied = cx.read_from_clipboard().and_then(|item| item.text());
                             this.visit(&copied.unwrap_or_default(), window, cx);
@@ -251,9 +257,18 @@ impl Stage {
                     .absolute()
                     .left(mirror.left())
                     .top(mirror.top() - layout::TITLE)
-                    .text_size(px(theme.text + 4.))
-                    .font_weight(FontWeight(500.))
-                    .child(self.title()),
+                    .w(mirror.size.width)
+                    .flex()
+                    .items_baseline()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_size(px(theme.title()))
+                            .line_height(px(40.))
+                            .font_weight(FontWeight(theme.light))
+                            .child(if first { "start a call" } else { "join the call" }),
+                    )
+                    .child(div().text_color(theme.quiet).child(self.crowd_words())),
             )
             .child(self.draw(&self.me, mirror, true))
             .child(below)

@@ -6,8 +6,8 @@ use call::FrameStats;
 use futures_util::StreamExt;
 use gpui::{
     Animation, AnimationExt, AnyElement, AnyWindowHandle, CursorStyle, Div, FocusHandle, KeyDownEvent, KeyUpEvent, ModifiersChangedEvent, MouseButton, MouseDownEvent, Entity, Stateful, Task, pulsating_between,
-    App, Bounds, ClipboardItem, FontWeight, Context, QuitMode, TitlebarOptions, Window, WeakEntity, WindowBackgroundAppearance,
-    WindowBounds, WindowOptions, div, point, ObjectFit, Pixels, Point, Rgba, SharedString, Size, Svg, prelude::*, px, size,
+    App, Bounds, ClipboardItem, Font, FontWeight, Context, QuitMode, TitlebarOptions, Window, WeakEntity, WindowBackgroundAppearance,
+    WindowBounds, WindowOptions, div, point, ObjectFit, Pixels, Point, Rgba, SharedString, Size, Svg, TextRun, font, prelude::*, px, size,
     surface, svg,
 };
 use objc2_app_kit::NSWorkspace;
@@ -60,6 +60,7 @@ mod icon {
     pub const LOCK: &[u8] = include_bytes!("../icons/lock-simple-duotone.svg");
     pub const UNLOCK: &[u8] = include_bytes!("../icons/lock-simple-open-duotone.svg");
     pub const RENEW: &[u8] = include_bytes!("../icons/arrows-clockwise-duotone.svg");
+    pub const AGAIN: &[u8] = include_bytes!("../icons/arrow-counter-clockwise-duotone.svg");
     pub const LINK: &[u8] = include_bytes!("../icons/link-simple-duotone.svg");
     pub const MORE: &[u8] = include_bytes!("../icons/dots-three-bold.svg");
     pub const CHAT: &[u8] = include_bytes!("../icons/chat-duotone.svg");
@@ -107,6 +108,8 @@ struct Stage {
     crowd: Option<call::Crowd>,
     /// What went wrong with the last link opened.
     trouble: Option<&'static str>,
+    /// They pressed the button at the door before giving a name.
+    nameless: bool,
     /// Set while the button says the link was copied.
     copied: Option<Task<()>>,
     /// The open list of microphones or cameras.
@@ -319,6 +322,7 @@ impl Stage {
             name: cx.new(|cx| Field::new(door::remembered(), door::LONGEST_NAME, cx)),
             crowd: None,
             trouble: None,
+            nameless: false,
             copied: None,
             this: cx.weak_entity(),
             inviting: false,
@@ -1117,7 +1121,8 @@ impl Render for Stage {
                         )
                     }
                     false if tile.screen && tile.motion.is_some_and(|motion| motion.opacity() == 1.) => {
-                        cell.children(self.picture(tile).map(|picture| {
+                        let picture = self.picture(tile);
+                        cell.children(picture.map(|picture| {
                             div()
                                 .debug_selector(|| "picture".into())
                                 .absolute()
@@ -1126,8 +1131,17 @@ impl Render for Stage {
                                 .w(picture.size.width)
                                 .h(picture.size.height)
                                 .child(self.sheet(&tile.id, cx).size_full())
+                                .child(
+                                    self.tag()
+                                        .left(px(8.))
+                                        .bottom(px(8.))
+                                        .max_w(picture.size.width - px(16.))
+                                        .bg(self.theme.label)
+                                        .child(icon(icon::SHARE, self.theme.name + 2., self.theme.leave))
+                                        .child(div().min_w_0().truncate().child(tile.name.clone())),
+                                )
                         }))
-                        .when(tile.frame.is_some(), |cell| cell.child(self.tools(&tile.id, window, cx)))
+                        .children(picture.map(|picture| self.tools(&tile.id, picture.bottom() + px(8.), window, cx)))
                     }
                     false => cell,
                 })
@@ -1153,7 +1167,8 @@ impl Render for Stage {
             .child(self.chat_button(cx))
             .children(self.invite_button(window, cx))
             .child(
-                self.button("leave", icon::LEAVE, "leave", theme.leave, false)
+                self.button("leave", icon::LEAVE, "leave", Look::Leave)
+                    .ml(px(8.))
                     .on_click(cx.listener(|this, _, _, _| this.call.leave())),
             );
         match theme.bar_at {
@@ -1180,11 +1195,22 @@ impl Stage {
 
     /// Where the picture of a shared screen is in its tile, without the bars beside it.
     fn picture(&self, tile: &Tile) -> Option<Bounds<Pixels>> {
-        let (frame, tile) = (tile.frame.as_ref()?, tile.motion?.bounds().size);
-        let (width, height) = (CVPixelBufferGetWidth(frame) as f32, CVPixelBufferGetHeight(frame) as f32);
-        let scale = f32::from(tile.width / width).min(f32::from(tile.height / height));
-        let picture = size(px(width * scale), px(height * scale));
-        Some(Bounds::new(point((tile.width - picture.width) / 2., (tile.height - picture.height) / 2.), picture))
+        let room = tile.motion?.bounds().size;
+        Some(inside(tile.frame.as_ref()?, size(room.width, room.height - layout::TOOLS)))
+    }
+
+    /// What someone's name is written on.
+    fn tag(&self) -> Div {
+        div()
+            .absolute()
+            .flex()
+            .items_center()
+            .gap(px(5.))
+            .px(px(7.))
+            .pt(px(2.))
+            .pb(px(3.))
+            .rounded(px(4.))
+            .text_size(px(self.theme.name))
     }
 
     /// How far a name moves over to make room for our own picture in the same corner.
@@ -1211,7 +1237,7 @@ impl Stage {
         if tile.screen {
             // Always all of it.
             return cell.children(tile.frame.clone().map(|frame| {
-                surface(frame).object_fit(ObjectFit::Contain).size_full()
+                surface(frame).object_fit(ObjectFit::Contain).w_full().h(bounds.size.height - layout::TOOLS)
             }));
         }
         let cell = cell
@@ -1223,30 +1249,47 @@ impl Stage {
         // The level takes a moment to settle, but a mute is at once.
         let voice = if mic_off { 0 } else { tile.voice };
         let loudness = voice as f32 / call::VOICE_STEPS as f32;
-        let weight = theme.weight + (theme.loud - theme.weight) * loudness;
-        let (label, ink) = match voice >= TALKING {
-            true => (theme.accent, theme.base),
-            false => (theme.label, theme.ink),
+        let camera_off = if mine { self.camera != Device::On } else { tile.camera_off };
+        // Without a picture the name takes its place.
+        let large = camera_off && tile.frame.is_none() && tile.lock.is_none();
+        let letters = match large {
+            true => (f32::from(bounds.size.height) / 6.).clamp(theme.name, 56.),
+            false => theme.name,
         };
-        let aside = if mine { px(0.) } else { self.aside() };
-        let label = div()
-            .absolute()
-            .left(px(8.) + aside)
-            .bottom(px(8.))
-            .max_w(bounds.size.width - px(16.) - aside)
-            .flex()
-            .items_center()
-            .gap(px(5.))
-            .px(px(7.))
-            .pt(px(2.))
-            .pb(px(3.))
-            .rounded(px(4.))
-            .bg(label)
+        let rest = if large && letters > theme.name { theme.light } else { theme.weight };
+        let weight = rest + (theme.loud - rest) * loudness;
+        let talking = voice >= TALKING;
+        let ink = match (talking, large) {
+            (true, true) => theme.accent,
+            (true, false) => theme.dark,
+            (false, _) => theme.ink,
+        };
+        let seen = match &tile.frame {
+            Some(frame) if matches!(fit(frame, bounds.size), ObjectFit::Contain) => {
+                let seen = inside(frame, bounds.size);
+                match seen.size.width < layout::NARROWEST {
+                    // Too narrow to read a name in.
+                    true => Bounds::new(point(px(0.), seen.top()), size(bounds.size.width, seen.size.height)),
+                    false => seen,
+                }
+            }
+            _ => Bounds::new(point(px(0.), px(0.)), bounds.size),
+        };
+        let left = if mine { seen.left() } else { seen.left().max(self.aside()) } + px(8.);
+        let label = self
+            .tag()
+            .map(|label| match large {
+                true => label.relative().max_w_full().gap(px(letters / 4.)).text_size(px(letters)).line_height(px(letters * 1.25)),
+                false => label
+                    .left(left)
+                    .bottom(bounds.size.height - seen.bottom() + px(8.))
+                    .max_w(seen.right() - left - px(8.))
+                    .bg(if talking { theme.accent } else { theme.label }),
+            })
             .text_color(ink)
-            .text_size(px(theme.name))
             .font_weight(FontWeight(weight))
             .when(mic_off, |label| {
-                label.child(icon(icon::MIC_OFF_SMALL, theme.name + 2., ink))
+                label.child(icon(icon::MIC_OFF_SMALL, (letters * 0.7).max(theme.name + 2.), ink))
             })
             .child(div().min_w_0().truncate().child(tile.name.clone()))
             // As a right click on them does.
@@ -1283,25 +1326,29 @@ impl Stage {
                 div().max_w(px(260.)).text_center().text_color(theme.ink).child(why),
             )
         }));
-        cell.child(label)
+        match large {
+            true => cell.child(div().absolute().inset_0().px(px(8.)).flex().items_center().justify_center().child(label)),
+            false => cell.child(label),
+        }
     }
 
     /// The word in the middle of the header.
     fn heading(&self) -> Div {
         let theme = &self.theme;
-        match self.shares.first() {
-            _ if self.sharing => div()
-                .px(px(10.))
-                .py(px(3.))
-                .rounded(px(4.))
-                .bg(theme.accent)
-                .text_color(theme.base)
+        if self.sharing {
+            return div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .text_color(theme.ink)
                 .font_weight(FontWeight(600.))
-                .child("you're sharing your screen"),
-            Some(share) => div().child(format!("{} is sharing", share.name)),
-            None if self.shut => div().child("this call is locked"),
-            None => div().child("aerogel"),
+                .child(icon(icon::SHARE, theme.text + 3., theme.leave))
+                .child("you're sharing your screen");
         }
+        if self.shut {
+            return div().child("this call is locked");
+        }
+        div().text_color(theme.ink).text_size(px(theme.text + 1.)).font_weight(FontWeight(300.)).child("aerogel")
     }
 
     /// Beside the buttons, if there is room.
@@ -1315,12 +1362,11 @@ impl Stage {
 
     /// Of no use while someone else shares: there is room for one.
     fn share_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let theme = &self.theme;
-        let (word, color) = match self.sharing {
-            true => ("stop sharing", theme.accent),
-            false => ("share", theme.ink),
+        let (word, look) = match self.sharing {
+            true => ("stop sharing", Look::Off),
+            false => ("share", Look::Plain),
         };
-        let button = self.button("share", icon::SHARE, word, color, false);
+        let button = self.button("share", icon::SHARE, word, look);
         match self.can_share() {
             true => button.on_click(cx.listener(|this, _, _, cx| this.toggle_share(cx))),
             false => button.opacity(0.45).cursor_default(),
@@ -1341,7 +1387,7 @@ impl Stage {
 
     /// To share something else, with what we share now going on until it is picked.
     fn change_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        self.button("change", icon::RENEW, "change screen", self.theme.ink, false)
+        self.button("change", icon::RENEW, "change screen", Look::Plain)
             .on_click(cx.listener(|this, _, _, _| this.call.share_other()))
     }
 
@@ -1355,37 +1401,57 @@ impl Stage {
     }
 
     fn mic_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let theme = &self.theme;
-        // Coral only for our own mic and camera being off: that is the one worth a warning.
-        let (mic_icon, mic_word, mic_color) = match self.mic {
-            Device::On if self.held_open => (icon::MIC, "talking", theme.accent),
-            Device::On => (icon::MIC, "mute", theme.ink),
-            Device::Off => (icon::MIC_OFF, "unmute", theme.leave),
-            Device::Unavailable => (icon::MIC_OFF, "no mic", theme.leave),
-        };
-        self.button("mic", mic_icon, mic_word, mic_color, self.mic != Device::On)
+        let (svg, word, look) = self.mic_face();
+        self.button("mic", svg, word, look)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.toggle_mic();
                 cx.notify();
             }))
     }
 
-    fn camera_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn mic_face(&self) -> (&'static [u8], &'static str, Look) {
+        match self.mic {
+            Device::On if self.held_open => (icon::MIC, "talking", Look::Talking),
+            Device::On => (icon::MIC, "mute", Look::Plain),
+            Device::Off => (icon::MIC_OFF, "unmute", Look::Off),
+            Device::Unavailable => (icon::MIC_OFF, "no mic", Look::Off),
+        }
+    }
+
+    /// What the mic button leaves of the room its longest word needs. Kept free after it, so the
+    /// bar holds still when the word changes.
+    fn mic_slack(&self, window: &Window) -> Pixels {
         let theme = &self.theme;
-        let (camera_icon, camera_word, camera_color) = match self.camera {
-            Device::On => (icon::CAMERA, "stop camera", theme.ink),
-            Device::Off => (icon::CAMERA_OFF, "start camera", theme.leave),
-            Device::Unavailable => (icon::CAMERA_OFF, "no camera", theme.leave),
+        let wide = |word: &'static str, look: Look| {
+            let font = Font { weight: FontWeight(look.weight(theme)), ..font(theme.font.clone()) };
+            let run = TextRun { len: word.len(), font, color: theme.ink.into(), background_color: None, underline: None, strikethrough: None };
+            window.text_system().shape_line(word.into(), px(theme.text), &[run], None).width
         };
-        self.button("camera", camera_icon, camera_word, camera_color, self.camera != Device::On)
+        let (_, word, look) = self.mic_face();
+        (wide("unmute", Look::Off) - wide(word, look)).max(px(0.))
+    }
+
+    fn camera_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let (svg, word, look) = match self.camera {
+            Device::On => (icon::CAMERA, "stop camera", Look::Plain),
+            Device::Off => (icon::CAMERA_OFF, "start camera", Look::Off),
+            Device::Unavailable => (icon::CAMERA_OFF, "no camera", Look::Off),
+        };
+        self.button("camera", svg, word, look)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.toggle_camera();
                 cx.notify();
             }))
     }
 
-    fn button(&self, id: &'static str, svg: &[u8], word: &'static str, color: Rgba, off: bool) -> Stateful<Div> {
+    fn button(&self, id: &'static str, svg: &[u8], word: &'static str, look: Look) -> Stateful<Div> {
         let theme = &self.theme;
+        let (words, picture) = match look {
+            Look::Plain | Look::Open => (theme.ink, theme.ink),
+            Look::Off => (theme.ink, theme.leave),
+            Look::Talking => (theme.accent, theme.accent),
+            Look::Leave => (theme.dark, theme.dark),
+        };
         div()
             .id(id)
             .debug_selector(|| id.into())
@@ -1397,17 +1463,24 @@ impl Stage {
             .rounded(px(5.))
             .cursor_pointer()
             // The tint sets a device that is off apart from leave, which is coral too.
-            .map(|button| match off {
-                true => button
-                    .bg(Rgba { a: 0.16, ..theme.leave })
-                    .hover(|button| button.bg(Rgba { a: 0.24, ..theme.leave })),
-                false => button.hover(|button| button.bg(Rgba { a: 0.08, ..theme.ink })),
+            .map(|button| match look {
+                Look::Off => button
+                    .bg(Rgba { a: 0.2, ..theme.leave })
+                    .hover(|button| button.bg(Rgba { a: 0.28, ..theme.leave })),
+                Look::Leave => button.bg(theme.leave).hover(|button| button.opacity(0.88)),
+                _ => button.hover(|button| button.bg(Rgba { a: 0.08, ..theme.ink })),
             })
-            .text_color(color)
-            .child(icon(svg, theme.text + 5., color))
+            .text_color(words)
+            .font_weight(FontWeight(look.weight(theme)))
+            .child(icon(svg, theme.text + 5., picture))
             .map(|button| match id {
-                // As wide as its longest word, so the bar holds still when it changes.
-                "mic" => button.child(div().relative().child(div().invisible().child("unmute")).child(div().absolute().top_0().left_0().child(word))),
+                // As wide as when they are open, so the bar holds still.
+                "chat" | "invite" => button.child(
+                    div()
+                        .relative()
+                        .child(div().invisible().font_weight(FontWeight(theme.loud)).child(word))
+                        .child(div().absolute().top_0().left_0().child(word)),
+                ),
                 _ => button.child(word),
             })
     }
@@ -1467,46 +1540,53 @@ impl Stage {
                 Some("rejoin"),
             ),
         };
-        let button = |id: &'static str, word: &'static str| {
+        let button = |id: &'static str, svg: Option<&[u8]>, word: &'static str, main: bool| {
+            let ink = if main { theme.dark } else { theme.ink };
             div()
                 .id(id)
-                .px(px(12.))
-                .py(px(5.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .px(px(14.))
+                .py(px(7.))
                 .rounded(px(5.))
+                .border_1()
+                .border_color(if main { theme.ink } else { Rgba { a: 0.4, ..theme.ink } })
+                .text_color(ink)
                 .cursor_pointer()
+                .map(|button| match main {
+                    true => button.bg(theme.ink).font_weight(FontWeight(650.)).hover(|button| button.opacity(0.88)),
+                    false => button.hover(|button| button.bg(Rgba { a: 0.08, ..theme.ink })),
+                })
+                .children(svg.map(|svg| icon(svg, theme.text + 5., ink)))
                 .child(word)
         };
         let words = div()
-            .w(px(300.))
+            .max_w(px(330.))
+            .text_size(px(theme.text + 2.))
             .flex()
             .flex_col()
-            .child(div().text_size(px(theme.text + 4.)).font_weight(FontWeight(500.)).child(title))
-            .child(div().mt(px(5.)).text_color(theme.quiet).child(detail))
+            .child(div().text_size(px(theme.title())).line_height(px(theme.title() * 1.2)).font_weight(FontWeight(theme.light)).child(title))
+            .child(div().mt(px(10.)).text_color(theme.quiet).child(detail))
             .child(
                 div()
-                    .mt(px(18.))
+                    .mt(px(26.))
                     .flex()
                     .gap(px(8.))
                     .children(again.map(|word| {
-                        button("again", word)
-                            .bg(theme.accent)
-                            .text_color(theme.base)
-                            .hover(|button| button.opacity(0.88))
+                        button("again", Some(icon::AGAIN), word, true)
                             .on_click(cx.listener(|this, _, _, cx| this.rejoin(cx)))
                     }))
                     // Our own call is the one we just left.
                     .children((!self.fresh || again.is_none()).then(|| {
-                        button("new", "new call")
-                            // Lines its word up with the ones above when it is first.
-                            .when(again.is_none(), |button| button.ml(px(-12.)))
-                            .hover(|button| button.bg(Rgba { a: 0.08, ..theme.ink }))
+                        button("new", Some(icon::CAMERA), "new call", again.is_none())
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.wait_at(Link::mine(&host()), true, window, cx)
                             }))
                     }))
                     .child(
-                        button("close", "close")
-                            .hover(|button| button.bg(Rgba { a: 0.08, ..theme.ink }))
+                        button("close", None, "close", false)
                             .on_click(|_, window, _| window.remove_window()),
                     ),
             );
@@ -1526,9 +1606,31 @@ impl Stage {
             .child(div().absolute().top(top).left_0().children(self.leaving.iter().filter_map(|tile| self.moving(tile))))
             // Level with the middle of the window, not of what the header leaves.
             .pb(px(theme.header))
-            .gap(px(48.))
+            .gap(px(72.))
             .child(words)
             .when(roomy, |over| over.child(picture))
+    }
+}
+
+/// How a button of the bar looks.
+#[derive(Clone, Copy, PartialEq)]
+enum Look {
+    Plain,
+    /// What it opens is open.
+    Open,
+    /// Something of ours that others should know about.
+    Off,
+    Talking,
+    Leave,
+}
+
+impl Look {
+    fn weight(self, theme: &Theme) -> f32 {
+        match self {
+            Self::Plain => theme.weight,
+            Self::Off | Self::Leave => 600.,
+            Self::Open | Self::Talking => theme.loud,
+        }
     }
 }
 
@@ -1810,6 +1912,14 @@ fn fit(frame: &CVPixelBuffer, tile: Size<Pixels>) -> ObjectFit {
     }
 }
 
+/// Where all of a picture is in `room`.
+fn inside(frame: &CVPixelBuffer, room: Size<Pixels>) -> Bounds<Pixels> {
+    let (width, height) = (CVPixelBufferGetWidth(frame) as f32, CVPixelBufferGetHeight(frame) as f32);
+    let scale = f32::from(room.width / width).min(f32::from(room.height / height));
+    let picture = size(px(width * scale), px(height * scale));
+    Bounds::new(point((room.width - picture.width) / 2., (room.height - picture.height) / 2.), picture)
+}
+
 /// Where calls of our own are: AEROGEL_HOST now, or else when this was built.
 fn host() -> String {
     let built = option_env!("AEROGEL_HOST").unwrap_or("localhost:5173");
@@ -1853,10 +1963,7 @@ fn main() {
     });
     app.with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx: &mut App| {
-            match std::fs::read(theme::FONT_FILE) {
-                Ok(font) => cx.text_system().add_fonts(vec![font.into()]).unwrap(),
-                Err(e) => eprintln!("font: {e}"),
-            }
+            cx.text_system().add_fonts(vec![theme::FONT.into()]).unwrap();
             // ponytail: read once at launch; observe the workspace if changing it mid-call matters.
             let still = cfg!(feature = "shot") && std::env::var_os("AEROGEL_REDUCE_MOTION").is_some();
             let asked = NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion();

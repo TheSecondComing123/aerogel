@@ -1,9 +1,9 @@
-//! What to draw with, at the foot of a shared screen.
+//! What to draw with, under a shared screen.
 use std::time::Instant;
 
 use call::Tool;
 use gpui::{
-    Anchor, AnyView, App, Context, Div, IntoElement, MouseButton, Rgba, SharedString, Stateful, Window, anchored,
+    Anchor, AnyView, App, Context, Div, IntoElement, MouseButton, Pixels, Rgba, SharedString, Stateful, Window, anchored,
     deferred, div, prelude::*, px, rgb,
 };
 
@@ -62,8 +62,8 @@ impl Stage {
             .when(!self.drawing.inking, |button| button.tooltip(tip(words, theme)))
     }
 
-    /// For the screen `on` shares.
-    pub fn tools(&self, on: &str, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// For the screen `on` shares, `top` down its tile: under the picture.
+    pub fn tools(&self, on: &str, top: Pixels, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = &self.theme;
         let size = theme.text + 3.;
         let tools = TOOLS.map(|(tool, id, svg)| {
@@ -98,7 +98,7 @@ impl Stage {
         let keep = self.drawing.keep;
         let pin = self
             .tool("keep", if keep { "let lines fade" } else { "keep lines" }, keep)
-            .child(icon(icon::PIN, size, if keep { theme.accent } else { theme.ink }))
+            .child(icon(icon::PIN, size, theme.ink))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.drawing.keep = !this.drawing.keep;
                 cx.notify();
@@ -126,7 +126,7 @@ impl Stage {
             .child(group().child(pin).child(undo).child(clear));
         div()
             .absolute()
-            .bottom(px(8.))
+            .top(top)
             .w_full()
             .flex()
             .justify_center()
@@ -187,7 +187,6 @@ impl Stage {
                 .py(px(3.))
                 .rounded(px(5.))
                 .cursor_pointer()
-                .text_color(theme.accent)
                 .hover(|button| button.bg(Rgba { a: 0.08, ..theme.ink }))
                 .child("clear drawings")
                 .on_click(cx.listener(|this, _, _, cx| this.clear_lines(None, cx)))

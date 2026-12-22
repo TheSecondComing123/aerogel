@@ -6,7 +6,7 @@ use gpui::{App, Canvas, Context, Div, Entity, FontWeight, IntoElement, MouseButt
 use crate::field::{self, Field, field};
 use crate::math::{self, Typeset};
 use crate::motion::Fade;
-use crate::{Stage, Theme, icon};
+use crate::{Look, Stage, Theme, icon};
 
 const WIDTH: Pixels = px(280.);
 const NARROWEST: Pixels = px(200.);
@@ -135,8 +135,8 @@ pub fn count(unread: usize, theme: &Theme) -> Div {
         .min_w(px(18.))
         .px(px(5.))
         .rounded(px(4.))
-        .bg(theme.accent)
-        .text_color(theme.base)
+        .bg(theme.ink)
+        .text_color(theme.dark)
         .text_size(px(theme.text - 1.))
         .font_weight(FontWeight(600.))
         .text_center()
@@ -157,8 +157,8 @@ fn address(text: &str) -> Option<&str> {
 impl Stage {
     pub fn chat_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = &self.theme;
-        let color = if self.chat.open { theme.accent } else { theme.ink };
-        self.button("chat", icon::CHAT, "chat", color, false)
+        let look = if self.chat.open { Look::Open } else { Look::Plain };
+        self.button("chat", icon::CHAT, "chat", look)
             .when(self.chat.unread > 0, |button| button.child(count(self.chat.unread, theme)))
             .on_click(cx.listener(|this, _, window, cx| this.toggle_chat(window, cx)))
     }

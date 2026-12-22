@@ -18,7 +18,7 @@ pub fn picture(reason: &Reason, theme: &Theme) -> Div {
             let base = theme.base;
             let base = format!("rgb({},{},{})", (base.r * 255.) as u8, (base.g * 255.) as u8, (base.b * 255.) as u8);
             format!(
-                r##"<g {turn}><rect x="368" y="210" width="336" height="266" rx="18" fill="{base}"/><g clip-path="url(#small)"><rect x="378" y="220" width="316" height="246" fill="#27475f"/><svg x="378" y="220" width="316" height="246" viewBox="-40 340 930 704">{block}</svg></g></g>"##
+                r##"<g {turn}><rect x="368" y="210" width="336" height="266" rx="18" fill="{base}"/><g clip-path="url(#small)"><rect x="378" y="220" width="316" height="246" fill="#1d384b"/><svg x="378" y="220" width="316" height="246" viewBox="-40 340 930 704">{block}</svg></g></g>"##
             )
         }
     };

@@ -30,10 +30,10 @@ impl Stage {
             .p(px(8.))
             .rounded(px(5.))
             .cursor_pointer()
-            .bg(theme.accent)
+            .bg(theme.ink)
             .hover(|button| button.opacity(0.88))
             .tooltip(tip("copy link", theme))
-            .child(self.copy_icon(theme.base))
+            .child(self.copy_icon(theme.dark))
             .on_click(cx.listener(|this, _, _, cx| this.copy_invite(cx)));
         div()
             .absolute()
