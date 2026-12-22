@@ -1,0 +1,41 @@
+# Running your own server
+
+One small Linux server is enough: 1 CPU and 1 GB of memory, with Docker installed and its own public address.
+
+1. Point two names at the server's address: `call.example.com` and `turn.call.example.com`.
+2. Open these ports:
+
+   | Port | For |
+   | --- | --- |
+   | 80, 443 tcp | the page, joining, and calls on networks that only let https through |
+   | 7882 udp | calls |
+   | 7881 tcp | calls where udp is blocked |
+   | 3478 udp | calls behind strict routers |
+
+3. Give calls a bigger network buffer, which Linux keeps small by default:
+
+   ```bash
+   echo net.core.rmem_max=5000000 | sudo tee /etc/sysctl.d/99-aerogel.conf && sudo sysctl --system
+   ```
+
+4. Put your domain and a new secret in `deploy/.env`:
+
+   ```bash
+   cp .env.example .env && openssl rand -hex 32
+   ```
+
+5. Start it, from this folder. It gets its own certificates, which takes a minute the first time:
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+Then point the app at it:
+
+```bash
+AEROGEL_HOST=call.example.com cargo run -p aerogel
+```
+
+To see whether calls get through a strict network, join from one and look for a `relay` pair over tls in `chrome://webrtc-internals`.
+
+The server sees who is in which call and when. It can't see or hear any of it: the key is in the part of the link after `#`, which never leaves your devices.

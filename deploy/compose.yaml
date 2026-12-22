@@ -1,0 +1,43 @@
+# Everything a call needs, on one server. README.md says how to set it up.
+# All on the host's network: calls use too many ports to forward one by one.
+services:
+  caddy:
+    image: livekit/caddyl4:v2.11.3
+    network_mode: host
+    restart: unless-stopped
+    command: run --config /etc/caddy/Caddyfile
+    environment:
+      DOMAIN: ${DOMAIN:?}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+
+  livekit:
+    image: livekit/livekit-server:v1.14.1
+    network_mode: host
+    restart: unless-stopped
+    command: --config /livekit.yaml
+    environment:
+      LIVEKIT_KEYS: "aerogel: ${LIVEKIT_API_SECRET:?}"
+      LIVEKIT_TURN_DOMAIN: turn.${DOMAIN:?}
+    volumes:
+      - ./livekit.yaml:/livekit.yaml:ro
+
+  web:
+    build: ../web
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      HOST: 127.0.0.1
+      PORT: 3000
+      ORIGIN: https://${DOMAIN:?}
+      LIVEKIT_URL: wss://${DOMAIN:?}
+      LIVEKIT_API_KEY: aerogel
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:?}
+      # Caddy says who is asking. Without it everyone shares one rate limit.
+      ADDRESS_HEADER: X-Forwarded-For
+      XFF_DEPTH: 1
+
+volumes:
+  # The certificates.
+  caddy:

@@ -1,0 +1,27 @@
+{
+	servers :443 {
+		protocols h1 h2
+		listener_wrappers {
+			# Some networks only let https through, so calls can go over port 443 too.
+			layer4 {
+				@turn tls sni turn.{$DOMAIN}
+				route @turn {
+					tls
+					proxy 127.0.0.1:5349
+				}
+			}
+			tls
+		}
+	}
+}
+
+{$DOMAIN} {
+	@livekit path /rtc /rtc/* /twirp/*
+	reverse_proxy @livekit 127.0.0.1:7880
+	reverse_proxy 127.0.0.1:3000
+}
+
+# Only here so that it gets a certificate.
+turn.{$DOMAIN} {
+	respond 404
+}

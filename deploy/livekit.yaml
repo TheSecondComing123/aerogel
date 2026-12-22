@@ -1,0 +1,24 @@
+port: 7880
+# Only Caddy talks to it.
+bind_addresses:
+  - 127.0.0.1
+rtc:
+  use_external_ip: true
+  udp_port: 7882
+  tcp_port: 7881
+room:
+  # Kept a minute after the last one leaves, and its lock with it.
+  empty_timeout: 60
+  departure_timeout: 60
+  max_participants: 12
+  # H.264 only, as in dev/livekit.yaml.
+  enabled_codecs:
+    - mime: audio/opus
+    - mime: audio/red
+    - mime: video/h264
+turn:
+  enabled: true
+  udp_port: 3478
+  tls_port: 5349
+  # Caddy does the TLS, on port 443.
+  external_tls: true
