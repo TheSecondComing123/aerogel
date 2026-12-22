@@ -8,7 +8,7 @@ use objc2_foundation::NSData;
 use crate::Stage;
 
 /// The page plays the same one.
-const JOIN: &[u8] = include_bytes!("../../../web/src/lib/assets/join.wav");
+const JOIN: &[u8] = include_bytes!("../../../web/src/lib/assets/join.m4a");
 
 impl Stage {
     /// Whether this is someone new, not someone who was here before us or is back after we dropped.

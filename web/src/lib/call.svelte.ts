@@ -16,7 +16,7 @@ import {
 import { SvelteSet } from 'svelte/reactivity';
 import { crowd, readDoor } from './door.ts';
 import { COLORS, type Cut, Desk, DRAW, hear, isShape, type Look, type Mark, type Pen, type Point, type Said, type Tool, TOOLS } from './draw.ts';
-import joined from './assets/join.wav';
+import joined from './assets/join.m4a';
 import { address } from './link.ts';
 import { pieces, type Piece } from './math.ts';
 import E2EEWorker from 'livekit-client/e2ee-worker?worker';
