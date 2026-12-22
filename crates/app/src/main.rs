@@ -33,6 +33,7 @@ mod picker;
 #[cfg(test)]
 mod tests;
 mod theme;
+mod tools;
 
 use chat::Chat;
 use field::Field;
@@ -52,6 +53,13 @@ mod icon {
     pub const CHECK: &[u8] = include_bytes!("../icons/check.svg");
     pub const CHAT: &[u8] = include_bytes!("../icons/chat-duotone.svg");
     pub const SHARE: &[u8] = include_bytes!("../icons/monitor-arrow-up-duotone.svg");
+    pub const PEN: &[u8] = include_bytes!("../icons/pencil-simple-duotone.svg");
+    pub const MARKER: &[u8] = include_bytes!("../icons/highlighter-duotone.svg");
+    pub const ARROW: &[u8] = include_bytes!("../icons/arrow-up-right-duotone.svg");
+    pub const BOX: &[u8] = include_bytes!("../icons/rectangle-duotone.svg");
+    pub const PIN: &[u8] = include_bytes!("../icons/push-pin-duotone.svg");
+    pub const UNDO: &[u8] = include_bytes!("../icons/arrow-u-up-left-duotone.svg");
+    pub const CLEAR: &[u8] = include_bytes!("../icons/trash-duotone.svg");
     pub const LEAVE: &[u8] = include_bytes!("../icons/phone-disconnect-duotone.svg");
 }
 
@@ -315,7 +323,7 @@ impl Stage {
             looking: None,
             focus: cx.focus_handle(),
             held_open: false,
-            drawing: Default::default(),
+            drawing: draw::Drawing::new(&Default::default()),
             grab: None,
             corner: layout::Corner::BOTTOM_RIGHT,
             room: Default::default(),
@@ -378,6 +386,8 @@ impl Stage {
                         let (id, name) = (tile.id.clone(), tile.name.clone());
                         let track = Some(track.clone());
                         this.shares.push(Tile { id, name, track, screen, ..Default::default() });
+                        // Of the lines on it, only those to come would reach us.
+                        this.call.ask();
                         return this.call.watch_shares(!this.folded);
                     }
                     tile.track = Some(track.clone());
@@ -473,6 +483,9 @@ impl Stage {
                 match state {
                     call::State::Connected => {
                         self.connected.get_or_insert_with(Instant::now);
+                        if self.state == call::State::Reconnecting {
+                            self.catch_up();
+                        }
                         self.sweep = Some(cx.spawn(async move |this, cx| {
                             cx.background_executor().timer(COME_BACK).await;
                             this.update(cx, |this, cx| {
@@ -536,6 +549,7 @@ impl Stage {
                 }
                 if let Some(i) = self.shares.iter().position(|t| t.track.as_ref() == Some(&track)) {
                     let mut share = self.shares.remove(i);
+                    self.drawing.forget_screen(&share.id);
                     if let Some(motion) = &mut share.motion {
                         motion.leave();
                     }
@@ -561,6 +575,9 @@ impl Stage {
                 self.wipe(cx);
             }
             call::Event::Drawn(mark) => self.drawn(mark, cx),
+            call::Event::Cut { by, on, cut } => self.cut(Some(by), on, cut, cx),
+            call::Event::Asked(by) => self.asked_for_lines(by, cx),
+            call::Event::Us(id) => self.known_as(id),
             call::Event::Shut(shut) => {
                 eprintln!("shut {shut}");
                 self.shut = shut;
@@ -673,6 +690,7 @@ impl Stage {
     fn depart(&mut self, id: &str) {
         self.asked.take_if(|(asked, _)| asked == id);
         self.tiles.retain(|t| t.id != id);
+        self.drawing.forget(id);
         // Their tracks were removed just before this, so the current tile is already
         // blank and muted. They fade out as they last looked.
         if let Some(index) = self.drawn.iter().position(|t| t.id == id) {
@@ -752,7 +770,7 @@ impl Stage {
                 cx.background_executor().timer(left).await;
                 let next = this.update(cx, |this, cx| {
                     // Talking with space held, an open list, or a word about the connection needs the bar.
-                    if this.held_open || this.picker.is_some() || this.asked.is_some() || this.state != call::State::Connected {
+                    if this.held_open || this.picker.is_some() || this.asked.is_some() || this.drawing.inking || this.state != call::State::Connected {
                         return REST;
                     }
                     let left = REST.saturating_sub(this.stirred.elapsed());
@@ -902,7 +920,7 @@ impl Render for Stage {
         }
         let now = Instant::now();
         let bars = self.bars.at(now);
-        if !self.bars.settled(now) {
+        if !self.bars.settled(now) || !self.drawing.tools.settled(now) {
             window.request_animation_frame();
         }
         let theme = &self.theme;
@@ -1033,6 +1051,7 @@ impl Render for Stage {
                                 .h(picture.size.height)
                                 .child(self.sheet(&tile.id, cx).size_full())
                         }))
+                        .when(tile.frame.is_some(), |cell| cell.child(self.tools(&tile.id, window, cx)))
                     }
                     false => cell,
                 })
@@ -1049,6 +1068,7 @@ impl Render for Stage {
             .justify_center()
             .gap(px(6.))
             .relative()
+            .children(self.wiper(cx))
             .children(self.switches(window, cx))
             .child(self.share_button(cx))
             .child(self.chat_button(cx))
@@ -1654,6 +1674,7 @@ fn main() {
     env_logger::init();
     let var = |name| std::env::var(name).ok();
     let kept = kept::Kept::load();
+    let drawing = draw::Drawing::new(&kept);
     let join = call::Join {
         // Dev only: straight into a room, without a link, and unencrypted without a key.
         entry: var("AEROGEL_TOKEN").filter(|_| cfg!(any(debug_assertions, feature = "shot"))).map(|token| call::Entry {
@@ -1723,6 +1744,7 @@ fn main() {
                     stage.update(cx, |stage, cx| {
                         stage.window = Some(window.window_handle());
                         stage.folds = !kept.stay;
+                        stage.drawing = drawing;
                         if let Some(width) = kept.chat {
                             stage.chat.width = px(width);
                         }

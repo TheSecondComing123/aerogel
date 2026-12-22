@@ -67,6 +67,9 @@ impl Stage {
             speaker: join.speaker_device,
             stay: !self.folds,
             chat: Some(self.chat.width.into()),
+            tool: Some(self.drawing.tool as usize),
+            thick: self.drawing.thick,
+            color: self.drawing.color,
         }
         .save();
     }
@@ -123,10 +126,11 @@ impl Stage {
     }
 
     /// Under an open list, over the rest: a click anywhere else only closes it.
-    fn backdrop(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub fn backdrop(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let close = |this: &mut Self, cx: &mut Context<Self>| {
             this.picker = None;
             this.asked = None;
+            this.drawing.inking = false;
             cx.notify();
         };
         let size = window.viewport_size();
@@ -165,7 +169,7 @@ impl Stage {
         Some(div().absolute().child(deferred(self.backdrop(window, cx))).child(deferred(menu).priority(1)))
     }
 
-    fn panel(&self) -> Div {
+    pub fn panel(&self) -> Div {
         let theme = &self.theme;
         div()
             .occlude()

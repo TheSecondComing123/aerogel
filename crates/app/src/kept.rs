@@ -12,6 +12,10 @@ pub struct Kept {
     pub stay: bool,
     /// How wide the chat was made.
     pub chat: Option<f32>,
+    /// What we draw with, by its place in `call::Tool::ALL`.
+    pub tool: Option<usize>,
+    pub thick: bool,
+    pub color: Option<usize>,
 }
 
 fn file() -> std::path::PathBuf {

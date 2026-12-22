@@ -250,9 +250,8 @@ fn sharing_starts_with_a_pick(cx: &mut TestAppContext) {
     assert!(!sharing(cx));
 }
 
-#[gpui::test]
-fn drawing_on_a_shared_screen(cx: &mut TestAppContext) {
-    let (stage, cx) = call(false, cx);
+/// Ana shares her screen, a wide one. Returns where it is.
+fn share(stage: &Entity<Stage>, cx: &mut VisualTestContext) -> Bounds<Pixels> {
     let mut frame = std::ptr::null_mut();
     // SAFETY: it makes a buffer, or leaves the pointer alone.
     let frame = unsafe {
@@ -269,7 +268,28 @@ fn drawing_on_a_shared_screen(cx: &mut TestAppContext) {
     // It takes a moment to get to its place.
     stage.update(cx, |stage, _| stage.shares[0].motion.as_mut().unwrap().step(9.));
     place("picture", cx);
-    let picture = cx.debug_bounds("picture").unwrap();
+    cx.debug_bounds("picture").unwrap()
+}
+
+/// A line on Ana's screen, or on ours.
+fn line(line: u64, by: Option<&str>, on: Option<&str>, tool: call::Tool, keep: bool) -> call::Mark {
+    let look = call::Look { tool, color: 5, thick: false, keep };
+    let (by, on) = (by.map(String::from), on.map(String::from));
+    call::Mark { line, by, on, look, first: true, points: vec![(0.1, 0.1)] }
+}
+
+fn count(stage: &Entity<Stage>, cx: &mut VisualTestContext) -> (usize, usize) {
+    stage.read_with(cx, |stage, _| stage.drawing.count())
+}
+
+fn happens(event: call::Event, stage: &Entity<Stage>, cx: &mut VisualTestContext) {
+    stage.update(cx, |stage, cx| stage.apply(event, cx));
+}
+
+#[gpui::test]
+fn drawing_on_a_shared_screen(cx: &mut TestAppContext) {
+    let (stage, cx) = call(false, cx);
+    let picture = share(&stage, cx);
     assert!((picture.size.width / picture.size.height - 3.2).abs() < 0.01, "{picture:?}");
     let pen = |cx: &mut VisualTestContext| stage.read_with(cx, |stage, _| stage.drawing.pen);
     let near = |pen: Option<(f32, f32)>, x: f32, y: f32| {
@@ -289,39 +309,142 @@ fn drawing_on_a_shared_screen(cx: &mut TestAppContext) {
     cx.simulate_mouse_up(at(0.75, 1.5), left, none);
     assert_eq!(pen(cx), None);
     cx.simulate_mouse_down(at(0.25, 0.5), left, none);
-    let gone = call::Event::VideoRemoved { participant: "ana".into(), track: "screen".into() };
-    stage.update(cx, |stage, cx| stage.apply(gone, cx));
+    happens(call::Event::VideoRemoved { participant: "ana".into(), track: "screen".into() }, &stage, cx);
     assert_eq!(pen(cx), None, "the screen is gone");
 }
 
 #[gpui::test]
-fn strokes_fade(cx: &mut TestAppContext) {
+fn the_tools_leave_the_keyboard_and_the_bar_alone(cx: &mut TestAppContext) {
+    let (stage, cx) = call(true, cx);
+    let bar = |cx: &mut VisualTestContext| ["mic", "share", "chat", "leave"].map(|id| place(id, cx));
+    let was = bar(cx);
+    assert!(cx.debug_bounds("tools").is_none());
+    share(&stage, cx);
+    assert_eq!(bar(cx), was);
+    click("chat", cx);
+    cx.simulate_input("hi");
+    stage.update(cx, |stage, _| stage.shares[0].motion.as_mut().unwrap().step(9.));
+    click("arrow", cx);
+    click("ink", cx);
+    click("color 3", cx);
+    click("ink", cx);
+    click("thick", cx);
+    click("keep", cx);
+    stage.read_with(cx, |stage, _| {
+        let drawing = &stage.drawing;
+        assert_eq!((drawing.tool, drawing.color, drawing.thick, drawing.keep), (call::Tool::Arrow, Some(2), true, true));
+        assert!(drawing.pen.is_none(), "a click on a tool isn't a dot");
+        assert!(!drawing.inking);
+    });
+    cx.simulate_input("there");
+    assert_eq!(typed(&stage, cx), "hithere");
+    click("chat", cx);
+    holds(&stage, cx);
+}
+
+#[gpui::test]
+fn lines_fade_or_stay(cx: &mut TestAppContext) {
     let (stage, cx) = call(false, cx);
     // Asks macOS which app is in front.
     stage.update(cx, |stage, _| stage.looking = None);
-    let draw = |stroke, cx: &mut VisualTestContext| {
-        let (by, on) = (Some("ana".into()), Some("ben".into()));
-        let mark = call::Mark { stroke, by, on, color: 7, points: vec![(0.1, 0.1), (0.2, 0.3)] };
-        stage.update(cx, |stage, cx| stage.apply(call::Event::Drawn(mark), cx));
-    };
-    let count = |cx: &mut VisualTestContext| stage.read_with(cx, |stage, _| stage.drawing.count());
     let wait = |ms, cx: &mut VisualTestContext| {
         cx.executor().advance_clock(Duration::from_millis(ms));
         cx.run_until_parked();
     };
-    draw(1, cx);
+    let pen = |id, keep| line(id, Some("ana"), Some("ben"), call::Tool::Pen, keep);
+    let more = |id| call::Mark { first: false, points: vec![(0.2, 0.2), (0.3, 0.3)], ..pen(id, false) };
+    for id in [1, 2] {
+        happens(call::Event::Drawn(pen(id, false)), &stage, cx);
+    }
+    happens(call::Event::Drawn(pen(3, true)), &stage, cx);
     wait(2000, cx);
-    draw(1, cx);
-    draw(2, cx);
-    assert_eq!(count(cx), (2, 6));
-    wait(2000, cx);
-    draw(2, cx);
+    happens(call::Event::Drawn(more(2)), &stage, cx);
     wait(1200, cx);
-    assert_eq!(count(cx), (2, 8), "still fading");
+    assert_eq!(count(&stage, cx), (3, 5), "still fading");
     for _ in 0..20 {
         wait(20, cx);
     }
-    assert_eq!(count(cx), (1, 4), "only the one still drawn on");
-    stage.update(cx, |stage, cx| stage.apply(call::Event::State(call::State::Ended(call::Reason::HungUp)), cx));
-    assert_eq!(count(cx), (0, 0));
+    assert_eq!(count(&stage, cx), (2, 4), "the one still drawn on, and the one that stays");
+    for _ in 0..400 {
+        wait(20, cx);
+    }
+    assert_eq!(count(&stage, cx), (1, 1));
+    happens(call::Event::State(call::State::Ended(call::Reason::HungUp)), &stage, cx);
+    assert_eq!(count(&stage, cx), (0, 0));
+}
+
+#[gpui::test]
+fn lines_go_when_they_should(cx: &mut TestAppContext) {
+    use call::{Cut, Event, Tool};
+    let (stage, cx) = call(false, cx);
+    let theirs = |id| line(id, Some("ben"), Some("ana"), Tool::Pen, true);
+    let cut = |by: &str, cut| Event::Cut { by: by.into(), on: Some("ana".into()), cut };
+    let late = |id| Event::Drawn(call::Mark { first: false, points: vec![(0.5, 0.5); 3], ..theirs(id) });
+
+    happens(Event::Drawn(line(1, Some("ben"), Some("ana"), Tool::Arrow, true)), &stage, cx);
+    happens(late(1), &stage, cx);
+    happens(late(1), &stage, cx);
+    assert_eq!(count(&stage, cx), (1, 2), "an arrow has two ends");
+    happens(Event::Drawn(theirs(1)), &stage, cx);
+    assert_eq!(count(&stage, cx), (1, 1), "sent once more");
+    happens(cut("cleo", Cut::Line(1)), &stage, cx);
+    happens(cut("cleo", Cut::Mine), &stage, cx);
+    assert_eq!(count(&stage, cx).0, 1, "not hers");
+    happens(cut("ben", Cut::Line(1)), &stage, cx);
+    happens(late(1), &stage, cx);
+    assert_eq!(count(&stage, cx).0, 0, "it doesn't come back");
+
+    for id in 0..40 {
+        happens(Event::Drawn(theirs(id)), &stage, cx);
+    }
+    assert_eq!(count(&stage, cx).0, 30);
+    happens(Event::Drawn(line(1, None, Some("ana"), Tool::Pen, true)), &stage, cx);
+    happens(cut("ben", Cut::Mine), &stage, cx);
+    assert_eq!(count(&stage, cx).0, 1, "ours stays");
+    happens(cut("ana", Cut::All), &stage, cx);
+    assert_eq!(count(&stage, cx).0, 0);
+
+    happens(Event::Drawn(theirs(1)), &stage, cx);
+    happens(Event::Drawn(line(2, None, Some("ana"), Tool::Pen, true)), &stage, cx);
+    happens(Event::State(call::State::Reconnecting), &stage, cx);
+    happens(Event::State(call::State::Connected), &stage, cx);
+    assert_eq!(count(&stage, cx).0, 1, "whoever drew the rest sends it again");
+    happens(Event::Drawn(theirs(1)), &stage, cx);
+    happens(Event::ParticipantLeft { id: "ben".into() }, &stage, cx);
+    assert_eq!(count(&stage, cx).0, 1, "ben left");
+    share(&stage, cx);
+    happens(Event::VideoRemoved { participant: "ana".into(), track: "screen".into() }, &stage, cx);
+    assert_eq!(count(&stage, cx).0, 0, "the screen is gone");
+}
+
+#[gpui::test]
+fn undo_and_clear(cx: &mut TestAppContext) {
+    use call::{Event, Tool};
+    let (stage, cx) = call(false, cx);
+    share(&stage, cx);
+    happens(Event::Drawn(line(9, Some("ben"), Some("ana"), Tool::Box, true)), &stage, cx);
+    click("undo", cx);
+    assert_eq!(count(&stage, cx).0, 1, "nothing of ours");
+    for id in 0..3 {
+        happens(Event::Drawn(line(id, None, Some("ana"), Tool::Box, true)), &stage, cx);
+    }
+    click("undo", cx);
+    assert_eq!(count(&stage, cx).0, 3);
+    click("clear", cx);
+    assert_eq!(count(&stage, cx).0, 1);
+}
+
+#[gpui::test]
+fn whoever_shares_can_wipe_their_screen(cx: &mut TestAppContext) {
+    use call::{Event, Tool};
+    let (stage, cx) = call(false, cx);
+    happens(Event::Sharing(true), &stage, cx);
+    let bar = |cx: &mut VisualTestContext| ["mic", "share", "chat", "leave"].map(|id| place(id, cx));
+    let was = bar(cx);
+    happens(Event::Drawn(line(1, Some("ana"), None, Tool::Pen, true)), &stage, cx);
+    assert_eq!(bar(cx), was);
+    click("clear drawings", cx);
+    assert_eq!(count(&stage, cx).0, 0);
+    place("chat", cx);
+    assert!(cx.debug_bounds("clear drawings").is_none());
 }
