@@ -45,6 +45,9 @@ const SLOW_JOIN: Duration = Duration::from_millis(400);
 /// How long "copy link" says it did.
 const COPIED: Duration = Duration::from_millis(1500);
 
+/// The voice step that counts as talking. The one below it is often just the room.
+const TALKING: u8 = 2;
+
 /// How long the mouse rests before the bars fade, and how long they take to go and come back.
 const REST: Duration = Duration::from_secs(3);
 const FADE_OUT: Duration = Duration::from_millis(600);
@@ -666,6 +669,10 @@ impl Render for Stage {
                     });
                 let loudness = tile.voice as f32 / call::VOICE_STEPS as f32;
                 let weight = theme.weight + (theme.loud - theme.weight) * loudness;
+                let (label, ink) = match tile.voice >= TALKING {
+                    true => (theme.accent, theme.base),
+                    false => (theme.label, theme.ink),
+                };
                 let label = div()
                     .absolute()
                     .left(px(8.))
@@ -677,11 +684,12 @@ impl Render for Stage {
                     .pt(px(2.))
                     .pb(px(3.))
                     .rounded(px(4.))
-                    .bg(theme.label)
+                    .bg(label)
+                    .text_color(ink)
                     .text_size(px(theme.name))
                     .font_weight(FontWeight(weight))
                     .when(mic_off, |label| {
-                        label.child(icon(icon::MIC_OFF_SMALL, theme.name + 2., theme.ink))
+                        label.child(icon(icon::MIC_OFF_SMALL, theme.name + 2., ink))
                     })
                     .child(tile.name.clone());
                 let cell = match &tile.frame {

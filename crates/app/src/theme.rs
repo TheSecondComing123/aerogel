@@ -15,7 +15,7 @@ pub struct Theme {
     pub ink: Rgba,
     pub quiet: Rgba,
     pub leave: Rgba,
-    /// The main button of a screen.
+    /// The main button of a screen, and the name of whoever is talking.
     pub accent: Rgba,
     pub window: Background,
     /// How opaque `base` is when the window lets the desktop through, 0 to 1.
@@ -68,7 +68,7 @@ impl Default for Theme {
             veil: 0.64,
             font: ".SF NS".into(),
             weight: 400.,
-            loud: 680.,
+            loud: 800.,
             text: 13.,
             name: 15.,
             label: rgba(0x0c1016b3),
