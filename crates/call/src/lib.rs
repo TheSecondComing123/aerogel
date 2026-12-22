@@ -724,6 +724,8 @@ async fn run(
                     }
                     continue;
                 }
+                // Still asking.
+                Some(Command::Share(true)) if share.is_some() => continue,
                 Some(Command::Share(on)) => {
                     share = on.then(share::start);
                     if !on {

@@ -1019,7 +1019,7 @@ impl Render for Stage {
             .gap(px(6.))
             .relative()
             .children(self.switches(window, cx))
-            .children(self.share_button(cx))
+            .child(self.share_button(cx))
             .child(self.chat_button(cx))
             .child(
                 self.button("leave", icon::LEAVE, "leave", theme.leave, false)
@@ -1140,15 +1140,18 @@ impl Stage {
         }
     }
 
-    /// None while someone else shares: there is room for one.
-    fn share_button(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+    /// Of no use while someone else shares: there is room for one.
+    fn share_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = &self.theme;
         let (word, color) = match self.sharing {
             true => ("stop sharing", theme.accent),
             false => ("share", theme.ink),
         };
         let button = self.button("share", icon::SHARE, word, color, false);
-        self.can_share().then(|| button.on_click(cx.listener(|this, _, _, cx| this.toggle_share(cx))))
+        match self.can_share() {
+            true => button.on_click(cx.listener(|this, _, _, cx| this.toggle_share(cx))),
+            false => button.opacity(0.45).cursor_default(),
+        }
     }
 
     fn can_share(&self) -> bool {
@@ -1156,8 +1159,9 @@ impl Stage {
     }
 
     fn toggle_share(&mut self, cx: &mut Context<Self>) {
-        self.sharing = !self.sharing;
-        self.call.share(self.sharing);
+        // It starts once they have picked something.
+        self.call.share(!self.sharing);
+        self.sharing = false;
         cx.notify();
     }
 
