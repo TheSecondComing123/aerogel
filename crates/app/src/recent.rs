@@ -1,14 +1,14 @@
 //! The calls of others we were in lately, to get back to without looking for the link.
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use gpui::{Anchor, Context, FontWeight, IntoElement, Window, anchored, deferred, div, prelude::*, px};
+use gpui::{Context, FontWeight, IntoElement, div, prelude::*, px};
 use serde::{Deserialize, Serialize};
 
-use crate::link;
-use crate::{Look, Stage, icon};
+use crate::link::{self, Link};
+use crate::{Stage, host};
 
 /// How many are kept.
-const CALLS: usize = 5;
+pub const CALLS: usize = 5;
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Recent {
@@ -17,6 +17,13 @@ pub struct Recent {
     who: Vec<String>,
     /// In seconds since 1970.
     when: u64,
+}
+
+#[cfg(test)]
+impl Recent {
+    pub fn of(link: &Link) -> Self {
+        Self { link: link.web(), who: vec!["Maximiliana Featherstone".into(), "Ana".into()], when: 0 }
+    }
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -74,6 +81,11 @@ fn names(who: &[String]) -> String {
 }
 
 /// The site says the same.
+fn there_now(people: usize) -> String {
+    if people == 1 { "1 person there now".into() } else { format!("{people} people there now") }
+}
+
+/// The site says the same.
 fn ago(time: Duration) -> String {
     let count = |n: u64, unit: &str| format!("{n} {unit}{} ago", if n == 1 { "" } else { "s" });
     match time.as_secs() / 60 {
@@ -95,54 +107,60 @@ impl Stage {
         }
     }
 
-    /// None if there are none, or we have a link already.
-    pub fn recent_button(&self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        if self.recent.is_empty() || !self.fresh {
+    /// Beside our picture, before a call. None if there are none.
+    pub fn recents(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        if self.recent.is_empty() {
             return None;
         }
-        let look = if self.recalling { Look::Open } else { Look::Plain };
-        let button = self.button("recent", icon::RECENT, "recent calls", look).on_click(cx.listener(|this, _, _, cx| {
-            this.recalling = true;
-            cx.notify();
-        }));
-        let list = self.recalling.then(|| {
-            let list = anchored()
-                .anchor(Anchor::BottomLeft)
-                .snap_to_window_with_margin(px(8.))
-                .child(self.panel().w(px(340.)).children(self.recent.iter().enumerate().map(|(i, call)| self.recent_row(i, call, cx))));
-            div()
-                .top(px(-6.))
-                .absolute()
-                .left_0()
-                .child(deferred(self.backdrop(window, cx)))
-                .child(deferred(list).priority(1))
-        });
-        Some(div().relative().child(button).children(list))
+        let rows = self.recent.iter().enumerate().map(|(i, call)| self.recent_row(i, call, cx));
+        let title = div().pb(px(4.)).text_color(self.theme.quiet).child("recent calls");
+        // Lines the names up with the title.
+        Some(div().child(title).child(div().ml(px(-8.)).children(rows)))
     }
 
+    /// Goes right in: how we look and our name are on the screen already.
     fn recent_row(&self, i: usize, call: &Recent, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = &self.theme;
         let link = call.link.clone();
+        let there = Link::read(&link).and_then(|link| self.there.get(&link.room).copied()).filter(|crowd| crowd.here > 0);
         let time = Duration::from_secs(now().saturating_sub(call.when));
+        let (color, words) = match there {
+            Some(crowd) => (theme.accent, there_now(crowd.here)),
+            None => (theme.quiet, ago(time)),
+        };
         self.choice(("recent", i))
             .debug_selector(move || format!("recent {i}"))
-            .py(px(2.))
-            .pr(px(2.))
-            .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight(theme.loud)).child(names(&call.who)))
-            .child(div().flex_none().text_color(theme.quiet).child(ago(time)))
+            .pr(px(4.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().truncate().font_weight(FontWeight(theme.loud)).child(names(&call.who)))
+                    .child(div().truncate().text_color(color).child(words)),
+            )
             .child(self.close_button(("forget", i), "forget").debug_selector(move || format!("forget {i}")).on_click(cx.listener(
                 move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.recent.remove(i);
                     save(&this.recent);
-                    this.recalling = !this.recent.is_empty();
                     cx.notify();
                 },
             )))
             .on_click(cx.listener(move |this, _, window, cx| {
-                this.recalling = false;
-                this.visit(&link, window, cx);
+                if let Some(link) = Link::read(&link) {
+                    this.wait_at(link, false, window, cx);
+                    this.enter(window, cx);
+                }
             }))
+    }
+
+    /// Sees who is in them now. Only on the server we use anyway: the others needn't know each
+    /// time we open the app.
+    pub fn look_at_recents(&self) {
+        let links = self.recent.iter().filter_map(|call| Link::read(&call.link));
+        for link in links.filter(|link| link.host() == host()) {
+            self.call.look(link.site(), link.room);
+        }
     }
 }
 

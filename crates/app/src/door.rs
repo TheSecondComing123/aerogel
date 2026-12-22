@@ -57,21 +57,13 @@ impl Stage {
     pub fn look(&self) {
         if let Some(link) = self.invite.as_ref().filter(|_| self.state == call::State::Waiting) {
             self.call.look(link.site(), link.room.clone());
+            self.look_at_recents();
         }
     }
 
-    /// Who is behind the door. The browser says the same, web/src/lib/door.ts.
-    fn crowd_words(&self) -> String {
+    fn behind(&self) -> Option<String> {
         let ours = self.invite.as_ref().is_some_and(|link| link.secret.is_some());
-        match self.crowd {
-            Some(call::Crowd { here: 0, .. }) if self.fresh => String::new(),
-            None => String::new(),
-            Some(call::Crowd { locked: true, .. }) if !ours => "this call is locked".into(),
-            Some(call::Crowd { full: true, .. }) => "this call is full".into(),
-            Some(call::Crowd { here: 0, .. }) => "nobody's here yet".into(),
-            Some(call::Crowd { here: 1, .. }) => "1 person is here".into(),
-            Some(call::Crowd { here, .. }) => format!("{here} people are here"),
-        }
+        self.crowd.filter(|crowd| crowd.here > 0 || !self.fresh).map(|crowd| crowd_words(crowd, ours))
     }
 
     /// Someone opened or pasted this. In a call, it asks before leaving that one.
@@ -113,7 +105,7 @@ impl Stage {
         .detach();
     }
 
-    fn enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.name.read(cx).text().trim().to_string();
         if name.is_empty() {
             self.nameless = true;
@@ -164,7 +156,8 @@ impl Stage {
     pub fn door(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = &self.theme;
         let viewport = window.viewport_size();
-        let mirror = layout::mirror(size(viewport.width, viewport.height - px(theme.header)));
+        let stage = size(viewport.width, viewport.height - px(theme.header));
+        let (mirror, beside) = layout::mirror(stage, !self.recent.is_empty());
         let first = self.fresh && self.crowd.is_none_or(|crowd| crowd.here == 0);
         let nameless = self.nameless && self.name.read(cx).text().trim().is_empty();
         let link = |id: &'static str, word: &'static str| {
@@ -242,7 +235,6 @@ impl Stage {
                             this.visit(&copied.unwrap_or_default(), window, cx);
                         },
                     )))
-                    .children(self.recent_button(window, cx))
                     // Whose server it is, since anyone can send a link.
                     .children(self.invite.as_ref().filter(|_| !self.fresh).map(|link| {
                         div().text_color(theme.quiet).child(format!("this one is on {}", link.host()))
@@ -270,10 +262,24 @@ impl Stage {
                             .font_weight(FontWeight(theme.light))
                             .child(if first { "start a call" } else { "join the call" }),
                     )
-                    .child(div().text_color(theme.quiet).child(self.crowd_words())),
+                    .child(div().text_color(theme.quiet).children(self.behind())),
             )
             .child(self.draw(&self.me, mirror, true))
             .child(below)
+            .children(self.recents(cx).map(|list| {
+                div().absolute().left(beside.left()).top(beside.top()).w(beside.size.width).child(list)
+            }))
+    }
+}
+
+/// Who is in a call, for those not in it. The browser says the same, web/src/lib/door.ts.
+fn crowd_words(crowd: call::Crowd, ours: bool) -> String {
+    match crowd {
+        call::Crowd { locked: true, .. } if !ours => "this call is locked".into(),
+        call::Crowd { full: true, .. } => "this call is full".into(),
+        call::Crowd { here: 0, .. } => "nobody's here yet".into(),
+        call::Crowd { here: 1, .. } => "1 person is here".into(),
+        call::Crowd { here, .. } => format!("{here} people are here"),
     }
 }
 

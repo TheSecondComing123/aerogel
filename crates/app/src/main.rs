@@ -63,7 +63,6 @@ mod icon {
     pub const LOCK: &[u8] = include_bytes!("../icons/lock-simple-duotone.svg");
     pub const UNLOCK: &[u8] = include_bytes!("../icons/lock-simple-open-duotone.svg");
     pub const RENEW: &[u8] = include_bytes!("../icons/arrows-clockwise-duotone.svg");
-    pub const RECENT: &[u8] = include_bytes!("../icons/clock-counter-clockwise-duotone.svg");
     pub const AGAIN: &[u8] = include_bytes!("../icons/arrow-counter-clockwise-duotone.svg");
     pub const LINK: &[u8] = include_bytes!("../icons/link-simple-duotone.svg");
     pub const MORE: &[u8] = include_bytes!("../icons/dots-three-bold.svg");
@@ -93,6 +92,8 @@ const REST: Duration = Duration::from_secs(3);
 const FADE_OUT: Duration = Duration::from_millis(600);
 const FADE_IN: Duration = Duration::from_millis(160);
 
+/// How often we see who is in the calls on the screen before one.
+const LOOK: Duration = Duration::from_secs(20);
 /// How long others get to come back after we do; a server restart cuts everyone off.
 const COME_BACK: Duration = Duration::from_secs(5);
 
@@ -120,9 +121,9 @@ struct Stage {
     picker: Option<picker::Picker>,
     /// The link is on show.
     inviting: bool,
-    /// The calls of others we were in, newest first, and whether they are on show.
+    /// The calls of others we were in, newest first, and who is in them now, by room.
     recent: Vec<recent::Recent>,
-    recalling: bool,
+    there: std::collections::HashMap<String, call::Crowd>,
     /// Who was right-clicked and where, to offer to remove them.
     asked: Option<(String, Point<Pixels>)>,
     /// Nobody new gets in.
@@ -338,7 +339,7 @@ impl Stage {
             this: cx.weak_entity(),
             inviting: false,
             recent: recent::load(),
-            recalling: false,
+            there: std::collections::HashMap::new(),
             picker: None,
             asked: None,
             shut: false,
@@ -662,6 +663,7 @@ impl Stage {
                 if self.invite.as_ref().is_some_and(|link| link.room == room) {
                     self.crowd = Some(crowd);
                 }
+                self.there.insert(room, crowd);
             }
             call::Event::OwnVoice { step } => self.me.voice = step,
             call::Event::MicUnavailable => self.mic = Device::Unavailable,
@@ -717,7 +719,7 @@ impl Stage {
     /// Where our picture is before a call, seen from the stage of one.
     fn mirror(&self) -> Bounds<Pixels> {
         let (stage, bar) = (self.room.0, px(self.theme.bar));
-        let mut mirror = layout::mirror(size(stage.width, stage.height + bar));
+        let (mut mirror, _) = layout::mirror(size(stage.width, stage.height + bar), !self.recent.is_empty());
         if self.theme.bar_at == Edge::Top {
             mirror.origin.y -= bar;
         }
@@ -729,7 +731,6 @@ impl Stage {
         self.sweep = None;
         self.picker = None;
         self.inviting = false;
-        self.recalling = false;
         self.asked = None;
         self.shut = false;
         self.looked = false;
@@ -947,6 +948,20 @@ impl Stage {
             }
             stage.look();
             stage.follow_focus(window, cx);
+        })
+        .detach();
+        cx.spawn_in(window, async move |stage, cx| {
+            loop {
+                cx.background_executor().timer(LOOK).await;
+                let looked = stage.update_in(cx, |stage, window, _| {
+                    if window.is_window_active() {
+                        stage.look();
+                    }
+                });
+                if looked.is_err() {
+                    break;
+                }
+            }
         })
         .detach();
     }

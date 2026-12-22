@@ -136,7 +136,6 @@ impl Stage {
         let close = |this: &mut Self, cx: &mut Context<Self>| {
             this.picker = None;
             this.inviting = false;
-            this.recalling = false;
             this.asked = None;
             this.drawing.inking = false;
             cx.notify();
