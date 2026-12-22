@@ -14,6 +14,7 @@ fn main() {
         mic: true,
         camera: true,
         mic_device: None,
+        speaker_device: None,
         camera_device: None,
     });
     if std::env::var_os("AEROGEL_LIST_DEVICES").is_some() {
@@ -47,7 +48,7 @@ fn main() {
                 let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis();
                 println!("{now} voice {id} step {step}")
             }
-            call::Event::Devices { mics, cameras } => {
+            call::Event::Devices { mics, cameras, .. } => {
                 for device in mics.iter().chain(&cameras) {
                     println!("device {:?} {} used {}", device.name, device.id, device.used);
                 }

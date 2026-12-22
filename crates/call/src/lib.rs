@@ -11,6 +11,7 @@ mod voice;
 use std::collections::HashMap;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
@@ -18,7 +19,7 @@ use livekit::e2ee::key_provider::{KeyProvider, KeyProviderOptions};
 use livekit::e2ee::{E2eeOptions, EncryptionType};
 use livekit::webrtc::stats::RtcStats;
 
-use livekit::{PlatformAudio, RecordingDeviceId};
+use livekit::{PlatformAudio, PlayoutDeviceId, RecordingDeviceId};
 use livekit::options::{TrackPublishOptions, VideoCodec};
 use livekit::prelude::*;
 use livekit::rtc_engine::EngineError;
@@ -78,7 +79,7 @@ pub enum Event {
     /// Why we can't see or hear someone, or None once we can.
     Locked { id: String, lock: Option<Lock> },
     /// The answer to `Call::list_devices`.
-    Devices { mics: Vec<Choice>, cameras: Vec<Choice> },
+    Devices { mics: Vec<Choice>, cameras: Vec<Choice>, speakers: Vec<Choice> },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -89,9 +90,11 @@ pub enum Lock {
     Open,
 }
 
-/// A microphone or camera to pick from.
+/// A microphone, camera or speaker to pick from.
 pub struct Choice {
     pub id: String,
+    /// Finds it again another day; an audio device gets a new id when it is plugged in again.
+    pub keep: String,
     pub name: String,
     /// The one in use, or that would be if it were on.
     pub used: bool,
@@ -136,6 +139,11 @@ impl Call {
         self.commands.send(Command::Device(DeviceCommand::Mic(id))).ok();
     }
 
+    /// Changes over at once.
+    pub fn use_speaker(&self, id: String) {
+        self.commands.send(Command::Device(DeviceCommand::Speaker(id))).ok();
+    }
+
     /// Changes over at once if the camera is on.
     pub fn use_camera(&self, id: String) {
         self.commands.send(Command::Device(DeviceCommand::Camera(id))).ok();
@@ -170,6 +178,7 @@ enum Command {
 enum DeviceCommand {
     List,
     Mic(String),
+    Speaker(String),
     Camera(String),
 }
 
@@ -178,10 +187,11 @@ enum CameraOrder {
     Use(String),
 }
 
-/// Which microphone and camera the call uses. None is whatever fits best.
+/// Which devices the call uses, each by `Choice::id` or `keep`. None is whatever fits best.
 struct Devices {
     audio: Option<PlatformAudio>,
     mic: Option<String>,
+    speaker: Option<String>,
     camera: Option<String>,
     orders: std::sync::mpsc::Sender<CameraOrder>,
     tx: mpsc::UnboundedSender<Event>,
@@ -191,26 +201,18 @@ impl Devices {
     fn handle(&mut self, command: DeviceCommand) {
         match command {
             DeviceCommand::List => {
-                let mics: Vec<_> = self.audio.iter().flat_map(|a| a.recording_devices()).collect();
-                // The first is the system's default.
-                let used = mics
-                    .iter()
-                    .position(|m| Some(m.id.as_str()) == self.mic.as_deref())
-                    .unwrap_or(0);
-                let mics = mics.into_iter().enumerate().map(|(i, mic)| Choice {
-                    name: match mic.id.as_str() {
-                        "default" => format!("system {}", mic.name),
-                        _ => mic.name,
-                    },
-                    id: mic.id.as_str().into(),
-                    used: i == used,
-                });
+                let mics = choices(self.mics(), self.mic.as_deref());
+                let speakers = choices(self.speakers(), self.speaker.as_deref());
                 let cameras = camera::list(self.camera.as_deref());
-                self.tx.send(Event::Devices { mics: mics.collect(), cameras }).ok();
+                self.tx.send(Event::Devices { mics, cameras, speakers }).ok();
             }
             DeviceCommand::Mic(id) => {
                 self.mic = Some(id);
                 self.apply_mic();
+            }
+            DeviceCommand::Speaker(id) => {
+                self.speaker = Some(id);
+                self.apply_speaker();
             }
             DeviceCommand::Camera(id) => {
                 self.camera = Some(id.clone());
@@ -219,16 +221,54 @@ impl Devices {
         }
     }
 
+    /// Ids and names. The first is the system's default.
+    fn mics(&self) -> Vec<(String, String)> {
+        let all = self.audio.iter().flat_map(|a| a.recording_devices());
+        all.map(|d| (d.id.as_str().into(), d.name)).collect()
+    }
+
+    fn speakers(&self) -> Vec<(String, String)> {
+        let all = self.audio.iter().flat_map(|a| a.playout_devices());
+        all.map(|d| (d.id.as_str().into(), d.name)).collect()
+    }
+
     // ponytail: blocks the call's loop while CoreAudio switches; its own thread if a slow headset
     // ever makes that felt.
     fn apply_mic(&self) {
-        if let (Some(audio), Some(id)) = (&self.audio, &self.mic) {
+        if let (Some(audio), Some(id)) = (&self.audio, find(&self.mics(), self.mic.as_deref())) {
             match audio.switch_recording_device(&RecordingDeviceId::from_unchecked_guid(id)) {
                 Ok(()) => eprintln!("mic: {id}"),
                 Err(e) => eprintln!("mic: {e}"),
             }
         }
     }
+
+    fn apply_speaker(&self) {
+        if let (Some(audio), Some(id)) = (&self.audio, find(&self.speakers(), self.speaker.as_deref())) {
+            match audio.switch_playout_device(&PlayoutDeviceId::from_unchecked_guid(id)) {
+                Ok(()) => eprintln!("speaker: {id}"),
+                Err(e) => eprintln!("speaker: {e}"),
+            }
+        }
+    }
+}
+
+/// The id of the audio device wanted, by its id or else its name. None if it isn't here.
+fn find<'a>(devices: &'a [(String, String)], wanted: Option<&str>) -> Option<&'a str> {
+    let wanted = wanted?;
+    let by_id = devices.iter().find(|(id, _)| id == wanted);
+    by_id.or_else(|| devices.iter().find(|(_, name)| name == wanted)).map(|(id, _)| id.as_str())
+}
+
+fn choices(devices: Vec<(String, String)>, wanted: Option<&str>) -> Vec<Choice> {
+    let used = find(&devices, wanted).or(devices.first().map(|(id, _)| id.as_str())).map(String::from);
+    let choice = |(id, name): (String, String)| Choice {
+        used: Some(&id) == used.as_ref(),
+        keep: if id == "default" { id.clone() } else { name.clone() },
+        name: if id == "default" { format!("system {name}") } else { name },
+        id,
+    };
+    devices.into_iter().map(choice).collect()
 }
 
 /// Sends `Ended(Failed)` if the call thread unwinds, so a panic never leaves the app
@@ -266,8 +306,9 @@ pub struct Join {
     /// Whether each starts on. The camera's light stays out until it does.
     pub mic: bool,
     pub camera: bool,
-    /// A `Choice::id`. None, or one that is gone, is whatever fits best.
+    /// A `Choice::id` or `keep`. None, or one that is gone, is whatever fits best.
     pub mic_device: Option<String>,
+    pub speaker_device: Option<String>,
     pub camera_device: Option<String>,
 }
 
@@ -306,15 +347,28 @@ pub fn join(join: Join) -> (Call, Events) {
             let tx = tx.clone();
             let mut chosen = join.camera_device.clone();
             std::thread::spawn(move || {
-                let mut camera = None;
+                let mut camera: Option<Capture> = None;
                 let mut on = false;
-                while let Ok(order) = orders.recv() {
+                loop {
+                    // ponytail: asks once a second whether the camera is still plugged in, which
+                    // saves an observer and a run loop.
+                    let order = match camera.is_some() {
+                        true => orders.recv_timeout(Duration::from_secs(1)),
+                        false => orders.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                    };
                     match order {
-                        CameraOrder::On(now) => on = now,
-                        CameraOrder::Use(id) => {
+                        Ok(CameraOrder::On(now)) => on = now,
+                        Ok(CameraOrder::Use(id)) => {
                             chosen = Some(id);
                             camera = None;
                         }
+                        // Another one takes over below, if there is any.
+                        Err(RecvTimeoutError::Timeout) if camera.as_ref().is_some_and(Capture::gone) => {
+                            eprintln!("camera: unplugged");
+                            camera = None;
+                        }
+                        Err(RecvTimeoutError::Timeout) => continue,
+                        Err(RecvTimeoutError::Disconnected) => return,
                     }
                     if !on {
                         camera = None;
@@ -353,17 +407,35 @@ pub fn join(join: Join) -> (Call, Events) {
     )
 }
 
-/// The camera, running until dropped. AEROGEL_FAKE_CAMERA swaps in a test picture.
-fn start_camera(
-    sink: camera::Sink,
-    chosen: Option<&str>,
-) -> Result<Box<dyn std::any::Any>, String> {
+/// A camera running until dropped.
+enum Capture {
+    Real(camera::Camera),
+    #[cfg(feature = "fake-camera")]
+    Fake(fake_camera::FakeCamera),
+}
+
+impl Capture {
+    fn gone(&self) -> bool {
+        match self {
+            Self::Real(camera) => camera.gone(),
+            #[cfg(feature = "fake-camera")]
+            Self::Fake(camera) => camera.gone(),
+        }
+    }
+}
+
+/// AEROGEL_FAKE_CAMERA swaps in a test picture. Once "unplugged" there is no other.
+fn start_camera(sink: camera::Sink, chosen: Option<&str>) -> Result<Capture, String> {
     #[cfg(feature = "fake-camera")]
     if std::env::var_os("AEROGEL_FAKE_CAMERA").is_some() {
+        static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if STARTED.swap(true, Relaxed) && std::env::var_os("AEROGEL_FAKE_UNPLUG").is_some() {
+            return Err("no camera".into());
+        }
         eprintln!("camera: fake, for {chosen:?}");
-        return Ok(Box::new(fake_camera::start(sink)));
+        return Ok(Capture::Fake(fake_camera::start(sink)));
     }
-    Ok(Box::new(camera::start(sink, chosen)?))
+    Ok(Capture::Real(camera::start(sink, chosen)?))
 }
 
 /// Prints a timing mark for the spike measurements.
@@ -392,11 +464,13 @@ async fn run(
     let mut devices = Devices {
         audio: audio.clone(),
         mic: join.mic_device.take(),
+        speaker: join.speaker_device.take(),
         camera: join.camera_device.take(),
         orders: camera_orders,
         tx: tx.clone(),
     };
     devices.apply_mic();
+    devices.apply_speaker();
     // Asked for now, so both prompts come before the call and not in it. Opening the mic before
     // this is decided blocks libwebrtc's worker thread in CoreAudio, stalling received video too.
     let (allow, access) = tokio::sync::oneshot::channel();
@@ -920,4 +994,20 @@ pub fn pixel_buffer(
     };
     stats.native.fetch_add(1, Relaxed);
     Some(unsafe { CFRetained::retain(buffer) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_audio_device_is_found_by_id_then_name() {
+        let device = |id: &str, name: &str| (id.to_string(), name.to_string());
+        let all = [device("default", "Desk"), device("7", "Desk"), device("9", "Headset")];
+        assert_eq!(find(&all, Some("9")), Some("9"));
+        assert_eq!(find(&all, Some("Headset")), Some("9"));
+        assert_eq!(find(&all, Some("gone")), None);
+        let used = |wanted| choices(all.to_vec(), wanted).iter().position(|c| c.used);
+        assert_eq!((used(None), used(Some("Headset")), used(Some("gone"))), (Some(0), Some(2), Some(0)));
+    }
 }

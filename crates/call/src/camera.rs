@@ -93,8 +93,16 @@ pub(crate) fn request_access(media: &AVMediaType) -> oneshot::Receiver<bool> {
 /// Keeps capture running until dropped.
 pub struct Camera {
     session: Retained<AVCaptureSession>,
+    device: Retained<AVCaptureDevice>,
     _delegate: Retained<Delegate>,
     _queue: DispatchRetained<DispatchQueue>,
+}
+
+impl Camera {
+    /// Unplugged.
+    pub fn gone(&self) -> bool {
+        unsafe { !self.device.isConnected() }
+    }
 }
 
 impl Drop for Camera {
@@ -140,6 +148,7 @@ pub(crate) fn list(chosen: Option<&str>) -> Vec<Choice> {
         .iter()
         .map(|device| Choice {
             id: device.uniqueID().to_string(),
+            keep: device.uniqueID().to_string(),
             name: device.localizedName().to_string(),
             used: used.as_ref() == Some(&device.uniqueID()),
         })
@@ -191,6 +200,7 @@ pub fn start(sink: Sink, chosen: Option<&str>) -> Result<Camera, String> {
         });
         let camera = Camera {
             session,
+            device: device.clone(),
             _delegate: delegate,
             _queue: queue,
         };

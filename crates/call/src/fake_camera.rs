@@ -2,7 +2,7 @@
 //! near the left edge and a square crossing below it, so a mirrored view is easy to tell.
 use std::ptr::NonNull;
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use objc2_core_foundation::{CFDictionary, CFRetained, CFType};
 use objc2_core_video::{
@@ -20,6 +20,13 @@ const HEIGHT: usize = 720;
 /// Runs until dropped.
 pub struct FakeCamera {
     _stop: Sender<()>,
+    unplug: Option<Instant>,
+}
+
+impl FakeCamera {
+    pub fn gone(&self) -> bool {
+        self.unplug.is_some_and(|at| Instant::now() >= at)
+    }
 }
 
 pub fn start(sink: Sink) -> FakeCamera {
@@ -32,7 +39,10 @@ pub fn start(sink: Sink) -> FakeCamera {
             }
         }
     });
-    FakeCamera { _stop }
+    // Dev only: seconds until it is pulled out.
+    let unplug = std::env::var("AEROGEL_FAKE_UNPLUG").ok();
+    let unplug = unplug.map(|after| Instant::now() + Duration::from_secs_f32(after.parse().unwrap()));
+    FakeCamera { _stop, unplug }
 }
 
 fn picture(n: usize) -> CFRetained<CVPixelBuffer> {
