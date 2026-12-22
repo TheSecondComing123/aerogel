@@ -655,6 +655,7 @@ impl Stage {
             }
             self.leaving.push(tile);
         }
+        self.asked.take_if(|(asked, _)| asked == id);
         self.watch();
     }
 
