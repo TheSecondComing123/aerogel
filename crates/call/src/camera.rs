@@ -9,7 +9,8 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, ProtocolObject};
 use objc2::{AllocAnyThread, DefinedClass, define_class, msg_send};
 use objc2_av_foundation::{
-    AVCaptureConnection, AVCaptureDevice, AVCaptureDeviceInput, AVCaptureOutput, AVCaptureSession,
+    AVCaptureConnection, AVCaptureDevice, AVCaptureDeviceInput, AVCaptureDevicePosition,
+    AVCaptureDeviceTypeBuiltInWideAngleCamera, AVCaptureOutput, AVCaptureSession,
     AVCaptureVideoDataOutput, AVCaptureVideoDataOutputSampleBufferDelegate, AVMediaType,
     AVMediaTypeVideo,
 };
@@ -98,7 +99,7 @@ impl Drop for Camera {
     }
 }
 
-/// Starts the default camera at native 720p, delivered as `420f`. Blocks until the user answers the
+/// Starts the camera, at native 720p if it has that, delivered as `420f`. Blocks until the user answers the
 /// permission prompt the first time.
 pub fn start(sink: Sink) -> Result<Camera, String> {
     unsafe {
@@ -107,7 +108,16 @@ pub fn start(sink: Sink) -> Result<Camera, String> {
             return Err("access denied".into());
         }
 
-        let device = AVCaptureDevice::defaultDeviceWithMediaType(video).ok_or("no camera")?;
+        // The built-in one first: macOS's default can be a virtual camera, such as OBS's.
+        // ponytail: a camera picker when the app gets settings.
+        let device = AVCaptureDevice::defaultDeviceWithDeviceType_mediaType_position(
+            AVCaptureDeviceTypeBuiltInWideAngleCamera,
+            Some(video),
+            AVCaptureDevicePosition::Unspecified,
+        )
+        .or_else(|| AVCaptureDevice::defaultDeviceWithMediaType(video))
+        .ok_or("no camera")?;
+        eprintln!("camera: {}", device.localizedName());
         let input = AVCaptureDeviceInput::deviceInputWithDevice_error(&device)
             .map_err(|e| format!("open camera: {}", e.localizedDescription()))?;
 
@@ -144,7 +154,10 @@ pub fn start(sink: Sink) -> Result<Camera, String> {
             _delegate: delegate,
             _queue: queue,
         };
-        let format = format.ok_or("no native 720p camera format")?;
+        // Without one, the camera's own size is sent as it is.
+        let Some(format) = format else {
+            return Ok(camera);
+        };
         device
             .lockForConfiguration()
             .map_err(|e| format!("lock camera: {}", e.localizedDescription()))?;
