@@ -735,8 +735,8 @@ impl Stage {
             while !left.is_zero() {
                 cx.background_executor().timer(left).await;
                 let next = this.update(cx, |this, cx| {
-                    // An open list, or a word about the connection, needs the bar.
-                    if this.picker.is_some() || this.asked.is_some() || this.state != call::State::Connected {
+                    // Talking with space held, an open list, or a word about the connection needs the bar.
+                    if this.held_open || this.picker.is_some() || this.asked.is_some() || this.state != call::State::Connected {
                         return REST;
                     }
                     let left = REST.saturating_sub(this.stirred.elapsed());
@@ -904,7 +904,12 @@ impl Render for Stage {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let space = event.keystroke.key == "space" && !event.keystroke.modifiers.modified();
-                if space && !event.is_held && this.focus.is_focused(window) {
+                if !space || !this.in_call() || !this.held_open && this.chat.writing(window, cx) {
+                    return;
+                }
+                // Or the chat's field takes it as a letter.
+                cx.stop_propagation();
+                if !event.is_held {
                     this.speak();
                     this.stir(cx);
                 }
@@ -917,7 +922,7 @@ impl Render for Stage {
             }))
             // macOS keeps the release of space to itself while cmd is held.
             .on_modifiers_changed(cx.listener(|this, event: &ModifiersChangedEvent, _, cx| {
-                if event.modifiers.modified() {
+                if event.modifiers.platform {
                     this.hush();
                     cx.notify();
                 }
@@ -1054,7 +1059,7 @@ impl Stage {
             });
         let loudness = tile.voice as f32 / call::VOICE_STEPS as f32;
         let weight = theme.weight + (theme.loud - theme.weight) * loudness;
-        let (label, ink) = match tile.voice >= TALKING {
+        let (label, ink) = match voice >= TALKING {
             true => (theme.accent, theme.base),
             false => (theme.label, theme.ink),
         };
@@ -1140,6 +1145,7 @@ impl Stage {
             Device::Off => (icon::MIC_OFF, "unmute", theme.leave),
             Device::Unavailable => (icon::MIC_OFF, "no mic", theme.leave),
         };
+            Device::On if self.held_open => (icon::MIC, "talking", theme.accent),
         let (camera_icon, camera_word, camera_color) = match self.camera {
             Device::On => (icon::CAMERA, "stop camera", theme.ink),
             Device::Off => (icon::CAMERA_OFF, "start camera", theme.leave),
@@ -1183,7 +1189,11 @@ impl Stage {
             })
             .text_color(color)
             .child(icon(svg, theme.text + 5., color))
-            .child(word)
+            .map(|button| match id {
+                // As wide as its longest word, so the bar holds still when it changes.
+                "mic" => button.child(div().relative().child(div().invisible().child("unmute")).child(div().absolute().top_0().left_0().child(word))),
+                _ => button.child(word),
+            })
     }
 
     /// The word at the start of the header, past the window's buttons: about the connection, or
@@ -1638,6 +1648,13 @@ fn main() {
                         cx.observe_window_activation(window, |stage, window, cx| {
                             if !window.is_window_active() {
                                 stage.hush();
+                        // What had the keys can go away with the call, like the chat's field.
+                        cx.on_focus_lost(window, |stage, window, cx| {
+                            if !stage.folded {
+                                window.focus(&stage.focus.clone(), cx);
+                            }
+                        })
+                        .detach();
                                 cx.notify();
                             }
                             stage.follow_focus(window, cx);

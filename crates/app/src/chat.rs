@@ -1,7 +1,7 @@
 //! What people write during a call. It lasts as long as the call does.
 use std::time::{Duration, Instant};
 
-use gpui::{Context, Entity, IntoElement, Pixels, Rgba, ScrollHandle, SharedString, Window, div, prelude::*, px};
+use gpui::{App, Context, Entity, IntoElement, Pixels, Rgba, ScrollHandle, SharedString, Window, div, prelude::*, px};
 
 use crate::field::{self, Field, field};
 use crate::motion::Fade;
@@ -90,6 +90,12 @@ fn address(text: &str) -> Option<&str> {
     let web = text.starts_with("https://") || text.starts_with("http://");
     (web && !text.contains(char::is_whitespace)).then_some(text)
 }
+    /// Space is a letter of theirs. In front of a message it would be dropped anyway.
+    pub fn writing(&self, window: &Window, cx: &App) -> bool {
+        let field = self.field.read(cx);
+        field.focus.is_focused(window) && !field.text().is_empty()
+    }
+
 
 impl Stage {
     pub fn chat_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
