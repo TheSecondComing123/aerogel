@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds dist/Aerogel-<version>.dmg, signed and notarized, so that it opens on any Mac.
+# Builds dist/Aerogel-<version>.dmg, signed and notarized, for Apple silicon and macOS 15 or later.
 # AEROGEL_HOST: the server new calls are on, e.g. "call.example.com".
 # SIGN_IDENTITY: "Developer ID Application: ...".
 # NOTARY_PROFILE: what `xcrun notarytool store-credentials` saved. Without it nothing is sent

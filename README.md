@@ -11,7 +11,7 @@ Zoom grew into a suite of whiteboards and AI summaries, and the call itself got 
 - Chat that lasts as long as the call
 - Whoever starts a call can lock it and remove people
 - Bring your own theme: colors live in a config file, reloaded the moment you save
-- Fast by design: it only receives the video you can actually see, at the size you see it
+- Fast by design: it only receives the people it has room to show, and small pictures for the bubbles
 
 It leaves out whiteboards, recording and AI.
 
@@ -26,10 +26,10 @@ Audio, video, shared screens and chat are encrypted between the people in a call
 | Who | Sees and hears the call | Knows anyway |
 | --- | --- | --- |
 | Anyone with the whole link | yes | everything |
-| Whoever runs the server | no | who is in which call and when, names, addresses, who is talking |
+| Whoever runs the server | no | who is in which call and when, names, addresses, who is talking, muted or sharing, and when someone writes |
 | Someone watching the network | no | that there is a call, and how big it is |
 
-Two limits. A guest in a browser trusts the site to send an honest page, since that page holds the key; the app doesn't have that problem. And removing someone keeps them out of the call but doesn't change its key, so start a new call if the link got around.
+Two limits. A guest in a browser trusts the site to send an honest page, since that page holds the key; the app doesn't have that problem. And removing someone keeps them out while the call is locked, but doesn't change its key: once you unlock it, they can come back as someone new. Start a new call if the link got around.
 
 To run your own server, see [deploy](deploy/README.md).
 
@@ -45,7 +45,7 @@ docker run --rm -p 7880:7880 -p 7881:7881 -p 7882:7882/udp -v "$PWD/dev/livekit.
 cd web && cp .env.example .env && pnpm install && pnpm dev
 ```
 
-The app needs a [GPUI](https://github.com/zed-industries/gpui) with two small changes, on branch `aerogel` in a folder named `gpui` next to this one.
+The app needs a [GPUI](https://github.com/zed-industries/gpui) with two small changes, on branch `aerogel` in a folder named `gpui` next to this one. That copy isn't published yet.
 
 ```bash
 cargo run -p aerogel

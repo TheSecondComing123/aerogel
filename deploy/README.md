@@ -18,13 +18,15 @@ One small Linux server is enough: 1 CPU and 1 GB of memory, with Docker installe
    echo net.core.rmem_max=5000000 | sudo tee /etc/sysctl.d/99-aerogel.conf && sudo sysctl --system
    ```
 
-4. Put your domain and a new secret in `deploy/.env`:
+4. Get this repository onto the server and go to its `deploy` folder.
+
+5. Put your domain and a new secret in `deploy/.env`:
 
    ```bash
    cp .env.example .env && openssl rand -hex 32
    ```
 
-5. Start it, from this folder. It gets its own certificates, which takes a minute the first time:
+6. Start it. It gets its own certificates, which takes a minute the first time:
 
    ```bash
    docker compose up -d --build
@@ -38,4 +40,4 @@ AEROGEL_HOST=call.example.com cargo run -p aerogel
 
 To see whether calls get through a strict network, join from one and look for a `relay` pair over tls in `chrome://webrtc-internals`.
 
-The server sees who is in which call and when. It can't see or hear any of it: the key is in the part of the link after `#`, which never leaves your devices.
+The server sees who is in which call and when, their names and addresses, and who is talking. It can't see, hear or read any of it: the key is in the part of the link after `#`, which never leaves your devices.
