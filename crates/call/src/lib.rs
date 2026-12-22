@@ -346,6 +346,9 @@ async fn run(
 ) -> Result<Reason, &'static str> {
     let mut options = RoomOptions::default();
     options.dynacast = true;
+    // With one connection for both ways, someone's video sometimes froze on its first frame:
+    // libwebrtc logs "Receive stream for SSRC already exists". Two cost about 90 ms at the start.
+    options.single_peer_connection = false;
     // Same text on both sides: the browser derives the key with PBKDF2 only from a string.
     options.encryption = join.key.map(|key| E2eeOptions {
         encryption_type: EncryptionType::Gcm,
