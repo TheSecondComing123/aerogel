@@ -7,6 +7,8 @@ const INSET = 12;
 
 /** How wide someone is beside a shared screen, at most. */
 const BESIDE = 192;
+/** And at least. A name needs that much. */
+const NARROWEST = 96;
 
 /** How many others get a tile. With us that is nine. */
 export const SHOWN = 8;
@@ -18,6 +20,12 @@ export function people(others: number, w: number, h: number, gap: number): Box[]
 		{ x: 0, y: 0, w, h },
 		{ x: w - CORNER.w - INSET, y: h - CORNER.h - INSET, ...CORNER }
 	];
+}
+
+/** How many people, with us, there is room for beside a shared screen. */
+export function beside(w: number, h: number, gap: number) {
+	const [long, side] = w >= h ? [h, NARROWEST / ASPECT] : [w, NARROWEST];
+	return Math.min(Math.max(Math.floor((long + gap) / (side + gap)), 1), SHOWN + 1);
 }
 
 /**

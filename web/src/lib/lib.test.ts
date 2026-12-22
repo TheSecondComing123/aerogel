@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { people, withShare } from './layout.ts';
+import { beside, people, withShare } from './layout.ts';
 import { address, keyIn } from './link.ts';
 
 test('one other person fills the stage with us in the corner', () => {
@@ -30,6 +30,13 @@ test('a shared screen leaves a column for people, as in the app', () => {
 		{ x: 768, y: 260.5, w: 192, h: 108 }
 	]);
 	assert.equal(new Set(withShare(3, 390, 700, 1).slice(1).map((b) => b.y)).size, 1);
+});
+
+test('people beside a screen stay readable, as in the app', () => {
+	assert.equal(beside(960, 520, 1), 9);
+	assert.equal(beside(600, 364, 1), 6);
+	assert.equal(beside(390, 600, 1), 4);
+	assert.equal(beside(0, 0, 1), 1);
 });
 
 test('a tall phone stacks people', () => {

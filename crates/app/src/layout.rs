@@ -37,6 +37,8 @@ pub const SHOWN: usize = 8;
 
 /// How wide someone is beside a shared screen, at most.
 const BESIDE: Pixels = px(192.);
+/// And at least. A name needs that much.
+const NARROWEST: Pixels = px(96.);
 
 /// How wide our own picture is before a call, and the room the controls under it need.
 const MIRROR: Pixels = px(412.);
@@ -58,6 +60,15 @@ pub fn people(others: usize, corner: Corner, stage: Size<Pixels>, gap: Pixels) -
         return grid(others + 1, stage, gap);
     }
     vec![Bounds::new(point(px(0.), px(0.)), stage), corner.slot(stage)]
+}
+
+/// How many people, with us, there is room for beside a shared screen.
+pub fn beside(stage: Size<Pixels>, gap: Pixels) -> usize {
+    let (long, side) = match stage.width >= stage.height {
+        true => (stage.height, NARROWEST / ASPECT),
+        false => (stage.width, NARROWEST),
+    };
+    (((long + gap) / (side + gap)) as usize).clamp(1, SHOWN + 1)
 }
 
 /// A shared screen, as large as it gets, and `n` people in a line beside it: on the right, or
@@ -184,6 +195,14 @@ mod tests {
             assert!(people[8].right() <= stage.width + px(0.01) && people[8].bottom() <= stage.height + px(0.01));
             assert!(people.iter().all(|tile| !share.intersects(tile)));
         }
+    }
+
+    #[test]
+    fn people_beside_a_screen_stay_readable() {
+        assert_eq!(beside(size(px(960.), px(520.)), px(1.)), 9);
+        assert_eq!(beside(size(px(600.), px(364.)), px(1.)), 6);
+        assert_eq!(beside(size(px(390.), px(600.)), px(1.)), 4);
+        assert_eq!(beside(size(px(40.), px(30.)), px(1.)), 1);
     }
 
     #[test]

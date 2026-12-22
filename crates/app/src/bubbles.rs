@@ -96,19 +96,19 @@ impl Stage {
         self.bubbled = who(std::mem::take(&mut self.bubbled), &people);
     }
 
-    /// What the line under the bubbles says, if anything.
-    fn line(&self) -> Option<String> {
+    /// What the line under the bubbles says, if anything, and whether it's about our mic being off.
+    fn line(&self) -> Option<(String, bool)> {
         let more = self.tiles.len().saturating_sub(MOST);
         if self.state == call::State::Reconnecting {
-            Some("reconnecting".into())
-        } else if let Some(share) = self.shares.first() {
-            Some(format!("{} is sharing", share.name))
+            Some(("reconnecting".into(), false))
         } else if self.sharing {
-            Some("you're sharing".into())
+            Some(("you're sharing".into(), false))
         } else if self.mic != Device::On {
-            Some(if self.mic == Device::Off { "you're muted" } else { "no mic" }.into())
+            Some((if self.mic == Device::Off { "you're muted" } else { "no mic" }.into(), true))
+        } else if let Some(share) = self.shares.first() {
+            Some((format!("{} is sharing", share.name), false))
         } else {
-            (more > 0).then(|| format!("+{more} more"))
+            (more > 0).then(|| (format!("+{more} more"), false))
         }
     }
 
@@ -237,8 +237,8 @@ impl Render for Bubbles {
         let tiles: Vec<_> = stage.bubbled().enumerate().map(|(i, tile)| {
             stage.draw(tile, Bounds::new(point(px(0.), step * i as f32), BUBBLE), false)
         }).collect();
-        let line = stage.line().map(|words| {
-            let color = if stage.mic == Device::On { theme.quiet } else { theme.leave };
+        let line = stage.line().map(|(words, off)| {
+            let color = if off { theme.leave } else { theme.quiet };
             div()
                 .absolute()
                 .bottom_0()
@@ -249,7 +249,7 @@ impl Render for Bubbles {
                 .items_center()
                 .gap(px(5.))
                 .text_color(color)
-                .when(stage.mic != Device::On, |line| line.child(icon(icon::MIC_OFF_SMALL, theme.text, color)))
+                .when(off, |line| line.child(icon(icon::MIC_OFF_SMALL, theme.text, color)))
                 .child(div().min_w_0().truncate().child(words))
         });
         div()

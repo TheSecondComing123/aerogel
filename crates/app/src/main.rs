@@ -627,13 +627,23 @@ impl Stage {
         self.me.motion = None;
     }
 
+    /// How many of the others have a tile.
+    fn shown(&self) -> usize {
+        let room = match self.shares.is_empty() {
+            true => layout::SHOWN,
+            false => layout::beside(self.room.0, self.room.1) - 1,
+        };
+        self.tiles.len().min(room)
+    }
+
     /// Has the server send only the video there is room for.
     fn watch(&mut self) {
         self.choose_bubbles();
+        let shown = self.shown();
         for (i, tile) in self.tiles.iter_mut().enumerate() {
             let view = match self.folded {
                 true if self.bubbled.contains(&tile.id) => call::View::Small,
-                false if i < layout::SHOWN => call::View::Whole,
+                false if i < shown => call::View::Whole,
                 _ => call::View::Off,
             };
             if tile.track.is_some() && tile.view != view {
@@ -645,6 +655,7 @@ impl Stage {
 
     /// Takes someone out of the call.
     fn depart(&mut self, id: &str) {
+        self.asked.take_if(|(asked, _)| asked == id);
         self.tiles.retain(|t| t.id != id);
         // Their tracks were removed just before this, so the current tile is already
         // blank and muted. They fade out as they last looked.
@@ -655,7 +666,6 @@ impl Stage {
             }
             self.leaving.push(tile);
         }
-        self.asked.take_if(|(asked, _)| asked == id);
         self.watch();
     }
 
@@ -665,7 +675,11 @@ impl Stage {
         // Tiles stay glued to the window while it is resized.
         let jump = reduce_motion || room != self.room && !self.chat.turned();
         self.room = room;
-        let shown = self.tiles.len().min(layout::SHOWN);
+        let shown = self.shown();
+        if self.tiles.iter().take_while(|tile| tile.motion.is_some()).count() != shown {
+            self.tiles[shown..].iter_mut().for_each(|tile| tile.motion = None);
+            self.watch();
+        }
         if !self.pair() {
             self.grab = None;
         }
@@ -860,6 +874,7 @@ impl Render for Stage {
             .text_color(theme.quiet)
             .relative()
             .child(self.heading())
+            .children(self.aside_word())
             .when(self.live() && self.invite.is_some(), |header| {
                 header.child(
                     div()
@@ -900,6 +915,13 @@ impl Render for Stage {
                     cx.notify();
                 }
             }))
+            // macOS keeps the release of space to itself while cmd is held.
+            .on_modifiers_changed(cx.listener(|this, event: &ModifiersChangedEvent, _, cx| {
+                if event.modifiers.modified() {
+                    this.hush();
+                    cx.notify();
+                }
+            }))
             .child(header.opacity(bars));
         if let call::State::Ended(reason) = &self.state {
             let reason = reason.clone();
@@ -916,13 +938,6 @@ impl Render for Stage {
         let room = size(viewport.width - self.chat.width(), viewport.height - edges);
         if !self.chat.settled(now) {
             window.request_animation_frame();
-            // macOS keeps the release of space to itself while cmd is held.
-            .on_modifiers_changed(cx.listener(|this, event: &ModifiersChangedEvent, _, cx| {
-                if event.modifiers.modified() {
-                    this.hush();
-                    cx.notify();
-                }
-            }))
         }
         if self.arrange(room, cx.reduce_motion()) {
             window.request_animation_frame();
@@ -975,18 +990,13 @@ impl Render for Stage {
             .justify_center()
             .gap(px(6.))
             .relative()
-            .children(self.waiting())
             .children(self.switches(window, cx))
             .children(self.share_button(cx))
             .child(self.chat_button(cx))
             .child(
                 self.button("leave", icon::LEAVE, "leave", theme.leave, false)
                     .on_click(cx.listener(|this, _, _, _| this.call.leave())),
-            )
-            .when(self.tiles.len() > layout::SHOWN, |bar| {
-                let more = format!("+{} more", self.tiles.len() - layout::SHOWN);
-                bar.child(div().absolute().right(px(14.)).text_color(theme.quiet).child(more))
-            });
+            );
         match theme.bar_at {
             Edge::Top => root.child(bar).child(stage),
             Edge::Bottom => root.child(stage).child(bar),
@@ -1093,8 +1103,8 @@ impl Stage {
     /// The word in the middle of the header.
     fn heading(&self) -> SharedString {
         match self.shares.first() {
+            _ if self.sharing => "you're sharing your screen".into(),
             Some(share) => format!("{} is sharing", share.name).into(),
-            None if self.sharing => "you're sharing your screen".into(),
             None if self.shut => "this call is locked".into(),
             None => "aerogel".into(),
         }
@@ -1176,9 +1186,10 @@ impl Stage {
             .child(word)
     }
 
-    /// The word at the start of the bar while there is no connection.
-    fn waiting(&self) -> Option<AnyElement> {
-        let word = div().absolute().left(px(14.)).text_color(self.theme.quiet);
+    /// The word at the start of the header, past the window's buttons: about the connection, or
+    /// how many people have no tile.
+    fn aside_word(&self) -> Option<AnyElement> {
+        let word = div().absolute().left(px(80.)).text_color(self.theme.quiet);
         match self.state {
             call::State::Connecting if self.joined.elapsed() >= SLOW_JOIN => {
                 Some(word.child("connecting").into_any_element())
@@ -1193,6 +1204,9 @@ impl Stage {
                         .with_animation("reconnecting", breath, |word, opacity| word.opacity(opacity))
                         .into_any_element(),
                 )
+            }
+            _ if self.tiles.len() > self.shown() => {
+                Some(word.child(format!("+{} more", self.tiles.len() - self.shown())).into_any_element())
             }
             _ => None,
         }
@@ -1590,7 +1604,7 @@ fn main() {
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     window_background: theme.appearance(),
-                    window_min_size: Some(size(px(520.), px(400.))),
+                    window_min_size: Some(size(px(600.), px(440.))),
                     show: !hidden(),
                     focus: !hidden(),
                     titlebar: Some(TitlebarOptions {

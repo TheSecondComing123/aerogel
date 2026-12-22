@@ -9,7 +9,7 @@
 	import { Call } from '#lib/call.svelte.ts';
 	import Chat from '#lib/Chat.svelte';
 	import Icon from '#lib/Icon.svelte';
-	import { people, SHOWN, withShare } from '#lib/layout.ts';
+	import { beside, people, SHOWN, withShare } from '#lib/layout.ts';
 	import { keyIn } from '#lib/link.ts';
 	import Tile from '#lib/Tile.svelte';
 	import type { PageProps } from './$types';
@@ -39,12 +39,14 @@
 	let name = $state(localStorage.getItem('name') ?? '');
 	let size = $state({ w: 0, h: 0 });
 	/** The others in the order they came, then us. */
+	const others = $derived(
+		Math.min(call?.others.length ?? 0, call?.sharer ? beside(size.w, size.h, 1) - 1 : SHOWN)
+	);
 	const seats = $derived.by(() => {
-		const others = Math.min(call?.others.length ?? 0, SHOWN);
 		const boxes = call?.sharer
 			? withShare(others + 1, size.w, size.h, 1).slice(1)
 			: people(others, size.w, size.h, 1);
-		return boxes.map((box, i) => ({ ...box, person: i < SHOWN ? call?.others[i] : undefined }));
+		return boxes.map((box, i) => ({ ...box, person: i < others ? call?.others[i] : undefined }));
 	});
 	const screen = $derived(withShare(seats.length, size.w, size.h, 1)[0]);
 	const word = $derived(
@@ -161,8 +163,8 @@
 				{#if unread}<span class="dot"><span class="hidden">, something new</span></span>{/if}
 			</button>
 			<button class="leave" onclick={() => call.leave()}><Icon svg={leave} /> leave</button>
-			{#if call.others.length > SHOWN}
-				<span class="note">+{call.others.length - SHOWN} more</span>
+			{#if call.others.length > others}
+				<span class="note">+{call.others.length - others} more</span>
 			{/if}
 		</div>
 	</main>
