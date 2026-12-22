@@ -87,7 +87,8 @@ pub enum Event {
     Voice { id: String, step: u8 },
     /// The same for our own microphone.
     OwnVoice { step: u8 },
-    /// Whether others see our screen. False also when nothing was picked to share.
+    /// Whether others see our screen. False also when nothing was picked to share, and true once
+    /// more when something else was.
     Sharing(bool),
     /// Whether the call is locked: nobody new gets in.
     Shut(bool),
@@ -194,6 +195,11 @@ impl Call {
         self.commands.send(Command::Share(on)).ok();
     }
 
+    /// Asks what to share instead of what we share now, which goes on until something is picked.
+    pub fn share_other(&self) {
+        self.commands.send(Command::ShareOther).ok();
+    }
+
     /// Lets nobody new in. Only for whoever started the call.
     pub fn lock(&self, on: bool) {
         self.commands.send(Command::Lock(on)).ok();
@@ -271,6 +277,7 @@ enum Command {
     Watch(String, View),
     WatchShares(bool),
     Share(bool),
+    ShareOther,
     Lock(bool),
     Remove(String),
     Say(String),
@@ -817,6 +824,12 @@ async fn run(
                     }
                     continue;
                 }
+                Some(Command::ShareOther) => {
+                    if let Some(share) = &share {
+                        share.other.send(()).ok();
+                    }
+                    continue;
+                }
                 Some(Command::Lock(on)) => {
                     order(&host, Order::Lock(on));
                     continue;
@@ -837,6 +850,8 @@ async fn run(
             source = async { share.as_mut().unwrap().source.recv().await }, if share.is_some() => {
                 tx.send(Event::Sharing(source.is_some())).ok();
                 match (source, &mut share) {
+                    // The same track shows what was picked instead.
+                    (Some(_), Some(share)) if share.published.is_some() => {}
                     (Some(source), Some(share)) => {
                         share.published = Some(publish_share(&room, source, share.stop.clone()));
                     }
@@ -927,7 +942,7 @@ fn early(command: Option<Command>, join: &mut Join, devices: &mut Devices) -> bo
             join.camera = on;
         }
         Some(Command::Device(command)) => devices.handle(command),
-        Some(Command::Draw(..) | Command::Lift | Command::Cut(..) | Command::Ask | Command::Again(..) | Command::Watch(..) | Command::WatchShares(_) | Command::Share(_) | Command::Lock(_) | Command::Remove(_) | Command::Say(_)) => {}
+        Some(Command::Draw(..) | Command::Lift | Command::Cut(..) | Command::Ask | Command::Again(..) | Command::Watch(..) | Command::WatchShares(_) | Command::Share(_) | Command::ShareOther | Command::Lock(_) | Command::Remove(_) | Command::Say(_)) => {}
         Some(Command::Leave) | None => return false,
     }
     true

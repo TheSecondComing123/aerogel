@@ -1,6 +1,7 @@
 //! Our screen, or one window, as macOS lets us pick it. It is sent once the first picture is
 //! there, so nothing is if the picker is closed again.
-use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use livekit::webrtc::desktop_capturer::{
@@ -20,10 +21,12 @@ const LONGEST: f32 = 2560.;
 
 /// Runs until dropped.
 pub struct Share {
-    /// The source, once it has a picture. Closes when there is nothing more to share.
+    /// The source, once it has a picture, and again once it shows something else. Closes when there is nothing more to share.
     pub source: mpsc::UnboundedReceiver<NativeVideoSource>,
     /// Takes the track back when it is dropped.
     pub published: Option<oneshot::Sender<()>>,
+    /// Sent on, it asks what to share instead.
+    pub other: Sender<()>,
     /// Sent on or dropped, it ends the capture.
     pub stop: Sender<()>,
 }
@@ -32,30 +35,79 @@ pub fn start() -> Share {
     crate::place::watch();
     let (tx, source) = mpsc::unbounded_channel();
     let (stop, stopped) = channel();
+    let (other, others) = channel();
     let runtime = tokio::runtime::Handle::current();
     // Own thread: the capturer can't move between threads, and each picture takes a while.
     std::thread::spawn(move || {
         // The source starts a task.
         let _guard = runtime.enter();
-        let (gone, over) = channel();
-        let mut screen = Screen { tx, source: None, last: Vec::new(), changed: Instant::now(), sent: None };
-        let mut capture = capture(move |picture| match picture {
-            Ok(picture) => screen.show(picture),
-            Err(CaptureError::Temporary) => {}
-            Err(CaptureError::Permanent) => drop(gone.send(())),
-        });
-        let Some(capture) = &mut capture else {
+        let screen = Screen { tx, source: None, last: Vec::new(), changed: Instant::now(), sent: None };
+        let screen = Arc::new(Mutex::new(screen));
+        let Some(mut now) = Picked::ask(&screen) else {
             return eprintln!("share: can't capture the screen");
         };
-        while over.try_recv().is_err() {
-            capture();
+        // Asked for, but maybe not picked yet.
+        let mut next: Option<Picked> = None;
+        while now.look() != Look::Gone {
+            if others.try_iter().count() > 0 && next.is_none() {
+                next = Picked::ask(&screen);
+            }
+            match next.as_mut().map_or(Look::Nothing, Picked::look) {
+                Look::Nothing => {}
+                Look::Shown => {
+                    now = next.take().unwrap();
+                    screen.lock().unwrap().announce();
+                }
+                // Closed again: what we had stays.
+                Look::Gone => next = None,
+            }
             if stopped.recv_timeout(Duration::from_secs_f64(1. / FPS)) != Err(RecvTimeoutError::Timeout) {
                 return;
             }
         }
         eprintln!("share: over");
     });
-    Share { source, published: None, stop }
+    Share { source, published: None, other, stop }
+}
+
+/// What asking for a picture came to.
+#[derive(Clone, Copy, PartialEq)]
+enum Look {
+    Shown,
+    /// Not yet.
+    Nothing,
+    /// There won't be any more.
+    Gone,
+}
+
+/// A screen or window, from when we ask which.
+struct Picked {
+    capture: Capture,
+    came: Receiver<Look>,
+}
+
+impl Picked {
+    fn ask(screen: &Arc<Mutex<Screen>>) -> Option<Self> {
+        let screen = screen.clone();
+        let (tx, came) = channel();
+        let capture = capture(move |picture| {
+            let look = match picture {
+                Ok(picture) => {
+                    screen.lock().unwrap().show(picture);
+                    Look::Shown
+                }
+                Err(CaptureError::Temporary) => Look::Nothing,
+                Err(CaptureError::Permanent) => Look::Gone,
+            };
+            tx.send(look).ok();
+        })?;
+        Some(Self { capture, came })
+    }
+
+    fn look(&mut self) -> Look {
+        (self.capture)();
+        self.came.try_iter().last().unwrap_or(Look::Nothing)
+    }
 }
 
 /// Four bytes a pixel: blue, green, red and one unused.
@@ -100,6 +152,10 @@ struct Screen {
 }
 
 impl Screen {
+    fn announce(&self) {
+        self.source.clone().map(|source| self.tx.send(source).ok());
+    }
+
     fn show(&mut self, picture: Picture) {
         let now = Instant::now();
         if picture.data != self.last {
@@ -170,4 +226,24 @@ fn fake(mut show: impl FnMut(Result<Picture, CaptureError>) + Send + 'static) ->
         n += 1;
         show(Ok(Picture { width: WIDTH as u32, height: HEIGHT as u32, stride: WIDTH as u32 * 4, data: &data }));
     })
+}
+
+#[cfg(all(test, feature = "fake-camera"))]
+mod tests {
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn tells_when_it_shows_something_else() {
+        // SAFETY: nothing else here reads it.
+        unsafe { std::env::set_var("AEROGEL_FAKE_SHARE", "1") };
+        let mut share = start();
+        let wait = Duration::from_secs(5);
+        assert!(tokio::time::timeout(wait, share.source.recv()).await.unwrap().is_some());
+        let quiet = tokio::time::timeout(Duration::from_millis(500), share.source.recv()).await;
+        assert!(quiet.is_err(), "nothing was asked for");
+        share.other.send(()).unwrap();
+        assert!(tokio::time::timeout(wait, share.source.recv()).await.unwrap().is_some());
+        share.stop.send(()).unwrap();
+        assert!(tokio::time::timeout(wait, share.source.recv()).await.unwrap().is_none());
+    }
 }
