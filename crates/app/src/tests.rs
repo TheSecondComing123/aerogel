@@ -265,8 +265,12 @@ fn the_bar_over_other_apps_works_by_itself(cx: &mut TestAppContext) {
     assert_eq!(stage.read_with(bar, |stage, _| stage.pressed), None, "a click on the bar itself brings the app back");
     click("change", bar);
     assert!(stage.read_with(bar, |stage, _| stage.sharing), "goes on until something is picked");
+    click("close bar", bar);
+    assert!(stage.read_with(bar, |stage, _| stage.sharing && stage.strip_closed));
     click("share", bar);
     assert!(!stage.read_with(bar, |stage, _| stage.sharing));
+    stage.update(bar, |stage, cx| stage.apply(call::Event::Sharing(false), cx));
+    assert!(!stage.read_with(bar, |stage, _| stage.strip_closed), "back the next time we share");
 }
 
 /// Ana shares her screen, a wide one. Returns where it is.
@@ -493,6 +497,13 @@ fn alone_there_is_a_link_to_send(cx: &mut TestAppContext) {
     happens(Event::Shut(true), &stage, cx);
     assert!(shown(cx));
     assert!(cx.debug_bounds("copy").is_none(), "the link lets nobody in");
+    click("close alone", cx);
+    assert!(!shown(cx));
+    happens(Event::Shut(false), &stage, cx);
+    assert!(!shown(cx), "it was closed");
+    happens(ana(), &stage, cx);
+    happens(Event::ParticipantLeft { id: "ana".into() }, &stage, cx);
+    assert!(shown(cx), "someone was here since");
 }
 
 #[gpui::test]

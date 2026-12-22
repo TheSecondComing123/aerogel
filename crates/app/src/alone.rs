@@ -1,13 +1,13 @@
 //! What we see while nobody else is in the call, and the link to get them here.
-use gpui::{Context, FontWeight, IntoElement, MouseButton, div, prelude::*, px};
+use gpui::{Context, Div, FontWeight, IntoElement, MouseButton, Rgba, Stateful, div, prelude::*, px};
 
 use crate::tools::tip;
-use crate::{Stage, stay};
+use crate::{Stage, icon, stay};
 
 impl Stage {
-    /// Nobody else is here. Not before we know who is.
+    /// Nobody else is here, and we want to be told. Not before we know who is.
     pub fn alone(&self) -> bool {
-        self.state == call::State::Connected && self.looked && self.tiles.is_empty()
+        self.state == call::State::Connected && self.looked && self.tiles.is_empty() && !self.alone_closed
     }
 
     /// Says so over our own picture, low enough to leave our face alone.
@@ -35,6 +35,10 @@ impl Stage {
             .tooltip(tip("copy link", theme))
             .child(self.copy_icon(theme.dark))
             .on_click(cx.listener(|this, _, _, cx| this.copy_invite(cx)));
+        let close = self.close_button("close alone").on_click(cx.listener(|this, _, _, cx| {
+            this.alone_closed = true;
+            cx.notify();
+        }));
         div()
             .absolute()
             .left_0()
@@ -52,12 +56,26 @@ impl Stage {
                     .items_center()
                     .gap(px(24.))
                     .pl(px(16.))
-                    .pr(px(if open { 12. } else { 16. }))
+                    .pr(px(8.))
                     .py(px(12.))
                     .rounded(px(5.))
                     .bg(theme.label)
                     .child(words)
-                    .when(open, |panel| panel.child(copy)),
+                    .child(div().flex().items_center().gap(px(4.)).when(open, |buttons| buttons.child(copy)).child(close)),
             )
+    }
+
+    pub fn close_button(&self, id: &'static str) -> Stateful<Div> {
+        let theme = &self.theme;
+        div()
+            .id(id)
+            .debug_selector(|| id.into())
+            .flex_none()
+            .p(px(8.))
+            .rounded(px(5.))
+            .cursor_pointer()
+            .hover(|button| button.bg(Rgba { a: 0.08, ..theme.ink }))
+            .tooltip(tip("close", theme))
+            .child(icon(icon::CLOSE, theme.text + 3., theme.ink))
     }
 }

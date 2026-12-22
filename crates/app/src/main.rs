@@ -55,6 +55,7 @@ mod icon {
     pub const CAMERA_OFF: &[u8] = include_bytes!("../icons/video-camera-slash-duotone.svg");
     pub const CARET: &[u8] = include_bytes!("../icons/caret-up.svg");
     pub const CHECK: &[u8] = include_bytes!("../icons/check.svg");
+    pub const CLOSE: &[u8] = include_bytes!("../icons/x.svg");
     pub const COPY: &[u8] = include_bytes!("../icons/copy-duotone.svg");
     pub const INVITE: &[u8] = include_bytes!("../icons/user-plus-duotone.svg");
     pub const LOCK: &[u8] = include_bytes!("../icons/lock-simple-duotone.svg");
@@ -129,6 +130,8 @@ struct Stage {
     chime: greet::Chime,
     /// What we are told while nobody is here.
     alone: Fade,
+    /// We closed it. It comes back once someone has been here since.
+    alone_closed: bool,
     bars: Fade,
     /// When the mouse last moved, or something else called for the bars.
     stirred: Instant,
@@ -175,6 +178,8 @@ struct Stage {
     /// The bar over other apps while we share.
     strip: Option<AnyWindowHandle>,
     strip_opening: Option<Task<()>>,
+    /// We closed it. It stays away until we share again.
+    strip_closed: bool,
     /// The middle of where it was dragged.
     strip_at: Option<Point<Pixels>>,
     /// Where the mouse went down on the bubbles or that bar.
@@ -334,6 +339,7 @@ impl Stage {
             chimes: true,
             chime: None,
             alone: Fade::still(0.),
+            alone_closed: false,
             bars: Fade::still(1.),
             stirred: Instant::now(),
             resting: None,
@@ -366,6 +372,7 @@ impl Stage {
             bubbles_at: None,
             strip: None,
             strip_opening: None,
+            strip_closed: false,
             strip_at: None,
             pressed: None,
             looking: None,
@@ -568,6 +575,7 @@ impl Stage {
                     tile.name = name;
                 }
                 self.met = true;
+                self.alone_closed = false;
                 eprintln!("tiles {}", self.tiles.len());
             }
             call::Event::ParticipantLeft { id } => {
@@ -625,7 +633,10 @@ impl Stage {
                 match sharing {
                     // Something else than before, maybe, and then nothing drawn is in its place.
                     true => self.clear_lines(None, cx),
-                    false => self.wipe(cx),
+                    false => {
+                        self.strip_closed = false;
+                        self.wipe(cx);
+                    }
                 }
             }
             call::Event::Drawn(mark) => self.drawn(mark, cx),
@@ -714,6 +725,7 @@ impl Stage {
         self.looked = false;
         self.met = false;
         self.alone = Fade::still(0.);
+        self.alone_closed = false;
         self.chat.clear(cx);
         self.tiles.clear();
         self.shares.clear();

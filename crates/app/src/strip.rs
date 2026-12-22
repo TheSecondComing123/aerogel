@@ -20,7 +20,7 @@ impl Stage {
     /// Opens it or closes it, if that is due.
     pub fn strip(&mut self, cx: &mut Context<Self>) {
         let calling = matches!(self.state, call::State::Connected | call::State::Reconnecting);
-        if !(self.away && self.sharing && calling) {
+        if !(self.away && self.sharing && calling) || self.strip_closed {
             self.strip_opening = None;
             if let Some(strip) = self.strip.take() {
                 cx.defer(move |cx| drop(strip.update(cx, |_, window, _| window.remove_window())));
@@ -101,7 +101,11 @@ impl Render for Strip {
                 .child(div().w(stage.mic_slack(window)))
                 .child(stage.camera_button(cx))
                 .child(stage.change_button(cx))
-                .child(stage.share_button(cx));
+                .child(stage.share_button(cx))
+                .child(stage.close_button("close bar").on_click(cx.listener(|stage, _, _, cx| {
+                    stage.strip_closed = true;
+                    stage.strip(cx);
+                })));
             (buttons, stage.theme.clone())
         });
         let row = div()
