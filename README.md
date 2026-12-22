@@ -55,6 +55,12 @@ The app needs a [GPUI](https://github.com/zed-industries/gpui) with two small ch
 cargo run -p aerogel
 ```
 
+To join from a phone on the same Wi-Fi, keep those running and start this too. It prints a code to scan. The phone will warn about the address, since nobody but this Mac vouches for it.
+
+```bash
+scripts/wifi.sh
+```
+
 The tests are `cargo test`, `pnpm test`, and with both servers running, `pnpm test:calls`: guests in Chrome doing what people do in a call.
 
 `scripts/bundle.sh` makes `dist/Aerogel.app`, and `scripts/release.sh` a disk image to give to others.
