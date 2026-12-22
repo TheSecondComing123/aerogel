@@ -60,11 +60,16 @@ fn call(muted: bool, cx: &mut TestAppContext) -> (Entity<Stage>, &mut VisualTest
 
 /// Where something is now.
 fn place(id: &'static str, cx: &mut VisualTestContext) -> Point<Pixels> {
+    place_of(id, cx).unwrap()
+}
+
+/// None if it isn't there.
+fn place_of(id: &'static str, cx: &mut VisualTestContext) -> Option<Point<Pixels>> {
     cx.update(|window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
     });
-    cx.debug_bounds(id).unwrap().center()
+    cx.debug_bounds(id).map(|bounds| bounds.center())
 }
 
 fn click(id: &'static str, cx: &mut VisualTestContext) {
@@ -464,7 +469,7 @@ fn alone_there_is_a_link_to_send(cx: &mut TestAppContext) {
     assert!(!shown(cx), "someone may be here");
     happens(Event::Shut(false), &stage, cx);
     assert!(shown(cx));
-    click("invite", cx);
+    click("copy", cx);
     let copied = cx.read_from_clipboard().and_then(|item| item.text());
     assert_eq!(copied, stage.read_with(cx, |stage, _| stage.invite.as_ref().map(Link::web)));
     happens(ana(), &stage, cx);
@@ -473,7 +478,7 @@ fn alone_there_is_a_link_to_send(cx: &mut TestAppContext) {
     assert!(shown(cx));
     happens(Event::Shut(true), &stage, cx);
     assert!(shown(cx));
-    assert!(cx.debug_bounds("invite").is_none(), "the link lets nobody in");
+    assert!(cx.debug_bounds("copy").is_none(), "the link lets nobody in");
 }
 
 #[gpui::test]
@@ -530,4 +535,53 @@ fn our_link_lasts_until_we_want_a_new_one(cx: &mut TestAppContext) {
     let second = answer("Get a New Link", cx);
     assert!(!second.same(&first));
     assert_eq!(Link::mine(&host()), second);
+}
+
+#[gpui::test]
+fn the_link_and_the_lock_are_behind_invite(cx: &mut TestAppContext) {
+    let (stage, cx) = call(false, cx);
+    assert!(place_of("invite", cx).is_none(), "there is no link to this call");
+    let mut link = Link::fresh("localhost:1");
+    link.secret = None;
+    stage.update(cx, |stage, _| stage.invite = Some(link));
+    click("invite", cx);
+    assert!(place_of("link", cx).is_some() && place_of("lock", cx).is_none(), "a guest can't lock it");
+    assert!(place_of("options", cx).is_none(), "or remove anyone");
+    click("link", cx);
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied, stage.read_with(cx, |stage, _| stage.invite.as_ref().map(Link::web)));
+    stage.update(cx, |stage, _| stage.invite = Some(Link::fresh("localhost:1")));
+    assert!(place_of("lock", cx).is_some());
+    cx.simulate_click(point(px(400.), px(200.)), Modifiers::default());
+    assert!(place_of("link", cx).is_none(), "a click elsewhere closes it");
+    click("options", cx);
+    assert_eq!(stage.read_with(cx, |stage, _| stage.asked.clone().map(|(id, _)| id)), Some("ana".into()));
+}
+
+#[gpui::test]
+fn the_bar_stays_while_muted_or_sharing(cx: &mut TestAppContext) {
+    let (stage, cx) = call(false, cx);
+    let busy = |cx: &mut VisualTestContext| stage.read_with(cx, |stage, _| stage.busy());
+    assert!(!busy(cx));
+    click("mic", cx);
+    assert!(busy(cx));
+    click("mic", cx);
+    assert!(!busy(cx));
+    stage.update(cx, |stage, _| stage.sharing = true);
+    assert!(busy(cx));
+}
+
+#[gpui::test]
+fn messages_are_counted_until_the_chat_opens(cx: &mut TestAppContext) {
+    let (stage, cx) = call(false, cx);
+    let unread = |cx: &mut VisualTestContext| stage.read_with(cx, |stage, _| stage.chat.unread);
+    for text in ["hi", "there"] {
+        happens(call::Event::Said { id: Some("ana".into()), text: text.into() }, &stage, cx);
+    }
+    assert_eq!(unread(cx), 2);
+    assert!(stage.read_with(cx, |stage, _| stage.busy()), "the bar stays until it is read");
+    click("chat", cx);
+    assert_eq!(unread(cx), 0);
+    happens(call::Event::Said { id: Some("ana".into()), text: "again".into() }, &stage, cx);
+    assert_eq!(unread(cx), 0);
 }

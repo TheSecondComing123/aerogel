@@ -1,0 +1,119 @@
+//! The link to this call, and who may come in with it.
+use gpui::{Anchor, Context, Div, FontWeight, IntoElement, Rgba, SharedString, Stateful, Window, anchored, deferred, div, prelude::*, px};
+
+use crate::theme::Edge;
+use crate::tools::tip;
+use crate::{Stage, icon};
+
+impl Stage {
+    /// The button that opens it. None if we came in with only a token.
+    pub fn invite_button(&self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        self.invite.as_ref()?;
+        let theme = &self.theme;
+        let (svg, word) = match self.shut {
+            true => (icon::LOCK, "locked"),
+            false => (icon::INVITE, "invite"),
+        };
+        let color = if self.inviting || self.shut { theme.accent } else { theme.ink };
+        let button = self.button("invite", svg, word, color, false).on_click(cx.listener(|this, _, _, cx| {
+            this.inviting = true;
+            cx.notify();
+        }));
+        let panel = self.inviting.then(|| {
+            // Before a call the button is under our picture, wherever the bar is.
+            let up = !self.in_call() || theme.bar_at == Edge::Bottom;
+            let (spot, corner) = match up {
+                true => (div().top(px(-6.)), Anchor::BottomLeft),
+                false => (div().bottom(px(-6.)), Anchor::TopLeft),
+            };
+            let panel = anchored().anchor(corner).snap_to_window_with_margin(px(8.)).child(self.invitation(cx));
+            spot.absolute()
+                .left_0()
+                .child(deferred(self.backdrop(window, cx)))
+                .child(deferred(panel).priority(1))
+        });
+        Some(div().relative().child(button).children(panel))
+    }
+
+    fn invitation(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = &self.theme;
+        let line = Rgba { a: 0.14, ..theme.ink };
+        let who = match self.shut {
+            true => "the call is locked, so nobody new can join.",
+            false => "anyone with the link can join, from a browser too.",
+        };
+        let link = div()
+            .id("link")
+            .debug_selector(|| "link".into())
+            .mt(px(10.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .pl(px(10.))
+            .pr(px(4.))
+            .py(px(4.))
+            .rounded(px(5.))
+            .border_1()
+            .border_color(Rgba { a: 0.4, ..theme.ink })
+            .cursor_pointer()
+            .hover(|link| link.bg(Rgba { a: 0.06, ..theme.ink }))
+            .tooltip(tip("copy link", theme))
+            .child(div().flex_1().min_w_0().truncate().child(self.address()))
+            .child(div().flex_none().p(px(6.)).rounded(px(4.)).bg(theme.accent).child(self.copy_icon(theme.base)))
+            .on_click(cx.listener(|this, _, _, cx| this.copy_invite(cx)));
+        let rows = div()
+            .mt(px(12.))
+            .pt(px(6.))
+            .border_t_1()
+            .border_color(line)
+            .when(self.hosting(), |rows| {
+                let (svg, word) = match self.shut {
+                    true => (icon::UNLOCK, "let new people in"),
+                    false => (icon::LOCK, "lock the call"),
+                };
+                rows.child(self.row("lock", svg, word).on_click(cx.listener(|this, _, _, cx| {
+                    this.call.lock(!this.shut);
+                    cx.notify();
+                })))
+            })
+            .when(!self.in_call() && self.fresh, |rows| {
+                rows.child(self.row("renew", icon::RENEW, "get a new link").on_click(cx.listener(|this, _, window, cx| {
+                    this.inviting = false;
+                    this.renew(window, cx);
+                })))
+            });
+        let any = self.hosting() || !self.in_call() && self.fresh;
+        self.panel()
+            .w(px(300.))
+            .px(px(14.))
+            .pt(px(12.))
+            .pb(px(if any { 8. } else { 14. }))
+            .child(div().text_size(px(theme.text + 2.)).font_weight(FontWeight(600.)).child("invite people"))
+            .child(div().mt(px(2.)).text_color(theme.quiet).child(who))
+            .child(link)
+            .when(any, |panel| panel.child(rows))
+    }
+
+    /// Without its key: anyone who sees our screen could come in with that.
+    fn address(&self) -> SharedString {
+        self.invite.as_ref().map_or_else(String::new, |link| format!("{}/r/{}…", link.host(), &link.room[..8.min(link.room.len())])).into()
+    }
+
+    fn row(&self, id: &'static str, svg: &[u8], word: &'static str) -> Stateful<Div> {
+        let theme = &self.theme;
+        div()
+            .id(id)
+            .debug_selector(|| id.into())
+            .mx(px(-8.))
+            .px(px(8.))
+            .py(px(6.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .rounded(px(4.))
+            .cursor_pointer()
+            .hover(|row| row.bg(Rgba { a: 0.08, ..theme.ink }))
+            .child(icon(svg, theme.text + 5., theme.ink))
+            .child(word)
+    }
+}

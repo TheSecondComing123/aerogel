@@ -76,6 +76,7 @@ impl Stage {
         }
         self.folded = fold;
         self.picker = None;
+        self.inviting = false;
         self.asked = None;
         self.grab = None;
         self.watch();
@@ -115,7 +116,7 @@ impl Stage {
     fn stack(&self) -> Size<Pixels> {
         let gap = px(self.theme.gap);
         let n = self.bubbled().count().max(1) as f32;
-        let line = if self.line().is_some() { LINE } else { px(0.) };
+        let line = if self.line().is_some() || self.chat.unread > 0 { LINE } else { px(0.) };
         size(BUBBLE.width, BUBBLE.height * n + gap * (n - 1.) + line)
     }
 }
@@ -237,7 +238,8 @@ impl Render for Bubbles {
         let tiles: Vec<_> = stage.bubbled().enumerate().map(|(i, tile)| {
             stage.draw(tile, Bounds::new(point(px(0.), step * i as f32), BUBBLE), false)
         }).collect();
-        let line = stage.line().map(|(words, off)| {
+        let unread = stage.chat.unread;
+        let line = stage.line().or((unread > 0).then(|| (String::new(), false))).map(|(words, off)| {
             let color = if off { theme.leave } else { theme.quiet };
             div()
                 .absolute()
@@ -250,7 +252,10 @@ impl Render for Bubbles {
                 .gap(px(5.))
                 .text_color(color)
                 .when(off, |line| line.child(icon(icon::MIC_OFF_SMALL, theme.text, color)))
-                .child(div().min_w_0().truncate().child(words))
+                .child(div().flex_1().min_w_0().truncate().child(words))
+                .when(unread > 0, |line| {
+                    line.child(icon(icon::CHAT, theme.text + 3., theme.accent)).child(crate::chat::count(unread, theme))
+                })
         });
         div()
             .size_full()

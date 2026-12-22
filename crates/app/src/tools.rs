@@ -44,7 +44,7 @@ pub fn tip(words: &'static str, theme: &Theme) -> impl Fn(&mut Window, &mut App)
 }
 
 impl Stage {
-    pub fn tool(&self, id: &'static str, words: &'static str, on: bool) -> Stateful<Div> {
+    fn tool(&self, id: &'static str, words: &'static str, on: bool) -> Stateful<Div> {
         let theme = &self.theme;
         div()
             .id(id)

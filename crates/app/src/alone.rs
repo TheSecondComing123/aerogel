@@ -24,8 +24,8 @@ impl Stage {
             .child(div().text_size(px(theme.text + 2.)).font_weight(FontWeight(500.)).child(title))
             .child(div().mt(px(2.)).child(detail));
         let copy = div()
-            .id("invite")
-            .debug_selector(|| "invite".into())
+            .id("copy")
+            .debug_selector(|| "copy".into())
             .flex_none()
             .p(px(8.))
             .rounded(px(5.))

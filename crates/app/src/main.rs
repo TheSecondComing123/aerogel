@@ -6,7 +6,7 @@ use call::FrameStats;
 use futures_util::StreamExt;
 use gpui::{
     Animation, AnimationExt, AnyElement, AnyWindowHandle, CursorStyle, Div, FocusHandle, KeyDownEvent, KeyUpEvent, ModifiersChangedEvent, MouseButton, MouseDownEvent, Entity, Stateful, Task, pulsating_between,
-    App, Bounds, ClipboardItem, FontWeight, Context, QuitMode, TitlebarOptions, Window, WindowBackgroundAppearance,
+    App, Bounds, ClipboardItem, FontWeight, Context, QuitMode, TitlebarOptions, Window, WeakEntity, WindowBackgroundAppearance,
     WindowBounds, WindowOptions, div, point, ObjectFit, Pixels, Point, Rgba, SharedString, Size, Svg, prelude::*, px, size,
     surface, svg,
 };
@@ -25,6 +25,7 @@ mod ended;
 mod field;
 mod grab;
 mod greet;
+mod invite;
 mod kept;
 mod layout;
 mod link;
@@ -54,6 +55,12 @@ mod icon {
     pub const CARET: &[u8] = include_bytes!("../icons/caret-up.svg");
     pub const CHECK: &[u8] = include_bytes!("../icons/check.svg");
     pub const COPY: &[u8] = include_bytes!("../icons/copy-duotone.svg");
+    pub const INVITE: &[u8] = include_bytes!("../icons/user-plus-duotone.svg");
+    pub const LOCK: &[u8] = include_bytes!("../icons/lock-simple-duotone.svg");
+    pub const UNLOCK: &[u8] = include_bytes!("../icons/lock-simple-open-duotone.svg");
+    pub const RENEW: &[u8] = include_bytes!("../icons/arrows-clockwise-duotone.svg");
+    pub const LINK: &[u8] = include_bytes!("../icons/link-simple-duotone.svg");
+    pub const MORE: &[u8] = include_bytes!("../icons/dots-three-bold.svg");
     pub const CHAT: &[u8] = include_bytes!("../icons/chat-duotone.svg");
     pub const SHARE: &[u8] = include_bytes!("../icons/monitor-arrow-up-duotone.svg");
     pub const PEN: &[u8] = include_bytes!("../icons/pencil-simple-duotone.svg");
@@ -85,6 +92,7 @@ const COME_BACK: Duration = Duration::from_secs(5);
 
 /// One tile per person in the room, camera or not.
 struct Stage {
+    this: WeakEntity<Self>,
     call: Arc<call::Call>,
     /// What we joined, to join it again.
     join: call::Join,
@@ -102,6 +110,8 @@ struct Stage {
     copied: Option<Task<()>>,
     /// The open list of microphones or cameras.
     picker: Option<picker::Picker>,
+    /// The link is on show.
+    inviting: bool,
     /// Who was right-clicked and where, to offer to remove them.
     asked: Option<(String, Point<Pixels>)>,
     /// Nobody new gets in.
@@ -302,6 +312,8 @@ impl Stage {
             crowd: None,
             trouble: None,
             copied: None,
+            this: cx.weak_entity(),
+            inviting: false,
             picker: None,
             asked: None,
             shut: false,
@@ -631,6 +643,7 @@ impl Stage {
                     (id, name)
                 });
                 self.chat.add(from, text, false, &self.theme, cx);
+                self.stir(cx);
             }
             call::Event::Unsaid(text) => self.chat.add(None, text, true, &self.theme, cx),
             call::Event::VideoAdded { .. } => unreachable!("handled by the event loop"),
@@ -675,6 +688,7 @@ impl Stage {
     fn clear(&mut self, cx: &mut Context<Self>) {
         self.sweep = None;
         self.picker = None;
+        self.inviting = false;
         self.asked = None;
         self.shut = false;
         self.looked = false;
@@ -792,6 +806,21 @@ impl Stage {
         moving
     }
 
+    /// Whether the bars have something to say: talking with space held, an open list, waiting for
+    /// people, a message, or a word about the connection. Being muted or sharing too, which we'd forget.
+    fn busy(&self) -> bool {
+        self.alone()
+            || self.mic == Device::Off
+            || self.sharing
+            || self.chat.unread > 0
+            || self.held_open
+            || self.picker.is_some()
+            || self.inviting
+            || self.asked.is_some()
+            || self.drawing.inking
+            || self.state != call::State::Connected
+    }
+
     /// Brings the bars back, until the mouse rests again.
     fn stir(&mut self, cx: &mut Context<Self>) {
         self.stirred = Instant::now();
@@ -804,9 +833,7 @@ impl Stage {
             while !left.is_zero() {
                 cx.background_executor().timer(left).await;
                 let next = this.update(cx, |this, cx| {
-                    // Talking with space held, an open list, waiting for people, or a word about the
-                    // connection needs the bar.
-                    if this.alone() || this.held_open || this.picker.is_some() || this.asked.is_some() || this.drawing.inking || this.state != call::State::Connected {
+                    if this.busy() {
                         return REST;
                     }
                     let left = REST.saturating_sub(this.stirred.elapsed());
@@ -974,16 +1001,7 @@ impl Render for Stage {
             .text_color(theme.quiet)
             .relative()
             .child(self.heading())
-            .children(self.aside_word())
-            .when(self.live() && self.invite.is_some() && !self.alone(), |header| {
-                header.child(
-                    self.tool("copy", "copy link", false)
-                        .absolute()
-                        .right(px(6.))
-                        .child(self.copy_icon(theme.accent))
-                        .on_click(cx.listener(|this, _, _, cx| this.copy_invite(cx))),
-                )
-            });
+            .children(self.aside_word());
         let root = div()
             .size_full()
             .flex()
@@ -1026,7 +1044,7 @@ impl Render for Stage {
             if self.advance(cx.reduce_motion()) {
                 window.request_animation_frame();
             }
-            return root.child(self.ended(&reason, cx));
+            return root.child(self.ended(&reason, window, cx));
         }
         if self.state == call::State::Waiting {
             return root.child(self.door(window, cx));
@@ -1112,9 +1130,11 @@ impl Render for Stage {
             .gap(px(6.))
             .relative()
             .children(self.wiper(cx))
+            .children(self.hint(window))
             .children(self.switches(window, cx))
             .child(self.share_button(cx))
             .child(self.chat_button(cx))
+            .children(self.invite_button(window, cx))
             .child(
                 self.button("leave", icon::LEAVE, "leave", theme.leave, false)
                     .on_click(cx.listener(|this, _, _, _| this.call.leave())),
@@ -1211,7 +1231,23 @@ impl Stage {
             .when(mic_off, |label| {
                 label.child(icon(icon::MIC_OFF_SMALL, theme.name + 2., ink))
             })
-            .child(div().min_w_0().truncate().child(tile.name.clone()));
+            .child(div().min_w_0().truncate().child(tile.name.clone()))
+            // As a right click on them does.
+            .when(!mine && !self.folded && self.hosting(), |label| {
+                let (stage, id) = (self.this.clone(), tile.id.clone());
+                label
+                    .debug_selector(|| "options".into())
+                    .cursor_pointer()
+                    .child(icon(icon::MORE, theme.name + 2., ink))
+                    .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+                        let asked = Some((id.clone(), event.position));
+                        stage.update(cx, |stage, cx| {
+                            stage.asked = asked;
+                            cx.notify();
+                        })
+                        .ok();
+                    })
+            });
         let cell = match &tile.frame {
             Some(frame) => cell.child(
                 surface(frame.clone())
@@ -1234,13 +1270,30 @@ impl Stage {
     }
 
     /// The word in the middle of the header.
-    fn heading(&self) -> SharedString {
+    fn heading(&self) -> Div {
+        let theme = &self.theme;
         match self.shares.first() {
-            _ if self.sharing => "you're sharing your screen".into(),
-            Some(share) => format!("{} is sharing", share.name).into(),
-            None if self.shut => "this call is locked".into(),
-            None => "aerogel".into(),
+            _ if self.sharing => div()
+                .px(px(10.))
+                .py(px(3.))
+                .rounded(px(4.))
+                .bg(theme.accent)
+                .text_color(theme.base)
+                .font_weight(FontWeight(600.))
+                .child("you're sharing your screen"),
+            Some(share) => div().child(format!("{} is sharing", share.name)),
+            None if self.shut => div().child("this call is locked"),
+            None => div().child("aerogel"),
         }
+    }
+
+    /// Beside the buttons, if there is room.
+    fn hint(&self, window: &Window) -> Option<Div> {
+        let wide = window.viewport_size().width >= px(900.);
+        // The one who shares may have a button there.
+        (wide && !self.sharing && self.mic == Device::Off && self.state == call::State::Connected).then(|| {
+            div().absolute().left(px(16.)).text_color(self.theme.quiet).child("hold space to talk")
+        })
     }
 
     /// Of no use while someone else shares: there is room for one.
@@ -1356,7 +1409,7 @@ impl Stage {
     }
 
     /// What fills the window once the call is over: what happened, and what to do now.
-    fn ended(&self, reason: &call::Reason, cx: &mut Context<Self>) -> impl IntoElement {
+    fn ended(&self, reason: &call::Reason, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         use call::Reason;
         let theme = &self.theme;
         let (title, detail, again) = match reason {
@@ -1429,7 +1482,10 @@ impl Stage {
             );
         // The words come up as the call goes.
         let still_here = self.leaving.iter().filter_map(|tile| tile.motion).map(|motion| motion.opacity());
-        let words = words.opacity((1. - still_here.fold(0., f32::max)).powi(2));
+        let shown = (1. - still_here.fold(0., f32::max)).powi(2);
+        let words = words.opacity(shown);
+        let picture = ended::picture(reason, theme).opacity(shown);
+        let roomy = window.viewport_size().width >= px(720.);
         let top = if theme.bar_at == Edge::Top { px(theme.bar) } else { px(0.) };
         div()
             .flex_1()
@@ -1440,7 +1496,9 @@ impl Stage {
             .child(div().absolute().top(top).left_0().children(self.leaving.iter().filter_map(|tile| self.moving(tile))))
             // Level with the middle of the window, not of what the header leaves.
             .pb(px(theme.header))
+            .gap(px(48.))
             .child(words)
+            .when(roomy, |over| over.child(picture))
     }
 }
 

@@ -130,6 +130,7 @@ impl Stage {
     pub fn backdrop(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let close = |this: &mut Self, cx: &mut Context<Self>| {
             this.picker = None;
+            this.inviting = false;
             this.asked = None;
             this.drawing.inking = false;
             cx.notify();

@@ -4,7 +4,7 @@ use gpui::{Context, FontWeight, IntoElement, PromptButton, Rgba, Window, div, pr
 use crate::field::{self, field};
 use crate::link::Link;
 use crate::motion::Motion;
-use crate::{Device, Stage, host, layout};
+use crate::{Device, Stage, host, icon, layout};
 
 /// As many letters as the site takes.
 pub const LONGEST_NAME: usize = 40;
@@ -143,14 +143,14 @@ impl Stage {
         self.stir(cx);
     }
 
-    /// What to do about a microphone or camera we can't use.
-    fn missing(&self) -> Option<&'static str> {
+    /// A microphone or camera we can't use: what is missing, and where macOS lets us have it.
+    fn missing(&self) -> Option<(&'static str, &'static str)> {
         let gone = |device| device == Device::Unavailable;
         match (gone(self.mic), gone(self.camera)) {
             (false, false) => None,
-            (true, false) => Some("no mic? allow it in System Settings, under Privacy & Security."),
-            (false, true) => Some("no camera? allow it in System Settings, under Privacy & Security."),
-            (true, true) => Some("no mic or camera? allow them in System Settings, under Privacy & Security."),
+            (true, false) => Some(("no mic?", "Privacy_Microphone")),
+            (false, true) => Some(("no camera?", "Privacy_Camera")),
+            (true, true) => Some(("no mic or camera?", "Privacy_Camera")),
         }
     }
 
@@ -194,9 +194,15 @@ impl Stage {
                     .gap(px(6.))
                     // Lines the first icon up with the picture.
                     .ml(px(-10.))
-                    .children(self.switches(window, cx)),
+                    .children(self.switches(window, cx))
+                    .children(self.invite_button(window, cx).map(|invite| div().flex_1().flex().justify_end().child(invite))),
             )
-            .children(self.missing().map(|what| div().mt(px(4.)).text_color(theme.quiet).child(what)))
+            .children(self.missing().map(|(what, place)| {
+                let place = format!("x-apple.systempreferences:com.apple.preference.security?{place}");
+                div().mt(px(4.)).flex().gap(px(5.)).text_color(theme.quiet).child(what).child(
+                    link("allow", "allow it in System Settings").on_click(move |_, _, cx| cx.open_url(&place)),
+                )
+            }))
             .child(div().mt(px(14.)).text_color(theme.quiet).child("your name"))
             .child(
                 div()
@@ -216,43 +222,25 @@ impl Stage {
                     )
                     .child(go),
             )
-            .when(self.fresh, |below| {
-                below.child(
-                    div()
-                        .mt(px(12.))
-                        .flex()
-                        .gap(px(5.))
-                        .text_color(theme.quiet)
-                        .child("your link stays the same.")
-                        .child(
-                            link("renew", "get a new one")
-                                .on_click(cx.listener(|this, _, window, cx| this.renew(window, cx))),
-                        ),
-                )
-            })
             .child(
                 div()
-                    .mt(px(if self.fresh { 4. } else { 12. }))
+                    .mt(px(12.))
+                    .ml(px(-10.))
                     .flex()
-                    .gap(px(5.))
-                    .text_color(theme.quiet)
-                    .when_some(self.trouble, |line, trouble| {
-                        line.child(div().text_color(theme.leave).child(trouble))
-                    })
-                    .when(self.trouble.is_none(), |line| {
-                        line.child(match &self.invite {
-                            // Whose server it is, since anyone can send a link.
-                            Some(link) if !self.fresh => format!("on {}. not it?", link.host()),
-                            _ => "got a link?".into(),
-                        })
-                    })
-                    .child(link("paste", "open the one you copied").on_click(cx.listener(
+                    .items_center()
+                    .gap(px(8.))
+                    .child(self.button("paste", icon::LINK, "paste a link to join", theme.ink, false).on_click(cx.listener(
                         |this, _, window, cx| {
                             let copied = cx.read_from_clipboard().and_then(|item| item.text());
                             this.visit(&copied.unwrap_or_default(), window, cx);
                         },
-                    ))),
-            );
+                    )))
+                    // Whose server it is, since anyone can send a link.
+                    .children(self.invite.as_ref().filter(|_| !self.fresh).map(|link| {
+                        div().text_color(theme.quiet).child(format!("this one is on {}", link.host()))
+                    })),
+            )
+            .children(self.trouble.map(|trouble| div().mt(px(4.)).text_color(theme.leave).child(trouble)));
         div()
             .flex_1()
             .relative()
