@@ -59,6 +59,7 @@ fn main() {
             }
             call::Event::Sharing(sharing) => println!("sharing {sharing}"),
             call::Event::Said { id, text } => println!("said {id:?} {text:?}"),
+            call::Event::Drawn(mark) => println!("drawn {mark:?}"),
             call::Event::Unsaid(text) => println!("unsaid {text:?}"),
             call::Event::Shut(shut) => println!("shut {shut}"),
             call::Event::Locked { id, lock } => println!("locked {id} {lock:?}"),

@@ -1,6 +1,7 @@
 // Call core. Must not depend on GPUI, so it can run headless.
 mod ask;
 mod camera;
+mod draw;
 #[cfg(feature = "fake-camera")]
 mod fake_camera;
 #[cfg(feature = "fake-camera")]
@@ -39,6 +40,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::AbortHandle;
 
 pub use camera::Picture;
+pub use draw::Mark;
 use state::Input;
 pub use state::{Reason, State};
 use voice::{Voice, rms};
@@ -86,6 +88,8 @@ pub enum Event {
     Shut(bool),
     /// Someone wrote something: we did, without an id.
     Said { id: Option<String>, text: String },
+    /// Someone draws on a shared screen, or we do.
+    Drawn(Mark),
     /// What we wrote didn't get out.
     Unsaid(String),
     /// Why we can't see or hear someone, or None once we can.
@@ -189,6 +193,16 @@ impl Call {
         self.commands.send(Command::Say(text)).ok();
     }
 
+    /// Draws on the screen `on` shares, to a point across and down it, from 0 to 1.
+    pub fn draw(&self, on: String, to: (f32, f32)) {
+        self.commands.send(Command::Draw(on, to)).ok();
+    }
+
+    /// Ends the stroke.
+    pub fn lift(&self) {
+        self.commands.send(Command::Lift).ok();
+    }
+
     /// How large someone's video is on show. The server sends no more than that.
     pub fn watch(&self, id: String, view: View) {
         self.commands.send(Command::Watch(id, view)).ok();
@@ -212,6 +226,8 @@ impl Call {
 }
 
 enum Command {
+    Draw(String, (f32, f32)),
+    Lift,
     Enter(Entry),
     Leave,
     Mic(bool),
@@ -651,6 +667,7 @@ async fn run(
     let mut give_up = tokio::time::Instant::now();
     let mut tasks: HashMap<String, Vec<AbortHandle>> = HashMap::new();
     let mut share: Option<share::Share> = None;
+    let mut pen: Option<draw::Pen> = None;
     loop {
         let input = tokio::select! {
             event = events.recv() => match event {
@@ -670,6 +687,17 @@ async fn run(
                     if publication.source() == TrackSource::Screenshare && share.is_none() =>
                 {
                     tokio::spawn(async move { participant.unpublish_track(&publication.sid()).await.ok() });
+                    continue;
+                }
+                Some(RoomEvent::TextStreamOpened { reader, topic, participant_identity }) if topic == draw::TOPIC => {
+                    let reader = reader.take().filter(|reader| {
+                        // As with the chat.
+                        !sealed || reader.info().encryption_type != EncryptionType::None
+                    });
+                    if let Some(reader) = reader {
+                        let us = room.local_participant().identity().to_string();
+                        tokio::spawn(draw::follow(reader, participant_identity.to_string(), us, tx.clone()));
+                    }
                     continue;
                 }
                 Some(event) => match handle(event, &tx, &mut tasks, sealed, started) {
@@ -712,6 +740,14 @@ async fn run(
                 }
                 Some(Command::Say(text)) => {
                     tokio::spawn(say(room.local_participant(), text, tx.clone()));
+                    continue;
+                }
+                Some(Command::Draw(on, to)) => {
+                    pen.get_or_insert_with(|| draw::start(&room, on, tx.clone())).send(to).ok();
+                    continue;
+                }
+                Some(Command::Lift) => {
+                    pen = None;
                     continue;
                 }
                 Some(Command::WatchShares(on)) => {
@@ -834,7 +870,7 @@ fn early(command: Option<Command>, join: &mut Join, devices: &mut Devices) -> bo
             join.camera = on;
         }
         Some(Command::Device(command)) => devices.handle(command),
-        Some(Command::Watch(..) | Command::WatchShares(_) | Command::Share(_) | Command::Lock(_) | Command::Remove(_) | Command::Say(_)) => {}
+        Some(Command::Draw(..) | Command::Lift | Command::Watch(..) | Command::WatchShares(_) | Command::Share(_) | Command::Lock(_) | Command::Remove(_) | Command::Say(_)) => {}
         Some(Command::Leave) | None => return false,
     }
     true
