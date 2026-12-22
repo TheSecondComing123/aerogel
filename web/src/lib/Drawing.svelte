@@ -1,9 +1,16 @@
 <script lang="ts">
-	import { COLORS, curve, type Point } from './draw.ts';
+	import { COLORS, type Point, shape, width } from './draw.ts';
 	import type { Stroke } from './call.svelte.ts';
 
-	type Props = { strokes: Stroke[]; draw: (point: Point) => void; lift: () => void };
-	let { strokes, draw, lift }: Props = $props();
+	type Props = {
+		strokes: Stroke[];
+		/** How big the picture is. */
+		w: number;
+		h: number;
+	 	draw: (point: Point) => void;
+		lift: () => void;
+	};
+	let { strokes, w, h, draw, lift }: Props = $props();
 
 	let down = false;
 
@@ -30,17 +37,16 @@
 <!-- A click here leaves the keyboard where it was. -->
 <svg
 	role="presentation"
-	viewBox="0 0 1 1"
-	preserveAspectRatio="none"
+	viewBox="0 0 {w} {h}"
 	onmousedown={(event) => event.preventDefault()}
 	onpointerdown={press}
 	onpointermove={(event) => down && event.isPrimary && point(event)}
 	onlostpointercapture={end}
 >
-	{#each strokes.map((stroke) => ({ ...stroke, d: curve(stroke.points) })) as { id, d, color, fading } (id)}
+	{#each strokes.map((stroke) => ({ ...stroke, d: shape(stroke.look, stroke.points, w, h) })) as { id, d, look, fading } (id)}
 		<g class={{ fading }}>
-			<path {d} class="edge" />
-			<path {d} stroke={COLORS[color % COLORS.length]} />
+			{#if look.tool !== 'marker'}<path {d} class="edge" stroke-width={width(look) + 3} />{/if}
+			<path {d} class={look.tool} stroke={COLORS[look.color]} stroke-width={width(look)} />
 		</g>
 	{/each}
 </svg>
@@ -57,16 +63,17 @@
 
 	path {
 		fill: none;
-		stroke-width: 4px;
 		stroke-linecap: round;
 		stroke-linejoin: round;
-		vector-effect: non-scaling-stroke;
 	}
 
 	/* Or orange is lost on orange. */
 	.edge {
 		stroke: #fff;
-		stroke-width: 7px;
+	}
+
+	.marker {
+		opacity: 0.4;
 	}
 
 	g {

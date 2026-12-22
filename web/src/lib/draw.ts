@@ -1,5 +1,5 @@
 /**
- * Drawing on a shared screen. Each stroke is a text stream of its own, encrypted like the chat,
+ * Drawing on a shared screen. Each line is a text stream of its own, encrypted like the chat,
  * with the points as they come. crates/call/src/draw.rs does the same.
  */
 import type { LocalParticipant, TextStreamReader } from 'livekit-client';
@@ -9,9 +9,9 @@ export const DRAW = 'draw';
 export const COLORS = ['#fe640b', '#1e66f5', '#40a02b', '#ea76cb', '#df8e1d', '#179299'];
 /** How often what was drawn since goes out. */
 const EVERY = 33;
-/** A mouse held still says so this often, so that its stroke stays. */
+/** A mouse held still says so this often, so that its line stays. */
 const STILL = 1000;
-/** The most points in one stroke, whoever sends it. */
+/** The most points in one line, whoever sends it. */
 const MOST = 5000;
 /** Points are whole numbers from 0 to this, across and down the picture. */
 const SCALE = 10_000;
@@ -20,41 +20,108 @@ const SCALE = 10_000;
 export type Point = [number, number];
 type Add = (points: Point[]) => void;
 
+export const TOOLS = ['pen', 'marker', 'arrow', 'box'] as const;
+export type Tool = (typeof TOOLS)[number];
+
+export type Look = {
+	tool: Tool;
+	color: number;
+	thick: boolean;
+	/** It doesn't fade. */
+	keep: boolean;
+};
+
+export type Mark = {
+	/** Whose screen it is on. */
+	on: string;
+	/** Tells apart the lines of whoever draws them. */
+	line: number;
+	look: Look;
+};
+
+/** One line, all by whoever says so, or everything, which only whoever shares the screen can. */
+export type Cut = number | 'mine' | 'all';
+
+export type Said = Mark | { on: string; cut: Cut } | { ask: true };
+
 export type Pen = { add: (point: Point) => void; lift: () => void };
 
-/** A stroke of ours on the screen `on` shares, until lifted. */
-export function start(us: LocalParticipant, on: string, color: number, add: Add): Pen {
-	const unsent: Point[] = [];
-	let last: Point | undefined;
-	let at = Date.now();
-	let over = false;
-	const draw = (point: Point) => {
-		unsent.push((last = point));
-		at = Date.now();
-		// We see our own at once.
-		add([point]);
-	};
-	const send = async () => {
-		const writer = await us.streamText({ topic: DRAW, attributes: { on, color: String(color) } });
-		while (!over || unsent.length) {
-			if (!over && last && Date.now() - at > STILL) draw(last);
-			if (unsent.length) await writer.write(write(unsent.splice(0)));
-			await new Promise((done) => setTimeout(done, EVERY));
-		}
-		await writer.close();
-	};
-	send().catch(console.error);
-	return { add: draw, lift: () => (over = true) };
+/** From one point to another, whatever the way. */
+export const isShape = (tool: Tool) => tool === 'arrow' || tool === 'box';
+
+/** Sends what we draw, one thing after another. */
+export class Desk {
+	readonly us: LocalParticipant;
+	#sent = Promise.resolve();
+
+	constructor(us: LocalParticipant) {
+		this.us = us;
+	}
+
+	#next(job: () => Promise<void>) {
+		this.#sent = this.#sent.then(job).catch(console.error);
+	}
+
+	#open(mark: Mark, to?: string) {
+		return this.us.streamText({ topic: DRAW, attributes: describe(mark), destinationIdentities: to ? [to] : [] });
+	}
+
+	/** A line of ours, until lifted. */
+	start(mark: Mark, add: Add): Pen {
+		let unsent: Point[] = [];
+		let last: Point | undefined;
+		let at = Date.now();
+		let over = false;
+		const draw = (point: Point) => {
+			unsent.push((last = point));
+			at = Date.now();
+			// We see our own at once.
+			add([point]);
+		};
+		this.#next(async () => {
+			const writer = await this.#open(mark);
+			while (!over || unsent.length) {
+				if (!over && last && Date.now() - at > STILL) draw(last);
+				if (isShape(mark.look.tool) && unsent.length > 2) unsent = [unsent[0], unsent.at(-1)!];
+				if (unsent.length) await writer.write(write(unsent.splice(0)));
+				await new Promise((done) => setTimeout(done, EVERY));
+			}
+			await writer.close();
+		});
+		return { add: draw, lift: () => (over = true) };
+	}
+
+	/** Sends a line once more, to one person or to all. Whoever has it already won't notice. */
+	again(mark: Mark, points: Point[], to?: string) {
+		this.#next(async () => {
+			const writer = await this.#open(mark, to);
+			// In small pieces, or the SDK would cut it anywhere, inside a number too.
+			for (let i = 0; i < points.length; i += 500) await writer.write(write(points.slice(i, i + 500)));
+			await writer.close();
+		});
+	}
+
+	cut(on: string, cut: Cut) {
+		this.#say({ on, cut: String(cut) });
+	}
+
+	/** Has everyone send the lines of theirs that stay. */
+	ask() {
+		this.#say({ ask: '1' });
+	}
+
+	#say(attributes: Record<string, string>) {
+		this.#next(async () => void (await this.us.sendText(' ', { topic: DRAW, attributes })));
+	}
 }
 
-/** Someone else's stroke. `begin` gets whose screen it is on, and its color. */
-export async function follow(reader: TextStreamReader, begin: (on: string, color: number) => Add) {
-	const { on, color } = reader.info.attributes ?? {};
+/** Something about drawing from someone else. A line needs somewhere for its points to go. */
+export async function hear(reader: TextStreamReader, by: string, take: (said: Said) => Add | void) {
 	// Unencrypted (0) it could be from anyone.
-	if (!reader.info.encryptionType || !on || !/^\d{1,4}$/.test(color))
-		// Or the SDK would keep everything they go on to send.
-		return void reader[Symbol.asyncIterator]().return();
-	const add = begin(on, Number(color));
+	const said = reader.info.encryptionType ? understand(reader.info.attributes ?? {}, by) : undefined;
+	const add = said && take(said);
+	// Or the SDK would keep everything they go on to send.
+	if (!add) return void reader[Symbol.asyncIterator]().return();
 	let left = MOST;
 	for await (const text of reader) {
 		const points = read(text);
@@ -62,6 +129,33 @@ export async function follow(reader: TextStreamReader, begin: (on: string, color
 		if (left < 0) return;
 		add(points);
 	}
+}
+
+export function describe({ on, line, look }: Mark): Record<string, string> {
+	const flag = (set: boolean) => (set ? '1' : '0');
+	return {
+		on,
+		line: String(line),
+		tool: look.tool,
+		color: String(look.color),
+		thick: flag(look.thick),
+		keep: flag(look.keep)
+	};
+}
+
+export function understand(said: Record<string, string>, by: string): Said | undefined {
+	const { ask, on, cut, line } = said;
+	const whole = /^\d{1,15}$/;
+	if (ask) return { ask: true };
+	if (!on) return;
+	if (cut !== undefined) {
+		if (cut === 'mine' || (cut === 'all' && by === on)) return { on, cut };
+		return whole.test(cut) ? { on, cut: Number(cut) } : undefined;
+	}
+	const tool = TOOLS.find((tool) => tool === said.tool);
+	if (!tool || !whole.test(line) || !/^\d$/.test(said.color) || !COLORS[Number(said.color)]) return;
+	const look = { tool, color: Number(said.color), thick: said.thick === '1', keep: said.keep === '1' };
+	return { on, line: Number(line), look };
 }
 
 export function write(points: Point[]) {
@@ -76,13 +170,35 @@ export function read(text: string): Point[] {
 	]);
 }
 
-/** A curve past the points, or a dot. */
-export function curve(points: Point[]) {
-	if (!points.length) return '';
-	let path = `M${points[0]}`;
+/** How wide a line is, in pixels. */
+export function width({ tool, thick }: Look) {
+	if (tool === 'marker') return thick ? 24 : 14;
+	return thick ? 8 : 4;
+}
+
+/** The path of a line on a picture this big. A click is a dot. */
+export function shape(look: Look, line: Point[], w: number, h: number) {
+	if (!line.length) return '';
+	const points = line.map(([x, y]): Point => [x * w, y * h]);
+	const [from, to] = [points[0], points.at(-1)!];
+	if (points.length === 1) return `M${from}L${from}`;
+	if (look.tool === 'box') return `M${from}H${to[0]}V${to[1]}H${from[0]}Z`;
+	if (look.tool === 'arrow') return `M${from}L${to}${head(from, to, width(look))}`;
+	let path = `M${from}`;
 	for (let i = 1; i < points.length - 1; i++) {
 		const [[x, y], [nx, ny]] = [points[i], points[i + 1]];
 		path += `Q${x},${y} ${(x + nx) / 2},${(y + ny) / 2}`;
 	}
-	return `${path}L${points.at(-1)}`;
+	return `${path}L${to}`;
+}
+
+/** The two strokes at an arrow's end. */
+function head([fx, fy]: Point, [x, y]: Point, width: number) {
+	const [dx, dy] = [fx - x, fy - y];
+	const length = Math.hypot(dx, dy);
+	if (!length) return '';
+	const scale = Math.min(4 * width + 8, length) / length;
+	const [sin, cos] = [Math.sin((28 * Math.PI) / 180), Math.cos((28 * Math.PI) / 180)];
+	const wing = (sin: number) => [x + (dx * cos - dy * sin) * scale, y + (dx * sin + dy * cos) * scale];
+	return `M${wing(sin)}L${x},${y}L${wing(-sin)}`;
 }

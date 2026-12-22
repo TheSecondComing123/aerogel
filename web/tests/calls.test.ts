@@ -212,6 +212,93 @@ test('the buttons hold still', async () => {
 	await Promise.all([ana.context().close(), ben.context().close()]);
 });
 
+const tool = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
+
+/** Draws from one place in the picture to another, and lets go. */
+async function stroke(page: Page, [x, y, tx, ty]: number[]) {
+	const box = (await page.locator('.over').boundingBox())!;
+	await page.mouse.move(box.x + x * box.width, box.y + y * box.height);
+	await page.mouse.down();
+	await page.mouse.move(box.x + tx * box.width, box.y + ty * box.height, { steps: 8 });
+	assert.equal(await page.locator('.tools.aside').count(), 1, 'out of the way');
+	await page.mouse.up();
+}
+
+/** Waits until this many lines are left. */
+const lines = (page: Page, n: number) =>
+	page.waitForFunction((n) => document.querySelectorAll('.over g').length === n, n);
+
+test('what we draw with can be picked, and lines can stay', async () => {
+	const url = link();
+	const [ana, ben] = await Promise.all([join(url, 'Ana'), join(url, 'Ben')]);
+	await Promise.all([ana, ben].map((page) => page.locator('.place .name').nth(1).waitFor()));
+	assert.equal(await ana.locator('.tools').count(), 0);
+	await share(ben);
+	await Promise.all([ana, ben].map((page) => page.locator('.over svg').waitFor()));
+
+	await click(ana, 'chat');
+	await ana.keyboard.type('hi');
+	await tool(ana, 'arrow').click();
+	await tool(ana, 'color and thickness').click();
+	if (process.env.SHOTS) await ana.screenshot({ path: `${process.env.SHOTS}/tools-inks.png` });
+	// Only closes them.
+	await ana.locator('.over').click({ position: { x: 30, y: 30 }, force: true });
+	assert.equal(await ana.locator('.inks').count(), 0);
+	assert.equal(await ana.locator('.over g').count(), 0);
+	await tool(ana, 'color and thickness').click();
+	await tool(ana, 'green').click();
+	await tool(ana, 'keep lines').click();
+	await ana.keyboard.type(' there');
+	assert.equal(await draft(ana), 'hi there', 'the message keeps the keyboard');
+	await stroke(ana, [0.1, 0.2, 0.4, 0.7]);
+	await tool(ana, 'box').click();
+	await stroke(ana, [0.5, 0.2, 0.9, 0.7]);
+	await tool(ana, 'highlighter').click();
+	await tool(ana, 'keep lines').click();
+	await stroke(ana, [0.1, 0.9, 0.4, 0.9]);
+	await lines(ben, 3);
+	const green = await ben.locator('.over g path[stroke]').evaluateAll((all) => all.map((path) => path.getAttribute('stroke')));
+	assert.deepEqual(green, ['#40a02b', '#40a02b', '#40a02b']);
+	if (process.env.SHOTS) await ben.screenshot({ path: `${process.env.SHOTS}/tools-ben.png` });
+	await ana.waitForTimeout(4200);
+	await Promise.all([lines(ana, 2), lines(ben, 2)]);
+
+	const cleo = await join(url, 'Cleo');
+	await lines(cleo, 2);
+	const paths = (page: Page) => page.locator('.over .arrow').getAttribute('d');
+	assert.match((await paths(cleo))!, /^M.*L.*M.*L.*L/, 'the arrow with its head');
+	assert.ok(await tool(cleo, 'undo').isDisabled(), "she can't undo what isn't hers");
+	await tool(cleo, 'keep lines').click();
+	await stroke(cleo, [0.5, 0.1, 0.6, 0.1]);
+	await Promise.all([ana, ben, cleo].map((page) => lines(page, 3)));
+
+	await tool(ana, 'undo').click();
+	await Promise.all([ana, ben, cleo].map((page) => lines(page, 2)));
+	assert.equal(await ben.locator('.over .box').count(), 0);
+	await tool(ana, 'clear my lines').click();
+	await Promise.all([ana, ben, cleo].map((page) => lines(page, 1)));
+	await stroke(ana, [0.1, 0.2, 0.4, 0.7]);
+	await tool(ben, 'clear everything').click();
+	await Promise.all([ana, ben, cleo].map((page) => lines(page, 0)));
+
+	await stroke(cleo, [0.5, 0.1, 0.6, 0.1]);
+	await lines(ben, 1);
+	await click(cleo, 'leave');
+	await Promise.all([lines(ana, 0), lines(ben, 0)]);
+
+	await ana.setViewportSize({ width: 360, height: 640 });
+	await click(ana, 'chat');
+	await ana.waitForTimeout(300);
+	const [tools, place] = await Promise.all(
+		['.tools', '.place:has(.tools)'].map(async (at) => (await ana.locator(at).boundingBox())!)
+	);
+	assert.ok(tools.x >= place.x && tools.x + tools.width <= place.x + place.width, 'they fit a phone');
+	if (process.env.SHOTS) await ana.screenshot({ path: `${process.env.SHOTS}/tools-small.png` });
+	await ana.reload();
+	assert.deepEqual(await ana.evaluate(() => JSON.parse(localStorage.draw)), { tool: 'marker', thick: false, color: 2 });
+	await Promise.all([ana, ben, cleo].map((page) => page.context().close()));
+});
+
 test('everyone can draw on a shared screen', async () => {
 	const url = link();
 	const [ana, ben, cleo] = await Promise.all([join(url, 'Ana'), join(url, 'Ben'), join(url, 'Cleo')]);

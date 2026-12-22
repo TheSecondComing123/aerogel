@@ -13,6 +13,7 @@
 	import { beside, people, SHOWN, withShare } from '#lib/layout.ts';
 	import { keyIn } from '#lib/link.ts';
 	import Tile from '#lib/Tile.svelte';
+	import Tools from '#lib/Tools.svelte';
 	import type { PageProps } from './$types';
 
 	let { params }: PageProps = $props();
@@ -79,7 +80,7 @@
 
 	/** A click leaves the keyboard where it was: in the message, or free for space to talk. */
 	function stay(event: MouseEvent) {
-		if ((event.target as Element).closest('button, a')) event.preventDefault();
+		if ((event.target as Element).closest('button, a, .tools')) event.preventDefault();
 	}
 
 	function focus(element: HTMLElement) {
@@ -173,9 +174,11 @@
 			{#if call.shown}
 				<div class="place" style:width="{screen.w}px" style:height="{screen.h}px">
 					<Tile video={call.shown.track}>
-						{#snippet over()}
+						{#snippet over(w, h)}
 							{#key call.shown?.id}
 								<Drawing
+									{w}
+									{h}
 									strokes={call.strokes.filter((stroke) => stroke.on === call.shown?.id)}
 									draw={(point) => call.draw(point)}
 									lift={() => call.lift()}
@@ -183,6 +186,7 @@
 							{/key}
 						{/snippet}
 					</Tile>
+					<Tools {call} />
 				</div>
 			{/if}
 			{#each seats as { x, y, w, h, person } (person?.id ?? 'us')}

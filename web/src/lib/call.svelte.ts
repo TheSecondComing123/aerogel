@@ -15,7 +15,7 @@ import {
 } from 'livekit-client';
 import { SvelteSet } from 'svelte/reactivity';
 import { readDoor } from './door.ts';
-import { DRAW, follow, type Pen, type Point, start } from './draw.ts';
+import { COLORS, type Cut, Desk, DRAW, hear, isShape, type Look, type Mark, type Pen, type Point, type Said, type Tool, TOOLS } from './draw.ts';
 import { address } from './link.ts';
 import { pieces, type Piece } from './math.ts';
 import E2EEWorker from 'livekit-client/e2ee-worker?worker';
@@ -45,20 +45,30 @@ export type Message = {
 	lost?: boolean;
 };
 
-export type Stroke = {
+export type Stroke = Mark & {
 	id: number;
-	/** Whose screen it is on. */
-	on: string;
-	color: number;
+	/** Who drew it. */
+	by: string;
 	points: Point[];
 	fading: boolean;
 };
 
-/** How long a stroke stays, and then takes to fade. */
+/** What we draw with. */
+type Pick = {
+	tool: Tool;
+	thick: boolean;
+	/** None until one is picked. */
+	color?: number;
+};
+
+/** How long a line stays, and then takes to fade. */
 const STAYS = 3000;
 const FADES = 500;
-/** A limit on what someone can make us draw. */
+/** Limits on what someone can make us draw: in all, and what stays of one person's. */
 const STROKES = 200;
+const KEEPS = 30;
+/** How often someone can have us send everything again. */
+const AGAIN = 5000;
 
 /** What the chat's text streams are called, in the app too. */
 const CHAT = 'chat';
@@ -82,6 +92,15 @@ const REFUSED: Record<number, string> = {
 };
 
 class Refused extends Error {}
+
+function picked(): Pick {
+	try {
+		const { tool, thick, color } = JSON.parse(localStorage.getItem('draw') ?? '{}');
+		return { tool: TOOLS.includes(tool) ? tool : 'pen', thick: !!thick, color: COLORS[color] && color };
+	} catch {
+		return { tool: 'pen', thick: false };
+	}
+}
 
 /** One visit to a call: getting ready, being in it, and how it ended. */
 export class Call {
@@ -121,6 +140,11 @@ export class Call {
 	screen = $state.raw<Track>();
 	/** What is drawn on shared screens. */
 	strokes = $state.raw<Stroke[]>([]);
+	pick = $state.raw(picked());
+	/** What we draw doesn't fade. */
+	keep = $state(false);
+	/** Our pen is down. */
+	drawing = $state(false);
 	/** Who shares theirs. Only one is shown; two people can start at the same moment. */
 	readonly sharer = $derived(this.others.find((person) => person.screen));
 	readonly canShare = !!navigator.mediaDevices?.getDisplayMedia;
@@ -134,8 +158,17 @@ export class Call {
 	/** The last token we were given, to come back as the same person. */
 	#last?: string;
 	#gone = false;
+	#desk?: Desk;
 	#pen?: Pen;
+	/** Counts our lines, and everyone's. */
 	#drawn = 0;
+	#strokes = 0;
+	/** Whose screens were shared when we last looked. */
+	#shared = new Set<string>();
+	/** When we last sent someone our lines. */
+	#answered = new Map<string, number>();
+	/** Who gets them once our line is done. */
+	#waiting: string[] = [];
 	/** Counts goes at the camera and microphone, so a late answer can't turn them on again. */
 	#turn = 0;
 	#ready = Promise.resolve();
@@ -236,32 +269,110 @@ export class Call {
 			: this.screen && { id: this.#room!.localParticipant.identity, track: this.screen }
 	);
 
+	/** The color picked, or else by place among everyone here, so that no two people have the same. */
+	readonly color = $derived(
+		this.pick.color ??
+			this.others.filter((person) => person.id < this.#room!.localParticipant.identity).length % COLORS.length
+	);
+
+	/** Lines of ours that stay, on the screen on show. */
+	readonly ours = $derived(
+		this.strokes.filter(({ on, by, look }) => look.keep && on === this.shown?.id && by === this.#desk?.us.identity)
+	);
+
+	/** Picks what to draw with, for the next call too. */
+	choose(change: Partial<Pick>) {
+		this.pick = { ...this.pick, ...change };
+		localStorage.setItem('draw', JSON.stringify(this.pick));
+	}
+
 	/** Draws on the screen on show, to there. */
 	draw(point: Point) {
-		if (!this.#pen && this.shown && this.#room) {
-			const us = this.#room.localParticipant;
-			// By place among everyone here, so that no two people draw in the same color.
-			const color = this.others.filter((person) => person.id < us.identity).length;
-			this.#pen = start(us, this.shown.id, color, this.#stroke(this.shown.id, color));
+		if (!this.#pen && this.shown && this.#desk) {
+			const { tool, thick } = this.pick;
+			const look = { tool, thick, color: this.color, keep: this.keep };
+			const mark = { on: this.shown.id, line: this.#drawn++, look };
+			this.#pen = this.#desk.start(mark, this.#stroke(this.#desk.us.identity, mark));
+			this.drawing = true;
 		}
 		this.#pen?.add(point);
 	}
 
-	/** Ends the stroke. */
+	/** Ends the line. */
 	lift() {
 		this.#pen?.lift();
 		this.#pen = undefined;
+		this.drawing = false;
+		for (const id of this.#waiting.splice(0)) this.#again(id);
 	}
 
-	/** A new stroke, to add points to. It goes once nothing has been added for a while. */
-	#stroke(on: string, color: number) {
-		const id = this.#drawn++;
+	undo() {
+		const last = this.ours.at(-1);
+		if (last) this.#cut(last.by, last.on, last.line, true);
+	}
+
+	/** Ours, or everything if it is our screen. */
+	clear() {
+		const us = this.#desk?.us.identity;
+		if (us && this.shown) this.#cut(us, this.shown.id, this.shown.id === us ? 'all' : 'mine', true);
+	}
+
+	#cut(by: string, on: string, cut: Cut, tell = false) {
+		this.strokes = this.strokes.filter(
+			(stroke) => stroke.on !== on || (cut !== 'all' && (stroke.by !== by || (cut !== 'mine' && stroke.line !== cut)))
+		);
+		if (tell) this.#desk?.cut(on, cut);
+	}
+
+	/** Sends our lines that stay to someone new, or to all. */
+	#again(to?: string) {
+		for (const { by, look, on, line, points } of this.strokes)
+			if (look.keep && by === this.#desk?.us.identity) this.#desk.again({ on, line, look }, points, to);
+	}
+
+	#hear(by: string, said: Said) {
+		if ('cut' in said) return this.#cut(by, said.on, said.cut);
+		if ('line' in said) return this.#stroke(by, said);
+		if (Date.now() - (this.#answered.get(by) ?? 0) < AGAIN) return;
+		this.#answered.set(by, Date.now());
+		// The line being drawn would be cut short.
+		if (this.#pen) this.#waiting.push(by);
+		else this.#again(by);
+	}
+
+	/** Forgets what was drawn on a screen no longer shared, or by someone who left. */
+	#tidy(room: Room) {
+		const sharing = new Set(
+			[room.localParticipant, ...room.remoteParticipants.values()]
+				.filter((person) => person.getTrackPublication(Track.Source.ScreenShare))
+				.map((person) => person.identity)
+		);
+		const ended = [...this.#shared].filter((id) => !sharing.has(id));
+		const stays = ({ on, by }: Stroke) =>
+			!ended.includes(on) && (by === room.localParticipant.identity || room.remoteParticipants.has(by));
+		if (!this.strokes.every(stays)) this.strokes = this.strokes.filter(stays);
+		if (ended.length) this.keep = false;
+		// Of the lines on it, only those to come would reach us.
+		if ([...sharing].some((id) => id !== room.localParticipant.identity && !this.#shared.has(id))) this.#desk?.ask();
+		this.#shared = sharing;
+	}
+
+	/** A new line, to add points to. Unless it stays, it goes once nothing has been added for a while. */
+	#stroke(by: string, { on, line, look }: Mark) {
+		const id = this.#strokes++;
 		const change = (change: Partial<Stroke>) =>
 			(this.strokes = this.strokes.map((stroke) => (stroke.id === id ? { ...stroke, ...change } : stroke)));
-		this.strokes = [...this.strokes.slice(1 - STROKES), { id, on, color, points: [], fading: false }];
+		// It may be sent once more.
+		const before = this.strokes.filter((stroke) => stroke.by !== by || stroke.line !== line);
+		const drop = (stroke: Stroke) => before.splice(before.indexOf(stroke), 1);
+		const theirs = before.filter((stroke) => stroke.look.keep && stroke.by === by);
+		if (look.keep && theirs.length >= KEEPS) drop(theirs[0]);
+		if (before.length >= STROKES) drop(before.find((stroke) => !stroke.look.keep) ?? before[0]);
+		this.strokes = [...before, { id, by, on, line, look, points: [], fading: false }];
 		let points: Point[] = [];
 		let timer: ReturnType<typeof setTimeout>;
 		const rest = () => {
+			if (look.keep) return;
 			clearTimeout(timer);
 			timer = setTimeout(() => {
 				change({ fading: true });
@@ -271,6 +382,7 @@ export class Call {
 		rest();
 		return (more: Point[]) => {
 			points = [...points, ...more];
+			if (isShape(look.tool) && points.length > 2) points = [points[0], points.at(-1)!];
 			change({ points, fading: false });
 			rest();
 		};
@@ -346,6 +458,7 @@ export class Call {
 			publishDefaults: { videoCodec: 'h264' }
 		});
 		this.#room = room;
+		this.#desk = new Desk(room.localParticipant);
 		await room.setE2EEEnabled(true);
 		this.#locked.clear();
 
@@ -383,6 +496,10 @@ export class Call {
 			.on(RoomEvent.Reconnected, () => {
 				this.stage = { at: 'call', back: true };
 				look();
+				// We may have missed lines, and others may have missed ours.
+				this.strokes = this.strokes.filter((stroke) => stroke.by === room.localParticipant.identity);
+				this.#again();
+				this.#desk?.ask();
 			})
 			.on(RoomEvent.Disconnected, (reason) => this.#over(reason));
 
@@ -396,8 +513,8 @@ export class Call {
 			this.#add({ id: identity, name: room.remoteParticipants.get(identity)?.name || 'someone', text });
 		});
 
-		room.registerTextStreamHandler(DRAW, (reader) =>
-			follow(reader, (on, color) => this.#stroke(on, color)).catch(console.error)
+		room.registerTextStreamHandler(DRAW, (reader, { identity }) =>
+			hear(reader, identity, (said) => this.#hear(identity, said)).catch(console.error)
 		);
 
 		if (this.#gone) return;
@@ -426,6 +543,7 @@ export class Call {
 	#look(room: Room) {
 		this.#take(room);
 		this.#lookAtUs();
+		this.#tidy(room);
 		const person = (p: Participant): Person => {
 			const camera = p.getTrackPublication(Track.Source.Camera);
 			const screen = p.getTrackPublication(Track.Source.ScreenShare);
@@ -496,6 +614,9 @@ export class Call {
 		this.lift();
 		this.screen = undefined;
 		this.strokes = [];
+		this.keep = false;
+		this.#shared.clear();
+		this.#answered.clear();
 		this.others = [];
 		this.messages = [];
 		this.written = 0;

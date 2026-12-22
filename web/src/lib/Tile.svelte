@@ -12,7 +12,7 @@
 		muted?: boolean;
 		talking?: boolean;
 		/** Lies over the picture, without the bars beside it. */
-		over?: Snippet;
+		over?: Snippet<[w: number, h: number]>;
 	};
 	let { name, video, mirrored = false, muted = false, talking = false, over }: Props = $props();
 
@@ -43,7 +43,7 @@
 			onresize={(e) => (picture = { w: e.currentTarget.videoWidth, h: e.currentTarget.videoHeight })}
 		></video>
 		{#if over && picture.w}
-			<div class="over" style:width="{picture.w * scale}px" style:height="{picture.h * scale}px">{@render over()}</div>
+			<div class="over" style:width="{picture.w * scale}px" style:height="{picture.h * scale}px">{@render over(picture.w * scale, picture.h * scale)}</div>
 		{/if}
 	{/if}
 	{#if name}

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { curve, read, write } from './draw.ts';
+import { describe, type Look, read, shape, understand, write } from './draw.ts';
 import { beside, people, withShare } from './layout.ts';
 import { address, keyIn } from './link.ts';
 import { pieces } from './math.ts';
@@ -71,5 +71,32 @@ test('reads the strokes it writes', () => {
 	assert.equal(write([[0, 1], [0.25, 2]]), '0,10000 2500,10000 ');
 	assert.deepEqual(read('0,10000 2500,99999 '), [[0, 1], [0.25, 1]]);
 	assert.deepEqual(read('1 a,2 -1,5 ,  7,NaN'), []);
-	assert.equal(curve([[0, 1]]), 'M0,1L0,1');
+});
+
+test('takes only what it knows about drawing', () => {
+	const look: Look = { tool: 'arrow', color: 5, thick: true, keep: false };
+	const good = describe({ on: 'ana', line: 7, look });
+	assert.deepEqual(understand(good, 'ben'), { on: 'ana', line: 7, look });
+	for (const [key, value] of [['tool', 'gun'], ['color', '6'], ['color', '-1'], ['line', 'x'], ['on', '']]) {
+		assert.equal(understand({ ...good, [key]: value }, 'ben'), undefined, `${key} ${value}`);
+		const { [key]: _, ...without } = good;
+		assert.equal(understand(without, 'ben'), undefined, `no ${key}`);
+	}
+	assert.deepEqual(understand({ on: 'ana', cut: '12' }, 'ben'), { on: 'ana', cut: 12 });
+	assert.deepEqual(understand({ on: 'ana', cut: 'mine' }, 'ben'), { on: 'ana', cut: 'mine' });
+	assert.deepEqual(understand({ on: 'ana', cut: 'all' }, 'ana'), { on: 'ana', cut: 'all' });
+	assert.equal(understand({ on: 'ana', cut: 'all' }, 'ben'), undefined);
+	assert.equal(understand({ on: 'ana', cut: '' }, 'ana'), undefined);
+});
+
+test('draws dots, curves, boxes and arrows', () => {
+	const look = (tool: Look['tool']): Look => ({ tool, color: 0, thick: false, keep: false });
+	assert.equal(shape(look('pen'), [], 100, 100), '');
+	assert.equal(shape(look('arrow'), [[0, 1]], 100, 50), 'M0,50L0,50');
+	assert.equal(shape(look('box'), [[0, 0], [1, 1]], 100, 50), 'M0,0H100V50H0Z');
+	assert.equal(shape(look('pen'), [[0, 0], [0.5, 0], [1, 1]], 100, 50), 'M0,0Q50,0 75,25L100,50');
+	const arrow = shape(look('arrow'), [[0, 0], [1, 0]], 100, 50);
+	// The same as in crates/app/src/draw.rs.
+	assert.equal(arrow.replace(/[\d.-]+/g, (n) => String(Math.round(Number(n)))), 'M0,0L100,0M79,-11L100,0L79,11');
+	assert.equal(shape(look('arrow'), [[0, 0], [0, 0]], 100, 50), 'M0,0L0,0');
 });
