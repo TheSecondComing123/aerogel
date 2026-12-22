@@ -2,12 +2,12 @@
 use gpui::{AnyWindowHandle, App, Entity, KeyBinding, Menu, MenuItem, Window, actions};
 
 use crate::link::Link;
-use crate::{Device, Stage, host};
+use crate::{Device, Stage, host, settings};
 
 actions!(
     aerogel,
     [
-        CheckForUpdates, Hide, HideOthers, ShowAll, Quit, ToggleMic, ToggleCamera, NewCall, NewLink, CopyInvite, Fold, Chime, ShareScreen, LockCall, Leave, Minimize, Zoom,
+        CheckForUpdates, Hide, HideOthers, ShowAll, Quit, ToggleMic, ToggleCamera, NewCall, NewLink, CopyInvite, Settings, ShareScreen, LockCall, Leave, Minimize, Zoom,
         FullScreen, Close
     ]
 );
@@ -24,8 +24,6 @@ struct Look {
     sharing: bool,
     hosting: bool,
     shut: bool,
-    folds: bool,
-    chimes: bool,
 }
 
 pub fn install(stage: &Entity<Stage>, window: AnyWindowHandle, cx: &mut App) {
@@ -40,6 +38,7 @@ pub fn install(stage: &Entity<Stage>, window: AnyWindowHandle, cx: &mut App) {
         KeyBinding::new("cmd-m", Minimize, None),
         KeyBinding::new("ctrl-cmd-f", FullScreen, None),
         KeyBinding::new("cmd-w", Close, None),
+        KeyBinding::new("cmd-,", Settings, None),
     ]);
 
     cx.on_action(|_: &CheckForUpdates, cx| cx.open_url(concat!(env!("CARGO_PKG_REPOSITORY"), "/releases")));
@@ -107,26 +106,11 @@ pub fn install(stage: &Entity<Stage>, window: AnyWindowHandle, cx: &mut App) {
         });
     });
 
-    let folder = stage.downgrade();
-    cx.on_action(move |_: &Fold, cx| {
-        folder
-            .update(cx, |stage, cx| {
-                stage.folds = !stage.folds;
-                stage.keep();
-                cx.notify();
-            })
-            .ok();
-    });
-
-    let chimer = stage.downgrade();
-    cx.on_action(move |_: &Chime, cx| {
-        chimer
-            .update(cx, |stage, cx| {
-                stage.chimes = !stage.chimes;
-                stage.keep();
-                cx.notify();
-            })
-            .ok();
+    let setter = stage.downgrade();
+    cx.on_action(move |_: &Settings, cx| {
+        if let Some(stage) = setter.upgrade() {
+            cx.defer(move |cx| settings::open(stage, cx));
+        }
     });
 
     fn on_window<A: gpui::Action>(window: AnyWindowHandle, cx: &mut App, act: fn(&mut Window)) {
@@ -140,7 +124,11 @@ pub fn install(stage: &Entity<Stage>, window: AnyWindowHandle, cx: &mut App) {
     on_window::<Minimize>(window, cx, |window| window.minimize_window());
     on_window::<Zoom>(window, cx, |window| window.zoom_window());
     on_window::<FullScreen>(window, cx, |window| window.toggle_fullscreen());
-    on_window::<Close>(window, cx, |window| window.remove_window());
+    // Whichever is in front.
+    cx.on_action(move |_: &Close, cx| {
+        let front = cx.active_window().unwrap_or(window);
+        cx.defer(move |cx| drop(front.update(cx, |_, window, _| window.remove_window())));
+    });
 
     let look = |stage: &Stage| Look {
         mic: stage.mic,
@@ -152,8 +140,6 @@ pub fn install(stage: &Entity<Stage>, window: AnyWindowHandle, cx: &mut App) {
         sharing: stage.sharing,
         hosting: stage.hosting(),
         shut: stage.shut,
-        folds: stage.folds,
-        chimes: stage.chimes,
     };
     let mut shown = look(stage.read(cx));
     cx.set_menus(menus(shown));
@@ -168,7 +154,7 @@ pub fn install(stage: &Entity<Stage>, window: AnyWindowHandle, cx: &mut App) {
     .detach();
 }
 
-fn menus(look: Look) -> [Menu; 4] {
+fn menus(look: Look) -> [Menu; 3] {
     let usable = |device| look.live && device != Device::Unavailable;
     let mic = if look.mic == Device::Off { "Unmute" } else { "Mute" };
     let camera = if look.camera == Device::Off { "Start Camera" } else { "Stop Camera" };
@@ -176,6 +162,8 @@ fn menus(look: Look) -> [Menu; 4] {
         Menu::new("Aerogel").items([
             MenuItem::action(concat!("Version ", env!("CARGO_PKG_VERSION")), CheckForUpdates).disabled(true),
             MenuItem::action("Check for Updates…", CheckForUpdates),
+            MenuItem::separator(),
+            MenuItem::action("Settings…", Settings),
             MenuItem::separator(),
             MenuItem::action("Hide Aerogel", Hide),
             MenuItem::action("Hide Others", HideOthers),
@@ -195,10 +183,6 @@ fn menus(look: Look) -> [Menu; 4] {
             MenuItem::action(if look.shut { "Unlock Call" } else { "Lock Call" }, LockCall).disabled(!look.hosting),
             MenuItem::separator(),
             MenuItem::action("Leave", Leave).disabled(!look.in_call),
-        ]),
-        Menu::new("View").items([
-            MenuItem::action("Fold Into Bubbles When I Switch Apps", Fold).checked(look.folds),
-            MenuItem::action("Play a Sound When Someone Joins", Chime).checked(look.chimes),
         ]),
         // macOS adds the list of windows to a menu with this name.
         Menu::new("Window").items([

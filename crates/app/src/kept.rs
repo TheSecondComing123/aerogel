@@ -18,6 +18,10 @@ pub struct Kept {
     pub tool: Option<usize>,
     pub thick: bool,
     pub color: Option<usize>,
+    /// Calls start with the mic off, or the camera.
+    pub muted: bool,
+    pub unseen: bool,
+    pub style: crate::theme::Style,
 }
 
 fn file() -> std::path::PathBuf {
@@ -48,7 +52,7 @@ mod tests {
 
     #[test]
     fn survives_the_file() {
-        let kept = Kept { mic: Some("Ana's \"good\" mic".into()), ..Default::default() };
+        let kept = Kept { mic: Some("Ana's \"good\" mic".into()), muted: true, style: crate::theme::Style { text: Some(15.), ..Default::default() }, ..Default::default() };
         assert_eq!(toml::from_str::<Kept>(&toml::to_string(&kept).unwrap()).unwrap(), kept);
         assert_eq!(toml::from_str::<Kept>("").unwrap(), Kept::default());
     }

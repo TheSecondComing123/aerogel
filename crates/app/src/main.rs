@@ -34,6 +34,7 @@ mod menu;
 mod motion;
 mod picker;
 mod recent;
+mod settings;
 mod strip;
 #[cfg(test)]
 mod tests;
@@ -134,6 +135,12 @@ struct Stage {
     met: bool,
     /// Whether someone coming in makes a sound.
     chimes: bool,
+    /// Calls start with the mic off, or the camera.
+    muted: bool,
+    unseen: bool,
+    /// What of `theme` was picked in the settings.
+    style: theme::Style,
+    settings: Option<gpui::AnyWindowHandle>,
     chime: greet::Chime,
     /// What we are told while nobody is here.
     alone: Fade,
@@ -217,7 +224,7 @@ struct Stage {
 }
 
 /// Our own microphone or camera.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum Device {
     On,
     Off,
@@ -283,21 +290,7 @@ impl Stage {
                     continue;
                 }
                 seen = now;
-                // A broken file keeps the last good theme.
-                let theme = match Theme::load(&path) {
-                    Ok(theme) => theme,
-                    Err(e) => {
-                        eprintln!("theme: {e}");
-                        continue;
-                    }
-                };
-                eprintln!("theme reloaded");
-                let alive = this.update(cx, |this, cx| {
-                    this.theme = theme;
-                    this.chat.typeset(&this.theme, cx);
-                    cx.notify();
-                });
-                if alive.is_err() {
+                if this.update(cx, |this, cx| this.restyle(cx)).is_err() {
                     return;
                 }
             }
@@ -328,7 +321,7 @@ impl Stage {
         let (call, events) = call::join(join.clone());
         let mut stage = Self {
             call: Arc::new(call),
-            join,
+            join: join.clone(),
             invite: None,
             fresh: true,
             name: cx.new(|cx| Field::new(door::remembered(), door::LONGEST_NAME, cx)),
@@ -346,6 +339,10 @@ impl Stage {
             looked: false,
             met: false,
             chimes: true,
+            muted: !join.mic,
+            unseen: !join.camera,
+            style: Default::default(),
+            settings: None,
             chime: None,
             alone: Fade::still(0.),
             alone_closed: false,
@@ -358,8 +355,8 @@ impl Stage {
             connected: None,
             lasted: None,
             stats,
-            mic: Device::On,
-            camera: Device::On,
+            mic: if join.mic { Device::On } else { Device::Off },
+            camera: if join.camera { Device::On } else { Device::Off },
             state,
             tiles: Vec::new(),
             shares: Vec::new(),
@@ -1773,6 +1770,19 @@ fn shot(window: &mut Window, cx: &mut App) {
                         .unwrap();
                     continue;
                 }
+                // "settings:x,y" clicks in the settings.
+                if let Some(at) = at.strip_prefix("settings:") {
+                    let settings = cx.update(|window, cx| window.root::<Stage>().flatten().unwrap().read(cx).settings);
+                    settings
+                        .unwrap()
+                        .expect("no settings")
+                        .update(cx, |_, window, cx| {
+                            window.draw(cx).clear(cx);
+                            click(at, window, cx);
+                        })
+                        .unwrap();
+                    continue;
+                }
                 if let Some((from, to)) = at.split_once('>') {
                     for step in 0..=DRAG {
                         cx.background_executor().timer(Duration::from_millis(12)).await;
@@ -1804,7 +1814,7 @@ fn shot(window: &mut Window, cx: &mut App) {
             .unwrap();
             let small = cx.update(|window, cx| {
                 let stage = window.root::<Stage>().flatten().unwrap().read(cx);
-                [("-bubbles.png", stage.bubbles), ("-bar.png", stage.strip)]
+                [("-bubbles.png", stage.bubbles), ("-bar.png", stage.strip), ("-settings.png", stage.settings)]
             });
             for (name, small) in small.unwrap() {
                 let Some(small) = small else { continue };
@@ -1978,15 +1988,15 @@ fn main() {
             },
             key: var("AEROGEL_KEY"),
         }),
-        mic: true,
-        camera: true,
+        mic: !kept.muted,
+        camera: !kept.unseen,
         mic_device: kept.mic,
         speaker_device: kept.speaker,
         camera_device: kept.camera,
     };
-    let theme = Theme::load(&Theme::path()).unwrap_or_else(|e| {
+    let theme = Theme::load(&Theme::path(), &kept.style).unwrap_or_else(|e| {
         eprintln!("theme: {e}");
-        Theme::default()
+        kept.style.theme()
     });
 
     let (open, mut opened) = futures_channel::mpsc::unbounded();
@@ -2036,6 +2046,7 @@ fn main() {
                         stage.window = Some(window.window_handle());
                         stage.folds = !kept.stay;
                         stage.chimes = !kept.quiet;
+                        stage.style = kept.style;
                         stage.drawing = drawing;
                         if let Some(width) = kept.chat {
                             stage.chat.width = px(width);
@@ -2058,6 +2069,14 @@ fn main() {
                         })
                         .detach();
                     });
+                    // The settings, or a small window of a call, would keep us running.
+                    let main = window.window_handle().window_id();
+                    cx.on_window_closed(move |cx, closed| {
+                        if closed == main {
+                            cx.quit();
+                        }
+                    })
+                    .detach();
                     field::bind_keys(cx);
                     menu::install(&stage, window.window_handle(), cx);
                     stage

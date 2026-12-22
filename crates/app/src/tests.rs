@@ -200,7 +200,7 @@ fn the_chat_follows_its_edge(cx: &mut TestAppContext) {
     assert_eq!(drag(603.), (px(360.), px(600.)));
     assert_eq!(drag(10.), (px(600.), px(360.)));
     assert_eq!(drag(950.), (px(200.), px(760.)));
-    assert_eq!(kept::Kept::load().chat, Some(200.));
+    assert_eq!(stage.read_with(cx, |stage, _| stage.kept().chat), Some(200.));
 }
 
 #[gpui::test]
@@ -681,4 +681,59 @@ fn recent_calls_fit_in_the_smallest_window(cx: &mut TestAppContext) {
         assert!(last.right() < px(width) && last.bottom() < px(height), "{last:?}");
         assert!(last.size.width > px(200.), "{last:?}");
     }
+}
+
+#[gpui::test]
+fn settings_change_what_they_say(cx: &mut TestAppContext) {
+    let (stage, cx) = door(cx);
+    let main = cx.update(|window, _| window.window_handle());
+    stage.update(cx, |stage, _| {
+        stage.window = Some(main);
+        stage.recent = vec![recent::Recent::of(&Link::fresh("localhost:1"))];
+    });
+    cx.update(|_, cx| settings::open(stage.clone(), cx));
+    cx.run_until_parked();
+    let window = stage.read_with(cx, |stage, _| stage.settings).unwrap();
+    let cx = &mut VisualTestContext::from_window(window, cx);
+    for id in ["start muted", "start unseen", "ember", "large", "clear", "fold", "chime"] {
+        click(id, cx);
+    }
+    let kept = stage.read_with(cx, |stage, _| stage.kept());
+    assert!(kept.muted && kept.unseen && kept.stay && kept.quiet);
+    assert_eq!(kept.style, theme::Style { colors: Some("ember".into()), clear: true, text: Some(15.) });
+    stage.read_with(cx, |stage, _| {
+        assert_eq!((stage.mic, stage.camera), (Device::Off, Device::Off), "before a call it goes for that one too");
+        assert!(stage.theme.base == kept.style.theme().base && stage.theme.text == 15.);
+    });
+    // In a call it is about the next one.
+    stage.update(cx, |stage, _| stage.state = call::State::Connected);
+    click("start muted", cx);
+    assert_eq!(stage.read_with(cx, |stage, _| (stage.muted, stage.mic)), (false, Device::Off));
+    stage.update(cx, |stage, _| stage.state = call::State::Waiting);
+
+    click("clear recent", cx);
+    cx.simulate_prompt_answer("Clear");
+    cx.run_until_parked();
+    assert!(stage.read_with(cx, |stage, _| stage.recent.is_empty()));
+}
+
+#[gpui::test]
+fn large_text_fits_in_the_smallest_window(cx: &mut TestAppContext) {
+    let (stage, cx) = call(true, cx);
+    cx.simulate_resize(size(px(720.), px(480.)));
+    let fits = |cx: &mut VisualTestContext, ids: [&'static str; 2]| {
+        for id in ids {
+            place(id, cx);
+            let at = cx.debug_bounds(id).unwrap();
+            assert!(at.left() >= px(0.) && at.right() <= px(720.) && at.bottom() <= px(480.), "{id} {at:?}");
+        }
+    };
+    stage.update(cx, |stage, _| {
+        stage.theme = theme::Style { text: Some(15.), ..Default::default() }.theme();
+        stage.camera = Device::Off;
+        stage.recent = (0..recent::CALLS).map(|_| recent::Recent::of(&Link::fresh("localhost:1"))).collect();
+    });
+    fits(cx, ["mic", "leave"]);
+    stage.update(cx, |stage, _| stage.state = call::State::Waiting);
+    fits(cx, ["paste", "recent 4"]);
 }

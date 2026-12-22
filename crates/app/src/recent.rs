@@ -47,7 +47,7 @@ pub fn load() -> Vec<Recent> {
 }
 
 /// Only for us to read: the links have their keys.
-fn save(call: &[Recent]) {
+pub fn save(call: &[Recent]) {
     link::keep(&file(), &toml::to_string(&File { call: call.to_vec() }).unwrap());
 }
 

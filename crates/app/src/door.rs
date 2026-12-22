@@ -13,6 +13,12 @@ impl Stage {
     /// Gets ready for `link`, whatever we were doing. `fresh` if it's a call of our own.
     pub fn wait_at(&mut self, link: Link, fresh: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.state != call::State::Waiting {
+            if self.muted {
+                self.mic = Device::Off;
+            }
+            if self.unseen {
+                self.camera = Device::Off;
+            }
             self.clear(cx);
             self.start(None, cx);
         }

@@ -1,10 +1,82 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{Rgba, WindowBackgroundAppearance, rgb, rgba};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// With its full weight axis, which an installed font may not have.
 pub const FONT: &[u8] = include_bytes!("../fonts/MonaSans.ttf");
+
+/// The colors to pick from, by name. The first is `Theme::default`.
+pub const PALETTES: [(&str, &str); 4] = [
+    ("dusk", ""),
+    (
+        "moss",
+        r##"base = "#2b4a3a"
+ink = "#eef6ee"
+quiet = "#adc8b6"
+leave = "#f7a288"
+accent = "#c3e07f"
+label = "#1d3529e6"
+tints = ["#1d3529"]"##,
+    ),
+    (
+        "ember",
+        r##"base = "#59302a"
+ink = "#fdf0e8"
+quiet = "#dcb9aa"
+leave = "#ff9f8f"
+accent = "#ffc76e"
+label = "#3e1f1be6"
+tints = ["#3e1f1b"]"##,
+    ),
+    // Catppuccin's.
+    (
+        "mocha",
+        r##"base = "#1e1e2e"
+ink = "#cdd6f4"
+quiet = "#a6adc8"
+leave = "#f38ba8"
+accent = "#a6e3a1"
+label = "#313244e6"
+tints = ["#313244"]"##,
+    ),
+];
+
+/// What the settings say about the look. `theme.toml` has the last word.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub struct Style {
+    /// One of `PALETTES`.
+    pub colors: Option<String>,
+    /// Lets the desktop through.
+    pub clear: bool,
+    pub text: Option<f32>,
+}
+
+impl Style {
+    /// Which of `PALETTES`.
+    pub fn palette(&self) -> usize {
+        PALETTES.iter().position(|(name, _)| self.colors.as_deref() == Some(name)).unwrap_or(0)
+    }
+
+    fn table(&self) -> toml::Table {
+        let mut table: toml::Table = toml::from_str(PALETTES[self.palette()].1).unwrap();
+        if self.clear {
+            table.insert("window".into(), "blurred".into());
+            // Enough to read over a white desktop.
+            table.insert("veil".into(), 0.85.into());
+        }
+        if let Some(text) = self.text {
+            table.insert("text".into(), text.into());
+            table.insert("name".into(), (text + 2.).into());
+        }
+        table
+    }
+
+    pub fn theme(&self) -> Theme {
+        self.table().try_into().unwrap()
+    }
+}
 
 /// Everything a user can change in `theme.toml`. Keys left out keep their default.
 #[derive(Clone, Deserialize)]
@@ -97,18 +169,22 @@ impl Theme {
         )
     }
 
-    /// No file means the defaults.
-    pub fn load(path: &Path) -> Result<Self, String> {
+    /// No file means only `style`.
+    pub fn load(path: &Path, style: &Style) -> Result<Self, String> {
         match std::fs::read_to_string(path) {
             Ok(text) => {
-                let theme: Self =
-                    toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+                let wrong = |e| format!("{}: {e}", path.display());
+                // On its own first, for errors that say where.
+                toml::from_str::<Self>(&text).map_err(wrong)?;
+                let mut table = style.table();
+                table.extend(toml::from_str::<toml::Table>(&text).map_err(wrong)?);
+                let theme: Self = table.try_into().map_err(wrong)?;
                 if theme.tints.is_empty() {
                     return Err(format!("{}: tints needs at least one color", path.display()));
                 }
                 Ok(theme)
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(style.theme()),
             Err(e) => Err(format!("{}: {e}", path.display())),
         }
     }
@@ -150,6 +226,47 @@ mod tests {
         assert_eq!(theme.bar_at, Edge::Top);
         assert_eq!(theme.gap, 4.);
         assert!(theme.base == rgb(0x27475e));
+    }
+
+    #[test]
+    fn the_file_has_the_last_word() {
+        let file = std::env::temp_dir().join(format!("aerogel-style-{}.toml", std::process::id()));
+        std::fs::write(&file, "ink = \"#ff0000\"").unwrap();
+        let style = Style { colors: Some("moss".into()), clear: true, text: Some(15.) };
+        let theme = Theme::load(&file, &style).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        assert!(theme.ink == rgb(0xff0000) && theme.base == style.theme().base && theme.base != Theme::default().base);
+        assert_eq!((theme.text, theme.name), (15., 17.));
+        assert!(matches!(theme.window, Background::Blurred));
+        assert!(Theme::load(&file, &Style { colors: Some("gone".into()), ..Default::default() }).unwrap().base == rgb(0x27475e));
+    }
+
+    /// As WCAG counts it.
+    fn contrast(a: Rgba, b: Rgba) -> f32 {
+        let light = |c: Rgba| {
+            let line = |c: f32| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
+            0.2126 * line(c.r) + 0.7152 * line(c.g) + 0.0722 * line(c.b) + 0.05
+        };
+        (light(a) / light(b)).max(light(b) / light(a))
+    }
+
+    #[test]
+    fn every_palette_can_be_read() {
+        for (name, _) in PALETTES {
+            let theme = Style { colors: Some(name.into()), ..Default::default() }.theme();
+            for (what, color, on, least) in [
+                ("ink", theme.ink, theme.base, 7.),
+                ("quiet", theme.quiet, theme.base, 4.5),
+                ("accent", theme.accent, theme.base, 4.5),
+                ("leave", theme.leave, theme.base, 4.5),
+                ("a name", theme.ink, theme.tints[0], 7.),
+                ("a talking name", theme.dark, theme.accent, 7.),
+                ("a button", theme.dark, theme.leave, 7.),
+            ] {
+                let is = contrast(color, on);
+                assert!(is >= least, "{name}: {what} is {is}");
+            }
+        }
     }
 
     #[test]

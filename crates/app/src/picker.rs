@@ -64,6 +64,10 @@ impl Stage {
     }
 
     pub fn keep(&self) {
+        self.kept().save();
+    }
+
+    pub fn kept(&self) -> Kept {
         let join = self.join.clone();
         Kept {
             mic: join.mic_device,
@@ -75,8 +79,10 @@ impl Stage {
             tool: Some(self.drawing.tool as usize),
             thick: self.drawing.thick,
             color: self.drawing.color,
+            muted: self.muted,
+            unseen: self.unseen,
+            style: self.style.clone(),
         }
-        .save();
     }
 
     /// The button with an arrow after it that opens the list.

@@ -13,7 +13,7 @@ The world's fastest and lightest video call platform. Open it and you're in: no 
 - Share a screen or a window, sharp enough to read, with a small bar over your other apps to mute, change it or stop, and draw on it together: pen, highlighter, arrows and boxes that fade by themselves, or stay until you clear them
 - Chat that lasts as long as the call, with LaTeX
 - Whoever starts a call can lock it and remove people
-- Bring your own theme: colors live in a config file, reloaded the moment you save
+- Four color themes to pick from, or bring your own: colors live in a config file, reloaded the moment you save
 - Fast by design: it only receives the people it has room to show, and small pictures for the bubbles
 
 It leaves out whiteboards, recording and AI.
