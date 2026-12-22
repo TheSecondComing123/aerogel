@@ -407,3 +407,26 @@ test('the door says who is there', async () => {
 	assert.equal((await ben.locator('.mirror').boundingBox())!.y, top, 'nothing moved');
 	await Promise.all([ana.context().close(), ben.context().close()]);
 });
+
+test('someone coming in makes a sound for those already there', async () => {
+	const url = link();
+	const [ana, ben] = [await open(url), await open(url)];
+	for (const page of [ana, ben])
+		await page.evaluate(() => {
+			const play = HTMLAudioElement.prototype.play;
+			(window as any).heard = 0;
+			HTMLAudioElement.prototype.play = function () {
+				if (this.src.includes('join')) (window as any).heard++;
+				return play.call(this);
+			};
+		});
+	for (const page of [ana, ben]) {
+		await page.fill('#name', 'someone');
+		await page.keyboard.press('Enter');
+		await page.locator('.bar').waitFor();
+	}
+	await ana.locator('.place').nth(1).waitFor();
+	const heard = (page: Page) => page.evaluate(() => (window as any).heard);
+	assert.deepEqual([await heard(ana), await heard(ben)], [1, 0]);
+	await Promise.all([ana.context().close(), ben.context().close()]);
+});

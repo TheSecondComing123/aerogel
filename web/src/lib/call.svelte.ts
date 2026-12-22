@@ -16,6 +16,7 @@ import {
 import { SvelteSet } from 'svelte/reactivity';
 import { crowd, readDoor } from './door.ts';
 import { COLORS, type Cut, Desk, DRAW, hear, isShape, type Look, type Mark, type Pen, type Point, type Said, type Tool, TOOLS } from './draw.ts';
+import joined from './assets/join.wav';
 import { address } from './link.ts';
 import { pieces, type Piece } from './math.ts';
 import E2EEWorker from 'livekit-client/e2ee-worker?worker';
@@ -494,6 +495,10 @@ export class Call {
 		] as const)
 			room.on(event, look);
 		room
+			.on(RoomEvent.ParticipantConnected, () => {
+				// Not when it was us who dropped.
+				if (this.stage.at === 'call' && this.stage.back) new Audio(joined).play().catch(console.error);
+			})
 			.on(RoomEvent.TrackSubscribed, (track) => {
 				if (track.kind === Track.Kind.Audio) this.#speakers.append(track.attach());
 				look();
