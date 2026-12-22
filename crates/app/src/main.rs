@@ -24,6 +24,7 @@ mod draw;
 mod ended;
 mod field;
 mod grab;
+mod greet;
 mod kept;
 mod layout;
 mod link;
@@ -108,6 +109,9 @@ struct Stage {
     looked: bool,
     /// Someone else has been in this call.
     met: bool,
+    /// Whether someone coming in makes a sound.
+    chimes: bool,
+    chime: greet::Chime,
     /// What we are told while nobody is here.
     alone: Fade,
     bars: Fade,
@@ -302,6 +306,8 @@ impl Stage {
             shut: false,
             looked: false,
             met: false,
+            chimes: true,
+            chime: None,
             alone: Fade::still(0.),
             bars: Fade::still(1.),
             stirred: Instant::now(),
@@ -490,6 +496,7 @@ impl Stage {
 
 impl Stage {
     fn apply(&mut self, event: call::Event, cx: &mut Context<Self>) {
+        let greet = matches!(&event, call::Event::ParticipantJoined { id, .. } if self.newcomer(id));
         match event {
             call::Event::State(state) => {
                 eprintln!("state {state:?}");
@@ -631,6 +638,9 @@ impl Stage {
             self.lift();
         }
         self.refold(cx);
+        if greet {
+            self.greet();
+        }
     }
 
     /// Ends the call as it began: we go back to where we were before it, and the others fade.
@@ -1779,6 +1789,7 @@ fn main() {
                     stage.update(cx, |stage, cx| {
                         stage.window = Some(window.window_handle());
                         stage.folds = !kept.stay;
+                        stage.chimes = !kept.quiet;
                         stage.drawing = drawing;
                         if let Some(width) = kept.chat {
                             stage.chat.width = px(width);

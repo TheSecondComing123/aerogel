@@ -66,6 +66,7 @@ impl Stage {
             camera: join.camera_device,
             speaker: join.speaker_device,
             stay: !self.folds,
+            quiet: !self.chimes,
             chat: Some(self.chat.width.into()),
             tool: Some(self.drawing.tool as usize),
             thick: self.drawing.thick,

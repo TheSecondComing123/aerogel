@@ -491,3 +491,25 @@ fn the_door_says_who_is_there(cx: &mut TestAppContext) {
     stage.update_in(cx, |stage, window, cx| stage.wait_at(ours, true, window, cx));
     assert_eq!(seen(cx), None);
 }
+
+#[gpui::test]
+fn only_newcomers_are_greeted(cx: &mut TestAppContext) {
+    use call::{Event, State};
+    let (stage, cx) = door(cx);
+    let new = |id: &str, cx: &mut VisualTestContext| {
+        let new = stage.read_with(cx, |stage, _| stage.newcomer(id));
+        happens(Event::ParticipantJoined { id: id.into(), name: String::new() }, &stage, cx);
+        new
+    };
+    happens(Event::State(State::Connected), &stage, cx);
+    assert!(!new("ana", cx), "here before us");
+    happens(Event::Shut(false), &stage, cx);
+    assert!(new("ben", cx));
+    assert!(!new("ben", cx));
+    happens(Event::State(State::Reconnecting), &stage, cx);
+    happens(Event::ParticipantLeft { id: "ben".into() }, &stage, cx);
+    happens(Event::State(State::Connected), &stage, cx);
+    assert!(!new("ben", cx), "it was us who dropped");
+    happens(Event::ParticipantLeft { id: "ben".into() }, &stage, cx);
+    assert!(new("ben", cx), "he left and came back");
+}

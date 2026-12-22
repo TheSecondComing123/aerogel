@@ -7,7 +7,7 @@ use crate::{Device, Stage, host};
 actions!(
     aerogel,
     [
-        Hide, HideOthers, ShowAll, Quit, ToggleMic, ToggleCamera, NewCall, CopyInvite, Fold, ShareScreen, LockCall, Leave, Minimize, Zoom,
+        Hide, HideOthers, ShowAll, Quit, ToggleMic, ToggleCamera, NewCall, CopyInvite, Fold, Chime, ShareScreen, LockCall, Leave, Minimize, Zoom,
         FullScreen, Close
     ]
 );
@@ -25,6 +25,7 @@ struct Look {
     hosting: bool,
     shut: bool,
     folds: bool,
+    chimes: bool,
 }
 
 pub fn install(stage: &Entity<Stage>, window: AnyWindowHandle, cx: &mut App) {
@@ -108,6 +109,17 @@ pub fn install(stage: &Entity<Stage>, window: AnyWindowHandle, cx: &mut App) {
             .ok();
     });
 
+    let chimer = stage.downgrade();
+    cx.on_action(move |_: &Chime, cx| {
+        chimer
+            .update(cx, |stage, cx| {
+                stage.chimes = !stage.chimes;
+                stage.keep();
+                cx.notify();
+            })
+            .ok();
+    });
+
     fn on_window<A: gpui::Action>(window: AnyWindowHandle, cx: &mut App, act: fn(&mut Window)) {
         cx.on_action(move |_: &A, cx| {
             // The window is busy delivering this action until it returns.
@@ -132,6 +144,7 @@ pub fn install(stage: &Entity<Stage>, window: AnyWindowHandle, cx: &mut App) {
         hosting: stage.hosting(),
         shut: stage.shut,
         folds: stage.folds,
+        chimes: stage.chimes,
     };
     let mut shown = look(stage.read(cx));
     cx.set_menus(menus(shown));
@@ -172,6 +185,7 @@ fn menus(look: Look) -> [Menu; 4] {
         ]),
         Menu::new("View").items([
             MenuItem::action("Fold Into Bubbles When I Switch Apps", Fold).checked(look.folds),
+            MenuItem::action("Play a Sound When Someone Joins", Chime).checked(look.chimes),
         ]),
         // macOS adds the list of windows to a menu with this name.
         Menu::new("Window").items([
