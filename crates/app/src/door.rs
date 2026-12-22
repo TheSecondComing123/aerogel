@@ -79,6 +79,7 @@ impl Stage {
             key: Some(link.key.clone()),
         };
         remember(&name);
+        link.remember();
         window.focus(&self.focus.clone(), cx);
         self.join.entry = Some(entry.clone());
         self.call.enter(entry);

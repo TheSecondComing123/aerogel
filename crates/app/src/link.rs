@@ -2,6 +2,9 @@
 //! The key stays on this side of the #, so the site knows which room but can't decrypt it.
 //! web/src/lib/link.ts has the same rules.
 
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
+
 use sha2::Digest;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -43,12 +46,31 @@ impl Link {
             && !room.contains(|c: char| c.is_ascii_uppercase())
             && key.len() >= 22
             && of(key, "-_");
+        let host = host.to_lowercase();
         whole.then(|| Self {
-            host: host.to_lowercase(),
+            secret: kept().lines().find_map(|line| ours(line, &host, room)),
+            host,
             room: room.into(),
             key: key.into(),
-            secret: None,
         })
+    }
+
+    /// Keeps what makes us its host, or quitting would leave a call locked for good.
+    pub fn remember(&self) {
+        let Some(secret) = &self.secret else { return };
+        let line = format!("{} {secret}", self.host);
+        let kept = kept();
+        let others = kept.lines().filter(|other| *other != line).take(CALLS - 1);
+        let text = [&*line].into_iter().chain(others).collect::<Vec<_>>().join("\n");
+        let file = file();
+        let saved = std::fs::create_dir_all(file.parent().unwrap()).and_then(|_| {
+            // Only for us to read.
+            let mut open = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&file)?;
+            open.write_all(text.as_bytes())
+        });
+        if let Err(e) = saved {
+            eprintln!("hosted: {e}");
+        }
     }
 
     /// Where to ask to be let in. Only a server on this Mac may do without https.
@@ -74,6 +96,25 @@ impl Link {
     pub fn web(&self) -> String {
         format!("{}/r/{}#{}", self.site(), self.room, self.key)
     }
+}
+
+/// How many calls we started are kept.
+const CALLS: usize = 20;
+
+fn file() -> std::path::PathBuf {
+    crate::Theme::path().with_file_name("hosted")
+}
+
+/// The calls we started, newest first: the host and the secret of each.
+fn kept() -> String {
+    std::fs::read_to_string(file()).unwrap_or_default()
+}
+
+/// The secret in `line`, if it's for this call. Never for the same room on another host, which
+/// would learn it.
+fn ours(line: &str, host: &str, room: &str) -> Option<String> {
+    let (its, secret) = line.split_once(' ')?;
+    (its == host && room_of(secret) == room).then(|| secret.into())
 }
 
 /// The room is named after the secret, so the server knows who started a call without keeping a
@@ -109,6 +150,15 @@ mod tests {
             assert_eq!(Link::read(&here), Some(sent));
         }
         assert_ne!(Link::fresh("a"), Link::fresh("a"));
+    }
+
+    #[test]
+    fn only_the_same_host_gets_the_secret() {
+        let line = "call.example.com secret";
+        assert_eq!(ours(line, "call.example.com", "2bb80d537b1da3e38bd3"), Some("secret".into()));
+        assert_eq!(ours(line, "evil.example.com", "2bb80d537b1da3e38bd3"), None);
+        assert_eq!(ours(line, "call.example.com", "aaaaaaaaaaaaaaaaaaaa"), None);
+        assert_eq!(ours("", "", ""), None);
     }
 
     /// web/src/lib/server.test.ts checks the same pair.
