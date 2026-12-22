@@ -430,3 +430,13 @@ test('someone coming in makes a sound for those already there', async () => {
 	assert.deepEqual([await heard(ana), await heard(ben)], [1, 0]);
 	await Promise.all([ana.context().close(), ben.context().close()]);
 });
+
+test('the join button is on the screen, however a phone is held', async () => {
+	const page = await open(link());
+	for (const [width, height] of [[375, 667], [667, 375], [320, 568], [568, 320]]) {
+		await page.setViewportSize({ width, height });
+		const box = (await page.locator('.row .main').boundingBox())!;
+		assert.ok(box.y >= 0 && box.y + box.height <= height && box.x + box.width <= width, `${width}x${height}`);
+	}
+	await page.context().close();
+});

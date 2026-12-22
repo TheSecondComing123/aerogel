@@ -282,7 +282,7 @@
 			<div class="row">
 				<input id="name" {@attach focusName} bind:value={name} required maxlength="40" pattern=".*\S.*" autocomplete="name" />
 				<button class="main" disabled={call.stage.at === 'joining'}>
-					{call.stage.at === 'joining' ? 'joining' : 'join'}
+					<span class="longest" data-longest="joining">{call.stage.at === 'joining' ? 'joining' : 'join'}</span>
 				</button>
 			</div>
 			{#if call.stage.at === 'door' && call.stage.problem}
@@ -361,10 +361,35 @@
 		background: none;
 	}
 
+	/* On its border, not a second line around it. */
+	input:focus-visible {
+		outline-offset: -1px;
+	}
+
 	/* Safari zooms the page into smaller inputs. */
 	@media (pointer: coarse) {
 		input {
 			font-size: 16px;
+		}
+	}
+
+	/* A phone on its side: our picture goes beside the rest, or the button would be off the screen. */
+	@media (max-height: 460px) and (min-width: 560px) {
+		.door {
+			width: min(100%, 760px);
+			display: grid;
+			grid-template-columns: 1fr 1fr;
+			align-content: center;
+			gap: 6px 24px;
+		}
+
+		.mirror {
+			grid-area: 1 / 1 / span 5;
+			align-self: center;
+		}
+
+		.door > :not(.mirror) {
+			grid-column: 2;
 		}
 	}
 
@@ -464,7 +489,7 @@
 		text-align: left;
 	}
 
-	.copy .longest {
+	.main .longest {
 		text-align: center;
 	}
 

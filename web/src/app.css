@@ -15,6 +15,10 @@
 	box-sizing: border-box;
 }
 
+::selection {
+	background: rgb(from var(--accent) r g b / 0.3);
+}
+
 body,
 h1,
 p {
@@ -43,6 +47,7 @@ button,
 input {
 	font: inherit;
 	color: inherit;
+	caret-color: var(--accent);
 }
 
 button {

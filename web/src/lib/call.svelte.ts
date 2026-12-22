@@ -196,9 +196,10 @@ export class Call {
 		if (this.stage.at !== 'door') return;
 		try {
 			const response = await fetch(`/api/room/${this.id}`);
-			if (response.ok) this.crowd = crowd(await response.json());
+			this.crowd = response.ok ? crowd(await response.json()) : 'join the call';
 		} catch (e) {
 			console.error(e);
+			this.crowd = 'join the call';
 		}
 	}
 
