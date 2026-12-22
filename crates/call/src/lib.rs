@@ -1,5 +1,7 @@
 // Call core. Must not depend on GPUI, so it can run headless.
 mod camera;
+#[cfg(feature = "fake-camera")]
+mod fake_camera;
 mod state;
 mod voice;
 
@@ -25,9 +27,10 @@ pub use livekit::webrtc::video_stream::native::NativeVideoStream;
 use objc2_av_foundation::AVMediaTypeAudio;
 use objc2_core_foundation::CFRetained;
 use objc2_core_video::CVPixelBuffer;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio::task::AbortHandle;
 
+pub use camera::Picture;
 use state::Input;
 pub use state::{Reason, State};
 use voice::{Voice, rms};
@@ -71,7 +74,8 @@ pub enum Event {
 pub struct Call {
     commands: mpsc::UnboundedSender<Command>,
     /// Never sent on; closes when the call thread exits.
-    running: tokio::sync::watch::Receiver<()>,
+    running: watch::Receiver<()>,
+    own_video: watch::Receiver<Option<Picture>>,
 }
 
 impl Call {
@@ -86,6 +90,11 @@ impl Call {
     /// Off also stops the camera itself, so its light goes out.
     pub fn set_camera(&self, on: bool) {
         self.commands.send(Command::Camera(on)).ok();
+    }
+
+    /// Our own camera's latest picture, not mirrored. None until it starts and while it is off.
+    pub fn own_video(&self) -> watch::Receiver<Option<Picture>> {
+        self.own_video.clone()
     }
 
     /// Resolves once the call has ended and its thread is gone.
@@ -124,7 +133,8 @@ pub fn join(
     let started = Instant::now();
     let (tx, rx) = mpsc::unbounded_channel();
     let (commands, command_rx) = mpsc::unbounded_channel();
-    let (_running, running) = tokio::sync::watch::channel(());
+    let (_running, running) = watch::channel(());
+    let (own, own_video) = watch::channel(None);
     std::thread::spawn(move || {
         let _running = _running;
         let _end_on_panic = EndOnPanic(tx.clone());
@@ -146,7 +156,7 @@ pub fn join(
         // source then sends its black keepalive frames. Goes when the app gets real settings.
         let (camera_on, camera_switch) = std::sync::mpsc::channel::<bool>();
         if std::env::var_os("AEROGEL_NO_CAMERA").is_none() {
-            let source = source.clone();
+            let sink = camera::Sink { source: source.clone(), own };
             // Own thread: starting blocks on the permission prompt, which must not hold up
             // connect, and Camera is not Send. Ends when the call does and drops the sender.
             let tx = tx.clone();
@@ -155,8 +165,9 @@ pub fn join(
                 while let Ok(on) = camera_switch.recv() {
                     if !on {
                         camera = None;
+                        sink.own.send_replace(None);
                     } else if camera.is_none() {
-                        match camera::start(source.clone()) {
+                        match start_camera(sink.clone()) {
                             Ok(started) => camera = Some(started),
                             Err(e) => {
                                 eprintln!("camera: {e}");
@@ -182,7 +193,23 @@ pub fn join(
             .unwrap_or_else(Reason::JoinFailed);
         tx.send(Event::State(State::Ended(reason))).ok();
     });
-    (Call { commands, running }, rx)
+    (
+        Call {
+            commands,
+            running,
+            own_video,
+        },
+        rx,
+    )
+}
+
+/// The camera, running until dropped. AEROGEL_FAKE_CAMERA swaps in a test picture.
+fn start_camera(sink: camera::Sink) -> Result<Box<dyn std::any::Any>, String> {
+    #[cfg(feature = "fake-camera")]
+    if std::env::var_os("AEROGEL_FAKE_CAMERA").is_some() {
+        return Ok(Box::new(fake_camera::start(sink)));
+    }
+    Ok(Box::new(camera::start(sink)?))
 }
 
 /// Prints a timing mark for the spike measurements.

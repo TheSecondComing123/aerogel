@@ -1,4 +1,4 @@
-// Default camera into a NativeVideoSource. Frames stay in the camera's CVPixelBuffer the
+// Default camera into a Sink. Frames stay in the camera's CVPixelBuffer the
 // whole way to the encoder.
 
 use block2::RcBlock;
@@ -16,14 +16,41 @@ use objc2_av_foundation::{
 use objc2_core_foundation::CFRetained;
 use objc2_core_media::{CMSampleBuffer, CMVideoFormatDescriptionGetDimensions};
 use objc2_core_video::{
-    kCVPixelBufferPixelFormatTypeKey, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+    CVPixelBuffer,     kCVPixelBufferPixelFormatTypeKey, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
 };
 use objc2_foundation::{NSDictionary, NSNumber, NSObject, NSObjectProtocol, NSString};
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
+
+/// One camera picture.
+#[derive(Clone)]
+pub struct Picture(pub CFRetained<CVPixelBuffer>);
+
+// CoreVideo buffers are reference counted atomically, and nobody writes to one after capture.
+unsafe impl Send for Picture {}
+unsafe impl Sync for Picture {}
+
+/// Where camera pictures go: out to the call, and to our own view of ourselves.
+#[derive(Clone)]
+pub struct Sink {
+    pub source: NativeVideoSource,
+    pub own: watch::Sender<Option<Picture>>,
+}
+
+impl Sink {
+    pub fn deliver(&self, image: CFRetained<CVPixelBuffer>) {
+        self.own.send_replace(Some(Picture(image.clone())));
+        // The wrapper adopts one reference, so hand it ours.
+        let buffer = unsafe {
+            NativeBuffer::from_cv_pixel_buffer(CFRetained::into_raw(image).as_ptr().cast())
+        };
+        self.source
+            .capture_frame(&VideoFrame::new(VideoRotation::VideoRotation0, buffer));
+    }
+}
 
 define_class!(
     #[unsafe(super(NSObject))]
-    #[ivars = NativeVideoSource]
+    #[ivars = Sink]
     struct Delegate;
 
     unsafe impl NSObjectProtocol for Delegate {}
@@ -39,12 +66,7 @@ define_class!(
             let Some(image) = (unsafe { sample.image_buffer() }) else {
                 return;
             };
-            // The wrapper adopts one reference, so hand it ours.
-            let buffer = unsafe {
-                NativeBuffer::from_cv_pixel_buffer(CFRetained::into_raw(image).as_ptr().cast())
-            };
-            self.ivars()
-                .capture_frame(&VideoFrame::new(VideoRotation::VideoRotation0, buffer));
+            self.ivars().deliver(image);
         }
     }
 );
@@ -78,7 +100,7 @@ impl Drop for Camera {
 
 /// Starts the default camera at native 720p, delivered as `420f`. Blocks until the user answers the
 /// permission prompt the first time.
-pub fn start(source: NativeVideoSource) -> Result<Camera, String> {
+pub fn start(sink: Sink) -> Result<Camera, String> {
     unsafe {
         let video = AVMediaTypeVideo.unwrap();
         if !request_access(video).blocking_recv().unwrap_or(false) {
@@ -97,7 +119,7 @@ pub fn start(source: NativeVideoSource) -> Result<Camera, String> {
         output.setVideoSettings(Some(&settings));
 
         let delegate: Retained<Delegate> =
-            msg_send![super(Delegate::alloc().set_ivars(source)), init];
+            msg_send![super(Delegate::alloc().set_ivars(sink)), init];
         let queue = DispatchQueue::new("dev.aerogel.camera", None);
         output.setSampleBufferDelegate_queue(
             Some(ProtocolObject::from_ref(&*delegate)),
