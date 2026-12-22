@@ -54,6 +54,10 @@ impl Link {
         format!("{scheme}://{}", self.host)
     }
 
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+
     /// What to send people.
     pub fn web(&self) -> String {
         format!("{}/r/{}#{}", self.site(), self.room, self.key)

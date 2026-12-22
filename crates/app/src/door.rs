@@ -170,7 +170,11 @@ impl Stage {
                         line.child(div().text_color(theme.leave).child(trouble))
                     })
                     .when(self.trouble.is_none(), |line| {
-                        line.child(if self.fresh { "got a link?" } else { "not this one?" })
+                        line.child(match &self.invite {
+                            // Whose server it is, since anyone can send a link.
+                            Some(link) if !self.fresh => format!("on {}. not it?", link.host()),
+                            _ => "got a link?".into(),
+                        })
                     })
                     .child(link("paste", "open the one you copied").on_click(cx.listener(
                         |this, _, window, cx| {

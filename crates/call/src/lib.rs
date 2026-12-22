@@ -75,8 +75,18 @@ pub enum Event {
     Voice { id: String, step: u8 },
     /// The same for our own microphone.
     OwnVoice { step: u8 },
+    /// Why we can't see or hear someone, or None once we can.
+    Locked { id: String, lock: Option<Lock> },
     /// The answer to `Call::list_devices`.
     Devices { mics: Vec<Choice>, cameras: Vec<Choice> },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Lock {
+    /// Their key is not ours.
+    Key,
+    /// They send unencrypted, which we don't take in an encrypted call.
+    Open,
 }
 
 /// A microphone or camera to pick from.
@@ -412,6 +422,9 @@ async fn run(
     let started = Instant::now();
     let mut options = RoomOptions::default();
     options.dynacast = true;
+    // In an encrypted call we pick what to take ourselves, see `take`.
+    let sealed = entry.key.is_some();
+    options.auto_subscribe = !sealed;
     // With one connection for both ways, someone's video sometimes froze on its first frame:
     // libwebrtc logs "Receive stream for SSRC already exists". Two cost about 90 ms at the start.
     options.single_peer_connection = false;
@@ -455,6 +468,7 @@ async fn run(
     here.sort_by_key(|participant| participant.joined_at());
     for participant in &here {
         joined(participant, &tx);
+        take(participant, sealed, &tx);
     }
     let camera = LocalVideoTrack::create_video_track("camera", RtcVideoSource::Native(source));
     if !join.camera {
@@ -465,13 +479,17 @@ async fn run(
         video_codec: VideoCodec::H264,
         ..Default::default()
     };
-    room.local_participant()
-        .publish_track(LocalTrack::Video(camera.clone()), options)
-        .await
-        .map_err(|e| {
-            eprintln!("publish camera: {e}");
-            "the server wouldn't take your video."
-        })?;
+    // On its own, so that leaving still works if the server is slow to answer.
+    tokio::spawn({
+        let (room, camera, tx) = (room.clone(), camera.clone(), tx.clone());
+        async move {
+            let sent = room.local_participant().publish_track(LocalTrack::Video(camera), options).await;
+            if let Err(e) = sent {
+                eprintln!("publish camera: {e}");
+                tx.send(Event::CameraUnavailable).ok();
+            }
+        }
+    });
 
     let mic = audio.map(|audio| {
         publish_mic(&room, audio.rtc_source(), access, join.mic, &tx)
@@ -487,11 +505,11 @@ async fn run(
     // The SDK keeps trying for about 60 s; a call stuck that long is worse than an end.
     const GIVE_UP_AFTER: Duration = Duration::from_secs(30);
     let mut give_up = tokio::time::Instant::now();
-    let mut voices: HashMap<String, AbortHandle> = HashMap::new();
+    let mut tasks: HashMap<String, Vec<AbortHandle>> = HashMap::new();
     loop {
         let input = tokio::select! {
             event = events.recv() => match event {
-                Some(event) => match handle(event, &tx, &mut voices, started) {
+                Some(event) => match handle(event, &tx, &mut tasks, sealed, started) {
                     Some(input) => input,
                     None => continue,
                 },
@@ -628,7 +646,9 @@ fn publish_mic(
 fn handle(
     event: RoomEvent,
     tx: &mpsc::UnboundedSender<Event>,
-    voices: &mut HashMap<String, AbortHandle>,
+    // By track.
+    tasks: &mut HashMap<String, Vec<AbortHandle>>,
+    sealed: bool,
     started: Instant,
 ) -> Option<Input> {
     match event {
@@ -638,6 +658,11 @@ fn handle(
             ..
         } => {
             mark("video subscribed", started);
+            if sealed {
+                let id = participant.identity().to_string();
+                let task = tokio::spawn(check_key(id, RemoteTrack::Video(track.clone()), tx.clone()));
+                tasks.entry(track.sid().to_string()).or_default().push(task.abort_handle());
+            }
             tx.send(Event::VideoAdded {
                 participant: participant.identity().to_string(),
                 track: track.sid().to_string(),
@@ -650,21 +675,28 @@ fn handle(
             participant,
             ..
         } => {
+            tasks.remove(track.sid().as_str()).iter().flatten().for_each(AbortHandle::abort);
             tx.send(Event::VideoRemoved {
                 participant: participant.identity().to_string(),
                 track: track.sid().to_string(),
             })
             .ok();
         }
-        RoomEvent::ParticipantConnected(participant) => joined(&participant, tx),
+        RoomEvent::ParticipantConnected(participant) => {
+            joined(&participant, tx);
+            take(&participant, sealed, tx);
+        }
         RoomEvent::ParticipantDisconnected(participant) => {
             tx.send(Event::ParticipantLeft {
                 id: participant.identity().to_string(),
             })
             .ok();
         }
-        RoomEvent::TrackPublished { participant, .. }
-        | RoomEvent::TrackUnpublished { participant, .. }
+        RoomEvent::TrackPublished { participant, .. } => {
+            muted(&participant, tx);
+            take(&participant, sealed, tx);
+        }
+        RoomEvent::TrackUnpublished { participant, .. }
         | RoomEvent::TrackMuted {
             participant: Participant::Remote(participant),
             ..
@@ -679,10 +711,15 @@ fn handle(
             participant,
         } => {
             mark("audio subscribed", started);
+            let id = participant.identity().to_string();
+            let mine = tasks.entry(track.sid().to_string()).or_default();
             if publication.source() == TrackSource::Microphone {
-                let id = participant.identity().to_string();
-                let task = tokio::spawn(listen(id, track.rtc_track(), tx.clone()));
-                voices.insert(track.sid().to_string(), task.abort_handle());
+                let task = tokio::spawn(listen(id.clone(), track.rtc_track(), tx.clone()));
+                mine.push(task.abort_handle());
+            }
+            if sealed {
+                let task = tokio::spawn(check_key(id, RemoteTrack::Audio(track), tx.clone()));
+                mine.push(task.abort_handle());
             }
         }
         RoomEvent::TrackUnsubscribed {
@@ -690,8 +727,8 @@ fn handle(
             participant,
             ..
         } => {
-            if let Some(task) = voices.remove(track.sid().as_str()) {
-                task.abort();
+            if let Some(mine) = tasks.remove(track.sid().as_str()) {
+                mine.iter().for_each(AbortHandle::abort);
                 tx.send(Event::Voice {
                     id: participant.identity().to_string(),
                     step: 0,
@@ -711,6 +748,55 @@ fn handle(
         _ => {}
     }
     None
+}
+
+/// Takes what someone sends, but in a sealed call only if it's encrypted. Whoever runs the server,
+/// or knows the room without the key, could otherwise join in and look like anyone else.
+fn take(participant: &RemoteParticipant, sealed: bool, tx: &mpsc::UnboundedSender<Event>) {
+    if !sealed {
+        return;
+    }
+    for publication in participant.track_publications().values() {
+        let encrypted = publication.encryption_type() != EncryptionType::None;
+        if publication.is_desired() != encrypted {
+            publication.set_subscribed(encrypted);
+        }
+        if !encrypted {
+            let id = participant.identity().to_string();
+            eprintln!("not encrypted: {id}");
+            tx.send(Event::Locked { id, lock: Some(Lock::Open) }).ok();
+        }
+    }
+}
+
+/// Finds out whether our key opens someone's track. The SDK doesn't say when it doesn't, but
+/// then packets keep coming and nothing is ever decoded from them.
+async fn check_key(id: String, track: RemoteTrack, tx: mpsc::UnboundedSender<Event>) {
+    // Two seconds of sound, or a second or so of video.
+    const ENOUGH: u64 = 100;
+    let mut locked = false;
+    loop {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        for stat in track.get_stats().await.unwrap_or_default() {
+            let RtcStats::InboundRtp(stat) = stat else {
+                continue;
+            };
+            let got = &stat.inbound;
+            let heard = got.total_samples_received.saturating_sub(got.concealed_samples);
+            // A few samples count as heard even with the wrong key.
+            if got.frames_decoded > 0 || heard * 10 > got.total_samples_received {
+                if locked {
+                    tx.send(Event::Locked { id, lock: None }).ok();
+                }
+                return;
+            }
+            if !locked && stat.received.packets_received > ENOUGH {
+                eprintln!("wrong key: {id}");
+                locked = true;
+                tx.send(Event::Locked { id: id.clone(), lock: Some(Lock::Key) }).ok();
+            }
+        }
+    }
 }
 
 /// Follows how loud one person's audio is. LiveKit's own speaker levels are rounded to eighths,

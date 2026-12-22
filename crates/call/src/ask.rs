@@ -25,8 +25,14 @@ pub async fn ask(site: &str, room: &str, name: &str) -> Result<Pass, &'static st
             false => "the server had a problem of its own.",
         });
     }
-    answer.json().await.map_err(|e| {
+    let pass: Pass = answer.json().await.map_err(|e| {
         eprintln!("ask: {e:?}");
         "that isn't an aerogel server."
-    })
+    })?;
+    // A site we reach over https must not send us on to somewhere that can be listened in on.
+    if site.starts_with("https:") && !pass.url.starts_with("wss:") {
+        eprintln!("ask: sent on to {}", pass.url);
+        return Err("that server isn't set up safely.");
+    }
+    Ok(pass)
 }

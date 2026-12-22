@@ -45,6 +45,7 @@ impl Stage {
                 self.call.use_camera(id.clone());
                 self.join.camera_device = Some(id);
                 self.camera = revive(self.camera);
+                self.call.set_camera(self.camera == Device::On);
             }
         }
         self.picker = None;

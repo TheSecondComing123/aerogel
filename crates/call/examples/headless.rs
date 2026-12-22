@@ -56,6 +56,7 @@ fn main() {
                 let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis();
                 println!("{now} own voice step {step}")
             }
+            call::Event::Locked { id, lock } => println!("locked {id} {lock:?}"),
             call::Event::MicUnavailable => println!("mic unavailable"),
             call::Event::CameraUnavailable => println!("camera unavailable"),
             call::Event::ParticipantLeft { id } => println!("left {id}"),

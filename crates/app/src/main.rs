@@ -138,6 +138,8 @@ struct Tile {
     camera_off: bool,
     /// Reported gone while we were cut off. A reconnect reports everyone as gone, then as here.
     missing: bool,
+    /// Why we can't see or hear them.
+    lock: Option<call::Lock>,
     /// The camera track subscribed, if any.
     track: Option<String>,
     /// We asked the server not to send it, because there is no room to show it.
@@ -470,7 +472,17 @@ impl Stage {
             }
             call::Event::OwnVoice { step } => self.me.voice = step,
             call::Event::MicUnavailable => self.mic = Device::Unavailable,
-            call::Event::CameraUnavailable => self.camera = Device::Unavailable,
+            call::Event::CameraUnavailable => {
+                self.camera = Device::Unavailable;
+                // Others should see it off, not black.
+                self.call.set_camera(false);
+                self.me.frame = None;
+            }
+            call::Event::Locked { id, lock } => {
+                if let Some(tile) = self.tiles.iter_mut().find(|t| t.id == id) {
+                    tile.lock = lock;
+                }
+            }
             call::Event::VideoAdded { .. } => unreachable!("handled by the event loop"),
         }
     }
@@ -801,6 +813,15 @@ impl Stage {
             ),
             None => cell,
         };
+        let cell = cell.children(tile.lock.map(|lock| {
+            let why = match lock {
+                call::Lock::Key => "your links are different, so you can't see or hear each other.",
+                call::Lock::Open => "this one isn't encrypted, so you can't see or hear them.",
+            };
+            div().absolute().inset_0().flex().items_center().justify_center().p(px(16.)).child(
+                div().max_w(px(260.)).text_center().text_color(theme.ink).child(why),
+            )
+        }));
         cell.child(label)
     }
 
@@ -1123,8 +1144,8 @@ fn main() {
     env_logger::init();
     let var = |name| std::env::var(name).ok();
     let join = call::Join {
-        // Dev only: straight into a room, without a link.
-        entry: var("AEROGEL_TOKEN").map(|token| call::Entry {
+        // Dev only: straight into a room, without a link, and unencrypted without a key.
+        entry: var("AEROGEL_TOKEN").filter(|_| cfg!(any(debug_assertions, feature = "shot"))).map(|token| call::Entry {
             door: call::Door::Token {
                 url: var("AEROGEL_URL").unwrap_or_else(|| "ws://localhost:7880".into()),
                 token,
