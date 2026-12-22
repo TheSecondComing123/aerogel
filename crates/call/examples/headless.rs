@@ -1,6 +1,7 @@
 //! Joins a call without a window and prints one line per event, for scripted tests.
 //!
 //! AEROGEL_TOKEN=... cargo run -p call --example headless
+//! AEROGEL_NO_AUDIO=1 opens no audio device, so remote audio isn't played.
 //! AEROGEL_LEAVE_AFTER=<seconds> leaves the call after that long.
 
 fn main() {
@@ -32,6 +33,10 @@ fn main() {
                 println!("video removed {participant} {track}")
             }
             call::Event::ParticipantJoined { id, name } => println!("joined {id} {name:?}"),
+            call::Event::Voice { id, step } => {
+                let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis();
+                println!("{now} voice {id} step {step}")
+            }
             call::Event::MicUnavailable => println!("mic unavailable"),
             call::Event::CameraUnavailable => println!("camera unavailable"),
             call::Event::ParticipantLeft { id } => println!("left {id}"),

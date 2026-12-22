@@ -1,11 +1,14 @@
 // Call core. Must not depend on GPUI, so it can run headless.
 mod camera;
 mod state;
+mod voice;
 
+use std::collections::HashMap;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
+use futures_util::StreamExt;
 use livekit::e2ee::key_provider::{KeyProvider, KeyProviderOptions};
 use livekit::e2ee::{E2eeOptions, EncryptionType};
 use livekit::webrtc::stats::RtcStats;
@@ -13,6 +16,8 @@ use livekit::webrtc::stats::RtcStats;
 use livekit::PlatformAudio;
 use livekit::options::{TrackPublishOptions, VideoCodec};
 use livekit::prelude::*;
+use livekit::webrtc::audio_stream::native::NativeAudioStream;
+use livekit::webrtc::audio_track::RtcAudioTrack;
 use livekit::webrtc::video_frame::BoxVideoFrame;
 use livekit::webrtc::video_source::native::NativeVideoSource;
 use livekit::webrtc::video_source::{RtcVideoSource, VideoResolution};
@@ -21,9 +26,12 @@ use objc2_av_foundation::AVMediaTypeAudio;
 use objc2_core_foundation::CFRetained;
 use objc2_core_video::CVPixelBuffer;
 use tokio::sync::mpsc;
+use tokio::task::AbortHandle;
 
 use state::Input;
 pub use state::{Reason, State};
+use voice::{Voice, rms};
+pub use voice::STEPS as VOICE_STEPS;
 
 /// Frames that arrived as a decoder-owned CVPixelBuffer, against frames in CPU memory
 /// that would need a copy to reach the screen.
@@ -55,6 +63,8 @@ pub enum Event {
     CameraUnavailable,
     /// Sent on join and whenever either changes. A track not published counts as muted.
     Muted { id: String, mic: bool, camera: bool },
+    /// How loud someone is talking, from 0 (silent) to `VOICE_STEPS`. Sent when it changes.
+    Voice { id: String, step: u8 },
 }
 
 /// The running call. Dropping it leaves, like `leave`.
@@ -200,7 +210,11 @@ async fn run(
     // Playout needs no permission, so remote audio plays from the start; recording
     // starts only with a published track. Opened before connect because opening the
     // output device holds libwebrtc's worker thread, which would delay the first frame.
-    let audio = PlatformAudio::new().map_err(|e| format!("audio devices: {e}"))?;
+    // ponytail: dev switch so tests with talking guests stay silent. No devices, so no mic.
+    let audio = match std::env::var_os("AEROGEL_NO_AUDIO") {
+        Some(_) => None,
+        None => Some(PlatformAudio::new().map_err(|e| format!("audio devices: {e}"))?),
+    };
     // The SDK's own timeouts are per attempt and per step, so one bound for the whole join.
     let (room, mut events) = tokio::time::timeout(
         Duration::from_secs(15),
@@ -228,42 +242,16 @@ async fn run(
         .await
         .map_err(|e| format!("publish camera: {e}"))?;
 
-    // Opening the mic before the permission is decided blocks libwebrtc's worker thread
-    // in CoreAudio, stalling received video too. So the mic is published only once granted.
-    let mic_access = camera::request_access(unsafe { AVMediaTypeAudio }.unwrap());
-    let mic_room = room.clone();
-    let mic = LocalAudioTrack::create_audio_track("microphone", audio.rtc_source());
-    let mic_track = mic.clone();
-    let mic_tx = tx.clone();
-    tokio::spawn(async move {
-        if !mic_access.await.unwrap_or(false) {
-            eprintln!("microphone access denied, not publishing audio");
-            mic_tx.send(Event::MicUnavailable).ok();
-            return;
-        }
-        let options = TrackPublishOptions {
-            source: TrackSource::Microphone,
-            ..Default::default()
-        };
-        let published = mic_room
-            .local_participant()
-            .publish_track(LocalTrack::Audio(mic_track.clone()), options)
-            .await;
-        if let Err(e) = published {
-            eprintln!("publish microphone: {e}");
-            mic_tx.send(Event::MicUnavailable).ok();
-            return;
-        }
-        log_audio(mic_room, mic_track, audio).await;
-    });
+    let mic = audio.map(|audio| publish_mic(&room, audio, &tx));
 
     // The SDK keeps trying for about 60 s; a call stuck that long is worse than an end.
     const GIVE_UP_AFTER: Duration = Duration::from_secs(30);
     let mut give_up = tokio::time::Instant::now();
+    let mut voices: HashMap<String, AbortHandle> = HashMap::new();
     loop {
         let input = tokio::select! {
             event = events.recv() => match event {
-                Some(event) => match handle(event, &tx, started) {
+                Some(event) => match handle(event, &tx, &mut voices, started) {
                     Some(input) => input,
                     None => continue,
                 },
@@ -272,7 +260,9 @@ async fn run(
             command = commands.recv() => match command {
                 // Muting before the mic is published holds: it is then published muted.
                 Some(Command::Mic(on)) => {
-                    if on { mic.unmute() } else { mic.mute() }
+                    if let Some(mic) = &mic {
+                        if on { mic.unmute() } else { mic.mute() }
+                    }
                     continue;
                 }
                 Some(Command::Camera(on)) => {
@@ -309,8 +299,51 @@ async fn run(
     }
 }
 
+/// Publishes the microphone once access is granted. The track is returned at once and can be
+/// muted before that.
+fn publish_mic(
+    room: &std::sync::Arc<Room>,
+    audio: PlatformAudio,
+    tx: &mpsc::UnboundedSender<Event>,
+) -> LocalAudioTrack {
+    // Opening the mic before the permission is decided blocks libwebrtc's worker thread
+    // in CoreAudio, stalling received video too. So the mic is published only once granted.
+    let mic_access = camera::request_access(unsafe { AVMediaTypeAudio }.unwrap());
+    let room = room.clone();
+    let mic = LocalAudioTrack::create_audio_track("microphone", audio.rtc_source());
+    let mic_track = mic.clone();
+    let tx = tx.clone();
+    tokio::spawn(async move {
+        if !mic_access.await.unwrap_or(false) {
+            eprintln!("microphone access denied, not publishing audio");
+            tx.send(Event::MicUnavailable).ok();
+            return;
+        }
+        let options = TrackPublishOptions {
+            source: TrackSource::Microphone,
+            ..Default::default()
+        };
+        let published = room
+            .local_participant()
+            .publish_track(LocalTrack::Audio(mic_track.clone()), options)
+            .await;
+        if let Err(e) = published {
+            eprintln!("publish microphone: {e}");
+            tx.send(Event::MicUnavailable).ok();
+            return;
+        }
+        log_audio(room, mic_track, audio).await;
+    });
+    mic
+}
+
 /// Forwards media events and turns connection events into state machine input.
-fn handle(event: RoomEvent, tx: &mpsc::UnboundedSender<Event>, started: Instant) -> Option<Input> {
+fn handle(
+    event: RoomEvent,
+    tx: &mpsc::UnboundedSender<Event>,
+    voices: &mut HashMap<String, AbortHandle>,
+    started: Instant,
+) -> Option<Input> {
     match event {
         RoomEvent::TrackSubscribed {
             track: RemoteTrack::Video(track),
@@ -354,9 +387,31 @@ fn handle(event: RoomEvent, tx: &mpsc::UnboundedSender<Event>, started: Instant)
             ..
         } => muted(&participant, tx),
         RoomEvent::TrackSubscribed {
-            track: RemoteTrack::Audio(_),
+            track: RemoteTrack::Audio(track),
+            publication,
+            participant,
+        } => {
+            mark("audio subscribed", started);
+            if publication.source() == TrackSource::Microphone {
+                let id = participant.identity().to_string();
+                let task = tokio::spawn(listen(id, track.rtc_track(), tx.clone()));
+                voices.insert(track.sid().to_string(), task.abort_handle());
+            }
+        }
+        RoomEvent::TrackUnsubscribed {
+            track: RemoteTrack::Audio(track),
+            participant,
             ..
-        } => mark("audio subscribed", started),
+        } => {
+            if let Some(task) = voices.remove(track.sid().as_str()) {
+                task.abort();
+                tx.send(Event::Voice {
+                    id: participant.identity().to_string(),
+                    step: 0,
+                })
+                .ok();
+            }
+        }
         RoomEvent::E2eeStateChanged { participant, state } => {
             eprintln!("e2ee {}: {state:?}", participant.identity());
         }
@@ -369,6 +424,19 @@ fn handle(event: RoomEvent, tx: &mpsc::UnboundedSender<Event>, started: Instant)
         _ => {}
     }
     None
+}
+
+/// Follows how loud one person's audio is. LiveKit's own speaker levels are rounded to eighths,
+/// which makes a quiet voice and a loud one look the same.
+async fn listen(id: String, track: RtcAudioTrack, tx: mpsc::UnboundedSender<Event>) {
+    let mut frames = NativeAudioStream::new(track, 48000, 1);
+    let mut voice = Voice::default();
+    while let Some(frame) = frames.next().await {
+        let length = Duration::from_secs_f32(frame.samples_per_channel as f32 / 48000.);
+        if let Some(step) = voice.hear(rms(&frame.data), length) {
+            tx.send(Event::Voice { id: id.clone(), step }).ok();
+        }
+    }
 }
 
 fn joined(participant: &RemoteParticipant, tx: &mpsc::UnboundedSender<Event>) {

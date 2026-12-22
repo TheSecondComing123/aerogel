@@ -66,6 +66,8 @@ struct Tile {
     /// Index into the theme's tints, kept while they're here.
     tint: usize,
     mic_off: bool,
+    /// How loud they are talking, 0 to `call::VOICE_STEPS`.
+    voice: u8,
     camera_off: bool,
     /// The camera track subscribed, if any.
     track: Option<String>,
@@ -261,6 +263,11 @@ impl Stage {
                     tile.frame = None;
                 }
             }
+            call::Event::Voice { id, step } => {
+                if let Some(tile) = self.tiles.iter_mut().find(|t| t.id == id) {
+                    tile.voice = step;
+                }
+            }
             call::Event::MicUnavailable => self.mic = Device::Unavailable,
             call::Event::CameraUnavailable => self.camera = Device::Unavailable,
             call::Event::VideoAdded { .. } => unreachable!("handled by the event loop"),
@@ -339,6 +346,8 @@ impl Render for Stage {
                     .h(bounds.size.height)
                     .overflow_hidden()
                     .bg(theme.tints[tile.tint % theme.tints.len()]);
+                let loudness = tile.voice as f32 / call::VOICE_STEPS as f32;
+                let weight = theme.weight + (theme.loud - theme.weight) * loudness;
                 let label = div()
                     .absolute()
                     .left(px(8.))
@@ -352,6 +361,7 @@ impl Render for Stage {
                     .rounded(px(4.))
                     .bg(theme.label)
                     .text_size(px(theme.name))
+                    .font_weight(FontWeight(weight))
                     .when(tile.mic_off, |label| {
                         label.child(icon(icon::MIC_OFF_SMALL, theme.name + 2., theme.ink))
                     })

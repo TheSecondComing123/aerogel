@@ -7,6 +7,7 @@ license.workspace = true
 [dependencies]
 block2 = "0.6"
 dispatch2 = "0.3"
+futures-util = "0.3"
 livekit.workspace = true
 objc2 = "0.6"
 objc2-av-foundation = { version = "=0.3.2", features = ["block2", "dispatch2", "objc2-core-media"] }

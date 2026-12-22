@@ -21,6 +21,8 @@ pub struct Theme {
     pub font: String,
     /// Weight of all text at rest, 100 to 900.
     pub weight: f32,
+    /// Weight of a name at its owner's loudest. It moves there from `weight` as they talk.
+    pub loud: f32,
     pub text: f32,
     /// Size of the names on tiles.
     pub name: f32,
@@ -61,6 +63,7 @@ impl Default for Theme {
             veil: 0.64,
             font: ".SF NS".into(),
             weight: 400.,
+            loud: 680.,
             text: 13.,
             name: 15.,
             label: rgba(0x0c1016b3),
