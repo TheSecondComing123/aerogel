@@ -27,6 +27,9 @@ toml = "1"
 unicode-segmentation = "1"
 image = { version = "0.25", default-features = false, features = ["png"], optional = true }
 
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+
 [features]
 # Dev only: AEROGEL_SHOT=<png> writes the window to a file after AEROGEL_SHOT_AFTER seconds, then quits.
 shot = ["call/fake-camera", "gpui_platform/test-support", "dep:image", "objc2-app-kit/NSMenu", "objc2-app-kit/NSMenuItem"]

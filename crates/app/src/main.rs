@@ -29,6 +29,8 @@ mod math;
 mod menu;
 mod motion;
 mod picker;
+#[cfg(test)]
+mod tests;
 mod theme;
 
 use chat::Chat;
@@ -790,6 +792,25 @@ impl Stage {
         cx.notify();
     }
 
+    fn follow_keys(&self, window: &mut Window, cx: &mut Context<Self>) {
+        // What had the keys can go away with the call, like the chat's field.
+        cx.on_focus_lost(window, |stage, window, cx| {
+            if !stage.folded {
+                window.focus(&stage.focus.clone(), cx);
+            }
+        })
+        .detach();
+        // The key can come up while another window has the keyboard.
+        cx.observe_window_activation(window, |stage, window, cx| {
+            if !window.is_window_active() {
+                stage.hush();
+                cx.notify();
+            }
+            stage.follow_focus(window, cx);
+        })
+        .detach();
+    }
+
     /// Push to talk: holding space while muted.
     fn speak(&mut self) {
         if self.in_call() && self.mic == Device::Off {
@@ -1177,6 +1198,7 @@ impl Stage {
         let theme = &self.theme;
         div()
             .id(id)
+            .debug_selector(|| id.into())
             .flex()
             .items_center()
             .gap(px(6.))
@@ -1643,31 +1665,16 @@ fn main() {
                     stage.update(cx, |stage, cx| {
                         stage.window = Some(window.window_handle());
                         stage.folds = !kept.stay;
+                        if let Some(width) = kept.chat {
+                            stage.chat.width = px(width);
+                        }
                         if stage.state == call::State::Waiting {
                             stage.wait_at(Link::fresh(&host()), true, window, cx);
                         } else {
                             window.focus(&stage.focus.clone(), cx);
                         }
-                        // What had the keys can go away with the call, like the chat's field.
-                        cx.on_focus_lost(window, |stage, window, cx| {
-                            if !stage.folded {
-                                window.focus(&stage.focus.clone(), cx);
-                            }
-                        })
-                        .detach();
-                        // The key can come up while another window has the keyboard.
-                        cx.observe_window_activation(window, |stage, window, cx| {
-                            if !window.is_window_active() {
-                                stage.hush();
-                                cx.notify();
-                            }
-                            stage.follow_focus(window, cx);
-                        })
-                        .detach();
+                        stage.follow_keys(window, cx);
                         cx.spawn_in(window, async move |stage, cx| {
-                        if let Some(width) = kept.chat {
-                            stage.chat.width = px(width);
-                        }
                             while let Some(urls) = opened.next().await {
                                 let visited = stage.update_in(cx, |stage, window, cx| {
                                     urls.iter().for_each(|url| stage.visit(url, window, cx));
