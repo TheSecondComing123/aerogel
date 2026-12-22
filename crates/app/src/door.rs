@@ -194,6 +194,7 @@ impl Stage {
         div()
             .flex_1()
             .relative()
+            .on_mouse_down(gpui::MouseButton::Left, crate::stay)
             .on_action(cx.listener(|this, _: &field::Submit, window, cx| this.enter(window, cx)))
             .child(self.draw(&self.me, mirror, true))
             .child(below)

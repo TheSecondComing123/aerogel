@@ -868,6 +868,11 @@ impl Stage {
     }
 }
 
+/// A click here leaves the keyboard where it was, in a message or a name.
+fn stay(_: &MouseDownEvent, window: &mut Window, _: &mut App) {
+    window.prevent_default();
+}
+
 impl Render for Stage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders.fetch_add(1, Relaxed);
@@ -891,6 +896,7 @@ impl Render for Stage {
         let theme = &self.theme;
         let header = div()
             .h(px(theme.header))
+            .on_mouse_down(MouseButton::Left, stay)
             .flex()
             .items_center()
             .justify_center()
@@ -1013,6 +1019,7 @@ impl Render for Stage {
         let bar = div()
             .opacity(bars)
             .h(px(theme.bar))
+            .on_mouse_down(MouseButton::Left, stay)
             .flex()
             .items_center()
             .justify_center()

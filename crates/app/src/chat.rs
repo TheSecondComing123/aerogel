@@ -68,6 +68,8 @@ impl Chat {
     /// `from` is their id and name.
     pub fn add(&mut self, from: Option<(String, SharedString)>, text: String, lost: bool, theme: &Theme, cx: &mut App) {
         let ours = from.is_none();
+        // One line, as in the browser.
+        let text = text.replace('\n', " ");
         // Whoever reads back stays where they are.
         let below = self.scroll.max_offset().y + self.scroll.offset().y;
         let (from, name) = from.map_or((None, "you".into()), |(id, name)| (Some(id), name));
@@ -207,6 +209,10 @@ impl Stage {
     }
 
     fn say(&mut self, cx: &mut Context<Self>) {
+        // Rather than lose it: it waits in the field until we are back.
+        if self.state != call::State::Connected {
+            return;
+        }
         let text = self.chat.field.update(cx, |field, cx| {
             cx.notify();
             field.take()
@@ -263,6 +269,7 @@ impl Stage {
                 .flex()
                 .flex_col()
                 .occlude()
+                .on_mouse_down(MouseButton::Left, crate::stay)
                 .bg(theme.base)
                 .on_action(cx.listener(|this, _: &field::Submit, _, cx| this.say(cx)))
                 .child(
