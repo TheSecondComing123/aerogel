@@ -51,7 +51,7 @@
 		margin-top: 28px;
 	}
 
-	:global(.acts) + form {
+	:global(:is(.acts, .ours)) + form {
 		padding-top: 22px;
 		border-top: 1px solid rgb(from var(--ink) r g b / 0.12);
 	}
@@ -107,7 +107,7 @@
 			margin-top: 14px;
 		}
 
-		:global(.acts) + form {
+		:global(:is(.acts, .ours)) + form {
 			padding-top: 12px;
 		}
 	}

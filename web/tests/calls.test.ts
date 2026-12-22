@@ -518,8 +518,28 @@ test('a call starts from the front page, and another once it is over', async () 
 	const first = await enter();
 	await click(page, 'leave');
 	await page.locator('h1', { hasText: 'you left' }).waitFor();
+	assert.equal(await page.locator('button', { hasText: 'start a new call' }).count(), 0, 'it would be the same one');
+	await page.locator('header a').click();
+	await click(page, 'copy it');
+	assert.equal(await page.evaluate(() => navigator.clipboard.readText()), first);
+	await click(page, 'start a call');
+	assert.equal(await enter(), first, 'our link lasts');
+	await click(page, 'leave');
+	await page.locator('header a').click();
+	page.once('dialog', (dialog) => dialog.accept());
+	await click(page, 'get a new one');
+	await page.locator('.ours', { hasText: 'you have a new link' }).waitFor();
+	await click(page, 'start a call');
+	assert.notEqual(await enter(), first);
+
+	// From someone else's call it leads to ours.
+	await page.goto(link());
+	await page.locator('.word', { hasText: 'mute' }).waitFor();
+	await page.fill('#name', 'Ana');
+	await page.keyboard.press('Enter');
+	await page.locator('.bar').waitFor();
+	await click(page, 'leave');
 	await click(page, 'start a new call');
-	await page.waitForURL((url) => url.href !== first);
 	assert.notEqual(await enter(), first);
 	await click(page, 'leave');
 	await page.locator('header a').click();

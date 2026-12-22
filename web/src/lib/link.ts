@@ -55,10 +55,24 @@ export function secretOf(room: string) {
 	return hosted().find(([its]) => its === room)?.[1];
 }
 
-/** Makes a call and goes to it. The secret is kept, or a reload would leave a call locked for good. */
-export async function start() {
+/** Our own link, the same until we want a new one. */
+export function mine(): { room: string; key: string } | undefined {
+	const [room, hash = ''] = (localStorage.getItem('mine') ?? '').split('#');
+	const key = keyIn(`#${hash}`);
+	return ROOM.test(room) && key && secretOf(room) ? { room, key } : undefined;
+}
+
+/** Makes it another one. The secret is kept, or a reload would leave a call locked for good. */
+export async function renew() {
 	const { room, key, secret } = await fresh();
 	localStorage.setItem('hosted', JSON.stringify([[room, secret], ...hosted()].slice(0, CALLS)));
+	localStorage.setItem('mine', `${room}#${key}`);
+	return { room, key };
+}
+
+/** Goes to our call. */
+export async function start() {
+	const { room, key } = mine() ?? (await renew());
 	// A whole new page, so nothing of the last call is left.
 	location.assign(`/r/${room}#${key}`);
 }
