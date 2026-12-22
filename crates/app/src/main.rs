@@ -321,8 +321,6 @@ impl Render for Stage {
             self.painted = true;
             call::mark("first render", self.launched);
         }
-        #[cfg(feature = "shot")]
-        shot(self.launched, window, cx);
         let theme = &self.theme;
         if theme.appearance() != self.background {
             self.background = theme.appearance();
@@ -455,17 +453,43 @@ fn icon(data: &[u8], size: f32, color: Rgba) -> Svg {
     svg().data(data).size(px(size)).flex_none().text_color(color)
 }
 
-/// Writes the last drawn frame once AEROGEL_SHOT_AFTER seconds have passed, then quits.
+/// Set for a screenshot run: the window stays off screen, so nothing can cover it.
+fn hidden() -> bool {
+    cfg!(feature = "shot") && std::env::var_os("AEROGEL_SHOT").is_some()
+}
+
+/// Draws the window to AEROGEL_SHOT after AEROGEL_SHOT_AFTER seconds, then quits. Draws it
+/// itself, because GPUI doesn't paint a window that isn't visible.
 #[cfg(feature = "shot")]
-fn shot(launched: Instant, window: &mut Window, cx: &mut Context<Stage>) {
+fn shot(window: &mut Window, cx: &mut App) {
     let Ok(path) = std::env::var("AEROGEL_SHOT") else {
         return;
     };
     let after: f32 = std::env::var("AEROGEL_SHOT_AFTER").map_or(8., |s| s.parse().unwrap());
-    if launched.elapsed().as_secs_f32() < after {
-        window.request_animation_frame();
-        return;
-    }
+    let half = Duration::from_secs_f32(after / 2.);
+    window
+        .spawn(cx, async move |cx| {
+            cx.background_executor().timer(half).await;
+            cx.update(|window, cx| {
+                // Clicks land on what was last drawn.
+                window.draw(cx).clear(cx);
+                click(window, cx);
+            })
+            .unwrap();
+            cx.background_executor().timer(half).await;
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+                save(&path, window);
+                cx.quit();
+            })
+            .unwrap();
+        })
+        .detach();
+}
+
+#[cfg(feature = "shot")]
+fn save(path: &str, window: &Window) {
     let image = window.render_to_image().unwrap();
     let size = image.size();
     let mut rgba = image.into_bytes();
@@ -473,7 +497,7 @@ fn shot(launched: Instant, window: &mut Window, cx: &mut Context<Stage>) {
         pixel.swap(0, 2);
     }
     image::save_buffer(
-        &path,
+        path,
         &rgba,
         size.width.0 as u32,
         size.height.0 as u32,
@@ -481,7 +505,30 @@ fn shot(launched: Instant, window: &mut Window, cx: &mut Context<Stage>) {
     )
     .unwrap();
     eprintln!("shot {path}");
-    cx.quit();
+}
+
+/// Clicks inside the window at each "x,y" in AEROGEL_SHOT_CLICK, halfway to the shot.
+#[cfg(feature = "shot")]
+fn click(window: &mut Window, cx: &mut App) {
+    use gpui::{MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput};
+    for at in std::env::var("AEROGEL_SHOT_CLICK").unwrap_or_default().split_whitespace() {
+        let (x, y) = at.split_once(',').unwrap();
+        let position = point(px(x.parse().unwrap()), px(y.parse().unwrap()));
+        let down = MouseDownEvent {
+            button: MouseButton::Left,
+            position,
+            click_count: 1,
+            ..Default::default()
+        };
+        let up = MouseUpEvent {
+            button: MouseButton::Left,
+            position,
+            click_count: 1,
+            ..Default::default()
+        };
+        window.dispatch_event(PlatformInput::MouseDown(down), cx);
+        window.dispatch_event(PlatformInput::MouseUp(up), cx);
+    }
 }
 
 /// Cover the tile, unless that would crop away more than half the frame (a portrait phone in a
@@ -519,6 +566,8 @@ fn main() {
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     window_background: theme.appearance(),
+                    show: !hidden(),
+                    focus: !hidden(),
                     titlebar: Some(TitlebarOptions {
                         title: Some("Aerogel".into()),
                         appears_transparent: true,
@@ -527,6 +576,8 @@ fn main() {
                     ..Default::default()
                 },
                 move |window, cx| {
+                    #[cfg(feature = "shot")]
+                    shot(window, cx);
                     cx.new(|cx| {
                         // GPUI stops painting while macOS reports the window covered; logged
                         // so a test that sees no new frames can tell why.
@@ -539,6 +590,8 @@ fn main() {
                 },
             )
             .detach_and_log_err(cx);
-            cx.activate(true);
+            if !hidden() {
+                cx.activate(true);
+            }
         });
 }
