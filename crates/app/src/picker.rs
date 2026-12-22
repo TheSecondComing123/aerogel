@@ -66,6 +66,7 @@ impl Stage {
             camera: join.camera_device,
             speaker: join.speaker_device,
             stay: !self.folds,
+            chat: Some(self.chat.width.into()),
         }
         .save();
     }

@@ -10,6 +10,8 @@ pub struct Kept {
     pub speaker: Option<String>,
     /// Don't fold the window into bubbles.
     pub stay: bool,
+    /// How wide the chat was made.
+    pub chat: Option<f32>,
 }
 
 fn file() -> std::path::PathBuf {

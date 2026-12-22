@@ -942,7 +942,7 @@ impl Render for Stage {
         }
         let viewport = window.viewport_size();
         let edges = px(self.theme.header + self.theme.bar);
-        let room = size(viewport.width - self.chat.width(), viewport.height - edges);
+        let room = size(viewport.width - self.chat.takes(viewport.width), viewport.height - edges);
         if !self.chat.settled(now) {
             window.request_animation_frame();
         }
@@ -1665,6 +1665,9 @@ fn main() {
                         })
                         .detach();
                         cx.spawn_in(window, async move |stage, cx| {
+                        if let Some(width) = kept.chat {
+                            stage.chat.width = px(width);
+                        }
                             while let Some(urls) = opened.next().await {
                                 let visited = stage.update_in(cx, |stage, window, cx| {
                                     urls.iter().for_each(|url| stage.visit(url, window, cx));
