@@ -52,7 +52,8 @@
 
 <style>
 	.arrow {
-		padding-inline: 6px;
+		margin-left: -5px;
+		padding-inline: 5px;
 		font-size: 0.85em;
 	}
 
@@ -82,7 +83,6 @@
 		display: inline-flex;
 		flex: none;
 		width: 1em;
-		color: var(--accent);
 	}
 
 	.text {

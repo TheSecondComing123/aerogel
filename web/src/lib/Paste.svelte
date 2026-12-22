@@ -47,6 +47,7 @@
 <style>
 	form {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: 6px;
 		margin-top: 28px;
 	}
@@ -76,10 +77,6 @@
 
 	input::placeholder {
 		color: var(--quiet);
-	}
-
-	input:focus-visible {
-		outline-offset: -1px;
 	}
 
 	input[aria-invalid='true'] {

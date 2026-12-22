@@ -1,14 +1,26 @@
+/* Mona Sans, cut down to the letters most names need. Its license wants another name for that. */
+@font-face {
+	font-family: 'Aerogel Sans';
+	src: url('/aerogel-sans.woff2') format('woff2');
+	font-weight: 200 900;
+	font-display: swap;
+}
+
 /* The same colors and sizes as the app's default theme, crates/app/src/theme.rs. */
 :root {
-	--base: #121820;
-	--ink: #dce4ec;
-	--quiet: #8a96a3;
-	--leave: #f08a72;
+	--base: #27475e;
+	--ink: #eaf2fc;
+	--quiet: #a9c0d0;
+	--leave: #f59b86;
+	/* Whoever is talking. */
 	--accent: #8cc4f0;
-	--label: #0c1016b3;
+	/* On a light color. */
+	--dark: #11181f;
+	--label: #1d384be6;
+	--tile: #1d384b;
 	color: var(--ink);
 	background: var(--base);
-	font: 13px/1.4 system-ui, sans-serif;
+	font: 13px/1.4 'Aerogel Sans', system-ui, sans-serif;
 }
 
 * {
@@ -26,15 +38,17 @@ p {
 }
 
 h1 {
-	font-size: 17px;
-	font-weight: 500;
+	font-size: 34px;
+	font-weight: 250;
+	line-height: 1.18;
+	letter-spacing: -0.025em;
 }
 
 button,
 input {
 	font: inherit;
 	color: inherit;
-	caret-color: var(--accent);
+	caret-color: var(--ink);
 }
 
 button {
@@ -56,8 +70,9 @@ button:disabled {
 
 button.main {
 	padding-inline: 12px;
-	background: var(--accent);
-	color: var(--base);
+	background: var(--ink);
+	color: var(--dark);
+	font-weight: 650;
 }
 
 button.second {
@@ -65,8 +80,18 @@ button.second {
 }
 
 button.off {
+	background: rgb(from var(--leave) r g b / 0.2);
+	font-weight: 600;
+}
+
+button.off svg {
 	color: var(--leave);
-	background: rgb(from var(--leave) r g b / 0.14);
+}
+
+button.end {
+	background: var(--leave);
+	color: var(--dark);
+	font-weight: 600;
 }
 
 button.leave {
@@ -83,18 +108,23 @@ button.leave {
 }
 
 @media (hover: hover) {
-	button:not(.main, .off, :disabled):hover {
+	button:not(.main, .off, .end, :disabled):hover {
 		background: rgb(from var(--ink) r g b / 0.08);
 	}
 
-	button.main:not(:disabled):hover {
+	button:is(.main, .end):not(:disabled):hover {
 		opacity: 0.88;
 	}
 }
 
 :focus-visible {
-	outline: 2px solid var(--accent);
+	outline: 2px solid var(--ink);
 	outline-offset: 2px;
+}
+
+/* On its border, not a second line around it. */
+input:focus-visible {
+	outline-offset: -1px;
 }
 
 /* For screen readers. */

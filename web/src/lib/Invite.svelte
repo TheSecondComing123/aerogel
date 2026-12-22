@@ -41,7 +41,7 @@
 
 <style>
 	.on {
-		color: var(--accent);
+		font-weight: 850;
 	}
 
 	.longest {
@@ -53,6 +53,7 @@
 		content: attr(data-longest) / '';
 		height: 0;
 		overflow: hidden;
+		font-weight: 850;
 	}
 
 	/* Over its button, and never off the screen. */

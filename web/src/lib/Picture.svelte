@@ -92,7 +92,7 @@
 	}
 
 	.small svg {
-		background: #27475f;
+		background: #1d384b;
 	}
 
 	/* In the drawing's own units, as are the hat's. */
