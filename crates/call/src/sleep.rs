@@ -1,6 +1,27 @@
-// How long the Mac has been asleep. Instant stands still while it is, so it can't tell.
+// Keeps the Mac awake during a call, and tells how long it slept if it did anyway.
 use std::time::Duration;
 
+use objc2::rc::Retained;
+use objc2::runtime::{NSObjectProtocol, ProtocolObject};
+use objc2_foundation::{NSActivityOptions, NSProcessInfo, ns_string};
+
+/// Keeps the screen on until dropped. Nobody touches anything while they only talk.
+pub struct Awake(Retained<ProtocolObject<dyn NSObjectProtocol>>);
+
+impl Awake {
+    pub fn start() -> Self {
+        let options = NSActivityOptions::UserInitiated | NSActivityOptions::IdleDisplaySleepDisabled;
+        Self(NSProcessInfo::processInfo().beginActivityWithOptions_reason(options, ns_string!("in a call")))
+    }
+}
+
+impl Drop for Awake {
+    fn drop(&mut self) {
+        unsafe { NSProcessInfo::processInfo().endActivity(&self.0) };
+    }
+}
+
+/// Instant stands still while the Mac sleeps, so it can't tell.
 pub struct Sleep(Duration);
 
 impl Sleep {

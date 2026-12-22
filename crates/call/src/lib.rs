@@ -661,6 +661,7 @@ async fn run(
         .map_err(|_| "the server didn't answer in 15 seconds.")??;
     let room = std::sync::Arc::new(room);
     mark("connected", started);
+    let _awake = sleep::Awake::start();
     let mut state = State::Connected;
     tx.send(Event::State(state.clone())).ok();
     tx.send(Event::Us(room.local_participant().identity().to_string())).ok();
