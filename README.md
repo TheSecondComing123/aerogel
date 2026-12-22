@@ -7,7 +7,7 @@ Zoom grew into a suite of whiteboards and AI summaries, and the call itself got 
 - Calls that stay out of the way: the window folds into small floating bubbles when you switch apps
 - Guests by link: anyone joins from Safari or Chrome, no install
 - Speaking shown in type: the speaker's name gets heavier as they talk, instead of a ring around their face
-- Share a screen or a window, sharp enough to read
+- Share a screen or a window, sharp enough to read, and draw on it together
 - Chat that lasts as long as the call, with LaTeX
 - Whoever starts a call can lock it and remove people
 - Bring your own theme: colors live in a config file, reloaded the moment you save
@@ -21,12 +21,12 @@ Under the hood: a Rust client built on GPUI, media through LiveKit, and a small 
 
 ## What the server can see
 
-Audio, video, shared screens and chat are encrypted between the people in a call. The key is in the part of the link after `#`, which browsers and the app never send.
+Audio, video, shared screens, drawings and chat are encrypted between the people in a call. The key is in the part of the link after `#`, which browsers and the app never send.
 
 | Who | Sees and hears the call | Knows anyway |
 | --- | --- | --- |
 | Anyone with the whole link | yes | everything |
-| Whoever runs the server | no | who is in which call and when, names, addresses, who is talking, muted or sharing, and when someone writes |
+| Whoever runs the server | no | who is in which call and when, names, addresses, who is talking, muted or sharing, and when someone writes or draws |
 | Someone watching the network | no | that there is a call, and how big it is |
 
 Two limits. A guest in a browser trusts the site to send an honest page, since that page holds the key; the app doesn't have that problem. And removing someone keeps them out while the call is locked, but doesn't change its key: once you unlock it, they can come back as someone new. Start a new call if the link got around.
