@@ -19,6 +19,7 @@ use objc2_core_video::{
 mod bubbles;
 mod chat;
 mod door;
+mod draw;
 mod ended;
 mod field;
 mod grab;
@@ -141,6 +142,7 @@ struct Stage {
     focus: FocusHandle,
     /// Unmuted only for as long as the space bar is down.
     held_open: bool,
+    drawing: draw::Drawing,
     /// Our own picture, while it is held.
     grab: Option<grab::Grab>,
     /// Where we sit in a call of two.
@@ -313,6 +315,7 @@ impl Stage {
             looking: None,
             focus: cx.focus_handle(),
             held_open: false,
+            drawing: Default::default(),
             grab: None,
             corner: layout::Corner::BOTTOM_RIGHT,
             room: Default::default(),
@@ -553,7 +556,11 @@ impl Stage {
                     picker.fill(mics, cameras, speakers);
                 }
             }
-            call::Event::Sharing(sharing) => self.sharing = sharing,
+            call::Event::Sharing(sharing) => {
+                self.sharing = sharing;
+                self.wipe(cx);
+            }
+            call::Event::Drawn(mark) => self.drawn(mark, cx),
             call::Event::Shut(shut) => {
                 eprintln!("shut {shut}");
                 self.shut = shut;
@@ -581,6 +588,9 @@ impl Stage {
             }
             call::Event::Unsaid(text) => self.chat.add(None, text, true, &self.theme, cx),
             call::Event::VideoAdded { .. } => unreachable!("handled by the event loop"),
+        }
+        if self.shares.first().is_none_or(|share| share.frame.is_none()) {
+            self.lift();
         }
         self.refold(cx);
     }
@@ -625,6 +635,8 @@ impl Stage {
         self.drawn.clear();
         self.leaving.clear();
         self.grab = None;
+        self.drawing.clear();
+        self.wipe(cx);
         self.hush();
         self.me.frame = None;
         self.me.voice = 0;
@@ -1010,6 +1022,18 @@ impl Render for Stage {
                             }),
                         )
                     }
+                    false if tile.screen && tile.motion.is_some_and(|motion| motion.opacity() == 1.) => {
+                        cell.children(self.picture(tile).map(|picture| {
+                            div()
+                                .debug_selector(|| "picture".into())
+                                .absolute()
+                                .left(picture.origin.x)
+                                .top(picture.origin.y)
+                                .w(picture.size.width)
+                                .h(picture.size.height)
+                                .child(self.sheet(&tile.id, cx).size_full())
+                        }))
+                    }
                     false => cell,
                 })
             }))
@@ -1052,6 +1076,15 @@ impl Stage {
             ),
             opacity => cell.opacity(opacity),
         })
+    }
+
+    /// Where the picture of a shared screen is in its tile, without the bars beside it.
+    fn picture(&self, tile: &Tile) -> Option<Bounds<Pixels>> {
+        let (frame, tile) = (tile.frame.as_ref()?, tile.motion?.bounds().size);
+        let (width, height) = (CVPixelBufferGetWidth(frame) as f32, CVPixelBufferGetHeight(frame) as f32);
+        let scale = f32::from(tile.width / width).min(f32::from(tile.height / height));
+        let picture = size(px(width * scale), px(height * scale));
+        Some(Bounds::new(point((tile.width - picture.width) / 2., (tile.height - picture.height) / 2.), picture))
     }
 
     /// How far a name moves over to make room for our own picture in the same corner.
@@ -1475,6 +1508,20 @@ fn shot(window: &mut Window, cx: &mut App) {
                         window.refresh();
                         window.draw(cx).clear(cx);
                         save(&path.replace(".png", "-bubbles.png"), window);
+                    })
+                    .unwrap();
+            }
+            let cover = cx.update(|window, cx| {
+                let stage = window.root::<Stage>().flatten().unwrap();
+                stage.read(cx).drawing.cover
+            });
+            if let Ok(Some(cover)) = cover {
+                cover
+                    .update(cx, |_, window, cx| {
+                        window.refresh();
+                        window.draw(cx).clear(cx);
+                        eprintln!("cover {:?}", bubbles::ns_window(window).frame());
+                        save(&path.replace(".png", "-cover.png"), window);
                     })
                     .unwrap();
             }

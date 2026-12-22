@@ -215,7 +215,7 @@ fn show(window: &Window, on: bool) {
     animator.setAlphaValue(if on { 1. } else { 0. });
 }
 
-fn ns_window(window: &Window) -> Retained<NSWindow> {
+pub fn ns_window(window: &Window) -> Retained<NSWindow> {
     let handle = HasWindowHandle::window_handle(window).unwrap().as_raw();
     let RawWindowHandle::AppKit(handle) = handle else { unreachable!("this is a Mac app") };
     // SAFETY: the view lives as long as its window, which `window` borrows.

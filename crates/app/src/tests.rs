@@ -249,3 +249,79 @@ fn sharing_starts_with_a_pick(cx: &mut TestAppContext) {
     click("share", cx);
     assert!(!sharing(cx));
 }
+
+#[gpui::test]
+fn drawing_on_a_shared_screen(cx: &mut TestAppContext) {
+    let (stage, cx) = call(false, cx);
+    let mut frame = std::ptr::null_mut();
+    // SAFETY: it makes a buffer, or leaves the pointer alone.
+    let frame = unsafe {
+        let format = objc2_core_video::kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
+        objc2_core_video::CVPixelBufferCreate(None, 1600, 500, format, None, std::ptr::NonNull::from(&mut frame));
+        CFRetained::from_raw(std::ptr::NonNull::new(frame).unwrap())
+    };
+    stage.update(cx, |stage, cx| {
+        let track = Some("screen".into());
+        stage.shares.push(Tile { id: "ana".into(), track, screen: true, frame: Some(frame), ..Default::default() });
+        cx.notify();
+    });
+    place("chat", cx);
+    // It takes a moment to get to its place.
+    stage.update(cx, |stage, _| stage.shares[0].motion.as_mut().unwrap().step(9.));
+    place("picture", cx);
+    let picture = cx.debug_bounds("picture").unwrap();
+    assert!((picture.size.width / picture.size.height - 3.2).abs() < 0.01, "{picture:?}");
+    let pen = |cx: &mut VisualTestContext| stage.read_with(cx, |stage, _| stage.drawing.pen);
+    let near = |pen: Option<(f32, f32)>, x: f32, y: f32| {
+        assert!(pen.is_some_and(|(px, py)| (px - x).abs() < 0.01 && (py - y).abs() < 0.01), "{pen:?}");
+    };
+    let at = |x: f32, y: f32| picture.origin + point(picture.size.width * x, picture.size.height * y);
+    let (left, none) = (MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(at(0.2, 0.2), None, none);
+    assert_eq!(pen(cx), None);
+    cx.simulate_mouse_down(at(0.5, -0.2), left, none);
+    assert_eq!(pen(cx), None, "beside the picture");
+    cx.simulate_mouse_up(at(0.5, -0.2), left, none);
+    cx.simulate_mouse_down(at(0.25, 0.5), left, none);
+    near(pen(cx), 0.25, 0.5);
+    cx.simulate_mouse_move(at(0.75, 1.5), left, none);
+    near(pen(cx), 0.75, 1.);
+    cx.simulate_mouse_up(at(0.75, 1.5), left, none);
+    assert_eq!(pen(cx), None);
+    cx.simulate_mouse_down(at(0.25, 0.5), left, none);
+    let gone = call::Event::VideoRemoved { participant: "ana".into(), track: "screen".into() };
+    stage.update(cx, |stage, cx| stage.apply(gone, cx));
+    assert_eq!(pen(cx), None, "the screen is gone");
+}
+
+#[gpui::test]
+fn strokes_fade(cx: &mut TestAppContext) {
+    let (stage, cx) = call(false, cx);
+    // Asks macOS which app is in front.
+    stage.update(cx, |stage, _| stage.looking = None);
+    let draw = |stroke, cx: &mut VisualTestContext| {
+        let (by, on) = (Some("ana".into()), Some("ben".into()));
+        let mark = call::Mark { stroke, by, on, color: 7, points: vec![(0.1, 0.1), (0.2, 0.3)] };
+        stage.update(cx, |stage, cx| stage.apply(call::Event::Drawn(mark), cx));
+    };
+    let count = |cx: &mut VisualTestContext| stage.read_with(cx, |stage, _| stage.drawing.count());
+    let wait = |ms, cx: &mut VisualTestContext| {
+        cx.executor().advance_clock(Duration::from_millis(ms));
+        cx.run_until_parked();
+    };
+    draw(1, cx);
+    wait(2000, cx);
+    draw(1, cx);
+    draw(2, cx);
+    assert_eq!(count(cx), (2, 6));
+    wait(2000, cx);
+    draw(2, cx);
+    wait(1200, cx);
+    assert_eq!(count(cx), (2, 8), "still fading");
+    for _ in 0..20 {
+        wait(20, cx);
+    }
+    assert_eq!(count(cx), (1, 4), "only the one still drawn on");
+    stage.update(cx, |stage, cx| stage.apply(call::Event::State(call::State::Ended(call::Reason::HungUp)), cx));
+    assert_eq!(count(cx), (0, 0));
+}
