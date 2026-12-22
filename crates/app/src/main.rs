@@ -16,6 +16,7 @@ use objc2_core_video::{
     CVPixelBuffer, CVPixelBufferGetHeight, CVPixelBufferGetPixelFormatType, CVPixelBufferGetWidth,
 };
 
+mod alone;
 mod bubbles;
 mod chat;
 mod door;
@@ -101,6 +102,12 @@ struct Stage {
     asked: Option<(String, Point<Pixels>)>,
     /// Nobody new gets in.
     shut: bool,
+    /// We were told who was here before us.
+    looked: bool,
+    /// Someone else has been in this call.
+    met: bool,
+    /// What we are told while nobody is here.
+    alone: Fade,
     bars: Fade,
     /// When the mouse last moved, or something else called for the bars.
     stirred: Instant,
@@ -290,6 +297,9 @@ impl Stage {
             picker: None,
             asked: None,
             shut: false,
+            looked: false,
+            met: false,
+            alone: Fade::still(0.),
             bars: Fade::still(1.),
             stirred: Instant::now(),
             resting: None,
@@ -518,6 +528,7 @@ impl Stage {
                 if !name.is_empty() {
                     tile.name = name;
                 }
+                self.met = true;
                 eprintln!("tiles {}", self.tiles.len());
             }
             call::Event::ParticipantLeft { id } => {
@@ -581,6 +592,8 @@ impl Stage {
             call::Event::Shut(shut) => {
                 eprintln!("shut {shut}");
                 self.shut = shut;
+                // The first one comes right after everyone who was here before us.
+                self.looked = true;
             }
             call::Event::OwnVoice { step } => self.me.voice = step,
             call::Event::MicUnavailable => self.mic = Device::Unavailable,
@@ -645,6 +658,9 @@ impl Stage {
         self.picker = None;
         self.asked = None;
         self.shut = false;
+        self.looked = false;
+        self.met = false;
+        self.alone = Fade::still(0.);
         self.chat.clear(cx);
         self.tiles.clear();
         self.shares.clear();
@@ -769,8 +785,9 @@ impl Stage {
             while !left.is_zero() {
                 cx.background_executor().timer(left).await;
                 let next = this.update(cx, |this, cx| {
-                    // Talking with space held, an open list, or a word about the connection needs the bar.
-                    if this.held_open || this.picker.is_some() || this.asked.is_some() || this.drawing.inking || this.state != call::State::Connected {
+                    // Talking with space held, an open list, waiting for people, or a word about the
+                    // connection needs the bar.
+                    if this.alone() || this.held_open || this.picker.is_some() || this.asked.is_some() || this.drawing.inking || this.state != call::State::Connected {
                         return REST;
                     }
                     let left = REST.saturating_sub(this.stirred.elapsed());
@@ -934,7 +951,7 @@ impl Render for Stage {
             .relative()
             .child(self.heading())
             .children(self.aside_word())
-            .when(self.live() && self.invite.is_some(), |header| {
+            .when(self.live() && self.invite.is_some() && !self.alone(), |header| {
                 header.child(
                     div()
                         .id("copy link")
@@ -1006,6 +1023,14 @@ impl Render for Stage {
         if self.arrange(room, cx.reduce_motion()) {
             window.request_animation_frame();
         }
+        match self.alone() {
+            true => self.alone.go(1., FADE_OUT, now),
+            false => self.alone.go(0., FADE_IN, now),
+        }
+        if !self.alone.settled(now) {
+            window.request_animation_frame();
+        }
+        let alone = self.alone.at(now);
         let theme = &self.theme;
         // Newcomers start underneath, uncovered as the others make room; leavers are closed over.
         let mut tiles: Vec<_> = self.leaving.iter().chain(&self.shares).chain(&self.tiles).filter(|tile| tile.motion.is_some()).collect();
@@ -1056,6 +1081,7 @@ impl Render for Stage {
                     false => cell,
                 })
             }))
+            .when(alone > 0., |stage| stage.child(self.company(alone, cx)))
             .children(self.removal(window, cx))
             .children(self.column(now, window, cx))
             .when(pair, |stage| stage.child(self.follow_mouse(cx)));

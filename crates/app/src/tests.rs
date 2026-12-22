@@ -448,3 +448,30 @@ fn whoever_shares_can_wipe_their_screen(cx: &mut TestAppContext) {
     place("chat", cx);
     assert!(cx.debug_bounds("clear drawings").is_none());
 }
+
+#[gpui::test]
+fn alone_there_is_a_link_to_send(cx: &mut TestAppContext) {
+    use call::{Event, State};
+    let (stage, cx) = door(cx);
+    stage.update_in(cx, |stage, window, cx| stage.wait_at(Link::fresh("localhost:1"), true, window, cx));
+    let shown = |cx: &mut VisualTestContext| {
+        stage.update(cx, |stage, _| stage.alone = motion::Fade::still(stage.alone() as u8 as f32));
+        place("chat", cx);
+        cx.debug_bounds("alone").is_some()
+    };
+    let ana = || Event::ParticipantJoined { id: "ana".into(), name: "Ana".into() };
+    happens(Event::State(State::Connected), &stage, cx);
+    assert!(!shown(cx), "someone may be here");
+    happens(Event::Shut(false), &stage, cx);
+    assert!(shown(cx));
+    click("invite", cx);
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied, stage.read_with(cx, |stage, _| stage.invite.as_ref().map(Link::web)));
+    happens(ana(), &stage, cx);
+    assert!(!shown(cx));
+    happens(Event::ParticipantLeft { id: "ana".into() }, &stage, cx);
+    assert!(shown(cx));
+    happens(Event::Shut(true), &stage, cx);
+    assert!(shown(cx));
+    assert!(cx.debug_bounds("invite").is_none(), "the link lets nobody in");
+}
