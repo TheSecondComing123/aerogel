@@ -1,14 +1,14 @@
 //! What people write during a call. It lasts as long as the call does.
 use std::time::{Duration, Instant};
 
-use gpui::{App, Canvas, Context, Entity, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Rgba, ScrollHandle, SharedString, Window, canvas, div, prelude::*, px};
+use gpui::{App, Canvas, Context, Div, Entity, FontWeight, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Rgba, ScrollHandle, SharedString, Window, canvas, div, prelude::*, px};
 
 use crate::field::{self, Field, field};
 use crate::math::{self, Typeset};
 use crate::motion::Fade;
 use crate::{Stage, Theme, icon};
 
-const WIDTH: Pixels = px(240.);
+const WIDTH: Pixels = px(280.);
 const NARROWEST: Pixels = px(200.);
 /// What the people keep, however wide the chat is made.
 const PEOPLE: Pixels = px(360.);
@@ -38,8 +38,8 @@ pub struct Chat {
     slide: Fade,
     /// It opened or closed since the stage was last arranged.
     turned: bool,
-    /// Something came while it was closed.
-    unread: bool,
+    /// How many came while it was closed.
+    pub unread: usize,
     scroll: ScrollHandle,
 }
 
@@ -53,7 +53,7 @@ impl Chat {
             pulled: None,
             slide: Fade::still(0.),
             turned: false,
-            unread: false,
+            unread: 0,
             scroll: ScrollHandle::new(),
         }
     }
@@ -62,7 +62,7 @@ impl Chat {
         self.messages.drain(..).filter_map(|message| message.math).for_each(|math| math.drop(cx));
         // Meant for the people in that call.
         self.field.update(cx, |field, _| field.take());
-        (self.open, self.unread, self.pulled, self.slide) = (false, false, None, Fade::still(0.));
+        (self.open, self.unread, self.pulled, self.slide) = (false, 0, None, Fade::still(0.));
     }
 
     /// `from` is their id and name.
@@ -78,9 +78,9 @@ impl Chat {
                 math.drop(cx);
             }
         }
-        let math = address(&text).is_none().then(|| math::typeset(&text, theme, cx)).flatten();
+        let math = address(&text).is_none().then(|| math::typeset(&text, &theme.chat(), cx)).flatten();
         self.messages.push(Message { from, name, text: text.into(), math, lost });
-        self.unread |= !self.open;
+        self.unread += usize::from(!self.open);
         if ours || below < px(8.) {
             self.scroll.scroll_to_bottom();
         }
@@ -91,7 +91,7 @@ impl Chat {
         for message in &mut self.messages {
             if let Some(old) = message.math.take() {
                 old.drop(cx);
-                message.math = math::typeset(&message.text, theme, cx);
+                message.math = math::typeset(&message.text, &theme.chat(), cx);
             }
         }
     }
@@ -128,6 +128,21 @@ impl Chat {
     }
 }
 
+/// How many messages wait to be read.
+pub fn count(unread: usize, theme: &Theme) -> Div {
+    div()
+        .flex_none()
+        .min_w(px(18.))
+        .px(px(5.))
+        .rounded(px(4.))
+        .bg(theme.accent)
+        .text_color(theme.base)
+        .text_size(px(theme.text - 1.))
+        .font_weight(FontWeight(600.))
+        .text_center()
+        .child(if unread > 99 { "99+".into() } else { unread.to_string() })
+}
+
 fn fit(width: Pixels, window: Pixels) -> Pixels {
     width.min(window - PEOPLE).max(NARROWEST)
 }
@@ -144,9 +159,7 @@ impl Stage {
         let theme = &self.theme;
         let color = if self.chat.open { theme.accent } else { theme.ink };
         self.button("chat", icon::CHAT, "chat", color, false)
-            .when(self.chat.unread, |button| {
-                button.child(div().size(px(6.)).rounded(px(3.)).bg(theme.accent))
-            })
+            .when(self.chat.unread > 0, |button| button.child(count(self.chat.unread, theme)))
             .on_click(cx.listener(|this, _, window, cx| this.toggle_chat(window, cx)))
     }
 
@@ -160,7 +173,7 @@ impl Stage {
             false => chat.slide.go(to, SLIDE, Instant::now()),
         }
         if chat.open {
-            chat.unread = false;
+            chat.unread = 0;
             chat.scroll.scroll_to_bottom();
             window.focus(&chat.field.read(cx).focus.clone(), cx);
         } else {
@@ -230,32 +243,44 @@ impl Stage {
             return None;
         }
         let width = fit(chat.width, window.viewport_size().width);
+        let words = theme.chat();
         let mut last = None;
         let messages = chat.messages.iter().enumerate().map(|(i, message)| {
             // Said once for all they write in a row.
             let again = last.replace(&message.from) == Some(&message.from);
             let name = message.name.clone();
             let address = address(&message.text).map(String::from);
+            let ours = message.from.is_none();
+            // Theirs on the left under their name, ours on the right.
+            let bubble = div()
+                .id(i)
+                .max_w_full()
+                .px(px(10.))
+                .py(px(5.))
+                .rounded(px(6.))
+                .bg(match ours {
+                    true => Rgba { a: 0.24, ..theme.accent },
+                    false => Rgba { a: 0.08, ..theme.ink },
+                })
+                .text_size(px(words.text))
+                .when(message.lost, |text| text.text_color(theme.leave))
+                .map(|line| match &message.math {
+                    Some(math) => line.child(math.show(i, width - px(44.), &words, window)),
+                    None => line.child(message.text.clone()),
+                })
+                .when_some(address, |text, address| {
+                    text.text_color(theme.accent).cursor_pointer().on_click(move |_, _, cx| cx.open_url(&address))
+                });
             div()
                 .px(px(12.))
-                .when(!again, |line| {
-                    line.pt(px(10.)).child(div().truncate().text_color(theme.quiet).child(name))
+                .pt(px(if again { 3. } else { 14. }))
+                .flex()
+                .flex_col()
+                .map(|line| if ours { line.items_end() } else { line.items_start() })
+                .when(!again && !ours, |line| {
+                    line.child(div().max_w_full().mb(px(4.)).truncate().font_weight(FontWeight(600.)).child(name))
                 })
-                .child(
-                    div()
-                        .id(i)
-                        .w_full()
-                        .when(message.lost, |text| text.text_color(theme.leave))
-                        .map(|line| match &message.math {
-                            Some(math) => line.child(math.show(i, width - px(24.), theme, window)),
-                            None => line.child(message.text.clone()),
-                        })
-                        .when_some(address, |text, address| {
-                            text.text_color(theme.accent)
-                                .cursor_pointer()
-                                .on_click(move |_, _, cx| cx.open_url(&address))
-                        }),
-                )
+                .child(bubble)
                 .when(message.lost, |line| line.child(div().text_color(theme.leave).child("didn't send")))
         });
         let empty = chat.field.read(cx).text().is_empty();
@@ -290,6 +315,7 @@ impl Stage {
                         .rounded(px(5.))
                         .border_1()
                         .border_color(Rgba { a: 0.4, ..theme.ink })
+                        .text_size(px(words.text))
                         .when(empty, |line| {
                             line.child(div().absolute().text_color(theme.quiet).child("message everyone"))
                         })

@@ -112,6 +112,11 @@ impl Theme {
         }
     }
 
+    /// For the chat, which is read rather than glanced at.
+    pub fn chat(&self) -> Self {
+        Self { text: self.text + 2., ..self.clone() }
+    }
+
     pub fn background(&self) -> Rgba {
         match self.window {
             Background::Opaque => self.base,
