@@ -380,3 +380,30 @@ test('a pasted link has a preview that says nothing about the call', async () =>
 	const picture = await fetch(/og:image" content="([^"]*)"/.exec(page)![1]);
 	assert.equal(picture.headers.get('content-type'), 'image/png');
 });
+
+test('the door says who is there', async () => {
+	const secret = randomBytes(16).toString('hex');
+	const url = link(createHash('sha256').update(secret).digest('hex').slice(0, 20));
+	const ben = await open(url);
+	const says = async (text: string) => {
+		// Coming back to the tab looks again.
+		await ben.evaluate(() => dispatchEvent(new Event('focus')));
+		await ben.locator('.door h1', { hasText: text }).waitFor();
+	};
+	await says("nobody's here yet");
+	const top = (await ben.locator('.mirror').boundingBox())!.y;
+	const ana = await join(url, 'Ana');
+	await ben.waitForTimeout(300);
+	await says('1 person is here');
+	if (process.env.SHOTS) await ben.screenshot({ path: `${process.env.SHOTS}/door.png` });
+	const answer = await fetch(`${SITE}/api/room/${/r\/(\w+)/.exec(url)![1]}`);
+	assert.deepEqual(await answer.json(), { here: 1, locked: false }, 'and nothing else');
+	await fetch(`${SITE}/api/host`, {
+		method: 'POST',
+		headers: { 'content-type': 'application/json' },
+		body: JSON.stringify({ host: secret, locked: true })
+	});
+	await says('this call is locked');
+	assert.equal((await ben.locator('.mirror').boundingBox())!.y, top, 'nothing moved');
+	await Promise.all([ana.context().close(), ben.context().close()]);
+});

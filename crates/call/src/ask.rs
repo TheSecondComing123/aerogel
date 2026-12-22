@@ -31,6 +31,17 @@ pub async fn ask(
     Ok(pass)
 }
 
+/// Who is in a call, for those not in it.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+pub struct Crowd {
+    pub here: usize,
+    pub locked: bool,
+}
+
+pub async fn crowd(site: &str, room: &str) -> Result<Crowd, reqwest::Error> {
+    reqwest::get(format!("{site}/api/room/{room}")).await?.error_for_status()?.json().await
+}
+
 /// Locks or unlocks a call we started.
 pub async fn lock(site: &str, secret: &str, locked: bool) -> Result<(), &'static str> {
     post(site, "host", json!({ "host": secret, "locked": locked })).await.map(drop)

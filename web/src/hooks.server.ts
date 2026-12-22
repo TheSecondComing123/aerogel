@@ -6,9 +6,13 @@ import { limiter, network } from '#lib/limit.ts';
 
 // A school can share one address, so not too few.
 const tooMany = limiter(30, 60_000);
+// Apart, so that people looking who is there don't keep others from joining.
+const tooCurious = limiter(120, 60_000);
 
 export const handle: Handle = async ({ event, resolve }) => {
-	if (!dev && event.url.pathname.startsWith('/api/') && tooMany(network(event.getClientAddress())))
+	const path = event.url.pathname;
+	const full = path.startsWith('/api/room/') ? tooCurious : tooMany;
+	if (!dev && path.startsWith('/api/') && full(network(event.getClientAddress())))
 		error(429, 'too many tries. wait a minute.');
 	const response = await resolve(event, {
 		// Previews want the whole address of their picture.

@@ -6,6 +6,13 @@ export type Door = {
 	inside: string[];
 };
 
+/** What someone about to join is told. */
+export function crowd({ here, locked }: { here: number; locked: boolean }) {
+	if (locked) return 'this call is locked';
+	if (!here) return "nobody's here yet";
+	return here === 1 ? '1 person is here' : `${here} people are here`;
+}
+
 const list = (value: unknown) => (Array.isArray(value) ? value : []);
 
 export function readDoor(metadata?: string): Door {

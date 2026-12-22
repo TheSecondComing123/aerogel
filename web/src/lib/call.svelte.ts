@@ -14,7 +14,7 @@ import {
 	VideoPresets
 } from 'livekit-client';
 import { SvelteSet } from 'svelte/reactivity';
-import { readDoor } from './door.ts';
+import { crowd, readDoor } from './door.ts';
 import { COLORS, type Cut, Desk, DRAW, hear, isShape, type Look, type Mark, type Pen, type Point, type Said, type Tool, TOOLS } from './draw.ts';
 import { address } from './link.ts';
 import { pieces, type Piece } from './math.ts';
@@ -156,6 +156,8 @@ export class Call {
 	shut = $state(false);
 	/** Someone else has been in this call. */
 	met = $state(false);
+	/** Who is in it, before we are. */
+	crowd = $state<string>();
 	#room?: Room;
 	/** The last token we were given, to come back as the same person. */
 	#last?: string;
@@ -184,7 +186,19 @@ export class Call {
 
 	/** Turns on the camera and microphone, only shown to us until we join. */
 	prepare() {
+		this.look();
 		return (this.#ready = this.#prepare());
+	}
+
+	/** Sees how many are in the call. */
+	async look() {
+		if (this.stage.at !== 'door') return;
+		try {
+			const response = await fetch(`/api/room/${this.id}`);
+			if (response.ok) this.crowd = crowd(await response.json());
+		} catch (e) {
+			console.error(e);
+		}
 	}
 
 	async #prepare() {
@@ -597,6 +611,7 @@ export class Call {
 	/** Back to the start, with the camera on again. */
 	again() {
 		this.stage = { at: 'door' };
+		this.crowd = undefined;
 		return this.prepare();
 	}
 

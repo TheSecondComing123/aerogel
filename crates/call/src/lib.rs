@@ -1,5 +1,6 @@
 // Call core. Must not depend on GPUI, so it can run headless.
 mod ask;
+pub use ask::Crowd;
 mod camera;
 mod draw;
 #[cfg(feature = "fake-camera")]
@@ -59,6 +60,8 @@ pub struct FrameStats {
 /// What the call reports. `State(Ended(_))` is always the last event.
 pub enum Event {
     State(State),
+    /// Who is in this room, which we aren't.
+    Crowd { room: String, crowd: Crowd },
     /// A remote video track. The stream keeps only the latest frame.
     VideoAdded {
         participant: String,
@@ -146,6 +149,11 @@ impl Call {
     /// Goes in, if the call is still waiting.
     pub fn enter(&self, entry: Entry) {
         self.commands.send(Command::Enter(entry)).ok();
+    }
+
+    /// Sees who is in a call without going in. Answered with `Event::Crowd`, if at all.
+    pub fn look(&self, site: String, room: String) {
+        self.commands.send(Command::Look(site, room)).ok();
     }
 
     pub fn leave(&self) {
@@ -249,6 +257,7 @@ impl Call {
 }
 
 enum Command {
+    Look(String, String),
     Draw(String, Look, (f32, f32)),
     Lift,
     Cut(Option<String>, Cut),
@@ -816,7 +825,7 @@ async fn run(
                     order(&host, Order::Remove(id));
                     continue;
                 }
-                Some(Command::Enter(_)) => continue,
+                Some(Command::Enter(_) | Command::Look(..)) => continue,
                 // A closed channel means the Call was dropped, which also leaves.
                 Some(Command::Leave) | None => {
                     // ponytail: close can await many tasks during a reconnect; bounded so
@@ -903,6 +912,15 @@ fn order(host: &Option<(String, String)>, order: Order) {
 fn early(command: Option<Command>, join: &mut Join, devices: &mut Devices) -> bool {
     match command {
         Some(Command::Enter(entry)) => join.entry = Some(entry),
+        Some(Command::Look(site, room)) => {
+            let tx = devices.tx.clone();
+            tokio::spawn(async move {
+                match ask::crowd(&site, &room).await {
+                    Ok(crowd) => drop(tx.send(Event::Crowd { room, crowd })),
+                    Err(e) => eprintln!("look: {e}"),
+                }
+            });
+        }
         Some(Command::Mic(on)) => join.mic = on,
         Some(Command::Camera(on)) => {
             devices.orders.send(CameraOrder::On(on)).ok();

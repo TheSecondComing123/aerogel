@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readDoor } from './door.ts';
+import { crowd, readDoor } from './door.ts';
 import { refusal, roomOf } from './entry.ts';
 import { limiter, network } from './limit.ts';
 import { ROOM } from './link.ts';
@@ -39,4 +39,11 @@ test('too many from one address, until they are old', () => {
 	const limit = limiter(2, 1000);
 	assert.deepEqual([limit('a', 1), limit('a', 2), limit('a', 3), limit('b', 3)], [false, false, true, false]);
 	assert.equal(limit('a', 1500), false);
+});
+
+test('says who is there', () => {
+	assert.equal(crowd({ here: 0, locked: false }), "nobody's here yet");
+	assert.equal(crowd({ here: 1, locked: false }), '1 person is here');
+	assert.equal(crowd({ here: 3, locked: false }), '3 people are here');
+	assert.equal(crowd({ here: 3, locked: true }), 'this call is locked');
 });

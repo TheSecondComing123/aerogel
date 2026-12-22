@@ -6,6 +6,7 @@
 	import leave from '@phosphor-icons/core/assets/duotone/phone-disconnect-duotone.svg?raw';
 	import camera from '@phosphor-icons/core/assets/duotone/video-camera-duotone.svg?raw';
 	import cameraOff from '@phosphor-icons/core/assets/duotone/video-camera-slash-duotone.svg?raw';
+	import { untrack } from 'svelte';
 	import { Call } from '#lib/call.svelte.ts';
 	import Chat from '#lib/Chat.svelte';
 	import Drawing from '#lib/Drawing.svelte';
@@ -24,7 +25,8 @@
 	const call = $derived(key ? new Call(params.room, key) : undefined);
 	$effect(() => {
 		const now = call;
-		if (now?.supported) now.prepare();
+		// Only another link starts over, not what the call goes through.
+		if (now?.supported) untrack(() => now.prepare());
 		return () => {
 			now?.close();
 			chatting = false;
@@ -132,6 +134,7 @@
 	onmousedown={stay}
 	onkeydown={press}
 	onkeyup={release}
+	onfocus={() => call?.look()}
 	onblur={() => call?.talk(false)}
 />
 
@@ -263,6 +266,7 @@
 	</main>
 {:else}
 	<main class="door">
+		<h1 role="status">{#if call.crowd}<span>{call.crowd}</span>{/if}</h1>
 		<div class="mirror">
 			<Tile
 				name={name.trim() || 'you'}
@@ -303,6 +307,20 @@
 		flex-direction: column;
 		justify-content: center;
 		gap: 10px;
+	}
+
+	/* Its line is there before its words. */
+	.door h1 {
+		min-height: 1.4em;
+	}
+
+	.door h1 span {
+		display: block;
+		transition: opacity 200ms;
+
+		@starting-style {
+			opacity: 0;
+		}
 	}
 
 	.mirror {

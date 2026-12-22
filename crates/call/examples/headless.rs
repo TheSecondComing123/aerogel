@@ -64,6 +64,7 @@ fn main() {
             call::Event::Asked(by) => println!("asked {by}"),
             call::Event::Us(id) => println!("us {id}"),
             call::Event::Unsaid(text) => println!("unsaid {text:?}"),
+            call::Event::Crowd { crowd, .. } => println!("{crowd:?}"),
             call::Event::Shut(shut) => println!("shut {shut}"),
             call::Event::Locked { id, lock } => println!("locked {id} {lock:?}"),
             call::Event::MicUnavailable => println!("mic unavailable"),
