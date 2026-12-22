@@ -62,6 +62,35 @@
 	const onMac = navigator.platform.startsWith('Mac') && navigator.maxTouchPoints === 0;
 	const inApp = $derived(`aerogel://${location.host}/r/${params.room}${hash}`);
 
+	/** Whether space means something where it was pressed: in a message, or on a button reached by keyboard. */
+	function wanted({ target }: KeyboardEvent) {
+		if (target instanceof HTMLInputElement) return !!target.value;
+		return target instanceof HTMLElement && target.matches('button, a');
+	}
+
+	/** A button that was clicked would take the next space as another click. */
+	function letGo(event: MouseEvent) {
+		// No clicks counted means it came from the keyboard.
+		if (event.detail && document.activeElement instanceof HTMLButtonElement) document.activeElement.blur();
+	}
+
+	function press(event: KeyboardEvent) {
+		// macOS keeps the release of space to itself while cmd is held.
+		if (event.key === 'Meta') call?.talk(false);
+		if (event.code !== 'Space' || call?.stage.at !== 'call') return;
+		if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+		if (!call.held && wanted(event)) return;
+		event.preventDefault();
+		if (!event.repeat) call.talk(true);
+	}
+
+	function release(event: KeyboardEvent) {
+		if (event.code !== 'Space' || call?.stage.at !== 'call') return;
+		// A button is pressed when space comes up.
+		if (!wanted(event)) event.preventDefault();
+		call.talk(false);
+	}
+
 	function join(event: SubmitEvent) {
 		event.preventDefault();
 		localStorage.setItem('name', name.trim());
@@ -70,12 +99,21 @@
 </script>
 
 <svelte:head><title>aerogel</title></svelte:head>
-<svelte:window onhashchange={() => (hash = location.hash)} />
+<svelte:window
+	onhashchange={() => (hash = location.hash)}
+	onclick={letGo}
+	onkeydown={press}
+	onkeyup={release}
+	onblur={() => call?.talk(false)}
+/>
 
 {#snippet switches(call: Call)}
-	<button type="button" class={{ off: !call.micOn }} disabled={!call.mic} onclick={() => call.toggleMic()}>
+	<button type="button" class={{ off: !call.micOn, on: call.held }} disabled={!call.mic} onclick={() => call.toggleMic()}>
 		<Icon svg={call.micOn ? mic : micOff} />
-		{!call.mic ? (call.starting ? 'starting' : 'no mic') : call.micOn ? 'mute' : 'unmute'}
+		<!-- As wide as its longest word, so the bar holds still when it changes. -->
+		<span class="word" data-longest={call.mic && 'unmute'}>
+			{!call.mic ? (call.starting ? 'starting' : 'no mic') : !call.micOn ? 'unmute' : call.held ? 'talking' : 'mute'}
+		</span>
 	</button>
 	<button
 		type="button"
@@ -313,6 +351,17 @@
 		height: 6px;
 		border-radius: 3px;
 		background: var(--accent);
+	}
+
+	.word {
+		display: inline-grid;
+		text-align: left;
+	}
+
+	.word::after {
+		content: attr(data-longest) / '';
+		height: 0;
+		overflow: hidden;
 	}
 
 	.sharing,

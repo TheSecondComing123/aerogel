@@ -76,6 +76,8 @@ export class Call {
 	/** The browser is still starting them, or asking. */
 	starting = $state(false);
 	/** What the browser wouldn't give us. */
+	/** Unmuted only for as long as space is down. */
+	held = $state(false);
 	missing = $state<string>();
 	/** Said while we can't see or hear someone, because of a different key or none. */
 	readonly mismatch = $derived.by(() => {
@@ -173,10 +175,19 @@ export class Call {
 		await (this.micOn ? this.mic?.mute() : this.mic?.unmute());
 		this.#lookAtUs();
 	}
+		this.held = false;
 
 	async toggleCamera() {
 		await (this.cameraOn ? this.camera?.mute() : this.camera?.unmute());
 		this.#lookAtUs();
+	/** Push to talk: unmuted for as long as it is held. */
+	async talk(on: boolean) {
+		if (on ? this.micOn || !this.mic : !this.held) return;
+		this.held = on;
+		await (on ? this.mic?.unmute() : this.mic?.mute());
+		this.#lookAtUs();
+	}
+
 	}
 
 	async toggleShare() {
