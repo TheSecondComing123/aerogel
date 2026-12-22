@@ -1,4 +1,4 @@
-//! Drawing on a shared screen. Each stroke is a text stream of its own, encrypted like the chat,
+//! Drawing on a shared screen. Each line is a text stream of its own, encrypted like the chat,
 //! with the points as they come. web/src/lib/draw.ts does the same.
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -6,134 +6,270 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use livekit::prelude::*;
-use livekit::{StreamReader, StreamTextOptions, StreamWriter, TextStreamReader};
+use livekit::{SendTextOptions, StreamReader, StreamTextOptions, StreamWriter, TextStreamReader};
 use tokio::sync::mpsc;
-use tokio::time::{Instant, sleep_until, timeout};
+use tokio::time::{sleep, timeout};
 
 use crate::Event;
 
 pub const TOPIC: &str = "draw";
+/// How many colors there are.
+pub const COLORS: usize = 6;
 /// How often what was drawn since goes out.
 const EVERY: Duration = Duration::from_millis(33);
-/// A mouse held still says so this often, so that its stroke stays.
+/// A mouse held still says so this often, so that its line stays.
 const STILL: Duration = Duration::from_secs(1);
 /// Then whoever drew it is gone.
 const GONE: Duration = Duration::from_secs(5);
-/// The most points in one stroke, whoever sends it.
+/// The most points in one line, whoever sends it.
 const MOST: usize = 5000;
 /// Points are whole numbers from 0 to this, across and down the picture.
 const SCALE: f32 = 10_000.;
 
-/// More of a stroke.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Tool {
+    #[default]
+    Pen,
+    Marker,
+    Arrow,
+    Box,
+}
+
+impl Tool {
+    pub const ALL: [Self; 4] = [Self::Pen, Self::Marker, Self::Arrow, Self::Box];
+
+    /// From one point to another, whatever the way.
+    pub fn is_shape(self) -> bool {
+        matches!(self, Self::Arrow | Self::Box)
+    }
+
+    fn name(self) -> &'static str {
+        ["pen", "marker", "arrow", "box"][self as usize]
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Look {
+    pub tool: Tool,
+    pub color: usize,
+    pub thick: bool,
+    /// It doesn't fade.
+    pub keep: bool,
+}
+
+/// More of a line.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Mark {
-    pub stroke: u64,
+    /// Tells apart the lines of whoever draws them.
+    pub line: u64,
     /// Who draws. None is us.
     pub by: Option<String>,
     /// Whose screen it is on. None is ours.
     pub on: Option<String>,
-    /// The same for everyone in the call.
-    pub color: usize,
+    pub look: Look,
+    /// It starts here.
+    pub first: bool,
     /// Across and down the picture, from 0 to 1. The last one again while the mouse is held still.
     pub points: Vec<(f32, f32)>,
 }
 
-/// Our stroke, until dropped.
-pub type Pen = mpsc::UnboundedSender<(f32, f32)>;
-
-/// Starts a stroke of ours on the screen `on` shares.
-pub fn start(room: &Room, on: String, tx: mpsc::UnboundedSender<Event>) -> Pen {
-    let (pen, points) = mpsc::unbounded_channel();
-    let us = room.local_participant();
-    // By place among everyone here, so that no two people draw in the same color.
-    let others = room.remote_participants();
-    let color = others.keys().filter(|id| **id < us.identity()).count();
-    let mark = Mark { stroke: next(), by: None, on: Some(on), color, points: Vec::new() };
-    tokio::spawn(async move {
-        if let Err(e) = send(us, mark, points, tx).await {
-            eprintln!("draw: {e}");
-        }
-    });
-    pen
+/// What to take away.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Cut {
+    Line(u64),
+    /// All by whoever says so.
+    Mine,
+    /// Only whoever shares the screen can.
+    All,
 }
 
-fn next() -> u64 {
-    static STROKES: AtomicU64 = AtomicU64::new(0);
-    STROKES.fetch_add(1, Relaxed)
-}
-
-async fn send(
-    us: LocalParticipant,
-    mark: Mark,
-    mut points: mpsc::UnboundedReceiver<(f32, f32)>,
+/// Sends what we draw, one thing after another.
+pub struct Desk {
+    us: String,
+    jobs: mpsc::UnboundedSender<Job>,
     tx: mpsc::UnboundedSender<Event>,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let attributes = HashMap::from([
-        ("on".to_string(), mark.on.clone().unwrap_or_default()),
-        ("color".to_string(), mark.color.to_string()),
-    ]);
-    let options = StreamTextOptions::new_with_topic(TOPIC).with_attributes(attributes);
-    let writer = us.stream_text(options);
-    tokio::pin!(writer);
-    let mut open = None;
-    let mut unsent = Vec::new();
-    let mut last = None;
-    let mut due = Instant::now();
-    let mut over = false;
-    // Opening takes a moment, and what is drawn meanwhile waits.
-    while !over || open.is_none() {
-        tokio::select! {
-            writer = &mut writer, if open.is_none() => open = Some(writer?),
-            point = timeout(STILL, points.recv()), if !over => {
-                let fresh: Vec<_> = match point {
-                    Ok(Some(point)) => std::iter::once(point).chain(std::iter::from_fn(|| points.try_recv().ok())).collect(),
-                    Ok(None) => {
-                        over = true;
-                        continue;
-                    }
-                    Err(_) => last.into_iter().collect(),
+    pen: Option<(mpsc::UnboundedSender<(f32, f32)>, Mark)>,
+}
+
+enum Job {
+    Line(Mark, mpsc::UnboundedReceiver<(f32, f32)>),
+    Whole(Mark, Option<String>),
+    Say(HashMap<String, String>),
+}
+
+impl Desk {
+    pub fn new(us: LocalParticipant, tx: mpsc::UnboundedSender<Event>) -> Self {
+        let (jobs, mut todo) = mpsc::unbounded_channel();
+        let desk = Self { us: us.identity().to_string(), jobs, tx: tx.clone(), pen: None };
+        tokio::spawn(async move {
+            while let Some(job) = todo.recv().await {
+                let sent = match job {
+                    Job::Line(mark, points) => send(&us, mark, points, &tx).await,
+                    Job::Whole(mark, to) => whole(&us, &mark, to).await,
+                    Job::Say(what) => say(&us, " ", what, None).await,
                 };
-                last = fresh.last().copied();
-                unsent.extend(&fresh);
-                // We see our own at once.
-                tx.send(Event::Drawn(Mark { points: fresh, ..mark.clone() })).ok();
-            }
-            () = sleep_until(due), if open.is_some() && !unsent.is_empty() => {
-                if let Some(writer) = &open {
-                    writer.write(&write(&std::mem::take(&mut unsent))).await?;
+                if let Err(e) = sent {
+                    eprintln!("draw: {e}");
                 }
-                due = Instant::now() + EVERY;
             }
+        });
+        desk
+    }
+
+    /// Draws to a point on the screen `on` shares.
+    pub fn draw(&mut self, on: String, look: Look, to: (f32, f32)) {
+        let first = self.pen.is_none();
+        let (pen, mark) = self.pen.get_or_insert_with(|| {
+            static LINES: AtomicU64 = AtomicU64::new(0);
+            let line = LINES.fetch_add(1, Relaxed);
+            let mark = Mark { line, by: None, on: Some(on), look, first: false, points: Vec::new() };
+            let (pen, points) = mpsc::unbounded_channel();
+            self.jobs.send(Job::Line(mark.clone(), points)).ok();
+            (pen, mark)
+        });
+        pen.send(to).ok();
+        // We see our own at once.
+        self.tx.send(Event::Drawn(Mark { first, points: vec![to], ..mark.clone() })).ok();
+    }
+
+    pub fn lift(&mut self) {
+        self.pen = None;
+    }
+
+    pub fn cut(&self, on: Option<String>, cut: Cut) {
+        let on = on.unwrap_or_else(|| self.us.clone());
+        let what = match cut {
+            Cut::Line(line) => line.to_string(),
+            Cut::Mine => "mine".into(),
+            Cut::All => "all".into(),
+        };
+        self.jobs.send(Job::Say(attributes([("on", on), ("cut", what)]))).ok();
+    }
+
+    /// Has everyone send the lines of theirs that stay.
+    pub fn ask(&self) {
+        self.jobs.send(Job::Say(attributes([("ask", "1".into())]))).ok();
+    }
+
+    /// Sends lines once more, to one person or to all. Whoever has them already won't notice.
+    pub fn again(&self, to: Option<String>, lines: Vec<Mark>) {
+        for line in lines {
+            self.jobs.send(Job::Whole(line, to.clone())).ok();
         }
     }
-    if let Some(writer) = open {
-        if !unsent.is_empty() {
-            writer.write(&write(&unsent)).await?;
-        }
-        writer.close().await?;
-    }
+}
+
+type Sent = Result<(), Box<dyn std::error::Error + Send + Sync>>;
+
+async fn say(us: &LocalParticipant, text: &str, what: HashMap<String, String>, to: Option<String>) -> Sent {
+    let to = to.into_iter().map(ParticipantIdentity::from).collect();
+    let options = SendTextOptions::new_with_topic(TOPIC).with_attributes(what).with_destination_identities(to);
+    us.send_text(text, options).await?;
     Ok(())
 }
 
-/// Someone else's stroke.
-pub async fn follow(reader: TextStreamReader, by: String, us: String, tx: mpsc::UnboundedSender<Event>) {
-    let info = reader.info();
-    let attributes = info.attributes();
-    let (Some(on), Some(Ok(color))) = (attributes.get("on"), attributes.get("color").map(|color| color.parse())) else {
+async fn whole(us: &LocalParticipant, mark: &Mark, to: Option<String>) -> Sent {
+    say(us, &write(&mark.points), describe(mark), to).await
+}
+
+async fn send(
+    us: &LocalParticipant,
+    mark: Mark,
+    mut points: mpsc::UnboundedReceiver<(f32, f32)>,
+    tx: &mpsc::UnboundedSender<Event>,
+) -> Sent {
+    let options = StreamTextOptions::new_with_topic(TOPIC).with_attributes(describe(&mark));
+    let writer = us.stream_text(options).await?;
+    let mut last = None;
+    loop {
+        let mut unsent = Vec::new();
+        match timeout(STILL, points.recv()).await {
+            Ok(Some(point)) => unsent.push(point),
+            Ok(None) => break,
+            Err(_) => {
+                unsent.extend(last);
+                tx.send(Event::Drawn(Mark { points: unsent.clone(), ..mark.clone() })).ok();
+            }
+        }
+        unsent.extend(std::iter::from_fn(|| points.try_recv().ok()));
+        last = unsent.last().copied();
+        if mark.look.tool.is_shape() && unsent.len() > 2 {
+            unsent.drain(1..unsent.len() - 1);
+        }
+        writer.write(&write(&unsent)).await?;
+        sleep(EVERY).await;
+    }
+    writer.close().await?;
+    Ok(())
+}
+
+/// Something about drawing from someone else. Read at once, so that it stays in order.
+pub fn hear(reader: TextStreamReader, by: String, us: &str, tx: &mpsc::UnboundedSender<Event>) {
+    let said = reader.info().attributes();
+    if said.contains_key("ask") {
+        tx.send(Event::Asked(by)).ok();
         return;
-    };
-    let on = Some(on.clone()).filter(|on| *on != us);
-    let stroke = next();
-    let mut reader = reader;
+    }
+    let Some(on) = said.get("on") else { return };
+    let ours = Some(on.clone()).filter(|on| on != us);
+    if let Some(cut) = said.get("cut") {
+        if let Some(cut) = read_cut(cut, by == *on) {
+            tx.send(Event::Cut { by, on: ours, cut }).ok();
+        }
+        return;
+    }
+    let Some((line, look)) = read_look(&said) else { return };
+    let mark = Mark { line, by: Some(by), on: ours, look, first: true, points: Vec::new() };
+    if tx.send(Event::Drawn(mark.clone())).is_ok() {
+        tokio::spawn(follow(reader, Mark { first: false, ..mark }, tx.clone()));
+    }
+}
+
+async fn follow(mut reader: TextStreamReader, mark: Mark, tx: mpsc::UnboundedSender<Event>) {
     let mut left = MOST;
     while let Ok(Some(Ok(text))) = timeout(GONE, reader.next()).await {
         let points = read(&text);
         let Some(fewer) = left.checked_sub(points.len().max(1)) else { return };
         left = fewer;
-        let mark = Mark { stroke, by: Some(by.clone()), on: on.clone(), color, points };
-        if tx.send(Event::Drawn(mark)).is_err() {
+        if tx.send(Event::Drawn(Mark { points, ..mark.clone() })).is_err() {
             return;
         }
+    }
+}
+
+fn attributes<const N: usize>(all: [(&str, String); N]) -> HashMap<String, String> {
+    all.into_iter().map(|(key, value)| (key.to_string(), value)).collect()
+}
+
+fn describe(mark: &Mark) -> HashMap<String, String> {
+    let flag = |on: bool| (if on { "1" } else { "0" }).to_string();
+    attributes([
+        ("on", mark.on.clone().unwrap_or_default()),
+        ("line", mark.line.to_string()),
+        ("tool", mark.look.tool.name().into()),
+        ("color", mark.look.color.to_string()),
+        ("thick", flag(mark.look.thick)),
+        ("keep", flag(mark.look.keep)),
+    ])
+}
+
+fn read_look(said: &HashMap<String, String>) -> Option<(u64, Look)> {
+    let flag = |key| said.get(key).is_some_and(|value| value == "1");
+    let tool = said.get("tool")?;
+    let look = Look {
+        tool: Tool::ALL.into_iter().find(|known| known.name() == tool)?,
+        color: said.get("color")?.parse().ok().filter(|color| *color < COLORS)?,
+        thick: flag("thick"),
+        keep: flag("keep"),
+    };
+    Some((said.get("line")?.parse().ok()?, look))
+}
+
+fn read_cut(cut: &str, sharer: bool) -> Option<Cut> {
+    match cut {
+        "mine" => Some(Cut::Mine),
+        "all" => sharer.then_some(Cut::All),
+        line => line.parse().ok().map(Cut::Line),
     }
 }
 
@@ -162,5 +298,25 @@ mod tests {
         assert_eq!(write(&[(0., 1.), (0.25, 2.)]), "0,10000 2500,10000 ");
         assert_eq!(read("0,10000 2500,99999 "), [(0., 1.), (0.25, 1.)]);
         assert_eq!(read("1 a,2 -1,5 ,  7,NaN"), []);
+    }
+
+    #[test]
+    fn takes_only_what_it_knows() {
+        let look = Look { tool: Tool::Arrow, color: 5, thick: true, keep: false };
+        let mark = Mark { line: 7, by: None, on: Some("ana".into()), look, first: false, points: Vec::new() };
+        let good = describe(&mark);
+        assert_eq!(read_look(&good), Some((7, look)));
+        for (key, value) in [("tool", "gun"), ("color", "6"), ("color", "-1"), ("line", "x")] {
+            let mut bad = good.clone();
+            bad.insert(key.into(), value.into());
+            assert_eq!(read_look(&bad), None, "{key} {value}");
+            bad.remove(key);
+            assert_eq!(read_look(&bad), None, "no {key}");
+        }
+        assert_eq!(read_cut("12", false), Some(Cut::Line(12)));
+        assert_eq!(read_cut("mine", false), Some(Cut::Mine));
+        assert_eq!(read_cut("all", true), Some(Cut::All));
+        assert_eq!(read_cut("all", false), None);
+        assert_eq!(read_cut("", true), None);
     }
 }

@@ -41,7 +41,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::AbortHandle;
 
 pub use camera::Picture;
-pub use draw::Mark;
+pub use draw::{COLORS, Cut, Look, Mark, Tool};
 pub use place::area as shared_area;
 use state::Input;
 pub use state::{Reason, State};
@@ -92,6 +92,12 @@ pub enum Event {
     Said { id: Option<String>, text: String },
     /// Someone draws on a shared screen, or we do.
     Drawn(Mark),
+    /// Someone took lines away.
+    Cut { by: String, on: Option<String>, cut: Cut },
+    /// Someone wants the lines of ours that stay.
+    Asked(String),
+    /// Our own id in this call.
+    Us(String),
     /// What we wrote didn't get out.
     Unsaid(String),
     /// Why we can't see or hear someone, or None once we can.
@@ -196,13 +202,28 @@ impl Call {
     }
 
     /// Draws on the screen `on` shares, to a point across and down it, from 0 to 1.
-    pub fn draw(&self, on: String, to: (f32, f32)) {
-        self.commands.send(Command::Draw(on, to)).ok();
+    pub fn draw(&self, on: String, look: Look, to: (f32, f32)) {
+        self.commands.send(Command::Draw(on, look, to)).ok();
     }
 
-    /// Ends the stroke.
+    /// Ends the line.
     pub fn lift(&self) {
         self.commands.send(Command::Lift).ok();
+    }
+
+    /// Takes lines away from someone's screen, or from ours without `on`, for everyone else.
+    pub fn cut(&self, on: Option<String>, cut: Cut) {
+        self.commands.send(Command::Cut(on, cut)).ok();
+    }
+
+    /// Has the others send the lines of theirs that stay.
+    pub fn ask(&self) {
+        self.commands.send(Command::Ask).ok();
+    }
+
+    /// Sends lines of ours once more, to one person or to all.
+    pub fn again(&self, to: Option<String>, lines: Vec<Mark>) {
+        self.commands.send(Command::Again(to, lines)).ok();
     }
 
     /// How large someone's video is on show. The server sends no more than that.
@@ -228,8 +249,11 @@ impl Call {
 }
 
 enum Command {
-    Draw(String, (f32, f32)),
+    Draw(String, Look, (f32, f32)),
     Lift,
+    Cut(Option<String>, Cut),
+    Ask,
+    Again(Option<String>, Vec<Mark>),
     Enter(Entry),
     Leave,
     Mic(bool),
@@ -619,6 +643,7 @@ async fn run(
     mark("connected", started);
     let mut state = State::Connected;
     tx.send(Event::State(state.clone())).ok();
+    tx.send(Event::Us(room.local_participant().identity().to_string())).ok();
     // People already in the room come with the join, not as events. Oldest first, as for those to come.
     let mut rules = Rules::read(&room.metadata());
     let mut here: Vec<_> = room.remote_participants().into_values().collect();
@@ -669,7 +694,7 @@ async fn run(
     let mut give_up = tokio::time::Instant::now();
     let mut tasks: HashMap<String, Vec<AbortHandle>> = HashMap::new();
     let mut share: Option<share::Share> = None;
-    let mut pen: Option<draw::Pen> = None;
+    let mut desk = draw::Desk::new(room.local_participant(), tx.clone());
     loop {
         let input = tokio::select! {
             event = events.recv() => match event {
@@ -698,7 +723,7 @@ async fn run(
                     });
                     if let Some(reader) = reader {
                         let us = room.local_participant().identity().to_string();
-                        tokio::spawn(draw::follow(reader, participant_identity.to_string(), us, tx.clone()));
+                        draw::hear(reader, participant_identity.to_string(), &us, &tx);
                     }
                     continue;
                 }
@@ -744,12 +769,24 @@ async fn run(
                     tokio::spawn(say(room.local_participant(), text, tx.clone()));
                     continue;
                 }
-                Some(Command::Draw(on, to)) => {
-                    pen.get_or_insert_with(|| draw::start(&room, on, tx.clone())).send(to).ok();
+                Some(Command::Draw(on, look, to)) => {
+                    desk.draw(on, look, to);
                     continue;
                 }
                 Some(Command::Lift) => {
-                    pen = None;
+                    desk.lift();
+                    continue;
+                }
+                Some(Command::Cut(on, cut)) => {
+                    desk.cut(on, cut);
+                    continue;
+                }
+                Some(Command::Ask) => {
+                    desk.ask();
+                    continue;
+                }
+                Some(Command::Again(to, lines)) => {
+                    desk.again(to, lines);
                     continue;
                 }
                 Some(Command::WatchShares(on)) => {
@@ -872,7 +909,7 @@ fn early(command: Option<Command>, join: &mut Join, devices: &mut Devices) -> bo
             join.camera = on;
         }
         Some(Command::Device(command)) => devices.handle(command),
-        Some(Command::Draw(..) | Command::Lift | Command::Watch(..) | Command::WatchShares(_) | Command::Share(_) | Command::Lock(_) | Command::Remove(_) | Command::Say(_)) => {}
+        Some(Command::Draw(..) | Command::Lift | Command::Cut(..) | Command::Ask | Command::Again(..) | Command::Watch(..) | Command::WatchShares(_) | Command::Share(_) | Command::Lock(_) | Command::Remove(_) | Command::Say(_)) => {}
         Some(Command::Leave) | None => return false,
     }
     true
