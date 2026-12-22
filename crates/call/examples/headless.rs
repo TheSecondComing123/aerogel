@@ -32,6 +32,8 @@ fn main() {
                 println!("video removed {participant} {track}")
             }
             call::Event::ParticipantJoined { id, name } => println!("joined {id} {name:?}"),
+            call::Event::MicUnavailable => println!("mic unavailable"),
+            call::Event::CameraUnavailable => println!("camera unavailable"),
             call::Event::ParticipantLeft { id } => println!("left {id}"),
             call::Event::Muted { id, mic, camera } => {
                 println!("muted {id} mic {mic} camera {camera}")

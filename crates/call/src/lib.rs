@@ -50,6 +50,9 @@ pub enum Event {
     /// come and go; can repeat for the same id after a reconnect.
     ParticipantJoined { id: String, name: String },
     ParticipantLeft { id: String },
+    /// Our own microphone or camera can't be used: access denied, or none there.
+    MicUnavailable,
+    CameraUnavailable,
     /// Sent on join and whenever either changes. A track not published counts as muted.
     Muted { id: String, mic: bool, camera: bool },
 }
@@ -66,6 +69,15 @@ impl Call {
         self.commands.send(Command::Leave).ok();
     }
 
+    pub fn set_mic(&self, on: bool) {
+        self.commands.send(Command::Mic(on)).ok();
+    }
+
+    /// Off also stops the camera itself, so its light goes out.
+    pub fn set_camera(&self, on: bool) {
+        self.commands.send(Command::Camera(on)).ok();
+    }
+
     /// Resolves once the call has ended and its thread is gone.
     pub async fn ended(&self) {
         let mut running = self.running.clone();
@@ -75,6 +87,8 @@ impl Call {
 
 enum Command {
     Leave,
+    Mic(bool),
+    Camera(bool),
 }
 
 /// Sends `Ended(Failed)` if the call thread unwinds, so a panic never leaves the app
@@ -120,18 +134,29 @@ pub fn join(
         );
         // ponytail: dev switch so receive-side tests run without a camera prompt; the
         // source then sends its black keepalive frames. Goes when the app gets real settings.
-        let (_stop_camera, stop) = tokio::sync::oneshot::channel::<()>();
+        let (camera_on, camera_switch) = std::sync::mpsc::channel::<bool>();
         if std::env::var_os("AEROGEL_NO_CAMERA").is_none() {
             let source = source.clone();
             // Own thread: starting blocks on the permission prompt, which must not hold up
-            // connect, and Camera is not Send. Held until the call ends and drops the sender.
-            std::thread::spawn(move || match camera::start(source) {
-                Ok(camera) => {
-                    stop.blocking_recv().ok();
-                    drop(camera);
+            // connect, and Camera is not Send. Ends when the call does and drops the sender.
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let mut camera = None;
+                while let Ok(on) = camera_switch.recv() {
+                    if !on {
+                        camera = None;
+                    } else if camera.is_none() {
+                        match camera::start(source.clone()) {
+                            Ok(started) => camera = Some(started),
+                            Err(e) => {
+                                eprintln!("camera: {e}");
+                                tx.send(Event::CameraUnavailable).ok();
+                            }
+                        }
+                    }
                 }
-                Err(e) => eprintln!("camera: {e}"),
             });
+            camera_on.send(true).ok();
         }
         let reason = runtime
             .block_on(run(
@@ -139,6 +164,7 @@ pub fn join(
                 token,
                 key,
                 source,
+                camera_on,
                 started,
                 tx.clone(),
                 command_rx,
@@ -159,6 +185,7 @@ async fn run(
     token: String,
     key: Option<String>,
     source: NativeVideoSource,
+    camera_on: std::sync::mpsc::Sender<bool>,
     started: Instant,
     tx: mpsc::UnboundedSender<Event>,
     mut commands: mpsc::UnboundedReceiver<Command>,
@@ -190,14 +217,14 @@ async fn run(
     for participant in room.remote_participants().values() {
         joined(participant, &tx);
     }
-    let track = LocalVideoTrack::create_video_track("camera", RtcVideoSource::Native(source));
+    let camera = LocalVideoTrack::create_video_track("camera", RtcVideoSource::Native(source));
     let options = TrackPublishOptions {
         source: TrackSource::Camera,
         video_codec: VideoCodec::H264,
         ..Default::default()
     };
     room.local_participant()
-        .publish_track(LocalTrack::Video(track), options)
+        .publish_track(LocalTrack::Video(camera.clone()), options)
         .await
         .map_err(|e| format!("publish camera: {e}"))?;
 
@@ -205,25 +232,29 @@ async fn run(
     // in CoreAudio, stalling received video too. So the mic is published only once granted.
     let mic_access = camera::request_access(unsafe { AVMediaTypeAudio }.unwrap());
     let mic_room = room.clone();
+    let mic = LocalAudioTrack::create_audio_track("microphone", audio.rtc_source());
+    let mic_track = mic.clone();
+    let mic_tx = tx.clone();
     tokio::spawn(async move {
         if !mic_access.await.unwrap_or(false) {
             eprintln!("microphone access denied, not publishing audio");
+            mic_tx.send(Event::MicUnavailable).ok();
             return;
         }
-        let mic = LocalAudioTrack::create_audio_track("microphone", audio.rtc_source());
         let options = TrackPublishOptions {
             source: TrackSource::Microphone,
             ..Default::default()
         };
         let published = mic_room
             .local_participant()
-            .publish_track(LocalTrack::Audio(mic.clone()), options)
+            .publish_track(LocalTrack::Audio(mic_track.clone()), options)
             .await;
         if let Err(e) = published {
             eprintln!("publish microphone: {e}");
+            mic_tx.send(Event::MicUnavailable).ok();
             return;
         }
-        log_audio(mic_room, mic, audio).await;
+        log_audio(mic_room, mic_track, audio).await;
     });
 
     // The SDK keeps trying for about 60 s; a call stuck that long is worse than an end.
@@ -238,13 +269,25 @@ async fn run(
                 },
                 None => Input::Disconnected(livekit::DisconnectReason::UnknownReason),
             },
-            // A closed channel means the Call was dropped, which also leaves.
-            Some(Command::Leave) | None = commands.recv() => {
-                // ponytail: close can await many tasks during a reconnect; bounded so
-                // leaving always finishes.
-                tokio::time::timeout(Duration::from_secs(5), room.close()).await.ok();
-                Input::Left
-            }
+            command = commands.recv() => match command {
+                // Muting before the mic is published holds: it is then published muted.
+                Some(Command::Mic(on)) => {
+                    if on { mic.unmute() } else { mic.mute() }
+                    continue;
+                }
+                Some(Command::Camera(on)) => {
+                    camera_on.send(on).ok();
+                    if on { camera.unmute() } else { camera.mute() }
+                    continue;
+                }
+                // A closed channel means the Call was dropped, which also leaves.
+                Some(Command::Leave) | None => {
+                    // ponytail: close can await many tasks during a reconnect; bounded so
+                    // leaving always finishes.
+                    tokio::time::timeout(Duration::from_secs(5), room.close()).await.ok();
+                    Input::Left
+                }
+            },
             _ = tokio::time::sleep_until(give_up), if state == State::Reconnecting => {
                 tokio::time::timeout(Duration::from_secs(5), room.close()).await.ok();
                 Input::GaveUp
