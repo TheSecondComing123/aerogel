@@ -73,9 +73,12 @@
 	</main>
 {:else if call.stage.at === 'over'}
 	<main class="words">
-		<h1>{call.stage.title}</h1>
-		{#if call.stage.detail}<p>{call.stage.detail}</p>{/if}
-		<div class="again"><button class="main" onclick={() => call.again()}>rejoin</button></div>
+		<div id="ending">
+			<h1>{call.stage.title}</h1>
+			{#if call.stage.detail}<p>{call.stage.detail}</p>{/if}
+		</div>
+		<!-- svelte-ignore a11y_autofocus: the button that had the focus is gone -->
+		<div class="again"><button class="main" autofocus aria-describedby="ending" onclick={() => call.again()}>rejoin</button></div>
 	</main>
 {:else if call.stage.at === 'call'}
 	<main class="call">
@@ -102,11 +105,9 @@
 			{/each}
 		</div>
 		<div class="bar">
-			{#if !call.stage.back}
-				<span class="note" role="status">reconnecting</span>
-			{:else if call.mismatch}
-				<span class="note" role="status">{call.mismatch}</span>
-			{:else if call.silent}
+			<!-- Always here, so screen readers notice when it starts to say something. -->
+			<span class="note" role="status">{call.stage.back ? call.mismatch : 'reconnecting'}</span>
+			{#if call.silent}
 				<button class="main" onclick={() => call.hear()}>turn on sound</button>
 			{/if}
 			{@render switches(call)}
@@ -244,6 +245,10 @@
 		gap: 2px 8px;
 		min-height: 44px;
 		padding-bottom: env(safe-area-inset-bottom);
+	}
+
+	.note:empty {
+		position: absolute;
 	}
 
 	.note {
