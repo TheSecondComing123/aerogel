@@ -17,6 +17,7 @@ use objc2_core_video::{
 };
 
 mod bubbles;
+mod chat;
 mod door;
 mod ended;
 mod field;
@@ -29,6 +30,7 @@ mod motion;
 mod picker;
 mod theme;
 
+use chat::Chat;
 use field::Field;
 use link::Link;
 use motion::{Fade, Motion};
@@ -44,6 +46,7 @@ mod icon {
     pub const CAMERA_OFF: &[u8] = include_bytes!("../icons/video-camera-slash-duotone.svg");
     pub const CARET: &[u8] = include_bytes!("../icons/caret-up.svg");
     pub const CHECK: &[u8] = include_bytes!("../icons/check.svg");
+    pub const CHAT: &[u8] = include_bytes!("../icons/chat-duotone.svg");
     pub const SHARE: &[u8] = include_bytes!("../icons/monitor-arrow-up-duotone.svg");
     pub const LEAVE: &[u8] = include_bytes!("../icons/phone-disconnect-duotone.svg");
 }
@@ -114,6 +117,7 @@ struct Stage {
     drawn: Vec<Tile>,
     /// People who left, still fading out.
     leaving: Vec<Tile>,
+    chat: Chat,
     /// The window we are in.
     window: Option<AnyWindowHandle>,
     /// Whether to fold into bubbles while another app is in front.
@@ -293,6 +297,7 @@ impl Stage {
             },
             drawn: Vec::new(),
             leaving: Vec::new(),
+            chat: Chat::new(cx),
             window: None,
             folds: true,
             away: false,
@@ -562,6 +567,14 @@ impl Stage {
                     tile.lock = lock;
                 }
             }
+            call::Event::Said { id, text } => {
+                let name = id.map(|id| {
+                    let tile = self.tiles.iter().find(|tile| tile.id == id);
+                    tile.map_or("someone".into(), |tile| SharedString::from(tile.name.clone()))
+                });
+                self.chat.add(name, text, false);
+            }
+            call::Event::Unsaid(text) => self.chat.add(None, text, true),
             call::Event::VideoAdded { .. } => unreachable!("handled by the event loop"),
         }
         self.refold(cx);
@@ -600,6 +613,7 @@ impl Stage {
         self.picker = None;
         self.asked = None;
         self.shut = false;
+        self.chat.clear();
         self.tiles.clear();
         self.shares.clear();
         self.sharing = false;
@@ -647,7 +661,7 @@ impl Stage {
     fn arrange(&mut self, stage: Size<Pixels>, reduce_motion: bool) -> bool {
         let room = (stage, px(self.theme.gap));
         // Tiles stay glued to the window while it is resized.
-        let jump = reduce_motion || room != self.room;
+        let jump = reduce_motion || room != self.room && !self.chat.turned();
         self.room = room;
         let shown = self.tiles.len().min(layout::SHOWN);
         if !self.pair() {
@@ -897,7 +911,10 @@ impl Render for Stage {
         }
         let viewport = window.viewport_size();
         let edges = px(self.theme.header + self.theme.bar);
-        let room = size(viewport.width, viewport.height - edges);
+        let room = size(viewport.width - self.chat.width(), viewport.height - edges);
+        if !self.chat.settled(now) {
+            window.request_animation_frame();
+        }
         if self.arrange(room, cx.reduce_motion()) {
             window.request_animation_frame();
         }
@@ -911,6 +928,8 @@ impl Render for Stage {
         let stage = div()
             .relative()
             .flex_1()
+            .min_h_0()
+            .overflow_hidden()
             .children(tiles.into_iter().filter_map(|tile| {
                 let cell = self.moving(tile)?;
                 Some(match pair && tile.id.is_empty() {
@@ -937,6 +956,7 @@ impl Render for Stage {
                 })
             }))
             .children(self.removal(window, cx))
+            .children(self.column(now, window, cx))
             .when(pair, |stage| stage.child(self.follow_mouse(cx)));
         let bar = div()
             .opacity(bars)
@@ -949,6 +969,7 @@ impl Render for Stage {
             .children(self.waiting())
             .children(self.switches(window, cx))
             .children(self.share_button(cx))
+            .child(self.chat_button(cx))
             .child(
                 self.button("leave", icon::LEAVE, "leave", theme.leave, false)
                     .on_click(cx.listener(|this, _, _, _| this.call.leave())),

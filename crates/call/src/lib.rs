@@ -16,6 +16,7 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
+use livekit::data_stream::api::{SendTextOptions, StreamReader, TextStreamReader};
 use livekit::e2ee::key_provider::{KeyProvider, KeyProviderOptions};
 use livekit::e2ee::{E2eeOptions, EncryptionType};
 use livekit::webrtc::stats::RtcStats;
@@ -83,6 +84,10 @@ pub enum Event {
     Sharing(bool),
     /// Whether the call is locked: nobody new gets in.
     Shut(bool),
+    /// Someone wrote something: we did, without an id.
+    Said { id: Option<String>, text: String },
+    /// What we wrote didn't get out.
+    Unsaid(String),
     /// Why we can't see or hear someone, or None once we can.
     Locked { id: String, lock: Option<Lock> },
     /// The answer to `Call::list_devices`.
@@ -179,6 +184,11 @@ impl Call {
         self.commands.send(Command::Remove(id)).ok();
     }
 
+    /// Says something to everyone in the call. Comes back as `Event::Said`, or `Unsaid`.
+    pub fn say(&self, text: String) {
+        self.commands.send(Command::Say(text)).ok();
+    }
+
     /// How large someone's video is on show. The server sends no more than that.
     pub fn watch(&self, id: String, view: View) {
         self.commands.send(Command::Watch(id, view)).ok();
@@ -212,6 +222,7 @@ enum Command {
     Share(bool),
     Lock(bool),
     Remove(String),
+    Say(String),
 }
 
 enum DeviceCommand {
@@ -689,6 +700,10 @@ async fn run(
                     }
                     continue;
                 }
+                Some(Command::Say(text)) => {
+                    tokio::spawn(say(room.local_participant(), text, tx.clone()));
+                    continue;
+                }
                 Some(Command::WatchShares(on)) => {
                     for person in room.remote_participants().values() {
                         for publication in person.track_publications().values() {
@@ -799,7 +814,7 @@ fn early(command: Option<Command>, join: &mut Join, devices: &mut Devices) -> bo
             join.camera = on;
         }
         Some(Command::Device(command)) => devices.handle(command),
-        Some(Command::Watch(..) | Command::WatchShares(_) | Command::Share(_) | Command::Lock(_) | Command::Remove(_)) => {}
+        Some(Command::Watch(..) | Command::WatchShares(_) | Command::Share(_) | Command::Lock(_) | Command::Remove(_) | Command::Say(_)) => {}
         Some(Command::Leave) | None => return false,
     }
     true
@@ -933,6 +948,11 @@ fn handle(
             })
             .ok();
         }
+        RoomEvent::TextStreamOpened { reader, topic, participant_identity } if topic == CHAT => {
+            if let Some(reader) = reader.take() {
+                tokio::spawn(hear(reader, participant_identity.to_string(), sealed, tx.clone()));
+            }
+        }
         RoomEvent::ParticipantConnected(participant) => {
             joined(&participant, tx);
             take(&participant, sealed, tx);
@@ -999,6 +1019,42 @@ fn handle(
         _ => {}
     }
     None
+}
+
+/// What the chat's text streams are called, on the site too.
+const CHAT: &str = "chat";
+
+/// The longest message, in UTF-16 units, as the site counts them.
+pub const LONGEST: usize = 500;
+
+async fn say(us: LocalParticipant, text: String, tx: mpsc::UnboundedSender<Event>) {
+    let event = match us.send_text(&text, SendTextOptions::new_with_topic(CHAT)).await {
+        Ok(_) => Event::Said { id: None, text },
+        Err(e) => {
+            eprintln!("say: {e}");
+            Event::Unsaid(text)
+        }
+    };
+    tx.send(event).ok();
+}
+
+async fn hear(reader: TextStreamReader, id: String, sealed: bool, tx: mpsc::UnboundedSender<Event>) {
+    let info = reader.info();
+    // As with sound and video: unencrypted, it could be from anyone.
+    if sealed && info.encryption_type == EncryptionType::None {
+        return eprintln!("chat from {id} isn't encrypted");
+    }
+    // Three bytes is the most a UTF-16 unit takes.
+    if info.total_length.is_none_or(|bytes| bytes > 3 * LONGEST as u64) {
+        return eprintln!("chat from {id} is too long");
+    }
+    match reader.read_all().await {
+        Ok(text) if text.encode_utf16().count() <= LONGEST && !text.trim().is_empty() => {
+            tx.send(Event::Said { id: Some(id), text }).ok();
+        }
+        Ok(_) => {}
+        Err(e) => eprintln!("chat from {id}: {e}"),
+    }
 }
 
 /// Takes what someone sends, but in a sealed call only if it's encrypted. Whoever runs the server,

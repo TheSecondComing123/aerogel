@@ -58,6 +58,8 @@ fn main() {
                 println!("{now} own voice step {step}")
             }
             call::Event::Sharing(sharing) => println!("sharing {sharing}"),
+            call::Event::Said { id, text } => println!("said {id:?} {text:?}"),
+            call::Event::Unsaid(text) => println!("unsaid {text:?}"),
             call::Event::Shut(shut) => println!("shut {shut}"),
             call::Event::Locked { id, lock } => println!("locked {id} {lock:?}"),
             call::Event::MicUnavailable => println!("mic unavailable"),

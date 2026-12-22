@@ -1,0 +1,208 @@
+//! What people write during a call. It lasts as long as the call does.
+use std::time::{Duration, Instant};
+
+use gpui::{Context, Entity, IntoElement, Pixels, Rgba, ScrollHandle, SharedString, Window, div, prelude::*, px};
+
+use crate::field::{self, Field, field};
+use crate::motion::Fade;
+use crate::{Stage, icon};
+
+const WIDTH: Pixels = px(240.);
+const SLIDE: Duration = Duration::from_millis(220);
+/// More than anyone scrolls back, and a limit on what someone can fill our memory with.
+const KEPT: usize = 500;
+
+struct Message {
+    /// None for our own.
+    name: Option<SharedString>,
+    text: SharedString,
+    /// It didn't get out.
+    lost: bool,
+}
+
+pub struct Chat {
+    messages: Vec<Message>,
+    field: Entity<Field>,
+    open: bool,
+    /// How far the column is in, 0 to 1.
+    slide: Fade,
+    /// It opened or closed since the stage was last arranged.
+    turned: bool,
+    /// Something came while it was closed.
+    unread: bool,
+    scroll: ScrollHandle,
+}
+
+impl Chat {
+    pub fn new(cx: &mut Context<Stage>) -> Self {
+        Self {
+            messages: Vec::new(),
+            field: cx.new(|cx| Field::new(String::new(), call::LONGEST, cx)),
+            open: false,
+            slide: Fade::still(0.),
+            turned: false,
+            unread: false,
+            scroll: ScrollHandle::new(),
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.messages.clear();
+        (self.open, self.unread, self.slide) = (false, false, Fade::still(0.));
+    }
+
+    pub fn add(&mut self, name: Option<SharedString>, text: String, lost: bool) {
+        if self.messages.len() == KEPT {
+            self.messages.remove(0);
+        }
+        self.messages.push(Message { name, text: text.into(), lost });
+        self.unread |= !self.open;
+        self.scroll.scroll_to_bottom();
+    }
+
+    /// What the stage leaves free for it.
+    pub fn width(&self) -> Pixels {
+        if self.open { WIDTH } else { px(0.) }
+    }
+
+    pub fn turned(&mut self) -> bool {
+        std::mem::take(&mut self.turned)
+    }
+
+    pub fn settled(&self, now: Instant) -> bool {
+        self.slide.settled(now)
+    }
+}
+
+/// The address, if a message is one and nothing else.
+fn address(text: &str) -> Option<&str> {
+    let text = text.trim();
+    let web = text.starts_with("https://") || text.starts_with("http://");
+    (web && !text.contains(char::is_whitespace)).then_some(text)
+}
+
+impl Stage {
+    pub fn chat_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = &self.theme;
+        let color = if self.chat.open { theme.accent } else { theme.ink };
+        self.button("chat", icon::CHAT, "chat", color, false)
+            .when(self.chat.unread, |button| {
+                button.child(div().size(px(6.)).rounded(px(3.)).bg(theme.accent))
+            })
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_chat(window, cx)))
+    }
+
+    fn toggle_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let chat = &mut self.chat;
+        chat.open = !chat.open;
+        chat.turned = true;
+        let to = if chat.open { 1. } else { 0. };
+        match cx.reduce_motion() {
+            true => chat.slide = Fade::still(to),
+            false => chat.slide.go(to, SLIDE, Instant::now()),
+        }
+        if chat.open {
+            chat.unread = false;
+            chat.scroll.scroll_to_bottom();
+            window.focus(&chat.field.read(cx).focus.clone(), cx);
+        } else {
+            window.focus(&self.focus.clone(), cx);
+        }
+        cx.notify();
+    }
+
+    fn say(&mut self, cx: &mut Context<Self>) {
+        let text = self.chat.field.update(cx, |field, cx| {
+            cx.notify();
+            field.take()
+        });
+        if !text.trim().is_empty() {
+            self.call.say(text.trim().into());
+        }
+    }
+
+    /// The column at the right of the stage. None while it is closed.
+    pub fn column(&self, now: Instant, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let (theme, chat) = (&self.theme, &self.chat);
+        let slide = chat.slide.at(now);
+        if slide == 0. {
+            return None;
+        }
+        let mut last = None;
+        let messages = chat.messages.iter().enumerate().map(|(i, message)| {
+            // Said once for all they write in a row.
+            let again = last.replace(&message.name) == Some(&message.name);
+            let name = message.name.clone().unwrap_or("you".into());
+            let address = address(&message.text).map(String::from);
+            div()
+                .px(px(12.))
+                .when(!again, |line| {
+                    line.pt(px(10.)).child(div().truncate().text_color(theme.quiet).child(name))
+                })
+                .child(
+                    div()
+                        .id(i)
+                        .w_full()
+                        .when(message.lost, |text| text.text_color(theme.leave))
+                        .child(message.text.clone())
+                        .when_some(address, |text, address| {
+                            text.text_color(theme.accent)
+                                .cursor_pointer()
+                                .on_click(move |_, _, cx| cx.open_url(&address))
+                        }),
+                )
+                .when(message.lost, |line| line.child(div().text_color(theme.leave).child("didn't send")))
+        });
+        let empty = chat.field.read(cx).text().is_empty();
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .w(WIDTH)
+                .right(-WIDTH * (1. - slide))
+                .flex()
+                .flex_col()
+                .occlude()
+                .bg(theme.base)
+                .on_action(cx.listener(|this, _: &field::Submit, _, cx| this.say(cx)))
+                .child(
+                    div()
+                        .id("messages")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .track_scroll(&chat.scroll)
+                        .children(messages),
+                )
+                .child(
+                    div()
+                        .relative()
+                        .m(px(8.))
+                        .px(px(9.))
+                        .py(px(5.))
+                        .rounded(px(5.))
+                        .border_1()
+                        .border_color(Rgba { a: 0.4, ..theme.ink })
+                        .when(empty, |line| {
+                            line.child(div().absolute().text_color(theme.quiet).child("message everyone"))
+                        })
+                        .child(field(&chat.field, theme.accent, window, cx)),
+                ),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::address;
+
+    #[test]
+    fn only_a_whole_address_is_a_link() {
+        assert_eq!(address(" https://example.com/a?b "), Some("https://example.com/a?b"));
+        assert_eq!(address("see https://example.com"), None);
+        assert_eq!(address("https://example.com and"), None);
+        assert_eq!(address("file:///etc/passwd"), None);
+        assert_eq!(address("aerogel://example.com/r/x"), None);
+    }
+}

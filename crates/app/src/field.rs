@@ -90,6 +90,12 @@ impl Field {
         &self.text
     }
 
+    /// Empties it.
+    pub fn take(&mut self) -> String {
+        (self.anchor, self.cursor, self.marked) = (0, 0, None);
+        std::mem::take(&mut self.text)
+    }
+
     fn selection(&self) -> Range<usize> {
         self.anchor.min(self.cursor)..self.anchor.max(self.cursor)
     }
