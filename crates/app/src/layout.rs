@@ -1,10 +1,27 @@
-use gpui::{Bounds, Pixels, Size, point, size};
+use gpui::{Bounds, Pixels, Size, point, px, size};
 
 const ASPECT: f32 = 16. / 9.;
 
+/// Our own tile in a call with one other person, and its distance from the edges.
+const CORNER: Size<Pixels> = size(px(160.), px(90.));
+const INSET: Pixels = px(12.);
+
+/// Bounds for `others` people and then us: alone we fill the stage, with one other we sit in the
+/// corner over them, and past that we are the last tile of the grid.
+pub fn people(others: usize, stage: Size<Pixels>, gap: Pixels) -> Vec<Bounds<Pixels>> {
+    if others != 1 {
+        return grid(others + 1, stage, gap);
+    }
+    let corner = point(
+        stage.width - CORNER.width - INSET,
+        stage.height - CORNER.height - INSET,
+    );
+    vec![Bounds::new(point(px(0.), px(0.)), stage), Bounds::new(corner, CORNER)]
+}
+
 /// Bounds for `n` equal tiles filling `stage`, `gap` apart. Picks the column count whose cells
 /// are closest to 16:9 (ties go to more columns) and centers a short last row.
-pub fn grid(n: usize, stage: Size<Pixels>, gap: Pixels) -> Vec<Bounds<Pixels>> {
+fn grid(n: usize, stage: Size<Pixels>, gap: Pixels) -> Vec<Bounds<Pixels>> {
     if n == 0 {
         return Vec::new();
     }
@@ -44,7 +61,6 @@ pub fn grid(n: usize, stage: Size<Pixels>, gap: Pixels) -> Vec<Bounds<Pixels>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::px;
 
     fn columns_rows(n: usize, w: f32, h: f32) -> (usize, usize) {
         let tiles = grid(n, size(px(w), px(h)), px(1.));
@@ -65,6 +81,17 @@ mod tests {
         }
         // A tall window stacks.
         assert_eq!(columns_rows(2, 500., 900.), (1, 2));
+    }
+
+    #[test]
+    fn we_come_last_and_sit_in_the_corner_of_a_pair() {
+        let stage = size(px(960.), px(520.));
+        let whole = Bounds::new(point(px(0.), px(0.)), stage);
+        assert_eq!(people(0, stage, px(1.)), [whole]);
+        let pair = people(1, stage, px(1.));
+        assert_eq!(pair[0], whole);
+        assert_eq!(pair[1], Bounds::new(point(px(788.), px(418.)), size(px(160.), px(90.))));
+        assert_eq!(people(3, stage, px(1.)), grid(4, stage, px(1.)));
     }
 
     #[test]

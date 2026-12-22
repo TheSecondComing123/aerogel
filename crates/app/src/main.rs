@@ -42,6 +42,8 @@ struct Stage {
     /// The title last set, so render only touches the window when the state changed.
     title: String,
     tiles: Vec<Tile>,
+    /// Our own tile.
+    me: Tile,
     /// The tiles as last drawn.
     drawn: Vec<Tile>,
     /// People who left, still fading out.
@@ -107,6 +109,23 @@ impl Stage {
             leaving.leave();
             let leaving = leaving.clone();
             async move { leaving.ended().await }
+        })
+        .detach();
+
+        let mut own_video = call.own_video();
+        cx.spawn(async move |this, cx| {
+            while own_video.changed().await.is_ok() {
+                let picture = own_video.borrow_and_update().clone();
+                let alive = this.update(cx, |this, cx| {
+                    // A picture can trail the camera being stopped.
+                    let on = this.camera == Device::On;
+                    this.me.frame = picture.filter(|_| on).map(|picture| picture.0);
+                    cx.notify();
+                });
+                if alive.is_err() {
+                    return;
+                }
+            }
         })
         .detach();
 
@@ -230,6 +249,10 @@ impl Stage {
             state: call::State::Connecting,
             title: String::new(),
             tiles: Vec::new(),
+            me: Tile {
+                name: "you".into(),
+                ..Default::default()
+            },
             drawn: Vec::new(),
             leaving: Vec::new(),
             room: Default::default(),
@@ -308,14 +331,14 @@ impl Stage {
         // Tiles stay glued to the window while it is resized.
         let jump = reduce_motion || room != self.room;
         self.room = room;
-        let slots = layout::grid(self.tiles.len(), room.0, room.1);
-        for (tile, slot) in self.tiles.iter_mut().zip(slots) {
+        let slots = layout::people(self.tiles.len(), room.0, room.1);
+        for (tile, slot) in self.tiles.iter_mut().chain([&mut self.me]).zip(slots) {
             tile.motion.get_or_insert_with(|| Motion::enter(slot)).go(slot);
         }
         // Time spent at rest doesn't count, or the first step would skip the whole move.
         let dt = self.moved.map_or(0., |at| at.elapsed().as_secs_f32());
         let mut moving = false;
-        let tiles = self.tiles.iter_mut().chain(&mut self.leaving);
+        let tiles = self.tiles.iter_mut().chain(&mut self.leaving).chain([&mut self.me]);
         for motion in tiles.filter_map(|tile| tile.motion.as_mut()) {
             if jump {
                 motion.jump();
@@ -346,6 +369,7 @@ impl Stage {
             Device::Unavailable => return,
         };
         self.call.set_camera(self.camera == Device::On);
+        self.me.frame = None;
     }
 
     /// The tile for this participant, added if new.
@@ -353,9 +377,9 @@ impl Stage {
         let index = match self.tiles.iter().position(|t| t.id == id) {
             Some(index) => index,
             None => {
-                // The lowest slot nobody here holds, so a newcomer never shares a color
+                // Ours is 0. The lowest slot nobody here holds, so a newcomer never shares a color
                 // until there are more people than tints.
-                let tint = (0..)
+                let tint = (1..)
                     .find(|i| !self.tiles.iter().any(|t| t.tint == *i))
                     .unwrap();
                 self.tiles.push(Tile {
@@ -400,8 +424,14 @@ impl Render for Stage {
             .filter_map(|tile| Some((tile, tile.motion?)))
             .collect();
         tiles.sort_by_key(|(_, motion)| motion.opacity() == 1.);
+        // Over the others: with one of them we sit in their corner.
+        if !matches!(self.state, call::State::Ended(_)) {
+            tiles.extend(self.me.motion.map(|motion| (&self.me, motion)));
+        }
         let stage = div().relative().flex_1().children(tiles.into_iter().map(
             |(tile, motion)| {
+                let mine = std::ptr::eq(tile, &self.me);
+                let mic_off = if mine { self.mic != Device::On } else { tile.mic_off };
                 let bounds = motion.bounds();
                 let cell = div()
                     .absolute()
@@ -410,7 +440,11 @@ impl Render for Stage {
                     .w(bounds.size.width)
                     .h(bounds.size.height)
                     .overflow_hidden()
-                    .bg(theme.tints[tile.tint % theme.tints.len()]);
+                    .bg(theme.tints[tile.tint % theme.tints.len()])
+                    // The gap other tiles have between them, where we sit on top of one.
+                    .when(mine && self.tiles.len() == 1, |cell| {
+                        cell.border(px(theme.gap)).border_color(theme.base)
+                    });
                 let loudness = tile.voice as f32 / call::VOICE_STEPS as f32;
                 let weight = theme.weight + (theme.loud - theme.weight) * loudness;
                 let label = div()
@@ -427,7 +461,7 @@ impl Render for Stage {
                     .bg(theme.label)
                     .text_size(px(theme.name))
                     .font_weight(FontWeight(weight))
-                    .when(tile.mic_off, |label| {
+                    .when(mic_off, |label| {
                         label.child(icon(icon::MIC_OFF_SMALL, theme.name + 2., theme.ink))
                     })
                     .child(tile.name.clone());
@@ -435,6 +469,7 @@ impl Render for Stage {
                     Some(frame) => cell.child(
                         surface(frame.clone())
                             .object_fit(fit(frame, bounds.size))
+                            .mirrored(mine)
                             .size_full(),
                     ),
                     None => cell,

@@ -19,4 +19,4 @@ image = { version = "0.25", default-features = false, features = ["png"], option
 
 [features]
 # Dev only: AEROGEL_SHOT=<png> writes the window to a file after AEROGEL_SHOT_AFTER seconds, then quits.
-shot = ["gpui_platform/test-support", "dep:image"]
+shot = ["call/fake-camera", "gpui_platform/test-support", "dep:image"]
