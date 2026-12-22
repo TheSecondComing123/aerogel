@@ -423,6 +423,8 @@ pub enum Door {
 pub struct Join {
     /// None waits for `Call::enter`.
     pub entry: Option<Entry>,
+    /// Only for `Call::look`: leaves the camera and sound alone, and doesn't ask for them.
+    pub idle: bool,
     /// Whether each starts on. The camera's light stays out until it does.
     pub mic: bool,
     pub camera: bool,
@@ -504,7 +506,7 @@ pub fn join(join: Join) -> (Call, Events) {
                     }
                 }
             });
-            camera_orders.send(CameraOrder::On(join.camera)).ok();
+            camera_orders.send(CameraOrder::On(join.camera && !join.idle)).ok();
         }
         let reason = runtime
             .block_on(run(
@@ -575,6 +577,7 @@ async fn run(
     // output device holds libwebrtc's worker thread, which would delay the first frame.
     // ponytail: dev switch so tests with talking guests stay silent. No devices, so no mic.
     let audio = match std::env::var_os("AEROGEL_NO_AUDIO") {
+        _ if join.idle => None,
         Some(_) => None,
         None => Some(PlatformAudio::new().map_err(|e| {
             eprintln!("audio devices: {e}");

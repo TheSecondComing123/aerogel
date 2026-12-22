@@ -81,7 +81,7 @@ fn names(who: &[String]) -> String {
 }
 
 /// The site says the same.
-fn there_now(people: usize) -> String {
+pub fn there_now(people: usize) -> String {
     if people == 1 { "1 person there now".into() } else { format!("{people} people there now") }
 }
 
@@ -107,18 +107,17 @@ impl Stage {
         }
     }
 
-    /// Beside our picture, before a call. None if there are none.
-    pub fn recents(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        if self.recent.is_empty() {
-            return None;
-        }
+    pub fn recents(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = &self.theme;
         let rows = self.recent.iter().enumerate().map(|(i, call)| self.recent_row(i, call, cx));
-        let title = div().pb(px(4.)).text_color(self.theme.quiet).child("recent calls");
-        // Lines the names up with the title.
-        Some(div().child(title).child(div().ml(px(-8.)).children(rows)))
+        let title = div().pb(px(4.)).text_color(theme.quiet).child("recent calls");
+        div()
+            .child(title)
+            .when(self.recent.is_empty(), |list| list.child("the calls you join show up here."))
+            // Lines the names up with the title.
+            .child(div().ml(px(-8.)).children(rows))
     }
 
-    /// Goes right in: how we look and our name are on the screen already.
     fn recent_row(&self, i: usize, call: &Recent, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = &self.theme;
         let link = call.link.clone();
@@ -147,10 +146,7 @@ impl Stage {
                 },
             )))
             .on_click(cx.listener(move |this, _, window, cx| {
-                if let Some(link) = Link::read(&link) {
-                    this.wait_at(link, false, window, cx);
-                    this.enter(window, cx);
-                }
+                this.visit(&link, window, cx);
             }))
     }
 

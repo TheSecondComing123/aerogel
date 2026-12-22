@@ -6,15 +6,15 @@ use gpui::{Div, Image, ImageFormat, div, img, prelude::*, px};
 
 use crate::Theme;
 
-/// A call between two blocks of aerogel, and what became of ours. The site draws the same,
+/// A call between two blocks of aerogel, and what became of ours, if it's over. The site draws the same,
 /// web/src/lib/Picture.svelte.
-pub fn picture(reason: &Reason, theme: &Theme) -> Div {
-    let left = matches!(reason, Reason::HungUp);
+pub fn picture(reason: Option<&Reason>, theme: &Theme) -> Div {
+    let left = matches!(reason, Some(Reason::HungUp));
     let ours = match reason {
-        Reason::Removed => String::new(),
+        Some(Reason::Removed) => String::new(),
         _ => {
             let block = if left { "" } else { &block("#c8e2f7", "#8cc4f0") };
-            let turn = if left { "" } else { r#"transform="rotate(7 536 343) translate(18 14)""# };
+            let turn = if left || reason.is_none() { "" } else { r#"transform="rotate(7 536 343) translate(18 14)""# };
             let base = theme.base;
             let base = format!("rgb({},{},{})", (base.r * 255.) as u8, (base.g * 255.) as u8, (base.b * 255.) as u8);
             format!(

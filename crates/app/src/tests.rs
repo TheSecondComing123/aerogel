@@ -19,6 +19,7 @@ fn door(cx: &mut TestAppContext) -> (Entity<Stage>, &mut VisualTestContext) {
     });
     cx.update(field::bind_keys);
     let join = call::Join {
+        idle: false,
         entry: None,
         mic: true,
         camera: true,
@@ -629,57 +630,55 @@ fn the_background_is_offered_while_macos_can_change_it(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
-fn the_way_back_to_a_call_is_kept_until_forgotten(cx: &mut TestAppContext) {
+fn home_keeps_the_way_back_to_calls(cx: &mut TestAppContext) {
     use call::{Event, State};
     let (stage, cx) = door(cx);
     // Other tests share the file.
     stage.update(cx, |stage, _| stage.recent.clear());
-    let mine = Link::mine(&host());
+    // Going there for real starts a thread that would wake the test up.
+    let home = |cx: &mut VisualTestContext| {
+        stage.update(cx, |stage, _| {
+            stage.state = State::Waiting;
+            stage.home = true;
+        })
+    };
     let mut theirs = Link::fresh("localhost:1");
     theirs.secret = None;
-    for link in [&mine, &theirs] {
-        stage.update_in(cx, |stage, window, cx| stage.wait_at(link.clone(), false, window, cx));
-        assert!(place_of("recent 0", cx).is_none(), "nothing to go back to");
+    for link in [&Link::mine(&host()), &theirs] {
+        home(cx);
+        assert!(place_of("new call", cx).is_some() && place_of("recent 0", cx).is_none(), "nothing to go back to");
+        stage.update(cx, |stage, _| {
+            stage.home = false;
+            stage.invite = Some(link.clone());
+        });
         happens(Event::State(State::Connected), &stage, cx);
         happens(Event::ParticipantJoined { id: "ana".into(), name: "Ana".into() }, &stage, cx);
         happens(Event::State(State::Ended(call::Reason::HungUp)), &stage, cx);
-        // Or the next link would start a real one.
-        stage.update(cx, |stage, _| stage.state = State::Waiting);
     }
-    stage.update_in(cx, |stage, window, cx| {
-        stage.wait_at(mine.clone(), true, window, cx);
-        stage.name.update(cx, |name, _| drop(name.take()));
-    });
+    home(cx);
     assert!(place_of("recent 1", cx).is_none(), "our own isn't one of them");
-    click("recent 0", cx);
-    let at = |cx: &mut VisualTestContext| stage.read_with(cx, |stage, _| (stage.state.clone(), stage.invite.clone().unwrap()));
-    assert_eq!(at(cx), (State::Waiting, theirs.clone()), "not without a name");
-    stage.update_in(cx, |stage, window, cx| {
-        stage.wait_at(mine.clone(), true, window, cx);
-        stage.name = cx.new(|cx| field::Field::new("Maya".into(), 40, cx));
-    });
-    click("recent 0", cx);
-    assert_eq!(at(cx), (State::Connecting, theirs));
-    stage.update(cx, |stage, _| stage.state = State::Waiting);
-    stage.update_in(cx, |stage, window, cx| stage.wait_at(mine.clone(), true, window, cx));
+    // Keys for the microphone and camera do nothing here.
+    assert!(stage.read_with(cx, |stage, _| !stage.live() && !stage.in_call()));
     click("forget 0", cx);
     assert!(place_of("recent 0", cx).is_none());
-    assert!(at(cx).1.same(&mine), "only forgotten");
+    assert!(stage.read_with(cx, |stage, _| stage.home), "only forgotten");
 }
 
 #[gpui::test]
-fn recent_calls_fit_in_the_smallest_window(cx: &mut TestAppContext) {
+fn home_fits_in_the_smallest_window(cx: &mut TestAppContext) {
     let (stage, cx) = door(cx);
-    stage.update(cx, |stage, _| {
-        stage.recent = (0..recent::CALLS).map(|_| recent::Recent::of(&Link::fresh("localhost:1"))).collect();
-    });
-    for (width, height) in [(720., 480.), (720., 900.)] {
-        cx.simulate_resize(size(px(width), px(height)));
-        place("recent 4", cx);
-        let (mute, last) = (cx.debug_bounds("mic").unwrap(), cx.debug_bounds("recent 4").unwrap());
-        assert!(mute.left() > px(0.) && last.left() > mute.left() + px(300.), "{mute:?} {last:?}");
-        assert!(last.right() < px(width) && last.bottom() < px(height), "{last:?}");
-        assert!(last.size.width > px(200.), "{last:?}");
+    cx.simulate_resize(size(px(720.), px(480.)));
+    for text in [None, Some(15.)] {
+        stage.update(cx, |stage, _| {
+            stage.home = true;
+            stage.theme = theme::Style { text, ..Default::default() }.theme();
+            stage.recent = (0..recent::CALLS).map(|_| recent::Recent::of(&Link::fresh("localhost:1"))).collect();
+        });
+        for id in ["new call", "paste", "link", "recent 4", "settings"] {
+            place(id, cx);
+            let at = cx.debug_bounds(id).unwrap();
+            assert!(at.left() >= px(0.) && at.top() >= px(0.) && at.right() <= px(720.) && at.bottom() <= px(480.), "{id} {at:?}");
+        }
     }
 }
 
@@ -731,9 +730,8 @@ fn large_text_fits_in_the_smallest_window(cx: &mut TestAppContext) {
     stage.update(cx, |stage, _| {
         stage.theme = theme::Style { text: Some(15.), ..Default::default() }.theme();
         stage.camera = Device::Off;
-        stage.recent = (0..recent::CALLS).map(|_| recent::Recent::of(&Link::fresh("localhost:1"))).collect();
     });
     fits(cx, ["mic", "leave"]);
     stage.update(cx, |stage, _| stage.state = call::State::Waiting);
-    fits(cx, ["paste", "recent 4"]);
+    fits(cx, ["paste", "enter"]);
 }

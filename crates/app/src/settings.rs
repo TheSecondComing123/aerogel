@@ -66,14 +66,18 @@ impl Stage {
     /// Before a call it goes for that one too.
     fn start_muted(&mut self, muted: bool) {
         self.muted = muted;
-        if self.state == call::State::Waiting && (self.mic == Device::On) == muted {
+        if self.home {
+            self.mic = if muted { Device::Off } else { Device::On };
+        } else if self.state == call::State::Waiting && (self.mic == Device::On) == muted {
             self.toggle_mic();
         }
     }
 
     fn start_unseen(&mut self, unseen: bool) {
         self.unseen = unseen;
-        if self.state == call::State::Waiting && (self.camera == Device::On) == unseen {
+        if self.home {
+            self.camera = if unseen { Device::Off } else { Device::On };
+        } else if self.state == call::State::Waiting && (self.camera == Device::On) == unseen {
             self.toggle_camera();
         }
     }

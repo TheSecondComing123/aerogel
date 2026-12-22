@@ -12,7 +12,8 @@ pub const LONGEST_NAME: usize = 40;
 impl Stage {
     /// Gets ready for `link`, whatever we were doing. `fresh` if it's a call of our own.
     pub fn wait_at(&mut self, link: Link, fresh: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.state != call::State::Waiting {
+        if self.home || self.state != call::State::Waiting {
+            self.home = false;
             if self.muted {
                 self.mic = Device::Off;
             }
@@ -50,7 +51,14 @@ impl Stage {
             if answer.await == Ok(0) {
                 this.update_in(cx, |this, window, cx| {
                     if !this.in_call() {
-                        this.wait_at(Link::renew(&host()), true, window, cx);
+                        let link = Link::renew(&host());
+                        match this.home {
+                            true => {
+                                this.invite = Some(link);
+                                cx.notify();
+                            }
+                            false => this.wait_at(link, true, window, cx),
+                        }
                     }
                 })
                 .ok();
@@ -111,7 +119,7 @@ impl Stage {
         .detach();
     }
 
-    pub fn enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.name.read(cx).text().trim().to_string();
         if name.is_empty() {
             self.nameless = true;
@@ -148,6 +156,13 @@ impl Stage {
         self.stir(cx);
     }
 
+    pub fn paste_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        self.button("paste", icon::LINK, "paste a link to join", Look::Plain).on_click(cx.listener(|this, _, window, cx| {
+            let copied = cx.read_from_clipboard().and_then(|item| item.text());
+            this.visit(&copied.unwrap_or_default(), window, cx);
+        }))
+    }
+
     /// A microphone or camera we can't use: what is missing, and where macOS lets us have it.
     fn missing(&self) -> Option<(&'static str, &'static str)> {
         let gone = |device| device == Device::Unavailable;
@@ -162,8 +177,7 @@ impl Stage {
     pub fn door(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = &self.theme;
         let viewport = window.viewport_size();
-        let stage = size(viewport.width, viewport.height - px(theme.header));
-        let (mirror, beside) = layout::mirror(stage, !self.recent.is_empty());
+        let mirror = layout::mirror(size(viewport.width, viewport.height - px(theme.header)));
         let first = self.fresh && self.crowd.is_none_or(|crowd| crowd.here == 0);
         let nameless = self.nameless && self.name.read(cx).text().trim().is_empty();
         let link = |id: &'static str, word: &'static str| {
@@ -177,6 +191,7 @@ impl Stage {
         };
         let go = div()
             .id("enter")
+            .debug_selector(|| "enter".into())
             .px(px(14.))
             .py(px(6.))
             .rounded(px(5.))
@@ -235,12 +250,7 @@ impl Stage {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(self.button("paste", icon::LINK, "paste a link to join", Look::Plain).on_click(cx.listener(
-                        |this, _, window, cx| {
-                            let copied = cx.read_from_clipboard().and_then(|item| item.text());
-                            this.visit(&copied.unwrap_or_default(), window, cx);
-                        },
-                    )))
+                    .child(self.paste_button(cx))
                     // Whose server it is, since anyone can send a link.
                     .children(self.invite.as_ref().filter(|_| !self.fresh).map(|link| {
                         div().text_color(theme.quiet).child(format!("this one is on {}", link.host()))
@@ -272,9 +282,6 @@ impl Stage {
             )
             .child(self.draw(&self.me, mirror, true))
             .child(below)
-            .children(self.recents(cx).map(|list| {
-                div().absolute().left(beside.left()).top(beside.top()).w(beside.size.width).child(list)
-            }))
     }
 }
 

@@ -49,21 +49,13 @@ pub const TITLE: Pixels = px(54.);
 /// The room the drawing tools have under a shared screen.
 pub const TOOLS: Pixels = px(52.);
 
-/// The calls to get back to, beside our picture, and what is between them.
-const RECENTS: Pixels = px(260.);
-const BETWEEN: Pixels = px(36.);
-
-/// Our own picture before a call, so that it and what is around it are centered in `stage`. The
-/// second is the room beside it for the calls to get back to, if there are any.
-pub fn mirror(stage: Size<Pixels>, recents: bool) -> (Bounds<Pixels>, Bounds<Pixels>) {
+/// Our own picture before a call, so that it and what is around it are centered in `stage`.
+pub fn mirror(stage: Size<Pixels>) -> Bounds<Pixels> {
     let tallest = (stage.height - TITLE - CONTROLS).max(px(90.));
     let width = MIRROR.min(stage.width - px(48.)).min(tallest * ASPECT);
     let height = width / ASPECT;
     let top = TITLE + ((stage.height - TITLE - height - CONTROLS) / 2.).max(px(0.));
-    let beside = RECENTS.min(stage.width - px(48.) - width - BETWEEN);
-    let left = (stage.width - width - if recents { BETWEEN + beside } else { px(0.) }) / 2.;
-    let list = point(left + width + BETWEEN, top);
-    (Bounds::new(point(left, top), size(width, height)), Bounds::new(list, size(beside, stage.height - top)))
+    Bounds::new(point((stage.width - width) / 2., top), size(width, height))
 }
 
 /// Bounds for `others` people and then us: alone we fill the stage, with one other we sit in

@@ -35,17 +35,12 @@ impl Stage {
         Some(div().relative().child(button).children(panel))
     }
 
-    fn invitation(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// Our link, copied with a click.
+    pub fn link_box(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = &self.theme;
-        let line = Rgba { a: 0.14, ..theme.ink };
-        let who = match self.shut {
-            true => "the call is locked, so nobody new can join.",
-            false => "anyone with the link can join, from a browser too.",
-        };
-        let link = div()
+        div()
             .id("link")
             .debug_selector(|| "link".into())
-            .mt(px(10.))
             .flex()
             .items_center()
             .gap(px(8.))
@@ -60,7 +55,17 @@ impl Stage {
             .tooltip(tip("copy link", theme))
             .child(div().flex_1().min_w_0().truncate().child(self.address()))
             .child(div().flex_none().p(px(6.)).rounded(px(4.)).bg(theme.ink).child(self.copy_icon(theme.dark)))
-            .on_click(cx.listener(|this, _, _, cx| this.copy_invite(cx)));
+            .on_click(cx.listener(|this, _, _, cx| this.copy_invite(cx)))
+    }
+
+    fn invitation(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = &self.theme;
+        let line = Rgba { a: 0.14, ..theme.ink };
+        let who = match self.shut {
+            true => "the call is locked, so nobody new can join.",
+            false => "anyone with the link can join, from a browser too.",
+        };
+        let link = self.link_box(cx).mt(px(10.));
         let rows = div()
             .mt(px(12.))
             .pt(px(6.))

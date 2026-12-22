@@ -24,6 +24,7 @@ mod draw;
 mod ended;
 mod field;
 mod grab;
+mod home;
 mod greet;
 mod invite;
 mod kept;
@@ -65,6 +66,8 @@ mod icon {
     pub const UNLOCK: &[u8] = include_bytes!("../icons/lock-simple-open-duotone.svg");
     pub const RENEW: &[u8] = include_bytes!("../icons/arrows-clockwise-duotone.svg");
     pub const AGAIN: &[u8] = include_bytes!("../icons/arrow-counter-clockwise-duotone.svg");
+    pub const HOME: &[u8] = include_bytes!("../icons/house-duotone.svg");
+    pub const SETTINGS: &[u8] = include_bytes!("../icons/gear-duotone.svg");
     pub const LINK: &[u8] = include_bytes!("../icons/link-simple-duotone.svg");
     pub const MORE: &[u8] = include_bytes!("../icons/dots-three-bold.svg");
     pub const CHAT: &[u8] = include_bytes!("../icons/chat-duotone.svg");
@@ -108,6 +111,8 @@ struct Stage {
     invite: Option<Link>,
     /// The call is our own, not one we were sent.
     fresh: bool,
+    /// On the first screen, with the camera and sound left alone, and not getting ready for a call.
+    home: bool,
     /// The name others see.
     name: Entity<Field>,
     /// Who is in the call we were sent a link to.
@@ -324,6 +329,7 @@ impl Stage {
             join: join.clone(),
             invite: None,
             fresh: true,
+            home: join.idle,
             name: cx.new(|cx| Field::new(door::remembered(), door::LONGEST_NAME, cx)),
             crowd: None,
             trouble: None,
@@ -527,6 +533,7 @@ impl Stage {
             None => call::State::Waiting,
         };
         self.join.entry = entry;
+        self.join.idle = self.home;
         let (call, events) = call::join(self.join.clone());
         self.call = Arc::new(call);
         self.joined = Instant::now();
@@ -716,7 +723,7 @@ impl Stage {
     /// Where our picture is before a call, seen from the stage of one.
     fn mirror(&self) -> Bounds<Pixels> {
         let (stage, bar) = (self.room.0, px(self.theme.bar));
-        let (mut mirror, _) = layout::mirror(size(stage.width, stage.height + bar), !self.recent.is_empty());
+        let mut mirror = layout::mirror(size(stage.width, stage.height + bar));
         if self.theme.bar_at == Edge::Top {
             mirror.origin.y -= bar;
         }
@@ -891,8 +898,9 @@ impl Stage {
         cx.notify();
     }
 
+    /// In a call or getting ready for one.
     fn live(&self) -> bool {
-        !matches!(self.state, call::State::Ended(_))
+        !self.home && !matches!(self.state, call::State::Ended(_))
     }
 
     fn in_call(&self) -> bool {
@@ -1055,7 +1063,8 @@ impl Render for Stage {
             .text_color(theme.quiet)
             .relative()
             .child(self.heading())
-            .children(self.aside_word());
+            .children(self.aside_word())
+            .children(self.ways_out(cx));
         let root = div()
             .size_full()
             .flex()
@@ -1101,7 +1110,10 @@ impl Render for Stage {
             return root.child(self.ended(&reason, window, cx));
         }
         if self.state == call::State::Waiting {
-            return root.child(self.door(window, cx));
+            return match self.home {
+                true => root.child(self.home(cx)),
+                false => root.child(self.door(window, cx)),
+            };
         }
         let viewport = window.viewport_size();
         let edges = px(self.theme.header + self.theme.bar);
@@ -1545,6 +1557,32 @@ impl Stage {
         }
     }
 
+    /// What to do next, on a screen that isn't a call. `main` is what most people come for.
+    fn big_button(&self, id: &'static str, svg: Option<&[u8]>, word: &'static str, main: bool) -> Stateful<Div> {
+        let theme = &self.theme;
+        let ink = if main { theme.dark } else { theme.ink };
+        div()
+            .id(id)
+            .debug_selector(|| id.into())
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .px(px(14.))
+            .py(px(7.))
+            .rounded(px(5.))
+            .border_1()
+            .border_color(if main { theme.ink } else { Rgba { a: 0.4, ..theme.ink } })
+            .text_color(ink)
+            .cursor_pointer()
+            .map(|button| match main {
+                true => button.bg(theme.ink).font_weight(FontWeight(650.)).hover(|button| button.opacity(0.88)),
+                false => button.hover(|button| button.bg(Rgba { a: 0.08, ..theme.ink })),
+            })
+            .children(svg.map(|svg| icon(svg, theme.text + 5., ink)))
+            .child(word)
+    }
+
     /// What fills the window once the call is over: what happened, and what to do now.
     fn ended(&self, reason: &call::Reason, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         use call::Reason;
@@ -1579,28 +1617,6 @@ impl Stage {
                 Some("rejoin"),
             ),
         };
-        let button = |id: &'static str, svg: Option<&[u8]>, word: &'static str, main: bool| {
-            let ink = if main { theme.dark } else { theme.ink };
-            div()
-                .id(id)
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .px(px(14.))
-                .py(px(7.))
-                .rounded(px(5.))
-                .border_1()
-                .border_color(if main { theme.ink } else { Rgba { a: 0.4, ..theme.ink } })
-                .text_color(ink)
-                .cursor_pointer()
-                .map(|button| match main {
-                    true => button.bg(theme.ink).font_weight(FontWeight(650.)).hover(|button| button.opacity(0.88)),
-                    false => button.hover(|button| button.bg(Rgba { a: 0.08, ..theme.ink })),
-                })
-                .children(svg.map(|svg| icon(svg, theme.text + 5., ink)))
-                .child(word)
-        };
         let words = div()
             .max_w(px(330.))
             .text_size(px(theme.text + 2.))
@@ -1614,21 +1630,19 @@ impl Stage {
                     .flex()
                     .gap(px(8.))
                     .children(again.map(|word| {
-                        button("again", Some(icon::AGAIN), word, true)
+                        self.big_button("again", Some(icon::AGAIN), word, true)
                             .on_click(cx.listener(|this, _, _, cx| this.rejoin(cx)))
                     }))
                     .child(
-                        button("home", None, "home", again.is_none())
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.wait_at(Link::mine(&host()), true, window, cx)
-                            })),
+                        self.big_button("home", Some(icon::HOME), "home", again.is_none())
+                            .on_click(cx.listener(|this, _, window, cx| this.go_home(window, cx))),
                     ),
             );
         // The words come up as the call goes.
         let still_here = self.leaving.iter().filter_map(|tile| tile.motion).map(|motion| motion.opacity());
         let shown = (1. - still_here.fold(0., f32::max)).powi(2);
         let words = words.opacity(shown);
-        let picture = ended::picture(reason, theme).opacity(shown);
+        let picture = ended::picture(Some(reason), theme).opacity(shown);
         let roomy = window.viewport_size().width >= px(720.);
         let top = if theme.bar_at == Edge::Top { px(theme.bar) } else { px(0.) };
         div()
@@ -1979,7 +1993,7 @@ fn main() {
     let var = |name| std::env::var(name).ok();
     let kept = kept::Kept::load();
     let drawing = draw::Drawing::new(&kept);
-    let join = call::Join {
+    let mut join = call::Join {
         // Dev only: straight into a room, without a link, and unencrypted without a key.
         entry: var("AEROGEL_TOKEN").filter(|_| cfg!(any(debug_assertions, feature = "shot"))).map(|token| call::Entry {
             door: call::Door::Token {
@@ -1988,12 +2002,14 @@ fn main() {
             },
             key: var("AEROGEL_KEY"),
         }),
+        idle: false,
         mic: !kept.muted,
         camera: !kept.unseen,
         mic_device: kept.mic,
         speaker_device: kept.speaker,
         camera_device: kept.camera,
     };
+    join.idle = join.entry.is_none();
     let theme = Theme::load(&Theme::path(), &kept.style).unwrap_or_else(|e| {
         eprintln!("theme: {e}");
         kept.style.theme()
@@ -2052,7 +2068,7 @@ fn main() {
                             stage.chat.width = px(width);
                         }
                         if stage.state == call::State::Waiting {
-                            stage.wait_at(Link::mine(&host()), true, window, cx);
+                            stage.go_home(window, cx);
                         } else {
                             window.focus(&stage.focus.clone(), cx);
                         }

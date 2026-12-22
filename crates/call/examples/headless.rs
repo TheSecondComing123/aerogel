@@ -10,6 +10,7 @@ fn main() {
     let token = std::env::var("AEROGEL_TOKEN").expect("set AEROGEL_TOKEN");
     let key = std::env::var("AEROGEL_KEY").ok();
     let (call, mut events) = call::join(call::Join {
+        idle: false,
         entry: Some(call::Entry { door: call::Door::Token { url, token }, key }),
         mic: true,
         camera: true,
