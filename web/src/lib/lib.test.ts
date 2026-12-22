@@ -24,6 +24,7 @@ test('finds formulas', () => {
 	assert.deepEqual(pieces('so $x^2$, right'), [t('so '), m('x^2'), t(', right')]);
 	assert.deepEqual(pieces('$$\\int x$$'), [d('\\int x')]);
 	assert.deepEqual(pieces('\\(a\\) \\[b\\]'), [m('a'), t(' '), d('b')]);
+	assert.deepEqual(pieces('$$ $$ $$x$$'), [t('$$ $$ '), d('x')]);
 	assert.deepEqual(pieces('$n$th'), [m('n'), t('th')]);
 	assert.deepEqual(pieces('$\\text{\\$5}$'), [m('\\text{\\$5}')]);
 	assert.deepEqual(pieces('é $é$ é'), [t('é '), m('é'), t(' é')]);

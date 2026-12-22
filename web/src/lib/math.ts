@@ -4,7 +4,7 @@ export type Piece = { text: string } | { math: string; display: boolean };
  * opens has no space after it, and the one that closes no space before it and no digit after it.
  * crates/app/src/math.rs does the same. */
 const MATH =
-	/\\\$|\$\$((?:\\.|(?!\$\$)[^\\])+)\$\$|\\\[((?:\\[^\]]|[^\\])+)\\\]|\\\(((?:\\[^)]|[^\\])+)\\\)|\$(?!\s)((?:\\.|[^$\\])+)(?<!\s)\$(?!\d)/gsu;
+	/\\\$|\$\$(?!\s*\$\$)((?:\\.|(?!\$\$)[^\\])+)\$\$|\\\[(?!\s*\\\])((?:\\[^\]]|[^\\])+)\\\]|\\\((?!\s*\\\))((?:\\[^)]|[^\\])+)\\\)|\$(?!\s)((?:\\.|[^$\\])+)(?<!\s)\$(?!\d)/gsu;
 
 export function pieces(text: string): Piece[] {
 	const found: Piece[] = [];
