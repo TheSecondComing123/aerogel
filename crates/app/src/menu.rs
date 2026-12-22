@@ -1,0 +1,125 @@
+// The menu bar. Its actions are global, so they work while the window is minimized or covered.
+use gpui::{AnyWindowHandle, App, Entity, KeyBinding, Menu, MenuItem, Window, actions};
+
+use crate::{Device, Stage};
+
+actions!(
+    aerogel,
+    [
+        Hide, HideOthers, ShowAll, Quit, ToggleMic, ToggleCamera, CopyInvite, Leave, Minimize, Zoom,
+        FullScreen, Close
+    ]
+);
+
+/// What the Call menu says depends on.
+#[derive(Clone, Copy, PartialEq)]
+struct Look {
+    mic: Device,
+    camera: Device,
+    live: bool,
+    invite: bool,
+}
+
+pub fn install(stage: &Entity<Stage>, window: AnyWindowHandle, cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("cmd-h", Hide, None),
+        KeyBinding::new("alt-cmd-h", HideOthers, None),
+        KeyBinding::new("cmd-q", Quit, None),
+        KeyBinding::new("cmd-d", ToggleMic, None),
+        KeyBinding::new("cmd-e", ToggleCamera, None),
+        KeyBinding::new("shift-cmd-c", CopyInvite, None),
+        KeyBinding::new("cmd-m", Minimize, None),
+        KeyBinding::new("ctrl-cmd-f", FullScreen, None),
+        KeyBinding::new("cmd-w", Close, None),
+    ]);
+
+    cx.on_action(|_: &Hide, cx| cx.hide());
+    cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
+    cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+    cx.on_action(|_: &Quit, cx| cx.quit());
+
+    fn on_stage<A: gpui::Action>(
+        stage: &Entity<Stage>,
+        cx: &mut App,
+        act: fn(&mut Stage, &mut gpui::Context<Stage>),
+    ) {
+        let stage = stage.downgrade();
+        cx.on_action(move |_: &A, cx| {
+            stage
+                .update(cx, |stage, cx| {
+                    // The keys reach here even when the menu item is off.
+                    if stage.live() {
+                        act(stage, cx);
+                        cx.notify();
+                    }
+                })
+                .ok();
+        });
+    }
+    on_stage::<ToggleMic>(stage, cx, |stage, _| stage.toggle_mic());
+    on_stage::<ToggleCamera>(stage, cx, |stage, _| stage.toggle_camera());
+    on_stage::<CopyInvite>(stage, cx, Stage::copy_invite);
+    on_stage::<Leave>(stage, cx, |stage, _| stage.call.leave());
+
+    fn on_window<A: gpui::Action>(window: AnyWindowHandle, cx: &mut App, act: fn(&mut Window)) {
+        cx.on_action(move |_: &A, cx| {
+            // The window is busy delivering this action until it returns.
+            cx.defer(move |cx| {
+                window.update(cx, |_, window, _| act(window)).ok();
+            })
+        });
+    }
+    on_window::<Minimize>(window, cx, |window| window.minimize_window());
+    on_window::<Zoom>(window, cx, |window| window.zoom_window());
+    on_window::<FullScreen>(window, cx, |window| window.toggle_fullscreen());
+    on_window::<Close>(window, cx, |window| window.remove_window());
+
+    let look = |stage: &Stage| Look {
+        mic: stage.mic,
+        camera: stage.camera,
+        live: stage.live(),
+        invite: stage.invite.is_some(),
+    };
+    let mut shown = look(stage.read(cx));
+    cx.set_menus(menus(shown));
+    // Not from render, which stops while the window is covered.
+    cx.observe(stage, move |stage, cx| {
+        let now = look(stage.read(cx));
+        if now != shown {
+            shown = now;
+            cx.set_menus(menus(now));
+        }
+    })
+    .detach();
+}
+
+fn menus(look: Look) -> [Menu; 3] {
+    let usable = |device| look.live && device != Device::Unavailable;
+    let mic = if look.mic == Device::Off { "Unmute" } else { "Mute" };
+    let camera = if look.camera == Device::Off { "Start Camera" } else { "Stop Camera" };
+    [
+        Menu::new("Aerogel").items([
+            MenuItem::action("Hide Aerogel", Hide),
+            MenuItem::action("Hide Others", HideOthers),
+            MenuItem::action("Show All", ShowAll),
+            MenuItem::separator(),
+            MenuItem::action("Quit Aerogel", Quit),
+        ]),
+        Menu::new("Call").items([
+            MenuItem::action(mic, ToggleMic).disabled(!usable(look.mic)),
+            MenuItem::action(camera, ToggleCamera).disabled(!usable(look.camera)),
+            MenuItem::separator(),
+            MenuItem::action("Copy Link", CopyInvite).disabled(!(look.live && look.invite)),
+            MenuItem::separator(),
+            MenuItem::action("Leave", Leave).disabled(!look.live),
+        ]),
+        // macOS adds the list of windows to a menu with this name.
+        Menu::new("Window").items([
+            MenuItem::action("Minimize", Minimize),
+            MenuItem::action("Zoom", Zoom),
+            MenuItem::action("Full Screen", FullScreen),
+            MenuItem::separator(),
+            MenuItem::action("Close", Close),
+        ]),
+    ]
+}

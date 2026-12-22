@@ -18,6 +18,7 @@ use objc2_core_video::{
 
 mod ended;
 mod layout;
+mod menu;
 mod motion;
 mod theme;
 
@@ -829,6 +830,10 @@ fn shot(window: &mut Window, cx: &mut App) {
                 let (at, when) = at.split_once('@').unwrap_or((at, ""));
                 let when = when.parse().unwrap_or(after / 2.);
                 cx.background_executor().timer(until(when)).await;
+                if let Some((menu, item)) = at.split_once('/') {
+                    press(menu, &item.replace('_', " "));
+                    continue;
+                }
                 cx.update(|window, cx| {
                     // Clicks land on what was last drawn.
                     window.draw(cx).clear(cx);
@@ -878,7 +883,7 @@ fn save(path: &str, window: &Window) {
 }
 
 /// Clicks at "x,y". AEROGEL_SHOT_CLICK lists clicks as "x,y" or "x,y@seconds"; without a time
-/// they come halfway to the shot.
+/// they come halfway to the shot. "Call/Copy_Link" picks a menu item instead.
 #[cfg(feature = "shot")]
 fn click(at: &str, window: &mut Window, cx: &mut App) {
     use gpui::{MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput};
@@ -898,6 +903,24 @@ fn click(at: &str, window: &mut Window, cx: &mut App) {
     };
     window.dispatch_event(PlatformInput::MouseDown(down), cx);
     window.dispatch_event(PlatformInput::MouseUp(up), cx);
+}
+
+/// Picks a menu item as macOS would, after logging the menu. Not inside an app update: AppKit
+/// calls back into the app.
+#[cfg(feature = "shot")]
+fn press(menu: &str, item: &str) {
+    use objc2_app_kit::NSApplication;
+    let app = NSApplication::sharedApplication(objc2::MainThreadMarker::new().unwrap());
+    let bar = app.mainMenu().unwrap();
+    let menu = bar.itemArray().iter().find(|m| m.title().to_string() == menu).unwrap();
+    let menu = menu.submenu().unwrap();
+    menu.update();
+    for i in menu.itemArray().iter().filter(|i| !i.isSeparatorItem()) {
+        let state = if i.isEnabled() { "on" } else { "off" };
+        eprintln!("menu {} [{}] {state}", i.title(), i.keyEquivalent());
+    }
+    let index = menu.itemArray().iter().position(|i| i.title().to_string() == item);
+    menu.performActionForItemAtIndex(index.expect("no such menu item") as isize);
 }
 
 /// Cover the tile, unless that would crop away more than half the frame (a portrait phone in a
@@ -955,7 +978,7 @@ fn main() {
                 move |window, cx| {
                     #[cfg(feature = "shot")]
                     shot(window, cx);
-                    cx.new(|cx| {
+                    let stage = cx.new(|cx| {
                         // GPUI stops painting while macOS reports the window covered; logged
                         // so a test that sees no new frames can tell why.
                         cx.observe_window_visibility(window, |_, visibility, _, _| {
@@ -963,7 +986,9 @@ fn main() {
                         })
                         .detach();
                         Stage::new(link, invite, launched, theme, cx)
-                    })
+                    });
+                    menu::install(&stage, window.window_handle(), cx);
+                    stage
                 },
             )
             .detach_and_log_err(cx);
