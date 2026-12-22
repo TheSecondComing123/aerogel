@@ -1113,6 +1113,17 @@ fn shot(window: &mut Window, cx: &mut App) {
                     }
                     continue;
                 }
+                if let Some((from, to)) = at.split_once('>') {
+                    for step in 0..=DRAG {
+                        cx.background_executor().timer(Duration::from_millis(12)).await;
+                        cx.update(|window, cx| {
+                            window.draw(cx).clear(cx);
+                            drag(from, to, step, window, cx);
+                        })
+                        .unwrap();
+                    }
+                    continue;
+                }
                 if let Some((menu, item)) = at.split_once('/') {
                     press(menu, &item.replace('_', " "));
                     continue;
@@ -1163,6 +1174,34 @@ fn save(path: &str, window: &Window) {
     )
     .unwrap();
     eprintln!("shot {path}");
+}
+
+/// Steps in a drag, about 12 ms apart.
+#[cfg(feature = "shot")]
+const DRAG: usize = 10;
+
+/// One step of dragging from "x,y" to "x,y": "a>b" lets go while moving.
+#[cfg(feature = "shot")]
+fn drag(from: &str, to: &str, step: usize, window: &mut Window, cx: &mut App) {
+    use gpui::{MouseMoveEvent, MouseUpEvent, PlatformInput};
+    let read = |at: &str| {
+        let (x, y) = at.split_once(',').unwrap();
+        point(px(x.parse().unwrap()), px(y.parse().unwrap()))
+    };
+    let (from, to) = (read(from), read(to));
+    let position = from + (to - from) * (step as f32 / DRAG as f32);
+    let button = MouseButton::Left;
+    if step == 0 {
+        window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position, ..Default::default() }), cx);
+        let down = MouseDownEvent { button, position, click_count: 1, ..Default::default() };
+        window.dispatch_event(PlatformInput::MouseDown(down), cx);
+    }
+    let over = MouseMoveEvent { position, pressed_button: Some(button), ..Default::default() };
+    window.dispatch_event(PlatformInput::MouseMove(over), cx);
+    if step == DRAG {
+        let up = MouseUpEvent { button, position, click_count: 1, ..Default::default() };
+        window.dispatch_event(PlatformInput::MouseUp(up), cx);
+    }
 }
 
 /// Clicks at "x,y". AEROGEL_SHOT_CLICK lists clicks as "x,y" or "x,y@seconds"; without a time
@@ -1266,7 +1305,9 @@ fn main() {
                 Err(e) => eprintln!("font: {e}"),
             }
             // ponytail: read once at launch; observe the workspace if changing it mid-call matters.
-            cx.set_reduce_motion(NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion());
+            let still = cfg!(feature = "shot") && std::env::var_os("AEROGEL_REDUCE_MOTION").is_some();
+            let asked = NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion();
+            cx.set_reduce_motion(still || asked);
             let bounds = Bounds::centered(None, size(px(960.), px(600.)), cx);
             cx.open_window(
                 WindowOptions {
