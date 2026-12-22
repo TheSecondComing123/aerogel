@@ -735,3 +735,30 @@ fn large_text_fits_in_the_smallest_window(cx: &mut TestAppContext) {
     stage.update(cx, |stage, _| stage.state = call::State::Waiting);
     fits(cx, ["paste", "enter"]);
 }
+
+#[gpui::test]
+fn the_blocks_at_home_look_at_the_mouse(cx: &mut TestAppContext) {
+    let (stage, cx) = door(cx);
+    stage.update(cx, |stage, _| stage.home = true);
+    let gaze = |cx: &mut VisualTestContext| {
+        place("new call", cx);
+        stage.read_with(cx, |stage, _| stage.gaze.map(|gaze| gaze.bounds().origin.x))
+    };
+    let look = |x: f32, cx: &mut VisualTestContext| {
+        cx.simulate_mouse_move(point(px(x), px(300.)), None, Modifiers::default());
+    };
+    look(100., cx);
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    stage.update(cx, |stage, _| (stage.gaze, stage.gazed) = (None, None));
+    assert_eq!(gaze(cx), Some(px(100.)));
+    look(700., cx);
+    gaze(cx);
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    let on_the_way = gaze(cx).unwrap();
+    assert!(on_the_way > px(100.) && on_the_way < px(700.), "{on_the_way:?}");
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    assert_eq!(gaze(cx), Some(px(700.)));
+    assert!(stage.read_with(cx, |stage, _| stage.gazed.is_none()), "at rest, nothing is drawn");
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    assert_eq!(gaze(cx), None);
+}

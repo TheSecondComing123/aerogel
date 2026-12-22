@@ -113,6 +113,9 @@ struct Stage {
     fresh: bool,
     /// On the first screen, with the camera and sound left alone, and not getting ready for a call.
     home: bool,
+    /// Where the blocks there look, and when that last moved.
+    gaze: Option<Motion>,
+    gazed: Option<Instant>,
     /// The name others see.
     name: Entity<Field>,
     /// Who is in the call we were sent a link to.
@@ -330,6 +333,8 @@ impl Stage {
             invite: None,
             fresh: true,
             home: join.idle,
+            gaze: None,
+            gazed: None,
             name: cx.new(|cx| Field::new(door::remembered(), door::LONGEST_NAME, cx)),
             crowd: None,
             trouble: None,
@@ -1074,7 +1079,12 @@ impl Render for Stage {
             .font_weight(FontWeight(theme.weight))
             .text_color(theme.ink)
             .text_size(px(theme.text))
-            .on_mouse_move(cx.listener(|this, _, _, cx| this.stir(cx)))
+            .on_mouse_move(cx.listener(|this, _, _, cx| {
+                this.stir(cx);
+                if this.home {
+                    cx.notify();
+                }
+            }))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let space = event.keystroke.key == "space" && !event.keystroke.modifiers.modified();
@@ -1110,6 +1120,9 @@ impl Render for Stage {
             return root.child(self.ended(&reason, window, cx));
         }
         if self.state == call::State::Waiting {
+            if self.home && self.follow(window.mouse_position(), cx.reduce_motion()) {
+                window.request_animation_frame();
+            }
             return match self.home {
                 true => root.child(self.home(cx)),
                 false => root.child(self.door(window, cx)),

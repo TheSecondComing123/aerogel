@@ -2,18 +2,19 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use call::Reason;
-use gpui::{Div, Image, ImageFormat, div, img, prelude::*, px};
+use gpui::{Bounds, Div, Image, ImageFormat, Pixels, Point, canvas, div, fill, img, point, prelude::*, px, rgb, size};
 
 use crate::Theme;
 
 /// A call between two blocks of aerogel, and what became of ours, if it's over. The site draws the same,
-/// web/src/lib/Picture.svelte.
+/// web/src/lib/Picture.svelte. Before a call it has no eyes: `eyes` go on top.
 pub fn picture(reason: Option<&Reason>, theme: &Theme) -> Div {
     let left = matches!(reason, Some(Reason::HungUp));
+    let still = if reason.is_some() { EYES } else { "" };
     let ours = match reason {
         Some(Reason::Removed) => String::new(),
         _ => {
-            let block = if left { "" } else { &block("#c8e2f7", "#8cc4f0") };
+            let block = if left { "" } else { &block("#c8e2f7", "#8cc4f0", still) };
             let turn = if left || reason.is_none() { "" } else { r#"transform="rotate(7 536 343) translate(18 14)""# };
             let base = theme.base;
             let base = format!("rgb({},{},{})", (base.r * 255.) as u8, (base.g * 255.) as u8, (base.b * 255.) as u8);
@@ -22,7 +23,7 @@ pub fn picture(reason: Option<&Reason>, theme: &Theme) -> Div {
             )
         }
     };
-    let theirs = block("#fff", "#eaf3fb");
+    let theirs = block("#fff", "#eaf3fb", still);
     let svg = format!(
         r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 740 510"><clipPath id="big"><rect width="592" height="400" rx="10"/></clipPath><clipPath id="small"><rect x="378" y="220" width="316" height="246" rx="10"/></clipPath><g clip-path="url(#big)"><rect width="592" height="400" fill="#8cc4f0"/><svg width="592" height="400" viewBox="70 190 1214 820">{theirs}<g fill="#121820"><ellipse cx="515" cy="528" rx="215" ry="58"/><path d="M369 253 382 519A133 36 0 0 0 648 519L661 253Z" fill="#f08a72"/><path d="M369 253 379 464A136 36 0 0 0 651 464L661 253Z"/><ellipse cx="515" cy="253" rx="146" ry="36" fill="#2b3846"/></g></svg></g>{ours}</svg>"##
     );
@@ -48,9 +49,49 @@ pub fn picture(reason: Option<&Reason>, theme: &Theme) -> Div {
         })
 }
 
-fn block(top: &str, front: &str) -> String {
+const EYES: &str = r##"<g fill="#121820"><rect x="416" y="664" width="72" height="142" rx="36"/><rect x="572" y="664" width="72" height="142" rx="36"/></g>"##;
+
+/// Both blocks' eyes, on `gaze`, a place in the window. Without one they look ahead, as in `EYES`.
+pub fn eyes(gaze: Option<Point<Pixels>>) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |picture, _, window, _| {
+            for eye in looking(picture, gaze) {
+                window.paint_quad(fill(eye, rgb(0x121820)).corner_radii(eye.size.width / 2.));
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+fn looking(picture: Bounds<Pixels>, gaze: Option<Point<Pixels>>) -> [Bounds<Pixels>; 4] {
+    // The middle of each face, and the size of its block's units in the picture.
+    let faces = [(point(px(74.1), px(106.3)), 0.195), (point(px(217.8), px(143.)), 0.136)];
+    let pairs = faces.map(|(face, unit)| {
+        let face = picture.origin + face;
+        let toward = match gaze {
+            Some(gaze) => {
+                let away = gaze - face;
+                let far = f32::from(away.x).hypot(away.y.into()) + 80.;
+                point(f32::from(away.x) / far, f32::from(away.y) / far)
+            }
+            None => point(80. / 90., 0.),
+        };
+        [-78., 78.].map(|side| {
+            let middle = face + point(px((toward.x * 90. + side) * unit), px(toward.y * 45. * unit));
+            Bounds::centered_at(middle, size(px(72. * unit), px(142. * unit)))
+        })
+    });
+    let [[a, b], [c, d]] = pairs;
+    [a, b, c, d]
+}
+
+fn block(top: &str, front: &str, eyes: &str) -> String {
     format!(
-        r##"<path d="M180 590 320 470H860L720 590Z" fill="{top}"/><path d="M720 590 860 470V1200H720Z" fill="#3d7fb8"/><path d="M180 590H720V1200H180Z" fill="{front}"/><g fill="#121820"><rect x="416" y="664" width="72" height="142" rx="36"/><rect x="572" y="664" width="72" height="142" rx="36"/></g>"##
+        r##"<path d="M180 590 320 470H860L720 590Z" fill="{top}"/><path d="M720 590 860 470V1200H720Z" fill="#3d7fb8"/><path d="M180 590H720V1200H180Z" fill="{front}"/>{eyes}"##
     )
 }
 
@@ -62,6 +103,24 @@ pub fn spoken(time: Duration) -> String {
         s @ 60..3600 => count(s / 60, "minute"),
         s if s % 3600 < 60 => count(s / 3600, "hour"),
         s => format!("{} {}", count(s / 3600, "hour"), count(s % 3600 / 60, "minute")),
+    }
+}
+
+#[test]
+fn eyes_follow_and_stay_on_the_face() {
+    let picture = Bounds::new(point(px(150.), px(150.)), size(px(296.), px(204.)));
+    // From the front of each block, below the hat.
+    let faces = [(171.5, 276.8, 228.), (331., 404.6, 273.)];
+    let at = |x: f32, y: f32| looking(picture, Some(point(px(x), px(y))));
+    for (x, y) in [(0., 0.), (960., 0.), (0., 600.), (960., 600.), (224., 256.), (368., 293.)] {
+        for (i, eye) in at(x, y).into_iter().enumerate() {
+            let (left, right, top) = faces[i / 2];
+            assert!(eye.left() > px(left) && eye.right() < px(right) && eye.top() > px(top), "{i} {eye:?}");
+        }
+    }
+    for i in 0..4 {
+        assert!(at(0., 300.)[i].left() < at(960., 300.)[i].left());
+        assert!(at(300., 0.)[i].top() < at(300., 600.)[i].top());
     }
 }
 

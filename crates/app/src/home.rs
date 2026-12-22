@@ -1,7 +1,10 @@
 //! The first screen: a new call, or back to an earlier one. The camera is off until one is picked.
-use gpui::{AnyElement, Context, IntoElement, Window, div, prelude::*, px};
+use std::time::Instant;
+
+use gpui::{AnyElement, Bounds, Context, IntoElement, Pixels, Point, Size, Window, div, prelude::*, px};
 
 use crate::link::Link;
+use crate::motion::Motion;
 use crate::{Look, Stage, ended, host, icon, recent, settings};
 
 impl Stage {
@@ -38,6 +41,22 @@ impl Stage {
         home.into_iter().chain([div().absolute().right(px(6.)).child(settings).into_any_element()]).collect()
     }
 
+    /// The blocks' eyes go after the mouse. Returns whether they are still on their way.
+    pub fn follow(&mut self, mouse: Point<Pixels>, reduce_motion: bool) -> bool {
+        if reduce_motion {
+            self.gaze = None;
+            return false;
+        }
+        let mouse = Bounds::new(mouse, Size::default());
+        let gaze = self.gaze.get_or_insert_with(|| Motion::at(mouse));
+        gaze.go(mouse);
+        // Time spent at rest doesn't count.
+        gaze.step(self.gazed.map_or(0., |at| at.elapsed().as_secs_f32()));
+        let moving = !gaze.settled();
+        self.gazed = moving.then(Instant::now);
+        moving
+    }
+
     pub fn home(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = &self.theme;
         let there = self.crowd.map_or(0, |crowd| crowd.here);
@@ -47,7 +66,7 @@ impl Stage {
             .flex()
             .flex_col()
             .items_start()
-            .child(ended::picture(None, theme))
+            .child(ended::picture(None, theme).child(ended::eyes(self.gaze.map(|gaze| gaze.bounds().origin))))
             .child(call.mt(px(26.)).text_size(px(theme.text + 2.)).on_click(cx.listener(|this, _, window, cx| {
                 this.wait_at(Link::mine(&host()), true, window, cx)
             })))
