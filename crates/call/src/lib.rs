@@ -9,6 +9,7 @@ mod fake_camera;
 mod fake_mic;
 mod place;
 mod share;
+mod sleep;
 mod state;
 mod voice;
 
@@ -710,7 +711,11 @@ async fn run(
 
     // The SDK keeps trying for about 60 s; a call stuck that long is worse than an end.
     const GIVE_UP_AFTER: Duration = Duration::from_secs(30);
+    // By then the server has told the others that we left.
+    const TOO_LONG_ASLEEP: Duration = Duration::from_secs(60);
     let mut give_up = tokio::time::Instant::now();
+    let sleep = sleep::Sleep::start();
+    let mut each_second = tokio::time::interval(Duration::from_secs(1));
     let mut tasks: HashMap<String, Vec<AbortHandle>> = HashMap::new();
     let mut share: Option<share::Share> = None;
     let mut desk = draw::Desk::new(room.local_participant(), tx.clone());
@@ -861,6 +866,14 @@ async fn run(
                     _ => share = None,
                 }
                 continue;
+            }
+            // Not back in by ourselves: nobody wants to open their Mac into a call with the camera on.
+            _ = each_second.tick() => {
+                if sleep.so_far() < TOO_LONG_ASLEEP {
+                    continue;
+                }
+                tokio::time::timeout(Duration::from_secs(5), room.close()).await.ok();
+                Input::Slept
             }
             _ = tokio::time::sleep_until(give_up), if state == State::Reconnecting => {
                 tokio::time::timeout(Duration::from_secs(5), room.close()).await.ok();

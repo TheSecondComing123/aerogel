@@ -716,6 +716,7 @@ dependencies = [
  "block2 0.6.2",
  "dispatch2",
  "futures-util",
+ "libc",
  "livekit",
  "livekit-api",
  "livekit-signaling",

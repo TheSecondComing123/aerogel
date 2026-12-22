@@ -15,6 +15,8 @@ pub enum State {
 pub enum Reason {
     HungUp,
     ConnectionLost,
+    /// The Mac slept for so long that the others saw us leave.
+    Slept,
     /// Removed by the server: kicked, room deleted or closed, or the same identity joined
     /// elsewhere.
     Removed,
@@ -31,6 +33,7 @@ pub enum Input {
     Disconnected(DisconnectReason),
     /// Reconnecting took too long.
     GaveUp,
+    Slept,
     Left,
 }
 
@@ -41,6 +44,7 @@ pub fn step(state: &State, input: Input) -> State {
         (State::Ended(_), _) => state.clone(),
         (_, I::Left) => State::Ended(Reason::HungUp),
         (_, I::GaveUp) => State::Ended(Reason::ConnectionLost),
+        (_, I::Slept) => State::Ended(Reason::Slept),
         (_, I::Connected) => State::Connected,
         (_, I::Reconnecting) => State::Reconnecting,
         // After the SDK gives up, the reason is whatever started the episode, often
@@ -73,6 +77,8 @@ mod tests {
             (State::Connected, Input::Reconnecting, State::Reconnecting),
             (State::Reconnecting, Input::Connected, State::Connected),
             (State::Reconnecting, Input::GaveUp, lost.clone()),
+            (State::Connected, Input::Slept, State::Ended(Reason::Slept)),
+            (State::Reconnecting, Input::Slept, State::Ended(Reason::Slept)),
             (
                 State::Reconnecting,
                 Input::Disconnected(D::ParticipantRemoved),

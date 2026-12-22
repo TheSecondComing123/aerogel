@@ -1541,6 +1541,11 @@ impl Stage {
                 "it dropped, and couldn't get back in.".into(),
                 Some("try again"),
             ),
+            Reason::Slept => (
+                "your mac went to sleep",
+                "so you left the call. it may still be going.".into(),
+                Some("rejoin"),
+            ),
             Reason::Removed => (
                 "you were removed",
                 "whoever started the call took you out of it, or closed it.".into(),

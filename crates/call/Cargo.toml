@@ -8,6 +8,7 @@ license.workspace = true
 block2 = "0.6"
 dispatch2 = "0.3"
 futures-util = "0.3"
+libc = "0.2"
 livekit.workspace = true
 # Only to match on livekit's own connect errors; the version it uses.
 livekit-signaling = { version = "=0.4.2", default-features = false }

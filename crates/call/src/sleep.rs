@@ -1,0 +1,30 @@
+// How long the Mac has been asleep. Instant stands still while it is, so it can't tell.
+use std::time::Duration;
+
+pub struct Sleep(Duration);
+
+impl Sleep {
+    pub fn start() -> Self {
+        Self(asleep_since_boot())
+    }
+
+    pub fn so_far(&self) -> Duration {
+        // Dev only: as if it had slept this many seconds by now.
+        #[cfg(feature = "fake-camera")]
+        if let Some(seconds) = std::env::var("AEROGEL_FAKE_SLEEP").ok().and_then(|seconds| seconds.parse().ok()) {
+            return Duration::from_secs(seconds);
+        }
+        asleep_since_boot().saturating_sub(self.0)
+    }
+}
+
+fn asleep_since_boot() -> Duration {
+    let awake = clock(libc::CLOCK_UPTIME_RAW);
+    clock(libc::CLOCK_MONOTONIC_RAW).saturating_sub(awake)
+}
+
+fn clock(id: libc::clockid_t) -> Duration {
+    let mut time = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    unsafe { libc::clock_gettime(id, &mut time) };
+    Duration::new(time.tv_sec as u64, time.tv_nsec as u32)
+}
