@@ -242,6 +242,7 @@ impl Stage {
                             this.visit(&copied.unwrap_or_default(), window, cx);
                         },
                     )))
+                    .children(self.recent_button(window, cx))
                     // Whose server it is, since anyone can send a link.
                     .children(self.invite.as_ref().filter(|_| !self.fresh).map(|link| {
                         div().text_color(theme.quiet).child(format!("this one is on {}", link.host()))

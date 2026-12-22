@@ -102,7 +102,7 @@ impl Render for Strip {
                 .child(stage.camera_button(cx))
                 .child(stage.change_button(cx))
                 .child(stage.share_button(cx))
-                .child(stage.close_button("close bar").on_click(cx.listener(|stage, _, _, cx| {
+                .child(stage.close_button("close bar", "close").debug_selector(|| "close bar".into()).on_click(cx.listener(|stage, _, _, cx| {
                     stage.strip_closed = true;
                     stage.strip(cx);
                 })));

@@ -4,6 +4,7 @@ import { describe, type Look, read, shape, understand, write } from './draw.ts';
 import { beside, people, withShare } from './layout.ts';
 import { address, keyIn } from './link.ts';
 import { pieces } from './math.ts';
+import { ago, names } from './recent.ts';
 
 test('one other person fills the stage with us in the corner', () => {
 	assert.deepEqual(people(1, 960, 520, 1), [
@@ -99,4 +100,12 @@ test('draws dots, curves, boxes and arrows', () => {
 	// The same as in crates/app/src/draw.rs.
 	assert.equal(arrow.replace(/[\d.-]+/g, (n) => String(Math.round(Number(n)))), 'M0,0L100,0M79,-11L100,0L79,11');
 	assert.equal(shape(look('arrow'), [[0, 0], [0, 0]], 100, 50), 'M0,0L0,0');
+});
+
+// The same cases as in crates/app/src/recent.rs.
+test('says who was in a call and when', () => {
+	const who = ['Ana', 'Ben', 'Eve', 'Kai'];
+	assert.deepEqual([1, 2, 3, 4].map((n) => names(who.slice(0, n))), ['Ana', 'Ana and Ben', 'Ana, Ben and 1 other', 'Ana, Ben and 2 others']);
+	const cases = { 59: 'just now', 60: '1 minute ago', 3599: '59 minutes ago', 7200: '2 hours ago', 86400: '1 day ago', 259200: '3 days ago' };
+	for (const [seconds, want] of Object.entries(cases)) assert.equal(ago(Number(seconds) * 1000), want);
 });

@@ -5,6 +5,7 @@
 	import Link from '#lib/Link.svelte';
 	import { mine, renew } from '#lib/link.ts';
 	import Paste from '#lib/Paste.svelte';
+	import Recents from '#lib/Recents.svelte';
 	import Start from '#lib/Start.svelte';
 
 	let ours = $state(mine());
@@ -31,6 +32,7 @@
 		</div>
 	{/if}
 	<Paste label="got a link?" />
+	<Recents />
 </Front>
 
 <style>

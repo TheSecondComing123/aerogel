@@ -627,3 +627,33 @@ fn the_background_is_offered_while_macos_can_change_it(cx: &mut TestAppContext) 
     assert!(!offers(Device::Off, true));
     assert!(!offers(Device::On, false));
 }
+
+#[gpui::test]
+fn the_way_back_to_a_call_is_kept_until_forgotten(cx: &mut TestAppContext) {
+    use call::{Event, State};
+    let (stage, cx) = door(cx);
+    // Other tests share the file.
+    stage.update(cx, |stage, _| stage.recent.clear());
+    let mine = Link::mine(&host());
+    let mut theirs = Link::fresh("localhost:1");
+    theirs.secret = None;
+    for link in [&mine, &theirs] {
+        stage.update_in(cx, |stage, window, cx| stage.wait_at(link.clone(), false, window, cx));
+        assert!(place_of("recent", cx).is_none(), "nothing to go back to, or somewhere to go already");
+        happens(Event::State(State::Connected), &stage, cx);
+        happens(Event::ParticipantJoined { id: "ana".into(), name: "Ana".into() }, &stage, cx);
+        happens(Event::State(State::Ended(call::Reason::HungUp)), &stage, cx);
+        // Or the next link would start a real one.
+        stage.update(cx, |stage, _| stage.state = State::Waiting);
+    }
+    stage.update_in(cx, |stage, window, cx| stage.wait_at(mine.clone(), true, window, cx));
+    click("recent", cx);
+    assert!(place_of("recent 1", cx).is_none(), "our own isn't one of them");
+    click("recent 0", cx);
+    assert_eq!(stage.read_with(cx, |stage, _| stage.invite.clone()), Some(theirs));
+    stage.update_in(cx, |stage, window, cx| stage.wait_at(mine.clone(), true, window, cx));
+    click("recent", cx);
+    click("forget 0", cx);
+    assert!(place_of("recent", cx).is_none());
+    assert!(stage.read_with(cx, |stage, _| stage.invite.as_ref().is_some_and(|link| link.same(&mine))), "only forgotten");
+}

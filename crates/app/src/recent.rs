@@ -1,0 +1,188 @@
+//! The calls of others we were in lately, to get back to without looking for the link.
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use gpui::{Anchor, Context, FontWeight, IntoElement, Window, anchored, deferred, div, prelude::*, px};
+use serde::{Deserialize, Serialize};
+
+use crate::link;
+use crate::{Look, Stage, icon};
+
+/// How many are kept.
+const CALLS: usize = 5;
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Recent {
+    link: String,
+    /// Who we met there, the last time.
+    who: Vec<String>,
+    /// In seconds since 1970.
+    when: u64,
+}
+
+#[derive(Default, Deserialize, Serialize)]
+struct File {
+    #[serde(default)]
+    call: Vec<Recent>,
+}
+
+fn file() -> std::path::PathBuf {
+    crate::Theme::path().with_file_name("recent.toml")
+}
+
+/// Newest first.
+pub fn load() -> Vec<Recent> {
+    let text = std::fs::read_to_string(file()).unwrap_or_default();
+    let file: File = toml::from_str(&text).unwrap_or_else(|e| {
+        eprintln!("recent: {e}");
+        File::default()
+    });
+    file.call
+}
+
+/// Only for us to read: the links have their keys.
+fn save(call: &[Recent]) {
+    link::keep(&file(), &toml::to_string(&File { call: call.to_vec() }).unwrap());
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+}
+
+/// `first` if nobody else has been in the call since we came.
+fn add(calls: &mut Vec<Recent>, link: String, name: &str, first: bool, when: u64) {
+    let at = calls.iter().position(|call| call.link == link);
+    let mut who = at.map(|at| calls.remove(at).who).unwrap_or_default();
+    if first {
+        who.clear();
+    }
+    if !who.iter().any(|other| other == name) {
+        who.push(name.into());
+    }
+    calls.insert(0, Recent { link, who, when });
+    calls.truncate(CALLS);
+}
+
+/// The site says the same, web/src/lib/recent.ts.
+fn names(who: &[String]) -> String {
+    match who {
+        [] => String::new(),
+        [one] => one.clone(),
+        [one, two] => format!("{one} and {two}"),
+        [one, two, _] => format!("{one}, {two} and 1 other"),
+        [one, two, more @ ..] => format!("{one}, {two} and {} others", more.len()),
+    }
+}
+
+/// The site says the same.
+fn ago(time: Duration) -> String {
+    let count = |n: u64, unit: &str| format!("{n} {unit}{} ago", if n == 1 { "" } else { "s" });
+    match time.as_secs() / 60 {
+        0 => "just now".into(),
+        minutes @ 1..60 => count(minutes, "minute"),
+        minutes @ 60..1440 => count(minutes / 60, "hour"),
+        minutes => count(minutes / 1440, "day"),
+    }
+}
+
+impl Stage {
+    /// Someone is in the call with us, so it's one to get back to. Our own has a link that lasts.
+    pub fn keep_recent(&mut self, name: &str) {
+        if let Some(link) = self.invite.as_ref().filter(|link| link.secret.is_none())
+            && !name.is_empty()
+        {
+            add(&mut self.recent, link.web(), name, !self.met, now());
+            save(&self.recent);
+        }
+    }
+
+    /// None if there are none, or we have a link already.
+    pub fn recent_button(&self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        if self.recent.is_empty() || !self.fresh {
+            return None;
+        }
+        let look = if self.recalling { Look::Open } else { Look::Plain };
+        let button = self.button("recent", icon::RECENT, "recent calls", look).on_click(cx.listener(|this, _, _, cx| {
+            this.recalling = true;
+            cx.notify();
+        }));
+        let list = self.recalling.then(|| {
+            let list = anchored()
+                .anchor(Anchor::BottomLeft)
+                .snap_to_window_with_margin(px(8.))
+                .child(self.panel().w(px(340.)).children(self.recent.iter().enumerate().map(|(i, call)| self.recent_row(i, call, cx))));
+            div()
+                .top(px(-6.))
+                .absolute()
+                .left_0()
+                .child(deferred(self.backdrop(window, cx)))
+                .child(deferred(list).priority(1))
+        });
+        Some(div().relative().child(button).children(list))
+    }
+
+    fn recent_row(&self, i: usize, call: &Recent, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = &self.theme;
+        let link = call.link.clone();
+        let time = Duration::from_secs(now().saturating_sub(call.when));
+        self.choice(("recent", i))
+            .debug_selector(move || format!("recent {i}"))
+            .py(px(2.))
+            .pr(px(2.))
+            .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight(theme.loud)).child(names(&call.who)))
+            .child(div().flex_none().text_color(theme.quiet).child(ago(time)))
+            .child(self.close_button(("forget", i), "forget").debug_selector(move || format!("forget {i}")).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.recent.remove(i);
+                    save(&this.recent);
+                    this.recalling = !this.recent.is_empty();
+                    cx.notify();
+                },
+            )))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.recalling = false;
+                this.visit(&link, window, cx);
+            }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_the_last_calls_and_who_was_there() {
+        let mut calls = vec![];
+        for (when, (link, name, first)) in
+            [("a", "Ana", true), ("a", "Ben", false), ("a", "Ana", false), ("b", "Eve", true)].into_iter().enumerate()
+        {
+            add(&mut calls, link.into(), name, first, when as u64);
+        }
+        assert_eq!(calls.iter().map(|call| names(&call.who)).collect::<Vec<_>>(), ["Eve", "Ana and Ben"]);
+        add(&mut calls, "a".into(), "Kai", true, 9);
+        assert_eq!((calls[0].link.as_str(), names(&calls[0].who).as_str(), calls.len()), ("a", "Kai", 2));
+        for link in ["c", "d", "e", "f"] {
+            add(&mut calls, link.into(), "Kai", true, 9);
+        }
+        assert_eq!((calls.len(), calls[0].link.as_str()), (CALLS, "f"));
+        let text = toml::to_string(&File { call: calls.clone() }).unwrap();
+        assert_eq!(toml::from_str::<File>(&text).unwrap().call, calls);
+    }
+
+    /// The same cases as in web/src/lib/lib.test.ts.
+    #[test]
+    fn says_who_and_when() {
+        let who = |n| names(&["Ana", "Ben", "Eve", "Kai"].map(String::from)[..n]);
+        assert_eq!([1, 2, 3, 4].map(who), ["Ana", "Ana and Ben", "Ana, Ben and 1 other", "Ana, Ben and 2 others"]);
+        for (seconds, want) in [
+            (59, "just now"),
+            (60, "1 minute ago"),
+            (3599, "59 minutes ago"),
+            (7200, "2 hours ago"),
+            (86400, "1 day ago"),
+            (3 * 86400, "3 days ago"),
+        ] {
+            assert_eq!(ago(Duration::from_secs(seconds)), want);
+        }
+    }
+}

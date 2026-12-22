@@ -16,6 +16,7 @@ import {
 } from 'livekit-client';
 import { SvelteSet } from 'svelte/reactivity';
 import { crowd, readDoor } from './door.ts';
+import { visited } from './recent.ts';
 import { COLORS, type Cut, Desk, DRAW, hear, isShape, type Look, type Mark, type Pen, type Point, type Said, type Tool, TOOLS } from './draw.ts';
 import joined from './assets/join.m4a';
 import { address, secretOf } from './link.ts';
@@ -183,6 +184,8 @@ export class Call {
 	crowd = $state<string>();
 	/** Set if we started this call: we can lock it and take people out. */
 	readonly #secret: string | undefined;
+	/** Everyone we met here, by name. */
+	#who = new Set<string>();
 	readonly hosting: boolean;
 	/** What we asked for and didn't get. */
 	failed = $state<string>();
@@ -720,6 +723,10 @@ export class Call {
 			.sort((a, b) => (a.joinedAt?.getTime() ?? 0) - (b.joinedAt?.getTime() ?? 0))
 			.map(person);
 		if (this.others.length) {
+			const known = this.#who.size;
+			for (const { name } of room.remoteParticipants.values()) if (name) this.#who.add(name);
+			// Ours has a link that lasts.
+			if (this.#who.size > known && !this.hosting) visited(this.id, this.key, [...this.#who]);
 			this.met = true;
 			this.aloneClosed = false;
 		}

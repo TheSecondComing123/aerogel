@@ -33,6 +33,7 @@ mod math;
 mod menu;
 mod motion;
 mod picker;
+mod recent;
 mod strip;
 #[cfg(test)]
 mod tests;
@@ -62,6 +63,7 @@ mod icon {
     pub const LOCK: &[u8] = include_bytes!("../icons/lock-simple-duotone.svg");
     pub const UNLOCK: &[u8] = include_bytes!("../icons/lock-simple-open-duotone.svg");
     pub const RENEW: &[u8] = include_bytes!("../icons/arrows-clockwise-duotone.svg");
+    pub const RECENT: &[u8] = include_bytes!("../icons/clock-counter-clockwise-duotone.svg");
     pub const AGAIN: &[u8] = include_bytes!("../icons/arrow-counter-clockwise-duotone.svg");
     pub const LINK: &[u8] = include_bytes!("../icons/link-simple-duotone.svg");
     pub const MORE: &[u8] = include_bytes!("../icons/dots-three-bold.svg");
@@ -118,6 +120,9 @@ struct Stage {
     picker: Option<picker::Picker>,
     /// The link is on show.
     inviting: bool,
+    /// The calls of others we were in, newest first, and whether they are on show.
+    recent: Vec<recent::Recent>,
+    recalling: bool,
     /// Who was right-clicked and where, to offer to remove them.
     asked: Option<(String, Point<Pixels>)>,
     /// Nobody new gets in.
@@ -332,6 +337,8 @@ impl Stage {
             copied: None,
             this: cx.weak_entity(),
             inviting: false,
+            recent: recent::load(),
+            recalling: false,
             picker: None,
             asked: None,
             shut: false,
@@ -570,6 +577,7 @@ impl Stage {
                 self.stir(cx);
             }
             call::Event::ParticipantJoined { id, name } => {
+                self.keep_recent(&name);
                 let tile = self.tile(&id);
                 tile.missing = false;
                 if !name.is_empty() {
@@ -721,6 +729,7 @@ impl Stage {
         self.sweep = None;
         self.picker = None;
         self.inviting = false;
+        self.recalling = false;
         self.asked = None;
         self.shut = false;
         self.looked = false;

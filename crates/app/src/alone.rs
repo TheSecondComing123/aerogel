@@ -1,5 +1,5 @@
 //! What we see while nobody else is in the call, and the link to get them here.
-use gpui::{Context, Div, FontWeight, IntoElement, MouseButton, Rgba, Stateful, div, prelude::*, px};
+use gpui::{Context, Div, ElementId, FontWeight, IntoElement, MouseButton, Rgba, Stateful, div, prelude::*, px};
 
 use crate::tools::tip;
 use crate::{Stage, icon, stay};
@@ -35,7 +35,7 @@ impl Stage {
             .tooltip(tip("copy link", theme))
             .child(self.copy_icon(theme.dark))
             .on_click(cx.listener(|this, _, _, cx| this.copy_invite(cx)));
-        let close = self.close_button("close alone").on_click(cx.listener(|this, _, _, cx| {
+        let close = self.close_button("close alone", "close").debug_selector(|| "close alone".into()).on_click(cx.listener(|this, _, _, cx| {
             this.alone_closed = true;
             cx.notify();
         }));
@@ -65,17 +65,16 @@ impl Stage {
             )
     }
 
-    pub fn close_button(&self, id: &'static str) -> Stateful<Div> {
+    pub fn close_button(&self, id: impl Into<ElementId>, word: &'static str) -> Stateful<Div> {
         let theme = &self.theme;
         div()
             .id(id)
-            .debug_selector(|| id.into())
             .flex_none()
             .p(px(8.))
             .rounded(px(5.))
             .cursor_pointer()
             .hover(|button| button.bg(Rgba { a: 0.08, ..theme.ink }))
-            .tooltip(tip("close", theme))
+            .tooltip(tip(word, theme))
             .child(icon(icon::CLOSE, theme.text + 3., theme.ink))
     }
 }

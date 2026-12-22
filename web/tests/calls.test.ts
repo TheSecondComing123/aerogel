@@ -450,6 +450,27 @@ test('a full call says so, and takes back who was in it', async () => {
 	for (const page of [ana, ben]) await page.context().close();
 });
 
+test('the front page leads back to a call, until it is forgotten', async () => {
+	const url = link();
+	const [ana, ben] = await Promise.all([join(url, 'Ana'), join(url, 'Ben')]);
+	await ana.locator('.name', { hasText: 'Ben' }).first().waitFor();
+	await click(ana, 'leave');
+	await ana.locator('header a').click();
+	const back = ana.locator('a', { hasText: 'Ben' });
+	assert.match(await back.innerText(), /just now/);
+	if (process.env.SHOTS) await ana.screenshot({ path: `${process.env.SHOTS}/recent.png` });
+	await back.click();
+	await ana.getByText('1 person is here').waitFor();
+	assert.equal(ana.url(), url);
+	await ana.goto(SITE);
+	await ana.getByLabel('forget').click();
+	await back.waitFor({ state: 'detached' });
+	await ana.reload();
+	await ana.locator('h1').waitFor();
+	assert.equal(await back.count(), 0);
+	for (const page of [ana, ben]) await page.context().close();
+});
+
 test('someone coming in makes a sound for those already there', async () => {
 	const url = link();
 	const [ana, ben] = [await open(url), await open(url)];

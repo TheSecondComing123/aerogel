@@ -136,6 +136,7 @@ impl Stage {
         let close = |this: &mut Self, cx: &mut Context<Self>| {
             this.picker = None;
             this.inviting = false;
+            this.recalling = false;
             this.asked = None;
             this.drawing.inking = false;
             cx.notify();
@@ -218,7 +219,7 @@ impl Stage {
             })
     }
 
-    fn choice(&self, id: impl Into<ElementId>) -> Stateful<Div> {
+    pub fn choice(&self, id: impl Into<ElementId>) -> Stateful<Div> {
         let theme = &self.theme;
         div()
             .id(id)

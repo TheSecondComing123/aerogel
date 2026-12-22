@@ -127,7 +127,7 @@ fn mine_file() -> std::path::PathBuf {
 }
 
 /// Only for us to read.
-fn keep(file: &std::path::Path, text: &str) {
+pub fn keep(file: &std::path::Path, text: &str) {
     let saved = std::fs::create_dir_all(file.parent().unwrap()).and_then(|_| {
         let mut open = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(file)?;
         open.write_all(text.as_bytes())
