@@ -18,6 +18,7 @@ use livekit::webrtc::stats::RtcStats;
 use livekit::PlatformAudio;
 use livekit::options::{TrackPublishOptions, VideoCodec};
 use livekit::prelude::*;
+use livekit::rtc_engine::EngineError;
 use livekit::webrtc::audio_stream::native::NativeAudioStream;
 use livekit::webrtc::audio_track::RtcAudioTrack;
 use livekit::webrtc::video_frame::BoxVideoFrame;
@@ -69,6 +70,8 @@ pub enum Event {
     /// How loud someone is talking, from 0 (silent) to `VOICE_STEPS`. Sent when it changes.
     Voice { id: String, step: u8 },
 }
+
+pub type Events = mpsc::UnboundedReceiver<Event>;
 
 /// The running call. Dropping it leaves, like `leave`.
 pub struct Call {
@@ -122,14 +125,21 @@ impl Drop for EndOnPanic {
     }
 }
 
+/// What to join, and how.
+#[derive(Clone)]
+pub struct Join {
+    pub url: String,
+    pub token: String,
+    /// Media is end-to-end encrypted with it.
+    pub key: Option<String>,
+    /// Whether each starts on. The camera's light stays out until it does.
+    pub mic: bool,
+    pub camera: bool,
+}
+
 /// Joins the room, publishes the default camera and microphone, and reports state and
-/// remote video as events. With a key, media is end-to-end encrypted with it. Remote audio
-/// plays on the default output device.
-pub fn join(
-    url: String,
-    token: String,
-    key: Option<String>,
-) -> (Call, mpsc::UnboundedReceiver<Event>) {
+/// remote video as events. Remote audio plays on the default output device.
+pub fn join(join: Join) -> (Call, Events) {
     let started = Instant::now();
     let (tx, rx) = mpsc::unbounded_channel();
     let (commands, command_rx) = mpsc::unbounded_channel();
@@ -177,13 +187,11 @@ pub fn join(
                     }
                 }
             });
-            camera_on.send(true).ok();
+            camera_on.send(join.camera).ok();
         }
         let reason = runtime
             .block_on(run(
-                url,
-                token,
-                key,
+                join,
                 source,
                 camera_on,
                 started,
@@ -218,19 +226,17 @@ pub fn mark(name: &str, since: Instant) {
 }
 
 async fn run(
-    url: String,
-    token: String,
-    key: Option<String>,
+    mut join: Join,
     source: NativeVideoSource,
     camera_on: std::sync::mpsc::Sender<bool>,
     started: Instant,
     tx: mpsc::UnboundedSender<Event>,
     mut commands: mpsc::UnboundedReceiver<Command>,
-) -> Result<Reason, String> {
+) -> Result<Reason, &'static str> {
     let mut options = RoomOptions::default();
     options.dynacast = true;
     // Same text on both sides: the browser derives the key with PBKDF2 only from a string.
-    options.encryption = key.map(|key| E2eeOptions {
+    options.encryption = join.key.map(|key| E2eeOptions {
         encryption_type: EncryptionType::Gcm,
         key_provider: KeyProvider::with_shared_key(KeyProviderOptions::default(), key.into_bytes()),
     });
@@ -240,16 +246,36 @@ async fn run(
     // ponytail: dev switch so tests with talking guests stay silent. No devices, so no mic.
     let audio = match std::env::var_os("AEROGEL_NO_AUDIO") {
         Some(_) => None,
-        None => Some(PlatformAudio::new().map_err(|e| format!("audio devices: {e}"))?),
+        None => Some(PlatformAudio::new().map_err(|e| {
+            eprintln!("audio devices: {e}");
+            "couldn't open your sound devices."
+        })?),
     };
     // The SDK's own timeouts are per attempt and per step, so one bound for the whole join.
-    let (room, mut events) = tokio::time::timeout(
+    let connect = tokio::time::timeout(
         Duration::from_secs(15),
-        Room::connect(&url, &token, options),
-    )
-    .await
-    .map_err(|_| "timed out after 15 s".to_string())?
-    .map_err(|e| e.to_string())?;
+        Room::connect(&join.url, &join.token, options),
+    );
+    tokio::pin!(connect);
+    let connected = loop {
+        tokio::select! {
+            connected = &mut connect => break connected,
+            command = commands.recv() => match command {
+                Some(Command::Mic(on)) => join.mic = on,
+                Some(Command::Camera(on)) => {
+                    camera_on.send(on).ok();
+                    join.camera = on;
+                }
+                Some(Command::Leave) | None => return Ok(Reason::HungUp),
+            },
+        }
+    };
+    let (room, mut events) = connected
+        .map_err(|_| "the server didn't answer in 15 seconds.")?
+        .map_err(|e| {
+            eprintln!("join: {e}");
+            why(&e)
+        })?;
     let room = std::sync::Arc::new(room);
     mark("connected", started);
     let mut state = State::Connected;
@@ -259,6 +285,9 @@ async fn run(
         joined(participant, &tx);
     }
     let camera = LocalVideoTrack::create_video_track("camera", RtcVideoSource::Native(source));
+    if !join.camera {
+        camera.mute();
+    }
     let options = TrackPublishOptions {
         source: TrackSource::Camera,
         video_codec: VideoCodec::H264,
@@ -267,9 +296,12 @@ async fn run(
     room.local_participant()
         .publish_track(LocalTrack::Video(camera.clone()), options)
         .await
-        .map_err(|e| format!("publish camera: {e}"))?;
+        .map_err(|e| {
+            eprintln!("publish camera: {e}");
+            "the server wouldn't take your video."
+        })?;
 
-    let mic = audio.map(|audio| publish_mic(&room, audio, &tx));
+    let mic = audio.map(|audio| publish_mic(&room, audio, join.mic, &tx));
 
     // The SDK keeps trying for about 60 s; a call stuck that long is worse than an end.
     const GIVE_UP_AFTER: Duration = Duration::from_secs(30);
@@ -326,11 +358,27 @@ async fn run(
     }
 }
 
+/// Why joining failed, as a sentence to show.
+fn why(error: &RoomError) -> &'static str {
+    use livekit_signaling::SignalError as S;
+    match error {
+        RoomError::Engine(EngineError::Signal(error)) => match error {
+            S::Client(..) | S::TokenFormat => "this invite isn't valid, or it has run out.",
+            S::UrlParse(_) => "that server address doesn't make sense.",
+            S::Server(..) => "the server had a problem of its own.",
+            _ => "couldn't reach the server.",
+        },
+        RoomError::Engine(EngineError::Connection(_)) => "couldn't reach the server.",
+        _ => "something went wrong while connecting.",
+    }
+}
+
 /// Publishes the microphone once access is granted. The track is returned at once and can be
 /// muted before that.
 fn publish_mic(
     room: &std::sync::Arc<Room>,
     audio: PlatformAudio,
+    on: bool,
     tx: &mpsc::UnboundedSender<Event>,
 ) -> LocalAudioTrack {
     // Opening the mic before the permission is decided blocks libwebrtc's worker thread
@@ -338,6 +386,9 @@ fn publish_mic(
     let mic_access = camera::request_access(unsafe { AVMediaTypeAudio }.unwrap());
     let room = room.clone();
     let mic = LocalAudioTrack::create_audio_track("microphone", audio.rtc_source());
+    if !on {
+        mic.mute();
+    }
     let mic_track = mic.clone();
     let tx = tx.clone();
     tokio::spawn(async move {

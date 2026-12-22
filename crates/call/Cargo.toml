@@ -9,6 +9,8 @@ block2 = "0.6"
 dispatch2 = "0.3"
 futures-util = "0.3"
 livekit.workspace = true
+# Only to match on livekit's own connect errors; the version it uses.
+livekit-signaling = { version = "=0.4.2", default-features = false }
 objc2 = "0.6"
 objc2-av-foundation = { version = "=0.3.2", features = ["block2", "dispatch2", "objc2-core-media"] }
 objc2-core-foundation = { version = "=0.3.2", default-features = false }

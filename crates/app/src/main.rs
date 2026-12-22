@@ -101,7 +101,13 @@ impl Stage {
         let stats = Arc::new(FrameStats::default());
 
         let joined = Instant::now();
-        let (call, mut events) = call::join(url, token, key);
+        let (call, mut events) = call::join(call::Join {
+            url,
+            token,
+            key,
+            mic: true,
+            camera: true,
+        });
         let call = Arc::new(call);
         // Leave so the far side sees us go at once instead of after a timeout.
         let leaving = call.clone();

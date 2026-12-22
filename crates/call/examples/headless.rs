@@ -8,7 +8,13 @@ fn main() {
     let url = std::env::var("AEROGEL_URL").unwrap_or_else(|_| "ws://localhost:7880".into());
     let token = std::env::var("AEROGEL_TOKEN").expect("set AEROGEL_TOKEN");
     let key = std::env::var("AEROGEL_KEY").ok();
-    let (call, mut events) = call::join(url, token, key);
+    let (call, mut events) = call::join(call::Join {
+        url,
+        token,
+        key,
+        mic: true,
+        camera: true,
+    });
     if let Ok(seconds) = std::env::var("AEROGEL_LEAVE_AFTER") {
         let seconds = seconds.parse().expect("AEROGEL_LEAVE_AFTER in seconds");
         std::thread::spawn(move || {

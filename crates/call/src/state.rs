@@ -16,7 +16,8 @@ pub enum Reason {
     /// Removed by the server: kicked, room deleted or closed, or the same identity joined
     /// elsewhere.
     Removed,
-    JoinFailed(String),
+    /// Why, as a sentence to show.
+    JoinFailed(&'static str),
     /// A bug: the call thread panicked.
     Failed,
 }
