@@ -23,17 +23,25 @@
 	$effect(() => {
 		const now = call;
 		if (now?.supported) now.prepare();
-		return () => now?.close();
+		return () => {
+			now?.close();
+			chatting = false;
+		};
 	});
 
 	let chatting = $state(false);
+	/** What they are writing. It stays when the chat is closed. */
+	let draft = $state('');
 	let read = $state(0);
 	const unread = $derived((call?.written ?? 0) > read);
 	$effect(() => {
 		// Emptied with the call, or on show.
 		const written = call?.written ?? 0;
 		if (chatting || !written) read = written;
-		if (call?.stage.at === 'over') chatting = false;
+		if (call?.stage.at === 'over') {
+			chatting = false;
+			draft = '';
+		}
 	});
 
 	let name = $state(localStorage.getItem('name') ?? '');
@@ -51,10 +59,10 @@
 	const screen = $derived(withShare(seats.length, size.w, size.h, 1)[0]);
 	const word = $derived(
 		call?.mismatch ??
-			(call?.sharer
-				? `${call.sharer.name} is sharing`
-				: call?.sharing
-					? "you're sharing your screen"
+			(call?.sharing
+				? "you're sharing your screen"
+				: call?.sharer
+					? `${call.sharer.name} is sharing`
 					: call?.shut
 						? 'locked'
 						: '')
@@ -68,13 +76,23 @@
 		return target instanceof HTMLElement && target.matches('button, a');
 	}
 
-	/** A button that was clicked would take the next space as another click. */
-	function letGo(event: MouseEvent) {
-		// No clicks counted means it came from the keyboard.
-		if (event.detail && document.activeElement instanceof HTMLButtonElement) document.activeElement.blur();
+	/** A click leaves the keyboard where it was: in the message, or free for space to talk. */
+	function stay(event: MouseEvent) {
+		if ((event.target as Element).closest('button, a')) event.preventDefault();
+	}
+
+	function focus(element: HTMLElement) {
+		element.focus();
+	}
+
+	/** Not on a phone, where it would bring up the keyboard. */
+	function focusName(input: HTMLInputElement) {
+		if (matchMedia('(pointer: fine)').matches) input.focus();
 	}
 
 	function press(event: KeyboardEvent) {
+		// Held since before the button had the keyboard, so it isn't meant for it.
+		if (event.repeat && event.target instanceof HTMLButtonElement) event.preventDefault();
 		// macOS keeps the release of space to itself while cmd is held.
 		if (event.key === 'Meta') call?.talk(false);
 		if (event.code !== 'Space' || call?.stage.at !== 'call') return;
@@ -101,7 +119,7 @@
 <svelte:head><title>aerogel</title></svelte:head>
 <svelte:window
 	onhashchange={() => (hash = location.hash)}
-	onclick={letGo}
+	onmousedown={stay}
 	onkeydown={press}
 	onkeyup={release}
 	onblur={() => call?.talk(false)}
@@ -143,8 +161,8 @@
 			{#if call.stage.detail}<p>{call.stage.detail}</p>{/if}
 		</div>
 		{#if !call.stage.out}
-			<!-- svelte-ignore a11y_autofocus: the button that had the focus is gone -->
-			<div class="again"><button class="main" autofocus aria-describedby="ending" onclick={() => call.again()}>rejoin</button></div>
+			<!-- The button that had the focus is gone. -->
+			<div class="again"><button class="main" {@attach focus} aria-describedby="ending" onclick={() => call.again()}>rejoin</button></div>
 		{/if}
 	</main>
 {:else if call.stage.at === 'call'}
@@ -182,18 +200,19 @@
 				</div>
 			{/each}
 		</div>
-		{#if chatting}<Chat messages={call.messages} say={(text) => call.say(text)} />{/if}
+		{#if chatting}<Chat bind:draft messages={call.messages} ready={call.stage.back} say={(text) => call.say(text)} />{/if}
 		</div>
 		<div class="bar">
 			<!-- Always here, so screen readers notice when it starts to say something. -->
 			<span class="note" role="status">{call.stage.back ? word : 'reconnecting'}</span>
+			<div class="buttons">
 			<span class="hidden" role="status">{unread ? 'new message in the chat' : ''}</span>
 			{#if call.silent}
 				<button class="main" onclick={() => call.hear()}>turn on sound</button>
 			{/if}
 			{@render switches(call)}
 			{#if call.canShare}
-				<button class={{ sharing: call.sharing }} onclick={() => call.toggleShare()}>
+				<button class={{ sharing: call.sharing }} disabled={!!call.sharer && !call.sharing} onclick={() => call.toggleShare()}>
 					<Icon svg={share} />
 					{call.sharing ? 'stop sharing' : 'share'}
 				</button>
@@ -204,9 +223,8 @@
 				{#if unread}<span class="dot"></span>{/if}
 			</button>
 			<button class="leave" onclick={() => call.leave()}><Icon svg={leave} /> leave</button>
-			{#if call.others.length > others}
-				<span class="note">+{call.others.length - others} more</span>
-			{/if}
+			</div>
+			<span class="more">{call.others.length > others ? `+${call.others.length - others} more` : ''}</span>
 		</div>
 	</main>
 {:else}
@@ -224,7 +242,7 @@
 		<form onsubmit={join}>
 			<label for="name">your name</label>
 			<div class="row">
-				<input id="name" bind:value={name} required maxlength="40" pattern=".*\S.*" autocomplete="name" />
+				<input id="name" {@attach focusName} bind:value={name} required maxlength="40" pattern=".*\S.*" autocomplete="name" />
 				<button class="main" disabled={call.stage.at === 'joining'}>
 					{call.stage.at === 'joining' ? 'joining' : 'join'}
 				</button>
@@ -336,14 +354,21 @@
 		outline: 1px solid var(--base);
 	}
 
+	/* The words get the sides, so the buttons hold still when they change. */
 	.bar {
+		display: grid;
+		grid-template-columns: 1fr auto 1fr;
+		align-items: center;
+		min-height: 44px;
+		padding-bottom: env(safe-area-inset-bottom);
+	}
+
+	.buttons {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
 		justify-content: center;
 		gap: 2px 8px;
-		min-height: 44px;
-		padding-bottom: env(safe-area-inset-bottom);
 	}
 
 	.dot {
@@ -369,12 +394,21 @@
 		color: var(--accent);
 	}
 
-	.note:empty {
-		position: absolute;
-	}
-
-	.note {
+	.note,
+	.more {
 		padding-inline: 10px;
 		color: var(--quiet);
+	}
+
+	@media (max-width: 800px) {
+		.bar {
+			grid-template-columns: 1fr;
+			text-align: center;
+		}
+
+		.note:empty,
+		.more:empty {
+			display: none;
+		}
 	}
 </style>

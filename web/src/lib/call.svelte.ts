@@ -103,7 +103,7 @@ export class Call {
 	sharing = $state(false);
 	/** Who shares theirs. Only one is shown; two people can start at the same moment. */
 	readonly sharer = $derived(this.others.find((person) => person.screen));
-	readonly canShare = $derived(this.sharing || (!this.sharer && !!navigator.mediaDevices?.getDisplayMedia));
+	readonly canShare = !!navigator.mediaDevices?.getDisplayMedia;
 	/** What people wrote. It lasts as long as the call does. */
 	messages = $state.raw<Message[]>([]);
 	/** How many there were, with those we no longer keep. */
@@ -418,7 +418,7 @@ export class Call {
 		this.mic?.stop();
 		this.camera?.stop();
 		this.mic = this.camera = undefined;
-		this.micOn = this.cameraOn = this.sharing = false;
+		this.micOn = this.cameraOn = this.sharing = this.held = false;
 		this.others = [];
 		this.messages = [];
 		this.written = 0;

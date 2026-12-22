@@ -1,7 +1,12 @@
 <script lang="ts">
 	import { LONGEST, type Message } from './call.svelte.ts';
 
-	let { messages, say }: { messages: Message[]; say: (text: string) => void } = $props();
+	let {
+		messages,
+		draft = $bindable(),
+		ready,
+		say
+	}: { messages: Message[]; draft: string; ready: boolean; say: (text: string) => void } = $props();
 
 	/** What the people keep, however wide the chat is made. As in the app. */
 	const PEOPLE = 360;
@@ -31,19 +36,39 @@
 		if (by) resize(width + by);
 	}
 
-	let text = $state('');
 	let list: HTMLElement;
 	/** Whoever reads back stays where they are. */
 	let end = true;
+	let top = 0;
+	function toEnd() {
+		if (end) list.scrollTop = list.scrollHeight;
+	}
+
+	function scrolled() {
+		// Only they scroll up. A formula makes the list longer, which leaves the end behind.
+		const near = list.scrollTop + list.clientHeight > list.scrollHeight - 8;
+		end = near || (end && list.scrollTop >= top);
+		top = list.scrollTop;
+	}
+
 	$effect(() => {
 		const last = messages.at(-1);
-		if (last && (end || !last.id)) list.scrollTop = list.scrollHeight;
+		if (last && !last.id) end = true;
+		toEnd();
 	});
+
+	function follow(element: HTMLElement) {
+		const watch = new ResizeObserver(toEnd);
+		watch.observe(element);
+		return () => watch.disconnect();
+	}
 
 	function send(event: SubmitEvent) {
 		event.preventDefault();
-		if (text.trim()) say(text.trim());
-		text = '';
+		// Rather than lose it: it waits here until we are back.
+		if (!ready) return;
+		if (draft.trim()) say(draft.trim());
+		draft = '';
 	}
 </script>
 
@@ -65,7 +90,8 @@
 		onlostpointercapture={() => (pulled = undefined)}
 		onkeydown={nudge}
 	></div>
-	<div class="list" role="log" bind:this={list} onscroll={() => (end = list.scrollTop + list.clientHeight > list.scrollHeight - 8)}>
+	<div class="list" role="log" bind:this={list} onscroll={scrolled} {@attach follow}>
+		<div {@attach follow}>
 		{#each messages as message, i (message)}
 			<!-- Said once for all they write in a row. -->
 			{#if !i || messages[i - 1].id !== message.id}<p class="name">{message.name}</p>{/if}
@@ -87,16 +113,16 @@
 			</p>
 			{#if message.lost}<p class="lost">didn't send</p>{/if}
 		{/each}
+		</div>
 	</div>
 	<form onsubmit={send}>
-		<!-- svelte-ignore a11y_autofocus: they opened it to write -->
 		<input
-			bind:value={text}
+			bind:value={draft}
+			{@attach (input) => input.focus()}
 			maxlength={LONGEST}
 			placeholder="message everyone"
 			aria-label="message everyone"
 			autocomplete="off"
-			autofocus
 		/>
 	</form>
 </aside>
