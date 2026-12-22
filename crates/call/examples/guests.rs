@@ -1,15 +1,20 @@
 // Headless fake guests for tile tests: each joins the room and publishes a moving test
-// pattern over H.264, no audio.
-// Usage: cargo run -p call --release --example guests -- <count> [width height] [room] [prefix]
+// pattern over H.264. With --talk they also take turns sending a 1 s tone; run whatever
+// listens with AEROGEL_NO_AUDIO=1 or it is audible.
+// Usage: cargo run -p call --release --example guests -- <count> [width height] [room] [prefix] [--talk]
 // Identities are <prefix>-<i>, guest by default; a second process needs another prefix.
 // Width 0 joins with no camera and prints when others publish, mute or unmute a track.
-// Guests never open an audio device, so nothing here makes sound. With the default prefix, names come from a fixed list so labels look like a real call;
+// Guests never open an audio device, so nothing here makes sound.
+// With the default prefix, names come from a fixed list so labels look like a real call;
 // otherwise the name is the identity.
 // Ctrl-C (SIGINT) leaves the room properly, so the others see the guests go at once.
 use std::time::Duration;
 
 use livekit::options::{TrackPublishOptions, VideoCodec};
 use livekit::prelude::*;
+use livekit::webrtc::audio_frame::AudioFrame;
+use livekit::webrtc::audio_source::native::NativeAudioSource;
+use livekit::webrtc::audio_source::{AudioSourceOptions, RtcAudioSource};
 use livekit::webrtc::video_frame::{I420Buffer, VideoFrame, VideoRotation};
 use livekit::webrtc::video_source::native::NativeVideoSource;
 use livekit::webrtc::video_source::{RtcVideoSource, VideoResolution};
@@ -21,7 +26,9 @@ const NAMES: [&str; 9] = [
 
 #[tokio::main]
 async fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let (flags, args): (Vec<String>, Vec<String>) =
+        std::env::args().skip(1).partition(|arg| arg.starts_with("--"));
+    let talk = flags.iter().any(|flag| flag == "--talk");
     let count: usize = args.first().map_or(1, |n| n.parse().unwrap());
     let width: u32 = args.get(1).map_or(640, |n| n.parse().unwrap());
     let height: u32 = args.get(2).map_or(360, |n| n.parse().unwrap());
@@ -38,6 +45,7 @@ async fn main() {
             height,
             i,
             quitting.clone(),
+            talk.then_some(count),
         )));
     }
     tokio::spawn(async move {
@@ -56,6 +64,7 @@ async fn guest(
     height: u32,
     seed: usize,
     mut quit: tokio::sync::watch::Receiver<()>,
+    talkers: Option<usize>,
 ) {
     let token = AccessToken::with_api_key("devkey", "secret")
         .with_identity(&identity)
@@ -113,6 +122,21 @@ async fn guest(
         .await
         .expect("publish");
 
+    if let Some(count) = talkers {
+        let source = NativeAudioSource::new(AudioSourceOptions::default(), 48000, 1, 100);
+        let track =
+            LocalAudioTrack::create_audio_track("mic", RtcAudioSource::Native(source.clone()));
+        let options = TrackPublishOptions {
+            source: TrackSource::Microphone,
+            ..Default::default()
+        };
+        room.local_participant()
+            .publish_track(LocalTrack::Audio(track), options)
+            .await
+            .expect("publish mic");
+        tokio::spawn(talk(identity, source, seed, count));
+    }
+
     let mut frame = VideoFrame::new(
         VideoRotation::VideoRotation0,
         I420Buffer::new(width, height),
@@ -139,5 +163,34 @@ async fn guest(
             y[start..end].fill(230);
         }
         source.capture_frame(&frame);
+    }
+}
+
+/// Guests take turns: 1 s of tone, then 1.5 s of quiet before the next one. Each later guest
+/// is 8 dB quieter, so their steps differ.
+async fn talk(identity: String, source: NativeAudioSource, seed: usize, count: usize) {
+    const FRAME: usize = 480;
+    let amplitude = 0.3 * 10f32.powf(-0.4 * (seed % 4) as f32);
+    let start = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as usize;
+    let mut was_talking = false;
+    for n in 0usize.. {
+        let at = (start + n * 10) % (count * 2500);
+        let talking = (seed * 2500..seed * 2500 + 1000).contains(&at);
+        if talking != was_talking {
+            let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis();
+            println!("{now} {identity} {}", if talking { "talks" } else { "stops" });
+            was_talking = talking;
+        }
+        let mut frame = AudioFrame::new(48000, 1, FRAME as u32);
+        if talking {
+            for (i, sample) in frame.data.to_mut().iter_mut().enumerate() {
+                let t = (n * FRAME + i) as f32 / 48000.;
+                *sample = ((t * 220. * std::f32::consts::TAU).sin() * amplitude * 32767.) as i16;
+            }
+        }
+        // Waits when the source's queue is full, which paces the loop.
+        if source.capture_frame(&frame).await.is_err() {
+            return;
+        }
     }
 }
