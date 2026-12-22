@@ -81,9 +81,7 @@
 		{/if}
 	</div>
 	<div class="group">
-		<span class={["group", { keep: call.keep }]}>
-			{@render tool('keep lines', pin, () => (call.keep = !call.keep), call.keep)}
-		</span>
+		{@render tool('keep lines', pin, () => (call.keep = !call.keep), call.keep)}
 		{@render tool('undo', undo, () => call.undo(), undefined, !call.ours.length)}
 		{@render tool(own ? 'clear everything' : 'clear my lines', clear, () => call.clear(), undefined, !clearable)}
 	</div>
@@ -98,7 +96,6 @@
 
 	.tools,
 	.inks {
-		position: absolute;
 		display: flex;
 		gap: 4px 8px;
 		padding: 3px;
@@ -108,14 +105,10 @@
 	}
 
 	.tools {
+		position: relative;
 		z-index: 2;
-		bottom: 8px;
-		left: 50%;
-		width: max-content;
-		max-width: calc(100% - 16px);
 		flex-wrap: wrap;
 		justify-content: center;
-		translate: -50%;
 		transition: opacity 0.12s ease;
 	}
 
@@ -130,6 +123,7 @@
 	}
 
 	.inks {
+		position: absolute;
 		bottom: calc(100% + 10px);
 		left: 50%;
 		translate: -50%;
@@ -150,10 +144,6 @@
 	button[aria-pressed='true'],
 	button[aria-expanded='true'] {
 		background: rgb(from var(--ink) r g b / 0.12);
-	}
-
-	.keep {
-		color: var(--accent);
 	}
 
 	.dot {

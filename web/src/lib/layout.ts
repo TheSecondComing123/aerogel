@@ -8,7 +8,7 @@ const INSET = 12;
 /** How wide someone is beside a shared screen, at most. */
 const BESIDE = 192;
 /** And at least. A name needs that much. */
-const NARROWEST = 96;
+export const NARROWEST = 96;
 
 /** How many others get a tile. With us that is nine. */
 export const SHOWN = 8;

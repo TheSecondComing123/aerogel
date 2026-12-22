@@ -27,6 +27,8 @@ export type Person = {
 	id: string;
 	name: string;
 	video?: Track;
+	/** Their camera is off, and not just late. */
+	off: boolean;
 	muted: boolean;
 	talking: boolean;
 	/** Sends something unencrypted, which we don't take. */
@@ -258,10 +260,10 @@ export class Call {
 		if (this.stage.at !== 'door') return;
 		try {
 			const response = await fetch(`/api/room/${this.id}`);
-			this.crowd = response.ok ? crowd(await response.json(), this.hosting || !!this.#last) : 'join the call';
+			this.crowd = response.ok ? crowd(await response.json(), this.hosting || !!this.#last) : '';
 		} catch (e) {
 			console.error(e);
-			this.crowd = 'join the call';
+			this.crowd = '';
 		}
 	}
 
@@ -704,6 +706,7 @@ export class Call {
 				id: p.identity,
 				name: p.name || 'someone',
 				video: camera?.isMuted ? undefined : camera?.track,
+				off: !camera || camera.isMuted,
 				screen: screen?.track,
 				muted: !p.isMicrophoneEnabled,
 				talking: p.isSpeaking && p.isMicrophoneEnabled,

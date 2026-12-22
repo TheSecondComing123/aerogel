@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import Brand from './Brand.svelte';
 	import Picture, { type Scene } from './Picture.svelte';
 
 	type Props = { title: string; detail?: string; scene: Scene; children: Snippet };
@@ -8,12 +9,7 @@
 
 <!-- What the site says outside of a call: at its door, and after. -->
 <div class="page">
-	<header>
-		<a href="/">
-			<img src="/icon.svg" alt="" />
-			aerogel
-		</a>
-	</header>
+	<header><Brand /></header>
 	<main class="front">
 		<div>
 			<div id="said">
@@ -40,23 +36,6 @@
 		color: var(--quiet);
 	}
 
-	a {
-		display: inline-flex;
-		align-items: center;
-		gap: 8px;
-		border-radius: 5px;
-		color: var(--ink);
-		font-size: 15px;
-		font-weight: 600;
-		letter-spacing: -0.01em;
-		text-decoration: none;
-	}
-
-	img {
-		width: 24px;
-		height: 24px;
-	}
-
 	main {
 		display: grid;
 		grid-template-columns: minmax(0, 27em) minmax(0, clamp(260px, 33vw, 620px));
@@ -69,9 +48,7 @@
 
 	h1 {
 		font-size: clamp(27px, 15px + 1.7vw, 46px);
-		font-weight: 560;
 		line-height: 1.08;
-		letter-spacing: -0.025em;
 		text-wrap: balance;
 	}
 
@@ -89,7 +66,6 @@
 
 		button.main {
 			padding-inline: 16px;
-			font-weight: 500;
 		}
 
 		.acts {

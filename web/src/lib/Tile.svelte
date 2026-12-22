@@ -1,14 +1,18 @@
 <script lang="ts">
 	import more from '@phosphor-icons/core/assets/bold/dots-three-bold.svg?raw';
+	import share from '@phosphor-icons/core/assets/duotone/monitor-arrow-up-duotone.svg?raw';
 	import micOff from '@phosphor-icons/core/assets/fill/microphone-slash-fill.svg?raw';
 	import type { Track } from 'livekit-client';
 	import type { Snippet } from 'svelte';
 	import Icon from './Icon.svelte';
+	import { NARROWEST } from './layout.ts';
 
 	type Props = {
 		/** None for a shared screen. */
 		name?: string;
 		video?: Track;
+		/** Their camera is off, and not just late. */
+		off?: boolean;
 		mirrored?: boolean;
 		muted?: boolean;
 		talking?: boolean;
@@ -16,15 +20,28 @@
 		remove?: () => void;
 		/** Lies over the picture, without the bars beside it. */
 		over?: Snippet<[w: number, h: number]>;
+		/** Goes below the picture, which makes room for it. */
+		under?: Snippet;
+		/** Whose screen it is. */
+		sharer?: string;
 	};
-	let { name, video, mirrored = false, muted = false, talking = false, remove, over }: Props = $props();
+	let { name, video, off = false, mirrored = false, muted = false, talking = false, remove, over, under, sharer }: Props = $props();
 
 	let picture = $state({ w: 0, h: 0 });
 	let tile = $state({ w: 0, h: 0 });
 	// Crop a little to fill the tile, but never cut a phone's upright picture down to a strip.
 	const whole = $derived(!name || picture.h > picture.w !== tile.h > tile.w);
 
-	const scale = $derived(Math.min(tile.w / picture.w, tile.h / picture.h));
+	let foot = $state(0);
+	const room = $derived(under ? tile.h - foot : tile.h);
+	const scale = $derived(Math.min(tile.w / picture.w, room / picture.h));
+	/** What a whole picture leaves free beside it and below, where its name mustn't be. As in the app. */
+	const bars = $derived.by(() => {
+		if (!video || !whole || !picture.w) return { x: 0, y: 0 };
+		const w = picture.w * scale;
+		// Too narrow to read a name in.
+		return { x: w < NARROWEST ? 0 : (tile.w - w) / 2, y: (tile.h - picture.h * scale) / 2 };
+	});
 
 	let menu = $state<HTMLElement>();
 	function offer(x: number, y: number) {
@@ -60,17 +77,31 @@
 {/snippet}
 
 <!-- svelte-ignore a11y_no_static_element_interactions (the name does the same) -->
-<div class="tile" oncontextmenu={byRightClick} bind:clientWidth={tile.w} bind:clientHeight={tile.h}>
+<div
+	class={['tile', { off: off && !track, screen: !name }]}
+	style:--x="{bars.x}px"
+	style:--y="{bars.y}px"
+	oncontextmenu={byRightClick}
+	bind:clientWidth={tile.w}
+	bind:clientHeight={tile.h}
+>
 	{#if track}
 		<video
 			{@attach show(track)}
 			class={{ mirrored, whole }}
+			style:height="{room}px"
 			muted
 			playsinline
 			onresize={(e) => (picture = { w: e.currentTarget.videoWidth, h: e.currentTarget.videoHeight })}
 		></video>
 		{#if over && picture.w}
-			<div class="over" style:width="{picture.w * scale}px" style:height="{picture.h * scale}px">{@render over(picture.w * scale, picture.h * scale)}</div>
+			<div class="over" style:width="{picture.w * scale}px" style:height="{picture.h * scale}px" style:top="{(room - picture.h * scale) / 2}px">
+				{@render over(picture.w * scale, picture.h * scale)}
+				{#if sharer}<span class="name shared"><Icon svg={share} /><span class="text">{sharer}</span></span>{/if}
+			</div>
+		{/if}
+		{#if under}
+			<div class="under" style:top="{(room + picture.h * scale) / 2}px" bind:clientHeight={foot}>{@render under()}</div>
 		{/if}
 	{/if}
 	{#if name && remove}
@@ -89,7 +120,12 @@
 		width: 100%;
 		height: 100%;
 		overflow: hidden;
-		background: #4d5b6b;
+		background: var(--tile);
+		container-type: size;
+	}
+
+	.screen {
+		background: none;
 	}
 
 	video {
@@ -101,7 +137,6 @@
 
 	video.whole {
 		object-fit: contain;
-		background: var(--base);
 	}
 
 	video.mirrored {
@@ -110,15 +145,23 @@
 
 	.over {
 		position: absolute;
-		inset: 0;
-		margin: auto;
+		inset-inline: 0;
+		margin-inline: auto;
+	}
+
+	.under {
+		position: absolute;
+		inset-inline: 0;
+		display: flex;
+		justify-content: center;
+		padding: 8px;
 	}
 
 	.name {
 		position: absolute;
-		left: 8px;
-		bottom: 8px;
-		max-width: calc(100% - 16px);
+		left: calc(var(--x) + 8px);
+		bottom: calc(var(--y) + 8px);
+		max-width: calc(100% - 2 * var(--x) - 16px);
 		display: flex;
 		align-items: center;
 		gap: 5px;
@@ -130,8 +173,47 @@
 
 	.name.talking {
 		background: var(--accent);
-		color: var(--base);
-		font-weight: 700;
+		color: var(--dark);
+		font-weight: 850;
+	}
+
+	.shared {
+		left: 8px;
+		bottom: 8px;
+		max-width: calc(100% - 16px);
+		pointer-events: none;
+	}
+
+	.shared :global(svg) {
+		color: var(--leave);
+	}
+
+	/* Without a picture the name takes its place. */
+	.off .name {
+		inset: 50% auto auto 50%;
+		translate: -50% -50%;
+		width: max-content;
+		gap: 0.25em;
+		background: none;
+		font-size: clamp(15px, 16.7cqh, 56px);
+		font-weight: 400;
+		line-height: 1.25;
+	}
+
+	.off .name :global(svg) {
+		width: max(17px, 0.7em);
+		height: max(17px, 0.7em);
+	}
+
+	@container (min-height: 96px) {
+		.off .name {
+			font-weight: 250;
+		}
+	}
+
+	.off .name.talking {
+		color: var(--accent);
+		font-weight: 850;
 	}
 
 	button.name {
@@ -139,7 +221,7 @@
 		justify-content: start;
 	}
 
-	button.name:not(.talking):hover {
+	.tile:not(.off) button.name:not(.talking):hover {
 		background: rgb(from var(--label) r g b / 0.9);
 	}
 

@@ -27,7 +27,7 @@ async function open(url: string, height = 600) {
 	page.setDefaultTimeout(9000);
 	page.on('pageerror', (e) => errors.push(String(e)));
 	await page.goto(url);
-	await page.locator('.word', { hasText: 'mute' }).waitFor();
+	await page.locator('.mic', { hasText: 'mute' }).waitFor();
 	return page;
 }
 
@@ -40,8 +40,8 @@ async function join(url: string, name: string, height?: number) {
 }
 
 const click = (page: Page, name: string) => page.locator('button', { hasText: name }).click();
-const word = (page: Page) => page.locator('.word').innerText();
-const says = (page: Page, text: string) => page.locator('.word', { hasText: new RegExp(`^\\s*${text}\\s*$`) }).waitFor();
+const word = (page: Page) => page.locator('.mic > button:first-child').innerText();
+const says = (page: Page, text: string) => page.locator('.mic > button:first-child', { hasText: new RegExp(`^\\s*${text}\\s*$`) }).waitFor();
 const draft = (page: Page) => page.inputValue('aside input');
 
 /** Shares a wide picture, not the real screen. */
@@ -224,7 +224,7 @@ test('the buttons hold still', async () => {
 	await ana.locator('.bar button', { hasText: 'locked' }).waitFor();
 	assert.deepEqual(await places(), was);
 	await share(ben);
-	await ana.locator('.note', { hasText: 'Ben is sharing' }).waitFor();
+	await ana.locator('.note', { hasText: 'Ben is sharing' }).waitFor({ state: 'attached' });
 	assert.deepEqual(await places(), was);
 	await Promise.all([ana.context().close(), ben.context().close()]);
 });
@@ -251,7 +251,7 @@ test('what we draw with can be picked, and lines can stay', async () => {
 	await Promise.all([ana, ben].map((page) => page.locator('.place .name').nth(1).waitFor()));
 	assert.equal(await ana.locator('.tools').count(), 0);
 	await share(ben);
-	await Promise.all([ana, ben].map((page) => page.locator('.over svg').waitFor()));
+	await Promise.all([ana, ben].map((page) => page.locator('.over svg[role=presentation]').waitFor()));
 
 	await click(ana, 'chat');
 	await ana.keyboard.type('hi');
@@ -322,7 +322,7 @@ test('everyone can draw on a shared screen', async () => {
 	const all = [ana, ben, cleo];
 	await Promise.all(all.map((page) => page.locator('.place .name').nth(2).waitFor()));
 	await share(ben);
-	await Promise.all(all.map((page) => page.locator('.over svg').waitFor()));
+	await Promise.all(all.map((page) => page.locator('.over svg[role=presentation]').waitFor()));
 	const wide = (await ana.locator('.over').boundingBox())!.width;
 	await click(ana, 'chat');
 	await ana.waitForFunction((wide) => document.querySelector('.over')!.clientWidth < wide - 50, wide);
@@ -405,7 +405,7 @@ test('the door says who is there', async () => {
 	const says = async (text: string) => {
 		// Coming back to the tab looks again.
 		await ben.evaluate(() => dispatchEvent(new Event('focus')));
-		await ben.locator('.door h1', { hasText: text }).waitFor();
+		await ben.locator('.door .title p', { hasText: text }).waitFor();
 	};
 	await says("nobody's here yet");
 	const top = (await ben.locator('.mirror').boundingBox())!.y;
@@ -496,7 +496,7 @@ test('whoever starts a call in the browser can lock it and remove people', async
 
 	// Nor is it in the way of someone who was in, and only of them.
 	const back = async (page: Page) => {
-		await page.locator('.word', { hasText: 'mute' }).waitFor();
+		await page.locator('.mic', { hasText: 'mute' }).waitFor();
 		await page.keyboard.press('Enter');
 	};
 	await eve.reload();
@@ -513,7 +513,7 @@ test('whoever starts a call in the browser can lock it and remove people', async
 
 	// The lock is not in the way of the one who can open it.
 	await ana.reload();
-	await ana.locator('.word', { hasText: 'mute' }).waitFor();
+	await ana.locator('.mic', { hasText: 'mute' }).waitFor();
 	await ana.fill('#name', 'Ana');
 	await ana.keyboard.press('Enter');
 	await ana.locator('.bar button', { hasText: 'locked' }).waitFor();
@@ -526,7 +526,7 @@ test('a call starts from the front page, and another once it is over', async () 
 	page.on('pageerror', (e) => errors.push(String(e)));
 	page.setDefaultTimeout(9000);
 	const enter = async () => {
-		await page.locator('.word', { hasText: 'mute' }).waitFor();
+		await page.locator('.mic', { hasText: 'mute' }).waitFor();
 		await page.fill('#name', 'Ana');
 		await page.keyboard.press('Enter');
 		await page.locator('.rows button', { hasText: 'lock the call' }).waitFor({ state: 'attached' });
@@ -553,7 +553,7 @@ test('a call starts from the front page, and another once it is over', async () 
 
 	// From someone else's call it leads to ours.
 	await page.goto(link());
-	await page.locator('.word', { hasText: 'mute' }).waitFor();
+	await page.locator('.mic', { hasText: 'mute' }).waitFor();
 	await page.fill('#name', 'Ana');
 	await page.keyboard.press('Enter');
 	await page.locator('.bar').waitFor();
@@ -576,14 +576,14 @@ test('a call starts from the front page, and another once it is over', async () 
 	await page.locator('#problem', { hasText: 'the end of that link is missing' }).waitFor();
 	await paste(`here you go: ${first}`);
 	await page.waitForURL(first);
-	await page.locator('.word', { hasText: 'mute' }).waitFor();
+	await page.locator('.mic', { hasText: 'mute' }).waitFor();
 
 	// The same page says so when the link it was opened with is cut off.
 	await page.goto(SITE);
 	await page.goto(first.split('#')[0]);
 	await page.locator('h1', { hasText: 'this link is cut off' }).waitFor();
 	await paste(first);
-	await page.locator('.word', { hasText: 'mute' }).waitFor();
+	await page.locator('.mic', { hasText: 'mute' }).waitFor();
 	await context.close();
 });
 

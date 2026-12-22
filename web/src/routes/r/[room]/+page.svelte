@@ -9,6 +9,7 @@
 	import cameraOff from '@phosphor-icons/core/assets/duotone/video-camera-slash-duotone.svg?raw';
 	import { untrack } from 'svelte';
 	import { Call } from '#lib/call.svelte.ts';
+	import Brand from '#lib/Brand.svelte';
 	import Chat from '#lib/Chat.svelte';
 	import Drawing from '#lib/Drawing.svelte';
 	import Front from '#lib/Front.svelte';
@@ -75,13 +76,16 @@
 		call?.failed ??
 			call?.mismatch ??
 			(call?.sharing
-				? "you're sharing your screen"
+				? "you're sharing"
 				: call?.sharer
 					? `${call.sharer.name} is sharing`
 					: call?.shut
 						? 'locked'
 						: '')
 	);
+
+	/** Whether that is to be seen elsewhere too. */
+	const shown = $derived(!call?.failed && !call?.mismatch && !call?.sharing && !!(call?.sharer || call?.shut));
 
 	const onMac = navigator.platform.startsWith('Mac') && navigator.maxTouchPoints === 0;
 	const inApp = $derived(`aerogel://${location.host}/r/${params.room}${hash}`);
@@ -144,13 +148,10 @@
 />
 
 {#snippet switches(call: Call)}
-	<span class="switch">
-	<button type="button" class={{ off: !call.micOn, on: call.held }} disabled={!call.mic} onclick={() => call.toggleMic()}>
+	<span class="switch mic">
+	<button type="button" class={{ off: !call.micOn, talking: call.held }} disabled={!call.mic} onclick={() => call.toggleMic()}>
 		<Icon svg={call.micOn ? mic : micOff} />
-		<!-- As wide as its longest word, so the bar holds still when it changes. -->
-		<span class="word" data-longest={call.mic && 'unmute'}>
-			{!call.mic ? (call.starting ? 'starting' : 'no mic') : !call.micOn ? 'unmute' : call.held ? 'talking' : 'mute'}
-		</span>
+		{!call.mic ? (call.starting ? 'starting' : 'no mic') : !call.micOn ? 'unmute' : call.held ? 'talking' : 'mute'}
 	</button>
 	<Devices {call} label="microphone and speaker" kinds={['audioinput', 'audiooutput']} />
 	</span>
@@ -195,7 +196,7 @@
 		<div class="stage" bind:clientWidth={size.w} bind:clientHeight={size.h}>
 			{#if call.shown}
 				<div class="place" style:width="{screen.w}px" style:height="{screen.h}px">
-					<Tile video={call.shown.track}>
+					<Tile video={call.shown.track} sharer={call.sharing ? undefined : call.sharer?.name}>
 						{#snippet over(w, h)}
 							{#key call.shown?.id}
 								<Drawing
@@ -207,8 +208,8 @@
 								/>
 							{/key}
 						{/snippet}
+						{#snippet under()}<Tools {call} />{/snippet}
 					</Tile>
-					<Tools {call} />
 				</div>
 			{/if}
 			{#each seats as { x, y, w, h, person } (person?.id ?? 'us')}
@@ -222,6 +223,7 @@
 						<Tile
 							name={person.name}
 							video={person.video}
+							off={person.off}
 							muted={person.muted}
 							talking={person.talking}
 							remove={call.hosting ? () => call.remove(person) : undefined}
@@ -231,6 +233,7 @@
 							name="you"
 							mirrored
 							video={call.cameraOn ? call.camera : undefined}
+							off={!call.cameraOn}
 							muted={!call.micOn}
 							talking={call.talking}
 						/>
@@ -238,7 +241,7 @@
 				</div>
 			{/each}
 			{#if call.stage.back && !call.others.length}
-				<div class="alone">
+				<div class={['alone', { higher: call.shown }]}>
 					<div>
 						<h1>{call.met ? 'everyone left' : "you're the only one here"}</h1>
 						<p>{call.shut ? 'the call is locked, so nobody new can join.' : 'anyone with the link can join.'}</p>
@@ -254,11 +257,11 @@
 		<div class="bar">
 			<!-- Always here, so screen readers notice when it starts to say something. -->
 			<span class="note" role="status">
-				<!-- Everyone else sees the lock on its button. -->
-				<span class={{ loud: call.stage.back && call.sharing && !call.failed && !call.mismatch, hidden: call.stage.back && word === 'locked' }}>
+				<!-- Everyone else sees the lock on its button, and who shares on their screen. -->
+				<span class={{ loud: call.stage.back && call.sharing && !call.failed && !call.mismatch, hidden: call.stage.back && shown }}>
 					{call.stage.back ? word : 'reconnecting'}
 				</span>
-				{#if call.stage.back && (!word || word === 'locked') && call.mic && !call.micOn}<span class="hint">hold space to talk</span>{/if}
+				{#if call.stage.back && (!word || shown) && call.mic && !call.micOn}<span class="hint">hold space to talk</span>{/if}
 			</span>
 			<div class="buttons">
 			<span class="hidden" role="status">{unread > 0 ? 'new message in the chat' : ''}</span>
@@ -267,30 +270,35 @@
 			{/if}
 			{@render switches(call)}
 			{#if call.canShare}
-				<button class={{ sharing: call.sharing }} disabled={!!call.sharer && !call.sharing} onclick={() => call.toggleShare()}>
+				<button class={{ off: call.sharing }} disabled={!!call.sharer && !call.sharing} onclick={() => call.toggleShare()}>
 					<Icon svg={share} />
 					{call.sharing ? 'stop sharing' : 'share'}
 				</button>
 			{/if}
 			<button class={{ on: chatting }} aria-expanded={chatting} onclick={() => (chatting = !chatting)}>
 				<Icon svg={chat} />
-				chat
+				<span class="longest" data-longest="chat">chat</span>
 				{#if unread > 0}<span class="count">{unread > 99 ? '99+' : unread}</span>{/if}
 			</button>
 			<Invite {call} />
-			<button class="leave" onclick={() => call.leave()}><Icon svg={leave} /> leave</button>
+			<button class="end" onclick={() => call.leave()}><Icon svg={leave} /> leave</button>
 			</div>
 			<span class="more">{call.others.length > others ? `+${call.others.length - others} more` : ''}</span>
 		</div>
 	</main>
 {:else}
 	<main class="door">
-		<h1 role="status">{#if call.crowd}<span>{call.crowd}</span>{/if}</h1>
+		<header><Brand /></header>
+		<div class="title">
+			<h1>{call.hosting ? 'start a call' : 'join the call'}</h1>
+			<p class="quiet" role="status">{#if call.crowd}<span>{call.crowd}</span>{/if}</p>
+		</div>
 		<div class="mirror">
 			<Tile
 				name={name.trim() || 'you'}
 				mirrored
 				video={call.cameraOn ? call.camera : undefined}
+				off={!call.cameraOn && !call.starting}
 				muted={!call.micOn}
 			/>
 		</div>
@@ -317,19 +325,36 @@
 		min-height: 100dvh;
 		width: min(100%, 460px);
 		margin: auto;
-		padding: 24px;
+		padding: 64px 24px 24px;
 		display: flex;
 		flex-direction: column;
 		justify-content: center;
 		gap: 10px;
 	}
 
-	/* Its line is there before its words. */
-	.door h1 {
-		min-height: 1.4em;
+	.door header {
+		position: absolute;
+		inset: 0 auto auto 0;
+		padding: 16px 24px;
 	}
 
-	.door h1 span {
+	.title {
+		display: flex;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 12px;
+	}
+
+	.title h1 {
+		font-size: clamp(26px, 8.5vw, 34px);
+		white-space: nowrap;
+	}
+
+	.title p {
+		white-space: nowrap;
+	}
+
+	.title span {
 		display: block;
 		transition: opacity 200ms;
 
@@ -341,7 +366,6 @@
 	.mirror {
 		aspect-ratio: 16 / 9;
 		overflow: hidden;
-		border-radius: 5px;
 	}
 
 	.switches {
@@ -353,6 +377,11 @@
 
 	.switch {
 		display: inline-flex;
+	}
+
+	/* As wide as with its longest word, so the bar holds still when it changes. */
+	.mic {
+		min-width: 8.1em;
 	}
 
 	form {
@@ -380,9 +409,9 @@
 		background: none;
 	}
 
-	/* On its border, not a second line around it. */
-	input:focus-visible {
-		outline-offset: -1px;
+	input:user-invalid {
+		border-color: var(--leave);
+		outline-color: var(--leave);
 	}
 
 	/* Safari zooms the page into smaller inputs. */
@@ -407,7 +436,7 @@
 			align-self: center;
 		}
 
-		.door > :not(.mirror) {
+		.door > :not(.mirror, header) {
 			grid-column: 2;
 		}
 	}
@@ -469,8 +498,15 @@
 		}
 	}
 
+	/* Clear of the drawing tools too. */
+	.alone.higher {
+		bottom: 76px;
+	}
+
 	.alone h1 {
 		font-size: 15px;
+		font-weight: 500;
+		letter-spacing: 0;
 	}
 
 	/* The words get the sides, so the buttons hold still when they change. */
@@ -490,17 +526,22 @@
 		gap: 2px 8px;
 	}
 
+	@media (pointer: coarse) {
+		.buttons {
+			padding-bottom: 6px;
+		}
+	}
+
 	.count {
 		min-width: 18px;
 		padding: 0 5px;
 		border-radius: 4px;
-		background: var(--accent);
-		color: var(--base);
+		background: var(--ink);
+		color: var(--dark);
 		font-size: 12px;
 		font-weight: 600;
 	}
 
-	.word,
 	.longest {
 		display: inline-grid;
 		text-align: left;
@@ -510,16 +551,24 @@
 		text-align: center;
 	}
 
-	.word::after,
 	.longest::after {
 		content: attr(data-longest) / '';
 		height: 0;
 		overflow: hidden;
+		font-weight: 850;
 	}
 
-	.sharing,
 	.on {
+		font-weight: 850;
+	}
+
+	.talking {
 		color: var(--accent);
+		font-weight: 850;
+	}
+
+	.end {
+		margin-left: 8px;
 	}
 
 	.note,
@@ -529,10 +578,7 @@
 	}
 
 	.loud {
-		padding: 3px 10px 4px;
-		border-radius: 4px;
-		background: var(--accent);
-		color: var(--base);
+		color: var(--ink);
 		font-weight: 600;
 	}
 
@@ -553,7 +599,11 @@
 			text-align: center;
 		}
 
-		.note:not(:has(span:not(:empty, .hint))),
+		/* Still read out by a screen reader. */
+		.note:not(:has(span:not(:empty, .hint, .hidden))) {
+			position: absolute;
+		}
+
 		.more:empty {
 			display: none;
 		}
