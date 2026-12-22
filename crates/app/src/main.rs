@@ -1526,10 +1526,10 @@ fn fit(frame: &CVPixelBuffer, tile: Size<Pixels>) -> ObjectFit {
     }
 }
 
-/// Where calls of our own are.
+/// Where calls of our own are: AEROGEL_HOST now, or else when this was built.
 fn host() -> String {
-    // ponytail: the dev server until there is a public one to name here.
-    std::env::var("AEROGEL_HOST").unwrap_or_else(|_| "localhost:5173".into())
+    let built = option_env!("AEROGEL_HOST").unwrap_or("localhost:5173");
+    std::env::var("AEROGEL_HOST").unwrap_or_else(|_| built.into())
 }
 
 fn main() {
