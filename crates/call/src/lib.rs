@@ -602,13 +602,17 @@ async fn run(
     let mut state = State::Connected;
     tx.send(Event::State(state.clone())).ok();
     // People already in the room come with the join, not as events. Oldest first, as for those to come.
+    let mut rules = Rules::read(&room.metadata());
     let mut here: Vec<_> = room.remote_participants().into_values().collect();
     here.sort_by_key(|participant| participant.joined_at());
     for participant in &here {
+        if host.is_some() && rules.unwelcome(participant.identity().as_str()) {
+            order(&host, Order::Remove(participant.identity().to_string()));
+            continue;
+        }
         joined(participant, &tx);
         take(participant, sealed, &tx);
     }
-    let mut rules = Rules::read(&room.metadata());
     tx.send(Event::Shut(rules.locked)).ok();
     let camera = LocalVideoTrack::create_video_track("camera", RtcVideoSource::Native(source));
     if !join.camera {
@@ -655,9 +659,8 @@ async fn run(
                     tx.send(Event::Shut(rules.locked)).ok();
                     continue;
                 }
-                // Someone removed can still have a token that works for a few minutes.
                 Some(RoomEvent::ParticipantConnected(p))
-                    if host.is_some() && rules.removed.contains(&p.identity().to_string()) =>
+                    if host.is_some() && rules.unwelcome(p.identity().as_str()) =>
                 {
                     order(&host, Order::Remove(p.identity().to_string()));
                     continue;
@@ -775,11 +778,19 @@ async fn run(
 struct Rules {
     locked: bool,
     removed: Vec<String>,
+    inside: Vec<String>,
 }
 
 impl Rules {
     fn read(metadata: &str) -> Self {
         serde_json::from_str(metadata).unwrap_or_default()
+    }
+
+    /// Someone who was removed, or came past the lock. A token still works for a few minutes
+    /// after the site would refuse a new one.
+    fn unwelcome(&self, id: &str) -> bool {
+        let here = |list: &[String]| list.iter().any(|other| other == id);
+        here(&self.removed) || self.locked && !here(&self.inside)
     }
 }
 

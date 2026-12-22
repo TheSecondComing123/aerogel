@@ -9,9 +9,10 @@ export function roomOf(secret: string): string {
 	return createHash('sha256').update(secret).digest('hex').slice(0, 20);
 }
 
-/** Why someone can't come in. `before` is who they were in this call, if they were in it. */
+/** Why someone can't come in. `before` is who an earlier token made them, if they have one. */
 export function refusal(door: Door, before: string | undefined, host: boolean) {
 	if (host) return;
 	if (before && door.removed.includes(before)) return { status: 403, message: 'you were removed' };
-	if (door.locked && !before) return { status: 423, message: 'the call is locked' };
+	// A token alone doesn't mean they were in it: anyone can ask for a spare one before the lock.
+	if (door.locked && !(before && door.inside.includes(before))) return { status: 423, message: 'the call is locked' };
 }

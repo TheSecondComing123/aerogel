@@ -2,13 +2,13 @@ import { dev } from '$app/env';
 import { LIVEKIT_URL } from '$app/env/private';
 import { error } from '@sveltejs/kit';
 import type { Handle } from '@sveltejs/kit/hooks';
-import { limiter } from '#lib/limit.ts';
+import { limiter, network } from '#lib/limit.ts';
 
 // A school can share one address, so not too few.
 const tooMany = limiter(30, 60_000);
 
 export const handle: Handle = async ({ event, resolve }) => {
-	if (!dev && event.url.pathname.startsWith('/api/') && tooMany(event.getClientAddress()))
+	if (!dev && event.url.pathname.startsWith('/api/') && tooMany(network(event.getClientAddress())))
 		error(429, 'too many tries. wait a minute.');
 	const response = await resolve(event);
 	response.headers.set('referrer-policy', 'no-referrer');

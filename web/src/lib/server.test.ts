@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readDoor } from './door.ts';
 import { refusal, roomOf } from './entry.ts';
-import { limiter } from './limit.ts';
+import { limiter, network } from './limit.ts';
 import { ROOM } from './link.ts';
 
 test('a secret names one room, the same as in the app', () => {
@@ -12,17 +12,27 @@ test('a secret names one room, the same as in the app', () => {
 });
 
 test('a locked call takes back its own people and nobody new', () => {
-	const door = { locked: true, removed: ['mallory'] };
+	const door = { locked: true, removed: ['mallory'], inside: ['maya', 'mallory'] };
 	assert.equal(refusal(door, undefined, false)?.status, 423);
 	assert.equal(refusal(door, 'maya', false), undefined);
+	// A token asked for before the lock and never used.
+	assert.equal(refusal(door, 'spare', false)?.status, 423);
 	assert.equal(refusal(door, 'mallory', false)?.status, 403);
 	assert.equal(refusal(door, undefined, true), undefined);
 	assert.equal(refusal(readDoor(''), undefined, false), undefined);
 });
 
 test('nonsense in the metadata is an open door', () => {
-	assert.deepEqual(readDoor('{'), { locked: false, removed: [] });
-	assert.deepEqual(readDoor('{"locked":1,"removed":3}'), { locked: false, removed: [] });
+	assert.deepEqual(readDoor('{'), { locked: false, removed: [], inside: [] });
+	assert.deepEqual(readDoor('{"locked":1,"removed":3}'), { locked: false, removed: [], inside: [] });
+});
+
+test('an IPv6 connection counts as one, whichever of its addresses it uses', () => {
+	assert.equal(network('2001:db8:1:2:3:4:5:6'), '2001:db8:1:2');
+	assert.equal(network('2001:db8::6'), '2001:db8:0:0');
+	assert.equal(network('::1'), '0:0:0:0');
+	assert.equal(network('::ffff:192.0.2.1'), '::ffff:192.0.2.1');
+	assert.equal(network('192.0.2.1'), '192.0.2.1');
 });
 
 test('too many from one address, until they are old', () => {
