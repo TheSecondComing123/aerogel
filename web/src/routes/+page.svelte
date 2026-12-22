@@ -25,7 +25,7 @@
 	<div class="acts"><Start text="start a call" main /></div>
 	{#if ours}
 		<p class="ours">
-			<span role="status">{done || 'your link is always the same.'}</span>
+			<span role="status">{done || 'your link stays the same.'}</span>
 			<button onclick={copy}>copy it</button>
 			<button onclick={change}>get a new one</button>
 		</p>

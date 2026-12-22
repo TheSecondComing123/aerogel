@@ -223,7 +223,7 @@ impl Stage {
                         .flex()
                         .gap(px(5.))
                         .text_color(theme.quiet)
-                        .child("your link is always the same.")
+                        .child("your link stays the same.")
                         .child(
                             link("renew", "get a new one")
                                 .on_click(cx.listener(|this, _, window, cx| this.renew(window, cx))),
