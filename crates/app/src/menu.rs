@@ -7,7 +7,7 @@ use crate::{Device, Stage, host};
 actions!(
     aerogel,
     [
-        Hide, HideOthers, ShowAll, Quit, ToggleMic, ToggleCamera, NewCall, NewLink, CopyInvite, Fold, Chime, ShareScreen, LockCall, Leave, Minimize, Zoom,
+        CheckForUpdates, Hide, HideOthers, ShowAll, Quit, ToggleMic, ToggleCamera, NewCall, NewLink, CopyInvite, Fold, Chime, ShareScreen, LockCall, Leave, Minimize, Zoom,
         FullScreen, Close
     ]
 );
@@ -42,6 +42,7 @@ pub fn install(stage: &Entity<Stage>, window: AnyWindowHandle, cx: &mut App) {
         KeyBinding::new("cmd-w", Close, None),
     ]);
 
+    cx.on_action(|_: &CheckForUpdates, cx| cx.open_url(concat!(env!("CARGO_PKG_REPOSITORY"), "/releases")));
     cx.on_action(|_: &Hide, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
@@ -173,6 +174,9 @@ fn menus(look: Look) -> [Menu; 4] {
     let camera = if look.camera == Device::Off { "Start Camera" } else { "Stop Camera" };
     [
         Menu::new("Aerogel").items([
+            MenuItem::action(concat!("Version ", env!("CARGO_PKG_VERSION")), CheckForUpdates).disabled(true),
+            MenuItem::action("Check for Updates…", CheckForUpdates),
+            MenuItem::separator(),
             MenuItem::action("Hide Aerogel", Hide),
             MenuItem::action("Hide Others", HideOthers),
             MenuItem::action("Show All", ShowAll),

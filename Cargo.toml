@@ -5,6 +5,7 @@ resolver = "3"
 [workspace.package]
 edition = "2024"
 license = "GPL-3.0-or-later"
+repository = "https://github.com/TheSecondComing123/aerogel"
 
 [workspace.dependencies]
 # A local gpui at ae35287 plus two changes (branch aerogel): adding a variable font no longer
