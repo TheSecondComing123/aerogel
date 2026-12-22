@@ -665,6 +665,13 @@ async fn run(
                     order(&host, Order::Remove(p.identity().to_string()));
                     continue;
                 }
+                // Stopped while it was being sent again after a reconnect.
+                Some(RoomEvent::LocalTrackRepublished { publication, participant, .. })
+                    if publication.source() == TrackSource::Screenshare && share.is_none() =>
+                {
+                    tokio::spawn(async move { participant.unpublish_track(&publication.sid()).await.ok() });
+                    continue;
+                }
                 Some(event) => match handle(event, &tx, &mut tasks, sealed, started) {
                     Some(input) => input,
                     None => continue,
@@ -865,10 +872,13 @@ fn publish_share(
             ..Default::default()
         };
         let us = room.local_participant();
-        match us.publish_track(LocalTrack::Video(track), options).await {
-            Ok(sent) => {
+        match us.publish_track(LocalTrack::Video(track.clone()), options).await {
+            Ok(_) => {
                 stopped.await.ok();
-                us.unpublish_track(&sent.sid()).await.ok();
+                // The track's own, which changes when the SDK sends everything again after a reconnect.
+                if let Err(e) = us.unpublish_track(&track.sid()).await {
+                    eprintln!("unpublish screen: {e}");
+                }
             }
             Err(e) => {
                 eprintln!("publish screen: {e}");
