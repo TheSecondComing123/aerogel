@@ -8,6 +8,8 @@ The world's fastest and lightest video call platform. Open it and you're in: no 
 - Start a call from the browser too, and lock it or remove people as its host
 - A link of your own that stays the same, so people can keep it, until you get a new one
 - Speaking shown in type: the speaker's name gets heavier as they talk, instead of a ring around their face
+- Blur or change what's behind you, with macOS's own effects (in the app, on Macs that have them)
+- Get back to the last few calls you were in; the list stays on your device
 - Share a screen or a window, sharp enough to read, with a small bar over your other apps to mute, change it or stop, and draw on it together: pen, highlighter, arrows and boxes that fade by themselves, or stay until you clear them
 - Chat that lasts as long as the call, with LaTeX
 - Whoever starts a call can lock it and remove people
