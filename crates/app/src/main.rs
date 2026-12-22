@@ -776,6 +776,7 @@ impl Stage {
             .absolute()
             .left(px(8.))
             .bottom(px(8.))
+            .max_w(bounds.size.width - px(16.))
             .flex()
             .items_center()
             .gap(px(5.))
@@ -790,7 +791,7 @@ impl Stage {
             .when(mic_off, |label| {
                 label.child(icon(icon::MIC_OFF_SMALL, theme.name + 2., ink))
             })
-            .child(tile.name.clone());
+            .child(div().min_w_0().truncate().child(tile.name.clone()));
         let cell = match &tile.frame {
             Some(frame) => cell.child(
                 surface(frame.clone())
@@ -899,7 +900,7 @@ impl Stage {
             ),
             Reason::Removed => (
                 "you were removed",
-                "the call was closed, or this name joined from somewhere else.".into(),
+                "or the call was closed.".into(),
                 None,
             ),
             Reason::JoinFailed(why) => ("couldn't join", why.to_string(), Some("try again")),
@@ -937,9 +938,16 @@ impl Stage {
                             .on_click(cx.listener(|this, _, _, cx| this.rejoin(cx)))
                     }))
                     .child(
-                        button("close", "close")
-                            // Lines its word up with the ones above when it is alone.
+                        button("new", "new call")
+                            // Lines its word up with the ones above when it is first.
                             .when(again.is_none(), |button| button.ml(px(-12.)))
+                            .hover(|button| button.bg(Rgba { a: 0.08, ..theme.ink }))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.wait_at(Link::fresh(&host()), true, window, cx)
+                            })),
+                    )
+                    .child(
+                        button("close", "close")
                             .hover(|button| button.bg(Rgba { a: 0.08, ..theme.ink }))
                             .on_click(|_, window, _| window.remove_window()),
                     ),
@@ -1155,6 +1163,7 @@ fn main() {
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     window_background: theme.appearance(),
+                    window_min_size: Some(size(px(520.), px(400.))),
                     show: !hidden(),
                     focus: !hidden(),
                     titlebar: Some(TitlebarOptions {

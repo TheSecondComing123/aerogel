@@ -1,11 +1,11 @@
 //! The screen before a call: how we look, which devices, and under what name.
-use gpui::{Context, FontWeight, IntoElement, Rgba, Window, div, prelude::*, px, size};
+use gpui::{Context, FontWeight, IntoElement, PromptButton, Rgba, Window, div, prelude::*, px, size};
 
 use crate::field::{self, field};
 use crate::link::Link;
 use crate::motion::Motion;
 use crate::theme::Edge;
-use crate::{Stage, layout};
+use crate::{Device, Stage, layout};
 
 /// As many letters as the site takes.
 pub const LONGEST_NAME: usize = 40;
@@ -28,8 +28,15 @@ impl Stage {
     pub fn visit(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         window.activate_window();
         let Some(link) = Link::read(text) else {
-            self.trouble = Some("that isn't a whole call link. copy it again.");
-            return cx.notify();
+            if self.in_call() {
+                let detail = Some("Copy the whole link and open it again.");
+                let level = gpui::PromptLevel::Info;
+                drop(window.prompt(level, "That isn't a whole call link", detail, &["OK"], cx));
+            } else {
+                self.trouble = Some("that isn't a whole call link. copy it again.");
+                cx.notify();
+            }
+            return;
         };
         if !self.in_call() {
             return self.wait_at(link, false, window, cx);
@@ -41,7 +48,7 @@ impl Stage {
             gpui::PromptLevel::Info,
             "Leave this call?",
             Some("The link you opened is for another one."),
-            &["Leave", "Stay"],
+            &[PromptButton::new("Leave"), PromptButton::cancel("Stay")],
             cx,
         );
         cx.spawn_in(window, async move |this, cx| {
@@ -78,6 +85,17 @@ impl Stage {
         self.me.motion = Some(Motion::at(from));
         self.room = (size(window.width, window.height - px(theme.header + theme.bar)), px(theme.gap));
         self.stir(cx);
+    }
+
+    /// What to do about a microphone or camera we can't use.
+    fn missing(&self) -> Option<&'static str> {
+        let gone = |device| device == Device::Unavailable;
+        match (gone(self.mic), gone(self.camera)) {
+            (false, false) => None,
+            (true, false) => Some("no mic? allow it in System Settings, under Privacy & Security."),
+            (false, true) => Some("no camera? allow it in System Settings, under Privacy & Security."),
+            (true, true) => Some("no mic or camera? allow them in System Settings, under Privacy & Security."),
+        }
     }
 
     pub fn door(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -122,6 +140,7 @@ impl Stage {
                     .ml(px(-10.))
                     .children(self.switches(window, cx)),
             )
+            .children(self.missing().map(|what| div().mt(px(4.)).text_color(theme.quiet).child(what)))
             .child(div().mt(px(14.)).text_color(theme.quiet).child("your name"))
             .child(
                 div()
