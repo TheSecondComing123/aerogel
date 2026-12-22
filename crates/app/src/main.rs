@@ -469,7 +469,8 @@ fn hidden() -> bool {
 }
 
 /// Draws the window to AEROGEL_SHOT after AEROGEL_SHOT_AFTER seconds, then quits. Draws it
-/// itself, because GPUI doesn't paint a window that isn't visible.
+/// itself, because GPUI doesn't paint a window that isn't visible. AEROGEL_SHOT_BURST takes that
+/// many more, one after another, to see motion.
 #[cfg(feature = "shot")]
 fn shot(window: &mut Window, cx: &mut App) {
     let Ok(path) = std::env::var("AEROGEL_SHOT") else {
@@ -491,9 +492,19 @@ fn shot(window: &mut Window, cx: &mut App) {
                 window.refresh();
                 window.draw(cx).clear(cx);
                 save(&path, window);
-                cx.quit();
             })
             .unwrap();
+            let burst = std::env::var("AEROGEL_SHOT_BURST").map_or(0, |s| s.parse().unwrap());
+            for n in 1..=burst {
+                cx.background_executor().timer(Duration::from_millis(16)).await;
+                cx.update(|window, cx| {
+                    window.refresh();
+                    window.draw(cx).clear(cx);
+                    save(&path.replace(".png", &format!("-{n:03}.png")), window);
+                })
+                .unwrap();
+            }
+            cx.update(|_, cx| cx.quit()).unwrap();
         })
         .detach();
 }
