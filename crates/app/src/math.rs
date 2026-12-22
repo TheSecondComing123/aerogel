@@ -12,6 +12,8 @@ use crate::Theme;
 const SCALE: f32 = 1.21;
 /// The most one message's formulas may cover together, in square ems, whoever sends them.
 const MOST: f32 = 200.;
+/// The tallest one formula may be, in ems: a thin line covers next to nothing.
+const TALLEST: f32 = 40.;
 /// Longer words are broken anywhere.
 const WORD: usize = 24;
 /// Around a formula, for the strokes that reach past its box.
@@ -131,8 +133,7 @@ fn draw(math: &str, display: bool, left: &mut f32, theme: &Theme, cx: &App) -> O
     let list = lay_out(math, display, theme.ink)?;
     let (width, height) = (list.width as f32, (list.height + list.depth) as f32);
     *left -= width * height;
-    // Not a number fails too.
-    if !(width > 0. && height > 0. && *left >= 0.) {
+    if *left < 0. || !fits(&list) {
         return None;
     }
     let em = theme.text * SCALE;
@@ -146,6 +147,12 @@ fn draw(math: &str, display: bool, left: &mut f32, theme: &Theme, cx: &App) -> O
     // It gives its size in points, and we count in pixels.
     let picture = cx.svg_renderer().render_single_frame(svg.as_bytes(), 0.75).ok()?;
     Some(Formula { picture, size: size(px(width * em), px(height * em)), above: px(list.height as f32 * em), display })
+}
+
+/// Not a number doesn't.
+fn fits(list: &ratex_types::DisplayList) -> bool {
+    let (width, height) = (list.width as f32, (list.height + list.depth) as f32);
+    0. < width && width <= MOST && 0. < height && height <= TALLEST
 }
 
 fn lay_out(math: &str, display: bool, ink: Rgba) -> Option<ratex_types::DisplayList> {
@@ -254,6 +261,7 @@ mod tests {
             ("so $x^2$, right", vec![Text("so "), Math("x^2", false), Text(", right")]),
             ("$$\\int x$$", vec![Math("\\int x", true)]),
             ("\\(a\\) \\[b\\]", vec![Math("a", false), Text(" "), Math("b", true)]),
+            ("$$ $$ $$x$$", vec![Text("$$ $$ "), Math("x", true)]),
             ("$n$th", vec![Math("n", false), Text("th")]),
             ("$\\text{\\$5}$", vec![Math("\\text{\\$5}", false)]),
             ("é $é$ é", vec![Text("é "), Math("é", false), Text(" é")]),
@@ -273,7 +281,10 @@ mod tests {
     fn lays_out_what_it_can_read() {
         let ink = Rgba { r: 1., g: 1., b: 1., a: 1. };
         for math in ["\\frac{-b\\pm\\sqrt{b^2-4ac}}{2a}", "\\begin{pmatrix}a&b\\\\c&d\\end{pmatrix}", "\\ce{2H2 + O2 -> 2H2O}"] {
-            assert!(lay_out(math, true, ink).is_some_and(|list| list.width > 1.), "{math}");
+            assert!(lay_out(math, true, ink).is_some_and(|list| list.width > 1. && fits(&list)), "{math}");
+        }
+        for math in ["\\rule{0.0001em}{2000000em}", "\\rule{0.01em}{15000em}", "\\rule{100000em}{0.001em}"] {
+            assert!(!lay_out(math, true, ink).is_some_and(|list| fits(&list)), "{math}");
         }
         for math in ["\\frac{1", "\\nope", "\\def\\a{\\a\\a}\\a", &"{".repeat(500)] {
             assert!(lay_out(math, true, ink).is_none(), "{math}");
