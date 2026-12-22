@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use call::FrameStats;
 use futures_util::StreamExt;
 use gpui::{
-    Animation, AnimationExt, AnyElement, AnyWindowHandle, CursorStyle, Div, FocusHandle, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, Entity, Stateful, Task, pulsating_between,
+    Animation, AnimationExt, AnyElement, AnyWindowHandle, CursorStyle, Div, FocusHandle, KeyDownEvent, KeyUpEvent, ModifiersChangedEvent, MouseButton, MouseDownEvent, Entity, Stateful, Task, pulsating_between,
     App, Bounds, ClipboardItem, FontWeight, Context, QuitMode, TitlebarOptions, Window, WindowBackgroundAppearance,
     WindowBounds, WindowOptions, div, point, ObjectFit, Pixels, Point, Rgba, SharedString, Size, Svg, prelude::*, px, size,
     surface, svg,
@@ -915,6 +915,13 @@ impl Render for Stage {
         let room = size(viewport.width - self.chat.width(), viewport.height - edges);
         if !self.chat.settled(now) {
             window.request_animation_frame();
+            // macOS keeps the release of space to itself while cmd is held.
+            .on_modifiers_changed(cx.listener(|this, event: &ModifiersChangedEvent, _, cx| {
+                if event.modifiers.modified() {
+                    this.hush();
+                    cx.notify();
+                }
+            }))
         }
         if self.arrange(room, cx.reduce_motion()) {
             window.request_animation_frame();
