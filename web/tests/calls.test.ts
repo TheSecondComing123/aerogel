@@ -543,7 +543,7 @@ test('a call starts from the front page, and another once it is over', async () 
 	assert.notEqual(await enter(), first);
 	await click(page, 'leave');
 	await page.locator('header a').click();
-	await page.locator('h1', { hasText: 'whoever has the link' }).waitFor();
+	await page.locator('h1', { hasText: 'fastest and lightest' }).waitFor();
 
 	const paste = async (text: string) => {
 		await page.evaluate((text) => navigator.clipboard.writeText(text), text);

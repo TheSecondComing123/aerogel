@@ -21,7 +21,7 @@
 
 <svelte:head><title>aerogel</title></svelte:head>
 
-<Front title="a video call for whoever has the link." scene="whole">
+<Front title="the world's fastest and lightest video call platform." scene="whole">
 	<div class="acts"><Start text="start a call" main /></div>
 	{#if ours}
 		<p class="ours">
