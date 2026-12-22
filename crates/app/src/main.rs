@@ -591,17 +591,22 @@ fn shot(window: &mut Window, cx: &mut App) {
         return;
     };
     let after: f32 = std::env::var("AEROGEL_SHOT_AFTER").map_or(8., |s| s.parse().unwrap());
-    let half = Duration::from_secs_f32(after / 2.);
     window
         .spawn(cx, async move |cx| {
-            cx.background_executor().timer(half).await;
-            cx.update(|window, cx| {
-                // Clicks land on what was last drawn.
-                window.draw(cx).clear(cx);
-                click(window, cx);
-            })
-            .unwrap();
-            cx.background_executor().timer(half).await;
+            let start = Instant::now();
+            let until = |seconds: f32| Duration::from_secs_f32(seconds).saturating_sub(start.elapsed());
+            for at in std::env::var("AEROGEL_SHOT_CLICK").unwrap_or_default().split_whitespace() {
+                let (at, when) = at.split_once('@').unwrap_or((at, ""));
+                let when = when.parse().unwrap_or(after / 2.);
+                cx.background_executor().timer(until(when)).await;
+                cx.update(|window, cx| {
+                    // Clicks land on what was last drawn.
+                    window.draw(cx).clear(cx);
+                    click(at, window, cx);
+                })
+                .unwrap();
+            }
+            cx.background_executor().timer(until(after)).await;
             cx.update(|window, cx| {
                 window.refresh();
                 window.draw(cx).clear(cx);
@@ -642,28 +647,27 @@ fn save(path: &str, window: &Window) {
     eprintln!("shot {path}");
 }
 
-/// Clicks inside the window at each "x,y" in AEROGEL_SHOT_CLICK, halfway to the shot.
+/// Clicks at "x,y". AEROGEL_SHOT_CLICK lists clicks as "x,y" or "x,y@seconds"; without a time
+/// they come halfway to the shot.
 #[cfg(feature = "shot")]
-fn click(window: &mut Window, cx: &mut App) {
+fn click(at: &str, window: &mut Window, cx: &mut App) {
     use gpui::{MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput};
-    for at in std::env::var("AEROGEL_SHOT_CLICK").unwrap_or_default().split_whitespace() {
-        let (x, y) = at.split_once(',').unwrap();
-        let position = point(px(x.parse().unwrap()), px(y.parse().unwrap()));
-        let down = MouseDownEvent {
-            button: MouseButton::Left,
-            position,
-            click_count: 1,
-            ..Default::default()
-        };
-        let up = MouseUpEvent {
-            button: MouseButton::Left,
-            position,
-            click_count: 1,
-            ..Default::default()
-        };
-        window.dispatch_event(PlatformInput::MouseDown(down), cx);
-        window.dispatch_event(PlatformInput::MouseUp(up), cx);
-    }
+    let (x, y) = at.split_once(',').unwrap();
+    let position = point(px(x.parse().unwrap()), px(y.parse().unwrap()));
+    let down = MouseDownEvent {
+        button: MouseButton::Left,
+        position,
+        click_count: 1,
+        ..Default::default()
+    };
+    let up = MouseUpEvent {
+        button: MouseButton::Left,
+        position,
+        click_count: 1,
+        ..Default::default()
+    };
+    window.dispatch_event(PlatformInput::MouseDown(down), cx);
+    window.dispatch_event(PlatformInput::MouseUp(up), cx);
 }
 
 /// Cover the tile, unless that would crop away more than half the frame (a portrait phone in a
