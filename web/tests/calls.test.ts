@@ -22,7 +22,7 @@ after(async () => {
 const link = (room = randomBytes(8).toString('hex')) => `${SITE}/r/${room}#${KEY}`;
 
 async function open(url: string, height = 600) {
-	const context = await browser.newContext({ viewport: { width: 1100, height }, permissions: ['camera', 'microphone'] });
+	const context = await browser.newContext({ viewport: { width: 1100, height }, permissions: ['camera', 'microphone', 'clipboard-read', 'clipboard-write'] });
 	const page = await context.newPage();
 	page.setDefaultTimeout(9000);
 	page.on('pageerror', (e) => errors.push(String(e)));
@@ -346,4 +346,27 @@ test('everyone can draw on a shared screen', async () => {
 	assert.equal(await draft(ana), 'hi', 'the message keeps the keyboard');
 	await Promise.all(all.map((page) => page.locator('.over g').first().waitFor({ state: 'detached' })));
 	await Promise.all(all.map((page) => page.context().close()));
+});
+
+test('alone there is a link to send', async () => {
+	const url = link();
+	const ana = await join(url, 'Ana');
+	const alone = (text: string) => ana.locator('.alone', { hasText: text }).waitFor();
+	await alone("you're the only one here");
+	await click(ana, 'copy link');
+	await ana.locator('.alone', { hasText: 'copied' }).waitFor();
+	assert.equal(await ana.evaluate(() => navigator.clipboard.readText()), url);
+	await ana.setViewportSize({ width: 360, height: 640 });
+	await ana.waitForTimeout(700);
+	const box = (await ana.locator('.alone').boundingBox())!;
+	assert.ok(box.x >= 0 && box.x + box.width <= 360, 'it fits a phone');
+	if (process.env.SHOTS) await ana.screenshot({ path: `${process.env.SHOTS}/alone-small.png` });
+	await ana.setViewportSize({ width: 1100, height: 600 });
+	if (process.env.SHOTS) await ana.screenshot({ path: `${process.env.SHOTS}/alone.png` });
+	const ben = await join(url, 'Ben');
+	await ana.locator('.alone').waitFor({ state: 'detached' });
+	assert.equal(await ben.locator('.alone').count(), 0);
+	await click(ben, 'leave');
+	await alone('everyone left');
+	await Promise.all([ana.context().close(), ben.context().close()]);
 });

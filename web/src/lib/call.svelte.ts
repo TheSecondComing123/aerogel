@@ -154,6 +154,8 @@ export class Call {
 	written = $state(0);
 	/** Nobody new gets in. */
 	shut = $state(false);
+	/** Someone else has been in this call. */
+	met = $state(false);
 	#room?: Room;
 	/** The last token we were given, to come back as the same person. */
 	#last?: string;
@@ -560,6 +562,7 @@ export class Call {
 		this.others = [...room.remoteParticipants.values()]
 			.sort((a, b) => (a.joinedAt?.getTime() ?? 0) - (b.joinedAt?.getTime() ?? 0))
 			.map(person);
+		this.met ||= this.others.length > 0;
 		this.sharing = room.localParticipant.isScreenShareEnabled;
 		this.screen = room.localParticipant.getTrackPublication(Track.Source.ScreenShare)?.track;
 		this.talking = room.localParticipant.isSpeaking && this.micOn;
@@ -618,6 +621,7 @@ export class Call {
 		this.#shared.clear();
 		this.#answered.clear();
 		this.others = [];
+		this.met = false;
 		this.messages = [];
 		this.written = 0;
 	}

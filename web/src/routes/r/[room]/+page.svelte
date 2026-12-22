@@ -69,6 +69,14 @@
 						? 'locked'
 						: '')
 	);
+	/** Set while the button says the link was copied. */
+	let copied = $state<ReturnType<typeof setTimeout>>();
+	async function copy() {
+		await navigator.clipboard.writeText(location.href);
+		clearTimeout(copied);
+		copied = setTimeout(() => (copied = undefined), 1500);
+	}
+
 	const onMac = navigator.platform.startsWith('Mac') && navigator.maxTouchPoints === 0;
 	const inApp = $derived(`aerogel://${location.host}/r/${params.room}${hash}`);
 
@@ -214,6 +222,17 @@
 					{/if}
 				</div>
 			{/each}
+			{#if call.stage.back && !call.others.length}
+				<div class="alone">
+					<div>
+						<h1>{call.met ? 'everyone left' : "you're the only one here"}</h1>
+						<p>{call.shut ? 'the call is locked, so nobody new can join.' : 'anyone with the link can join.'}</p>
+					</div>
+					{#if !call.shut}
+						<button class="main copy" onclick={copy}><span class="longest" data-longest="copy link">{copied ? 'copied' : 'copy link'}</span></button>
+					{/if}
+				</div>
+			{/if}
 		</div>
 		{#if chatting}<Chat bind:draft messages={call.messages} ready={call.stage.back} say={(text) => call.say(text)} />{/if}
 		</div>
@@ -369,6 +388,34 @@
 		outline: 1px solid var(--base);
 	}
 
+	/* Low enough to leave our face alone, and clear of our name. */
+	.alone {
+		position: absolute;
+		inset: auto 12px 44px;
+		width: fit-content;
+		margin-inline: auto;
+		display: flex;
+		align-items: center;
+		gap: 10px 24px;
+		padding: 12px 12px 12px 16px;
+		border-radius: 5px;
+		background: var(--label);
+		transition: opacity 600ms;
+
+		@starting-style {
+			opacity: 0;
+		}
+	}
+
+	.alone h1 {
+		font-size: 15px;
+	}
+
+	.copy {
+		flex: none;
+		padding: 7px 14px;
+	}
+
 	/* The words get the sides, so the buttons hold still when they change. */
 	.bar {
 		display: grid;
@@ -393,12 +440,18 @@
 		background: var(--accent);
 	}
 
-	.word {
+	.word,
+	.longest {
 		display: inline-grid;
 		text-align: left;
 	}
 
-	.word::after {
+	.copy .longest {
+		text-align: center;
+	}
+
+	.word::after,
+	.longest::after {
 		content: attr(data-longest) / '';
 		height: 0;
 		overflow: hidden;
