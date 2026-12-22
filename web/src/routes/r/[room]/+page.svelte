@@ -145,6 +145,7 @@
 	onmousedown={stay}
 	onkeydown={press}
 	onkeyup={release}
+	onpagehide={() => call?.park()}
 	onfocus={() => call?.look()}
 	onblur={() => call?.talk(false)}
 />

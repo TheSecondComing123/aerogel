@@ -208,6 +208,18 @@ export class Call {
 	) {
 		this.#secret = secretOf(id);
 		this.hosting = !!this.#secret;
+		this.#last = sessionStorage.getItem(this.#seat) ?? undefined;
+		// A copy of this tab gets a copy of this too, and would push us out of the call.
+		sessionStorage.removeItem(this.#seat);
+	}
+
+	get #seat() {
+		return `seat ${this.id}`;
+	}
+
+	/** The page is going away, maybe only to load again: a locked call then knows us by this. */
+	park() {
+		if (this.#last) sessionStorage.setItem(this.#seat, this.#last);
 	}
 
 	/** Lets nobody new in, or lets them in again. */
@@ -246,7 +258,7 @@ export class Call {
 		if (this.stage.at !== 'door') return;
 		try {
 			const response = await fetch(`/api/room/${this.id}`);
-			this.crowd = response.ok ? crowd(await response.json()) : 'join the call';
+			this.crowd = response.ok ? crowd(await response.json(), this.hosting || !!this.#last) : 'join the call';
 		} catch (e) {
 			console.error(e);
 			this.crowd = 'join the call';

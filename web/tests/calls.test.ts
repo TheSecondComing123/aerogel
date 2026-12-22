@@ -475,6 +475,23 @@ test('whoever starts a call in the browser can lock it and remove people', async
 	await ana.locator('.note', { hasText: 'locked' }).waitFor();
 	assert.equal(await ana.locator('button.name').count(), 1, 'Eve is still in');
 
+	// Nor is it in the way of someone who was in, and only of them.
+	const back = async (page: Page) => {
+		await page.locator('.word', { hasText: 'mute' }).waitFor();
+		await page.keyboard.press('Enter');
+	};
+	await eve.reload();
+	await back(eve);
+	await eve.locator('.bar').waitFor();
+	await ana.locator('button.name', { hasText: 'Eve' }).waitFor();
+	const copy = await eve.context().newPage();
+	await copy.goto(link(room));
+	await back(copy);
+	await copy.locator('.problem', { hasText: 'locked' }).waitFor();
+	await ben.reload();
+	await back(ben);
+	await ben.locator('.problem', { hasText: 'you were removed' }).waitFor();
+
 	// The lock is not in the way of the one who can open it.
 	await ana.reload();
 	await ana.locator('.word', { hasText: 'mute' }).waitFor();
