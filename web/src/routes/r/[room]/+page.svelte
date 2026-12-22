@@ -1,4 +1,5 @@
 <script lang="ts">
+	import share from '@phosphor-icons/core/assets/duotone/monitor-arrow-up-duotone.svg?raw';
 	import mic from '@phosphor-icons/core/assets/duotone/microphone-duotone.svg?raw';
 	import micOff from '@phosphor-icons/core/assets/duotone/microphone-slash-duotone.svg?raw';
 	import leave from '@phosphor-icons/core/assets/duotone/phone-disconnect-duotone.svg?raw';
@@ -6,7 +7,7 @@
 	import cameraOff from '@phosphor-icons/core/assets/duotone/video-camera-slash-duotone.svg?raw';
 	import { Call } from '#lib/call.svelte.ts';
 	import Icon from '#lib/Icon.svelte';
-	import { people, SHOWN } from '#lib/layout.ts';
+	import { people, SHOWN, withShare } from '#lib/layout.ts';
 	import { keyIn } from '#lib/link.ts';
 	import Tile from '#lib/Tile.svelte';
 	import type { PageProps } from './$types';
@@ -26,11 +27,23 @@
 	let name = $state(localStorage.getItem('name') ?? '');
 	let size = $state({ w: 0, h: 0 });
 	/** The others in the order they came, then us. */
-	const seats = $derived(
-		people(Math.min(call?.others.length ?? 0, SHOWN), size.w, size.h, 1).map((box, i) => ({
-			...box,
-			person: i < SHOWN ? call?.others[i] : undefined
-		}))
+	const seats = $derived.by(() => {
+		const others = Math.min(call?.others.length ?? 0, SHOWN);
+		const boxes = call?.sharer
+			? withShare(others + 1, size.w, size.h, 1).slice(1)
+			: people(others, size.w, size.h, 1);
+		return boxes.map((box, i) => ({ ...box, person: i < SHOWN ? call?.others[i] : undefined }));
+	});
+	const screen = $derived(withShare(seats.length, size.w, size.h, 1)[0]);
+	const word = $derived(
+		call?.mismatch ??
+			(call?.sharer
+				? `${call.sharer.name} is sharing`
+				: call?.sharing
+					? "you're sharing your screen"
+					: call?.shut
+						? 'locked'
+						: '')
 	);
 	const onMac = navigator.platform.startsWith('Mac') && navigator.maxTouchPoints === 0;
 	const inApp = $derived(`aerogel://${location.host}/r/${params.room}${hash}`);
@@ -83,9 +96,14 @@
 {:else if call.stage.at === 'call'}
 	<main class="call">
 		<div class="stage" bind:clientWidth={size.w} bind:clientHeight={size.h}>
+			{#if call.sharer}
+				<div class="place" style:width="{screen.w}px" style:height="{screen.h}px">
+					<Tile video={call.sharer.screen} />
+				</div>
+			{/if}
 			{#each seats as { x, y, w, h, person } (person?.id ?? 'us')}
 				<div
-					class={['place', { corner: !person && seats.length === 2 }]}
+					class={['place', { corner: !person && seats.length === 2 && !call.sharer }]}
 					style:width="{w}px"
 					style:height="{h}px"
 					style:translate="{x}px {y}px"
@@ -111,11 +129,17 @@
 		</div>
 		<div class="bar">
 			<!-- Always here, so screen readers notice when it starts to say something. -->
-			<span class="note" role="status">{call.stage.back ? (call.mismatch ?? (call.shut ? 'locked' : '')) : 'reconnecting'}</span>
+			<span class="note" role="status">{call.stage.back ? word : 'reconnecting'}</span>
 			{#if call.silent}
 				<button class="main" onclick={() => call.hear()}>turn on sound</button>
 			{/if}
 			{@render switches(call)}
+			{#if call.canShare}
+				<button class={{ sharing: call.sharing }} onclick={() => call.toggleShare()}>
+					<Icon svg={share} />
+					{call.sharing ? 'stop sharing' : 'share'}
+				</button>
+			{/if}
 			<button class="leave" onclick={() => call.leave()}><Icon svg={leave} /> leave</button>
 			{#if call.others.length > SHOWN}
 				<span class="note">+{call.others.length - SHOWN} more</span>
@@ -250,6 +274,10 @@
 		gap: 2px 8px;
 		min-height: 44px;
 		padding-bottom: env(safe-area-inset-bottom);
+	}
+
+	.sharing {
+		color: var(--accent);
 	}
 
 	.note:empty {

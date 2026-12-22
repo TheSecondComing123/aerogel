@@ -25,6 +25,8 @@ export type Person = {
 	talking: boolean;
 	/** Sends something unencrypted, which we don't take. */
 	open: boolean;
+	/** Their screen. */
+	screen?: Track;
 };
 
 export type Stage =
@@ -72,6 +74,11 @@ export class Call {
 	silent = $state(false);
 
 	readonly supported = isE2EESupported();
+	/** We share our screen. */
+	sharing = $state(false);
+	/** Who shares theirs. Only one is shown; two people can start at the same moment. */
+	readonly sharer = $derived(this.others.find((person) => person.screen));
+	readonly canShare = $derived(this.sharing || (!this.sharer && !!navigator.mediaDevices?.getDisplayMedia));
 	/** Nobody new gets in. */
 	shut = $state(false);
 	#room?: Room;
@@ -148,6 +155,20 @@ export class Call {
 		this.#lookAtUs();
 	}
 
+	async toggleShare() {
+		try {
+			await this.#room?.localParticipant.setScreenShareEnabled(
+				!this.sharing,
+				// Small text is lost in anything smaller or smoother.
+				{ contentHint: 'text', selfBrowserSurface: 'exclude', resolution: { width: 2560, height: 1440, frameRate: 15 } },
+				{ simulcast: false, screenShareEncoding: { maxBitrate: 3_000_000, maxFramerate: 15 } }
+			);
+		} catch (e) {
+			// Closing the picker without choosing lands here too.
+			console.error(e);
+		}
+	}
+
 	async join(name: string) {
 		this.stage = { at: 'joining' };
 		try {
@@ -210,6 +231,8 @@ export class Call {
 			RoomEvent.ParticipantNameChanged,
 			RoomEvent.TrackPublished,
 			RoomEvent.TrackUnpublished,
+			RoomEvent.LocalTrackPublished,
+			RoomEvent.LocalTrackUnpublished,
 			RoomEvent.TrackMuted,
 			RoomEvent.TrackUnmuted,
 			RoomEvent.ActiveSpeakersChanged,
@@ -266,10 +289,12 @@ export class Call {
 		this.#lookAtUs();
 		const person = (p: Participant): Person => {
 			const camera = p.getTrackPublication(Track.Source.Camera);
+			const screen = p.getTrackPublication(Track.Source.ScreenShare);
 			return {
 				id: p.identity,
 				name: p.name || 'someone',
 				video: camera?.isMuted ? undefined : camera?.track,
+				screen: screen?.track,
 				muted: !p.isMicrophoneEnabled,
 				talking: p.isSpeaking && p.isMicrophoneEnabled,
 				open: [...p.trackPublications.values()].some((track) => !track.isEncrypted)
@@ -278,6 +303,7 @@ export class Call {
 		this.others = [...room.remoteParticipants.values()]
 			.sort((a, b) => (a.joinedAt?.getTime() ?? 0) - (b.joinedAt?.getTime() ?? 0))
 			.map(person);
+		this.sharing = room.localParticipant.isScreenShareEnabled;
 		this.talking = room.localParticipant.isSpeaking && this.micOn;
 	}
 
@@ -326,7 +352,7 @@ export class Call {
 		this.mic?.stop();
 		this.camera?.stop();
 		this.mic = this.camera = undefined;
-		this.micOn = this.cameraOn = false;
+		this.micOn = this.cameraOn = this.sharing = false;
 		this.others = [];
 	}
 }

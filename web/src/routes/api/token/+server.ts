@@ -33,8 +33,8 @@ export const POST: RequestHandler = async ({ request }) => {
 	token.addGrant({
 		roomJoin: true,
 		room,
-		// Anything else would play without showing: only the microphone counts as someone's sound.
-		canPublishSources: [TrackSource.CAMERA, TrackSource.MICROPHONE],
+		// All that both ends show. Anything else would be there without anyone knowing.
+		canPublishSources: [TrackSource.CAMERA, TrackSource.MICROPHONE, TrackSource.SCREEN_SHARE],
 		canPublishData: false
 	});
 	return json({ url: LIVEKIT_URL, token: await token.toJwt() });

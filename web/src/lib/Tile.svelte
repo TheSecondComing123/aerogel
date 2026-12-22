@@ -4,7 +4,8 @@
 	import Icon from './Icon.svelte';
 
 	type Props = {
-		name: string;
+		/** None for a shared screen. */
+		name?: string;
 		video?: Track;
 		mirrored?: boolean;
 		muted?: boolean;
@@ -15,7 +16,7 @@
 	let picture = $state({ w: 0, h: 0 });
 	let tile = $state({ w: 0, h: 0 });
 	// Crop a little to fill the tile, but never cut a phone's upright picture down to a strip.
-	const whole = $derived(picture.h > picture.w !== tile.h > tile.w);
+	const whole = $derived(!name || picture.h > picture.w !== tile.h > tile.w);
 
 	function show(track: Track) {
 		return (el: HTMLVideoElement) => {
@@ -37,10 +38,12 @@
 			onresize={(e) => (picture = { w: e.currentTarget.videoWidth, h: e.currentTarget.videoHeight })}
 		></video>
 	{/if}
-	<span class={["name", { talking }]}>
-		{#if muted}<Icon svg={micOff} /><span class="hidden">muted</span>{/if}
-		<span class="text">{name}</span>
-	</span>
+	{#if name}
+		<span class={["name", { talking }]}>
+			{#if muted}<Icon svg={micOff} /><span class="hidden">muted</span>{/if}
+			<span class="text">{name}</span>
+		</span>
+	{/if}
 </div>
 
 <style>

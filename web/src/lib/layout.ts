@@ -5,6 +5,9 @@ const ASPECT = 16 / 9;
 const CORNER = { w: 160, h: 90 };
 const INSET = 12;
 
+/** How wide someone is beside a shared screen, at most. */
+const BESIDE = 192;
+
 /** How many others get a tile. With us that is nine. */
 export const SHOWN = 8;
 
@@ -14,6 +17,27 @@ export function people(others: number, w: number, h: number, gap: number): Box[]
 	return [
 		{ x: 0, y: 0, w, h },
 		{ x: w - CORNER.w - INSET, y: h - CORNER.h - INSET, ...CORNER }
+	];
+}
+
+/**
+ * A shared screen, as large as it gets, and then `n` people in a line beside it: on the right, or
+ * below in a tall window.
+ */
+export function withShare(n: number, w: number, h: number, gap: number): Box[] {
+	const wide = w >= h;
+	const long = wide ? h : w;
+	const each = (long - gap * (n - 1)) / n;
+	const width = Math.min(BESIDE, wide ? each * ASPECT : each);
+	const tile = { w: width, h: width / ASPECT };
+	const side = wide ? tile.h : tile.w;
+	const start = (long - side * n - gap * (n - 1)) / 2;
+	const along = (i: number) => start + (side + gap) * i;
+	return [
+		wide ? { x: 0, y: 0, w: w - tile.w - gap, h } : { x: 0, y: 0, w, h: h - tile.h - gap },
+		...Array.from({ length: n }, (_, i) =>
+			wide ? { x: w - tile.w, y: along(i), ...tile } : { x: along(i), y: h - tile.h, ...tile }
+		)
 	];
 }
 
