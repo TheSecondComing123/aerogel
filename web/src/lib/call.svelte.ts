@@ -15,6 +15,7 @@ import {
 } from 'livekit-client';
 import { SvelteSet } from 'svelte/reactivity';
 import { readDoor } from './door.ts';
+import { DRAW, follow, type Pen, type Point, start } from './draw.ts';
 import { address } from './link.ts';
 import { pieces, type Piece } from './math.ts';
 import E2EEWorker from 'livekit-client/e2ee-worker?worker';
@@ -43,6 +44,21 @@ export type Message = {
 	/** It didn't get out. */
 	lost?: boolean;
 };
+
+export type Stroke = {
+	id: number;
+	/** Whose screen it is on. */
+	on: string;
+	color: number;
+	points: Point[];
+	fading: boolean;
+};
+
+/** How long a stroke stays, and then takes to fade. */
+const STAYS = 3000;
+const FADES = 500;
+/** A limit on what someone can make us draw. */
+const STROKES = 200;
 
 /** What the chat's text streams are called, in the app too. */
 const CHAT = 'chat';
@@ -101,6 +117,10 @@ export class Call {
 	readonly supported = isE2EESupported();
 	/** We share our screen. */
 	sharing = $state(false);
+	/** Our screen, as we send it. */
+	screen = $state.raw<Track>();
+	/** What is drawn on shared screens. */
+	strokes = $state.raw<Stroke[]>([]);
 	/** Who shares theirs. Only one is shown; two people can start at the same moment. */
 	readonly sharer = $derived(this.others.find((person) => person.screen));
 	readonly canShare = !!navigator.mediaDevices?.getDisplayMedia;
@@ -114,6 +134,8 @@ export class Call {
 	/** The last token we were given, to come back as the same person. */
 	#last?: string;
 	#gone = false;
+	#pen?: Pen;
+	#drawn = 0;
 	/** Counts goes at the camera and microphone, so a late answer can't turn them on again. */
 	#turn = 0;
 	#ready = Promise.resolve();
@@ -205,6 +227,53 @@ export class Call {
 			// Closing the picker without choosing lands here too.
 			console.error(e);
 		}
+	}
+
+	/** The screen on show, and whose it is. */
+	readonly shown = $derived(
+		this.sharer
+			? { id: this.sharer.id, track: this.sharer.screen! }
+			: this.screen && { id: this.#room!.localParticipant.identity, track: this.screen }
+	);
+
+	/** Draws on the screen on show, to there. */
+	draw(point: Point) {
+		if (!this.#pen && this.shown && this.#room) {
+			const us = this.#room.localParticipant;
+			// By place among everyone here, so that no two people draw in the same color.
+			const color = this.others.filter((person) => person.id < us.identity).length;
+			this.#pen = start(us, this.shown.id, color, this.#stroke(this.shown.id, color));
+		}
+		this.#pen?.add(point);
+	}
+
+	/** Ends the stroke. */
+	lift() {
+		this.#pen?.lift();
+		this.#pen = undefined;
+	}
+
+	/** A new stroke, to add points to. It goes once nothing has been added for a while. */
+	#stroke(on: string, color: number) {
+		const id = this.#drawn++;
+		const change = (change: Partial<Stroke>) =>
+			(this.strokes = this.strokes.map((stroke) => (stroke.id === id ? { ...stroke, ...change } : stroke)));
+		this.strokes = [...this.strokes.slice(1 - STROKES), { id, on, color, points: [], fading: false }];
+		let points: Point[] = [];
+		let timer: ReturnType<typeof setTimeout>;
+		const rest = () => {
+			clearTimeout(timer);
+			timer = setTimeout(() => {
+				change({ fading: true });
+				timer = setTimeout(() => (this.strokes = this.strokes.filter((stroke) => stroke.id !== id)), FADES);
+			}, STAYS);
+		};
+		rest();
+		return (more: Point[]) => {
+			points = [...points, ...more];
+			change({ points, fading: false });
+			rest();
+		};
 	}
 
 	async say(text: string) {
@@ -327,6 +396,10 @@ export class Call {
 			this.#add({ id: identity, name: room.remoteParticipants.get(identity)?.name || 'someone', text });
 		});
 
+		room.registerTextStreamHandler(DRAW, (reader) =>
+			follow(reader, (on, color) => this.#stroke(on, color)).catch(console.error)
+		);
+
 		if (this.#gone) return;
 		// We pick what to take ourselves, see #take.
 		await room.connect(url, token, { autoSubscribe: false });
@@ -370,6 +443,7 @@ export class Call {
 			.sort((a, b) => (a.joinedAt?.getTime() ?? 0) - (b.joinedAt?.getTime() ?? 0))
 			.map(person);
 		this.sharing = room.localParticipant.isScreenShareEnabled;
+		this.screen = room.localParticipant.getTrackPublication(Track.Source.ScreenShare)?.track;
 		this.talking = room.localParticipant.isSpeaking && this.micOn;
 	}
 
@@ -419,6 +493,9 @@ export class Call {
 		this.camera?.stop();
 		this.mic = this.camera = undefined;
 		this.micOn = this.cameraOn = this.sharing = this.held = false;
+		this.lift();
+		this.screen = undefined;
+		this.strokes = [];
 		this.others = [];
 		this.messages = [];
 		this.written = 0;

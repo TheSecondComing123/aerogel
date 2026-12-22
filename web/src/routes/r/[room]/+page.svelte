@@ -8,6 +8,7 @@
 	import cameraOff from '@phosphor-icons/core/assets/duotone/video-camera-slash-duotone.svg?raw';
 	import { Call } from '#lib/call.svelte.ts';
 	import Chat from '#lib/Chat.svelte';
+	import Drawing from '#lib/Drawing.svelte';
 	import Icon from '#lib/Icon.svelte';
 	import { beside, people, SHOWN, withShare } from '#lib/layout.ts';
 	import { keyIn } from '#lib/link.ts';
@@ -48,10 +49,10 @@
 	let size = $state({ w: 0, h: 0 });
 	/** The others in the order they came, then us. */
 	const others = $derived(
-		Math.min(call?.others.length ?? 0, call?.sharer ? beside(size.w, size.h, 1) - 1 : SHOWN)
+		Math.min(call?.others.length ?? 0, call?.shown ? beside(size.w, size.h, 1) - 1 : SHOWN)
 	);
 	const seats = $derived.by(() => {
-		const boxes = call?.sharer
+		const boxes = call?.shown
 			? withShare(others + 1, size.w, size.h, 1).slice(1)
 			: people(others, size.w, size.h, 1);
 		return boxes.map((box, i) => ({ ...box, person: i < others ? call?.others[i] : undefined }));
@@ -169,14 +170,24 @@
 	<main class="call">
 		<div class="middle">
 		<div class="stage" bind:clientWidth={size.w} bind:clientHeight={size.h}>
-			{#if call.sharer}
+			{#if call.shown}
 				<div class="place" style:width="{screen.w}px" style:height="{screen.h}px">
-					<Tile video={call.sharer.screen} />
+					<Tile video={call.shown.track}>
+						{#snippet over()}
+							{#key call.shown?.id}
+								<Drawing
+									strokes={call.strokes.filter((stroke) => stroke.on === call.shown?.id)}
+									draw={(point) => call.draw(point)}
+									lift={() => call.lift()}
+								/>
+							{/key}
+						{/snippet}
+					</Tile>
 				</div>
 			{/if}
 			{#each seats as { x, y, w, h, person } (person?.id ?? 'us')}
 				<div
-					class={['place', { corner: !person && seats.length === 2 && !call.sharer }]}
+					class={['place', { corner: !person && seats.length === 2 && !call.shown }]}
 					style:width="{w}px"
 					style:height="{h}px"
 					style:translate="{x}px {y}px"

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { curve, read, write } from './draw.ts';
 import { beside, people, withShare } from './layout.ts';
 import { address, keyIn } from './link.ts';
 import { pieces } from './math.ts';
@@ -63,4 +64,12 @@ test('a link without its whole key has none', () => {
 	assert.equal(keyIn('#' + 'a'.repeat(22)), 'a'.repeat(22));
 	assert.equal(keyIn('#abc'), undefined);
 	assert.equal(keyIn(''), undefined);
+});
+
+// The same cases as in crates/call/src/draw.rs.
+test('reads the strokes it writes', () => {
+	assert.equal(write([[0, 1], [0.25, 2]]), '0,10000 2500,10000 ');
+	assert.deepEqual(read('0,10000 2500,99999 '), [[0, 1], [0.25, 1]]);
+	assert.deepEqual(read('1 a,2 -1,5 ,  7,NaN'), []);
+	assert.equal(curve([[0, 1]]), 'M0,1L0,1');
 });

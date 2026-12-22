@@ -1,6 +1,7 @@
 <script lang="ts">
 	import micOff from '@phosphor-icons/core/assets/fill/microphone-slash-fill.svg?raw';
 	import type { Track } from 'livekit-client';
+	import type { Snippet } from 'svelte';
 	import Icon from './Icon.svelte';
 
 	type Props = {
@@ -10,13 +11,17 @@
 		mirrored?: boolean;
 		muted?: boolean;
 		talking?: boolean;
+		/** Lies over the picture, without the bars beside it. */
+		over?: Snippet;
 	};
-	let { name, video, mirrored = false, muted = false, talking = false }: Props = $props();
+	let { name, video, mirrored = false, muted = false, talking = false, over }: Props = $props();
 
 	let picture = $state({ w: 0, h: 0 });
 	let tile = $state({ w: 0, h: 0 });
 	// Crop a little to fill the tile, but never cut a phone's upright picture down to a strip.
 	const whole = $derived(!name || picture.h > picture.w !== tile.h > tile.w);
+
+	const scale = $derived(Math.min(tile.w / picture.w, tile.h / picture.h));
 
 	function show(track: Track) {
 		return (el: HTMLVideoElement) => {
@@ -37,6 +42,9 @@
 			playsinline
 			onresize={(e) => (picture = { w: e.currentTarget.videoWidth, h: e.currentTarget.videoHeight })}
 		></video>
+		{#if over && picture.w}
+			<div class="over" style:width="{picture.w * scale}px" style:height="{picture.h * scale}px">{@render over()}</div>
+		{/if}
 	{/if}
 	{#if name}
 		<span class={["name", { talking }]}>
@@ -69,6 +77,12 @@
 
 	video.mirrored {
 		transform: scaleX(-1);
+	}
+
+	.over {
+		position: absolute;
+		inset: 0;
+		margin: auto;
 	}
 
 	.name {

@@ -44,6 +44,22 @@ const word = (page: Page) => page.locator('.word').innerText();
 const says = (page: Page, text: string) => page.locator('.word', { hasText: new RegExp(`^\\s*${text}\\s*$`) }).waitFor();
 const draft = (page: Page) => page.inputValue('aside input');
 
+/** Shares a wide picture, not the real screen. */
+async function share(page: Page) {
+	await page.evaluate(() => {
+		const canvas = Object.assign(document.createElement('canvas'), { width: 1600, height: 500 });
+		const paint = canvas.getContext('2d')!;
+		setInterval(() => {
+			paint.fillStyle = '#ccc';
+			paint.fillRect(0, 0, 1600, 500);
+			paint.fillStyle = '#333';
+			paint.fillRect(800, 250, 800, 250);
+		}, 100);
+		navigator.mediaDevices.getDisplayMedia = async () => canvas.captureStream(5);
+	});
+	await click(page, 'share');
+}
+
 /** Whether the mic was on at any time while they typed. */
 async function type(page: Page, text: string) {
 	let live = false;
@@ -190,14 +206,57 @@ test('the buttons hold still', async () => {
 	assert.ok(locked.ok, `lock: ${locked.status}`);
 	await ana.locator('.note', { hasText: 'locked' }).waitFor();
 	assert.deepEqual(await places(), was);
-	// A drawing, not the real screen.
-	await ben.evaluate(() => {
-		const canvas = document.createElement('canvas');
-		canvas.getContext('2d')!.fillRect(0, 0, 9, 9);
-		navigator.mediaDevices.getDisplayMedia = async () => canvas.captureStream(5);
-	});
-	await click(ben, 'share');
+	await share(ben);
 	await ana.locator('.note', { hasText: 'Ben is sharing' }).waitFor();
 	assert.deepEqual(await places(), was);
 	await Promise.all([ana.context().close(), ben.context().close()]);
+});
+
+test('everyone can draw on a shared screen', async () => {
+	const url = link();
+	const [ana, ben, cleo] = await Promise.all([join(url, 'Ana'), join(url, 'Ben'), join(url, 'Cleo')]);
+	const all = [ana, ben, cleo];
+	await Promise.all(all.map((page) => page.locator('.place .name').nth(2).waitFor()));
+	await share(ben);
+	await Promise.all(all.map((page) => page.locator('.over svg').waitFor()));
+	const wide = (await ana.locator('.over').boundingBox())!.width;
+	await click(ana, 'chat');
+	await ana.waitForFunction((wide) => document.querySelector('.over')!.clientWidth < wide - 50, wide);
+	/** Where a stroke starts and ends in the picture. */
+	const ends = (page: Page, n: number) =>
+		page.locator('.over g').nth(n).evaluate((g) => {
+			const path = g.querySelector('path')!;
+			const box = g.closest('svg')!.getBoundingClientRect();
+			return [path.getPointAtLength(0), path.getPointAtLength(path.getTotalLength())].flatMap((p) => {
+				const at = p.matrixTransform(path.getScreenCTM()!);
+				return [(at.x - box.x) / box.width, (at.y - box.y) / box.height];
+			});
+		});
+	const near = (got: number[], want: number[]) =>
+		assert.ok(got.every((side, i) => Math.abs(side - want[i]) < 0.01), `${got} is not ${want}`);
+	const drag = async (page: Page, [x, y, tx, ty]: number[]) => {
+		const box = (await page.locator('.over').boundingBox())!;
+		assert.ok(Math.abs(box.width / box.height - 3.2) < 0.02, 'only the picture is drawn on');
+		await page.mouse.move(box.x + x * box.width, box.y + y * box.height);
+		await page.mouse.down();
+		await page.mouse.move(box.x + tx * box.width, box.y + ty * box.height, { steps: 12 });
+	};
+	await drag(ana, [0.1, 0.2, 0.5, 0.5]);
+	// Still held, and everyone sees it.
+	await Promise.all(all.map((page) => page.locator('.over g').waitFor({ state: 'attached' })));
+	await ana.waitForTimeout(4000);
+	for (const page of all) near(await ends(page, 0), [0.1, 0.2, 0.5, 0.5]);
+	await ana.mouse.up();
+	await drag(cleo, [0.9, 0.1, 0.6, 0.4]);
+	await cleo.mouse.up();
+	await Promise.all(all.map((page) => page.locator('.over g').nth(1).waitFor({ state: 'attached' })));
+	await cleo.waitForTimeout(300);
+	for (const page of all) near(await ends(page, 1), [0.9, 0.1, 0.6, 0.4]);
+	const colors = await ben.locator('.over path[stroke]').evaluateAll((all) => all.map((path) => path.getAttribute('stroke')));
+	assert.equal(new Set(colors).size, 2);
+	if (process.env.SHOTS) for (const [i, page] of all.entries()) await page.screenshot({ path: `${process.env.SHOTS}/draw-${i}.png` });
+	await ana.keyboard.type('hi');
+	assert.equal(await draft(ana), 'hi', 'the message keeps the keyboard');
+	await Promise.all(all.map((page) => page.locator('.over g').first().waitFor({ state: 'detached' })));
+	await Promise.all(all.map((page) => page.context().close()));
 });
