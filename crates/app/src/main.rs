@@ -7,7 +7,7 @@ use futures_util::StreamExt;
 use gpui::{
     Animation, AnimationExt, AnyElement, CursorStyle, Div, FocusHandle, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, Entity, Stateful, Task, pulsating_between,
     App, Bounds, ClipboardItem, FontWeight, Context, QuitMode, TitlebarOptions, Window, WindowBackgroundAppearance,
-    WindowBounds, WindowOptions, div, point, ObjectFit, Pixels, Rgba, Size, Svg, prelude::*, px, size,
+    WindowBounds, WindowOptions, div, point, ObjectFit, Pixels, Point, Rgba, Size, Svg, prelude::*, px, size,
     surface, svg,
 };
 use objc2_app_kit::NSWorkspace;
@@ -80,6 +80,10 @@ struct Stage {
     copied: Option<Task<()>>,
     /// The open list of microphones or cameras.
     picker: Option<picker::Picker>,
+    /// Who was right-clicked and where, to offer to remove them.
+    asked: Option<(String, Point<Pixels>)>,
+    /// Nobody new gets in.
+    shut: bool,
     bars: Fade,
     /// When the mouse last moved, or something else called for the bars.
     stirred: Instant,
@@ -240,6 +244,8 @@ impl Stage {
             trouble: None,
             copied: None,
             picker: None,
+            asked: None,
+            shut: false,
             bars: Fade::still(1.),
             stirred: Instant::now(),
             resting: None,
@@ -484,6 +490,10 @@ impl Stage {
                     picker.fill(mics, cameras, speakers);
                 }
             }
+            call::Event::Shut(shut) => {
+                eprintln!("shut {shut}");
+                self.shut = shut;
+            }
             call::Event::OwnVoice { step } => self.me.voice = step,
             call::Event::MicUnavailable => self.mic = Device::Unavailable,
             call::Event::CameraUnavailable => {
@@ -532,6 +542,8 @@ impl Stage {
     fn clear(&mut self) {
         self.sweep = None;
         self.picker = None;
+        self.asked = None;
+        self.shut = false;
         self.tiles.clear();
         self.drawn.clear();
         self.leaving.clear();
@@ -623,7 +635,7 @@ impl Stage {
                 cx.background_executor().timer(left).await;
                 let next = this.update(cx, |this, cx| {
                     // An open list, or a word about the connection, needs the bar.
-                    if this.picker.is_some() || this.state != call::State::Connected {
+                    if this.picker.is_some() || this.asked.is_some() || this.state != call::State::Connected {
                         return REST;
                     }
                     let left = REST.saturating_sub(this.stirred.elapsed());
@@ -647,6 +659,11 @@ impl Stage {
 
     fn in_call(&self) -> bool {
         self.live() && self.state != call::State::Waiting
+    }
+
+    /// In a call we started.
+    fn hosting(&self) -> bool {
+        self.in_call() && self.invite.as_ref().is_some_and(|link| link.secret.is_some())
     }
 
     fn copy_invite(&mut self, cx: &mut Context<Self>) {
@@ -746,7 +763,7 @@ impl Render for Stage {
             .justify_center()
             .text_color(theme.quiet)
             .relative()
-            .child("aerogel")
+            .child(if self.shut { "this call is locked" } else { "aerogel" })
             .when(self.live() && self.invite.is_some(), |header| {
                 header.child(
                     div()
@@ -826,9 +843,20 @@ impl Render for Stage {
                             MouseButton::Left,
                             cx.listener(|this, event: &MouseDownEvent, _, cx| this.grab(event.position, cx)),
                         ),
+                    false if self.hosting() && !tile.id.is_empty() => {
+                        let id = tile.id.clone();
+                        cell.on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                                this.asked = Some((id.clone(), event.position));
+                                cx.notify();
+                            }),
+                        )
+                    }
                     false => cell,
                 })
             }))
+            .children(self.removal(window, cx))
             .when(pair, |stage| stage.child(self.follow_mouse(cx)));
         let bar = div()
             .opacity(bars)
@@ -1040,7 +1068,7 @@ impl Stage {
             ),
             Reason::Removed => (
                 "you were removed",
-                "or the call was closed.".into(),
+                "whoever started the call took you out of it, or closed it.".into(),
                 None,
             ),
             Reason::JoinFailed(why) => ("couldn't join", why.to_string(), Some("try again")),
@@ -1166,6 +1194,22 @@ fn shot(window: &mut Window, cx: &mut App) {
                         })
                         .unwrap();
                     }
+                    continue;
+                }
+                // "!x,y" is a right click.
+                if let Some(at) = at.strip_prefix('!') {
+                    let (x, y) = at.split_once(',').unwrap();
+                    let down = MouseDownEvent {
+                        button: MouseButton::Right,
+                        position: point(px(x.parse().unwrap()), px(y.parse().unwrap())),
+                        click_count: 1,
+                        ..Default::default()
+                    };
+                    cx.update(|window, cx| {
+                        window.draw(cx).clear(cx);
+                        window.dispatch_event(gpui::PlatformInput::MouseDown(down), cx);
+                    })
+                    .unwrap();
                     continue;
                 }
                 if let Some((from, to)) = at.split_once('>') {

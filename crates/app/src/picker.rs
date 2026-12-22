@@ -95,17 +95,7 @@ impl Stage {
             .child(button)
             .child(arrow)
             .children(choices.map(|choices| {
-                // Under the list, over the rest: a click anywhere else only closes it.
-                let backdrop = div()
-                    .size_full()
-                    .occlude()
-                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                        this.picker = None;
-                        cx.notify();
-                    }));
-                let backdrop = anchored()
-                    .position(point(px(0.), px(0.)))
-                    .child(div().w(window.viewport_size().width).h(window.viewport_size().height).child(backdrop));
+                let backdrop = self.backdrop(window, cx);
                 let (spot, corner) = match theme.bar_at {
                     Edge::Bottom => (div().top(px(-6.)), Anchor::BottomLeft),
                     Edge::Top => (div().bottom(px(-6.)), Anchor::TopLeft),
@@ -121,20 +111,68 @@ impl Stage {
             }))
     }
 
-    fn list(&self, sections: &[(Kind, Vec<Choice>)], cx: &mut Context<Self>) -> impl IntoElement {
+    /// Under an open list, over the rest: a click anywhere else only closes it.
+    fn backdrop(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let close = |this: &mut Self, cx: &mut Context<Self>| {
+            this.picker = None;
+            this.asked = None;
+            cx.notify();
+        };
+        let size = window.viewport_size();
+        anchored().position(point(px(0.), px(0.))).child(
+            div()
+                .w(size.width)
+                .h(size.height)
+                .occlude()
+                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| close(this, cx)))
+                .on_mouse_down(MouseButton::Right, cx.listener(move |this, _, _, cx| close(this, cx))),
+        )
+    }
+
+    /// What a right click on someone offers whoever started the call.
+    pub fn removal(&self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let theme = &self.theme;
-        let line = Rgba { a: 0.14, ..theme.ink };
+        let (id, spot) = self.asked.clone()?;
+        let tile = self.tiles.iter().find(|tile| tile.id == id)?;
+        let row = div()
+            .id("remove")
+            .max_w(px(260.))
+            .truncate()
+            .px(px(12.))
+            .py(px(5.))
+            .rounded(px(4.))
+            .cursor_pointer()
+            .text_color(theme.leave)
+            .hover(|row| row.bg(Rgba { a: 0.08, ..theme.ink }))
+            .child(format!("remove {}", tile.name))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.call.remove(id.clone());
+                this.asked = None;
+                cx.notify();
+            }));
+        let menu = anchored().position(spot).snap_to_window_with_margin(px(8.)).child(self.panel().child(row));
+        Some(div().absolute().child(deferred(self.backdrop(window, cx))).child(deferred(menu).priority(1)))
+    }
+
+    fn panel(&self) -> Div {
+        let theme = &self.theme;
         div()
             .occlude()
             .p(px(4.))
             .rounded(px(6.))
             .border_1()
-            .border_color(line)
+            .border_color(Rgba { a: 0.14, ..theme.ink })
             .bg(theme.base)
             .font_family(theme.font.clone())
             .font_weight(FontWeight(theme.weight))
             .text_size(px(theme.text))
             .text_color(theme.ink)
+    }
+
+    fn list(&self, sections: &[(Kind, Vec<Choice>)], cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = &self.theme;
+        let line = Rgba { a: 0.14, ..theme.ink };
+        self.panel()
             .children(sections.iter().enumerate().map(|(i, (kind, choices))| {
                 div()
                     .when(i > 0, |section| section.mt(px(4.)).pt(px(4.)).border_t_1().border_color(line))

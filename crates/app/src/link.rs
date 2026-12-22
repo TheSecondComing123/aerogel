@@ -2,22 +2,28 @@
 //! The key stays on this side of the #, so the site knows which room but can't decrypt it.
 //! web/src/lib/link.ts has the same rules.
 
+use sha2::Digest;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Link {
     host: String,
     pub room: String,
     pub key: String,
+    /// What shows the server that we started this call. Never in the link itself.
+    pub secret: Option<String>,
 }
 
 impl Link {
     /// A new call on `host`.
     pub fn fresh(host: &str) -> Self {
+        // 160 bits.
+        let secret = random(b"abcdefghijklmnopqrstuvwxyz234567", 32);
         Self {
             host: host.into(),
-            // 60 bits: enough that nobody comes across a call by guessing.
-            room: random(b"abcdefghijklmnopqrstuvwxyz234567", 12),
+            room: room_of(&secret),
             // 132 bits.
             key: random(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_", 22),
+            secret: Some(secret),
         }
     }
 
@@ -41,6 +47,7 @@ impl Link {
             host: host.to_lowercase(),
             room: room.into(),
             key: key.into(),
+            secret: None,
         })
     }
 
@@ -54,6 +61,11 @@ impl Link {
         format!("{scheme}://{}", self.host)
     }
 
+    /// The same call, whoever started it.
+    pub fn same(&self, other: &Self) -> bool {
+        (&self.host, &self.room, &self.key) == (&other.host, &other.room, &other.key)
+    }
+
     pub fn host(&self) -> &str {
         &self.host
     }
@@ -62,6 +74,13 @@ impl Link {
     pub fn web(&self) -> String {
         format!("{}/r/{}#{}", self.site(), self.room, self.key)
     }
+}
+
+/// The room is named after the secret, so the server knows who started a call without keeping a
+/// list. 80 bits: nobody comes across a call, or finds another secret for one, by guessing.
+fn room_of(secret: &str) -> String {
+    let hash = sha2::Sha256::digest(secret);
+    hash[..10].iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// `alphabet` has to have a power of two letters, or some would come up more than others.
@@ -82,11 +101,20 @@ mod tests {
     fn reads_what_it_writes() {
         for host in ["localhost:5173", "[::1]:80", "call.example.com"] {
             let link = Link::fresh(host);
-            assert_eq!(Link::read(&link.web()), Some(link.clone()));
+            assert!(!link.web().contains(link.secret.as_ref().unwrap()));
+            let sent = Link { secret: None, ..link.clone() };
+            assert!(sent.same(&link));
+            assert_eq!(Link::read(&link.web()), Some(sent.clone()));
             let here = link.web().replacen("https", "aerogel", 1).replacen("http", "aerogel", 1);
-            assert_eq!(Link::read(&here), Some(link));
+            assert_eq!(Link::read(&here), Some(sent));
         }
         assert_ne!(Link::fresh("a"), Link::fresh("a"));
+    }
+
+    /// web/src/lib/server.test.ts checks the same pair.
+    #[test]
+    fn names_the_room_as_the_site_does() {
+        assert_eq!(room_of("secret"), "2bb80d537b1da3e38bd3");
     }
 
     #[test]

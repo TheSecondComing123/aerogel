@@ -76,6 +76,8 @@ pub enum Event {
     Voice { id: String, step: u8 },
     /// The same for our own microphone.
     OwnVoice { step: u8 },
+    /// Whether the call is locked: nobody new gets in.
+    Shut(bool),
     /// Why we can't see or hear someone, or None once we can.
     Locked { id: String, lock: Option<Lock> },
     /// The answer to `Call::list_devices`.
@@ -149,6 +151,16 @@ impl Call {
         self.commands.send(Command::Device(DeviceCommand::Camera(id))).ok();
     }
 
+    /// Lets nobody new in. Only for whoever started the call.
+    pub fn lock(&self, on: bool) {
+        self.commands.send(Command::Lock(on)).ok();
+    }
+
+    /// Takes someone out, and locks the call so they stay out.
+    pub fn remove(&self, id: String) {
+        self.commands.send(Command::Remove(id)).ok();
+    }
+
     /// Whether someone's video is on show. The server stops sending it while it isn't.
     pub fn watch(&self, id: String, on: bool) {
         self.commands.send(Command::Watch(id, on)).ok();
@@ -173,6 +185,8 @@ enum Command {
     Camera(bool),
     Device(DeviceCommand),
     Watch(String, bool),
+    Lock(bool),
+    Remove(String),
 }
 
 enum DeviceCommand {
@@ -295,7 +309,15 @@ pub struct Entry {
 pub enum Door {
     Token { url: String, token: String },
     /// Ask `site`, such as "https://example.com", for a token under this name.
-    Ask { site: String, room: String, name: String },
+    Ask {
+        site: String,
+        room: String,
+        name: String,
+        /// Shows that we started the call, which lets us lock it and remove people.
+        secret: Option<String>,
+        /// The last token we were given, to come back as the same person.
+        last: std::sync::Arc<std::sync::Mutex<Option<String>>>,
+    },
 }
 
 /// What to join, and how.
@@ -498,6 +520,10 @@ async fn run(
     options.dynacast = true;
     // In an encrypted call we pick what to take ourselves, see `take`.
     let sealed = entry.key.is_some();
+    let host = match &entry.door {
+        Door::Ask { site, secret: Some(secret), .. } => Some((site.clone(), secret.clone())),
+        _ => None,
+    };
     options.auto_subscribe = !sealed;
     // With one connection for both ways, someone's video sometimes froze on its first frame:
     // libwebrtc logs "Receive stream for SSRC already exists". Two cost about 90 ms at the start.
@@ -511,9 +537,11 @@ async fn run(
     let connect = tokio::time::timeout(Duration::from_secs(15), async {
         let (url, token) = match entry.door {
             Door::Token { url, token } => (url, token),
-            Door::Ask { site, room, name } => {
-                let pass = ask::ask(&site, &room, &name).await?;
+            Door::Ask { site, room, name, secret, last } => {
+                let again = last.lock().unwrap().clone();
+                let pass = ask::ask(&site, &room, &name, again, secret.as_deref()).await?;
                 mark("token", started);
+                *last.lock().unwrap() = Some(pass.token.clone());
                 (pass.url, pass.token)
             }
         };
@@ -544,6 +572,8 @@ async fn run(
         joined(participant, &tx);
         take(participant, sealed, &tx);
     }
+    let mut rules = Rules::read(&room.metadata());
+    tx.send(Event::Shut(rules.locked)).ok();
     let camera = LocalVideoTrack::create_video_track("camera", RtcVideoSource::Native(source));
     if !join.camera {
         camera.mute();
@@ -583,6 +613,18 @@ async fn run(
     loop {
         let input = tokio::select! {
             event = events.recv() => match event {
+                Some(RoomEvent::RoomMetadataChanged { metadata, .. }) => {
+                    rules = Rules::read(&metadata);
+                    tx.send(Event::Shut(rules.locked)).ok();
+                    continue;
+                }
+                // Someone removed can still have a token that works for a few minutes.
+                Some(RoomEvent::ParticipantConnected(p))
+                    if host.is_some() && rules.removed.contains(&p.identity().to_string()) =>
+                {
+                    order(&host, Order::Remove(p.identity().to_string()));
+                    continue;
+                }
                 Some(event) => match handle(event, &tx, &mut tasks, sealed, started) {
                     Some(input) => input,
                     None => continue,
@@ -616,6 +658,14 @@ async fn run(
                     }
                     continue;
                 }
+                Some(Command::Lock(on)) => {
+                    order(&host, Order::Lock(on));
+                    continue;
+                }
+                Some(Command::Remove(id)) => {
+                    order(&host, Order::Remove(id));
+                    continue;
+                }
                 Some(Command::Enter(_)) => continue,
                 // A closed channel means the Call was dropped, which also leaves.
                 Some(Command::Leave) | None => {
@@ -646,6 +696,41 @@ async fn run(
     }
 }
 
+/// What the host decided, which the server keeps with the room.
+#[derive(Default, serde::Deserialize)]
+#[serde(default)]
+struct Rules {
+    locked: bool,
+    removed: Vec<String>,
+}
+
+impl Rules {
+    fn read(metadata: &str) -> Self {
+        serde_json::from_str(metadata).unwrap_or_default()
+    }
+}
+
+enum Order {
+    Lock(bool),
+    Remove(String),
+}
+
+/// Tells the server, if we are the host. The room's metadata says when it's done.
+fn order(host: &Option<(String, String)>, order: Order) {
+    let Some((site, secret)) = host.clone() else {
+        return;
+    };
+    tokio::spawn(async move {
+        let done = match order {
+            Order::Lock(on) => ask::lock(&site, &secret, on).await,
+            Order::Remove(id) => ask::remove(&site, &secret, &id).await,
+        };
+        if let Err(e) = done {
+            eprintln!("host: {e}");
+        }
+    });
+}
+
 /// Handles a command given before there is a room. False means leave.
 fn early(command: Option<Command>, join: &mut Join, devices: &mut Devices) -> bool {
     match command {
@@ -656,7 +741,7 @@ fn early(command: Option<Command>, join: &mut Join, devices: &mut Devices) -> bo
             join.camera = on;
         }
         Some(Command::Device(command)) => devices.handle(command),
-        Some(Command::Watch(..)) => {}
+        Some(Command::Watch(..) | Command::Lock(_) | Command::Remove(_)) => {}
         Some(Command::Leave) | None => return false,
     }
     true

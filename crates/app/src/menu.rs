@@ -7,7 +7,7 @@ use crate::{Device, Stage, host};
 actions!(
     aerogel,
     [
-        Hide, HideOthers, ShowAll, Quit, ToggleMic, ToggleCamera, NewCall, CopyInvite, Leave, Minimize, Zoom,
+        Hide, HideOthers, ShowAll, Quit, ToggleMic, ToggleCamera, NewCall, CopyInvite, LockCall, Leave, Minimize, Zoom,
         FullScreen, Close
     ]
 );
@@ -20,6 +20,8 @@ struct Look {
     live: bool,
     in_call: bool,
     invite: bool,
+    hosting: bool,
+    shut: bool,
 }
 
 pub fn install(stage: &Entity<Stage>, window: AnyWindowHandle, cx: &mut App) {
@@ -64,6 +66,7 @@ pub fn install(stage: &Entity<Stage>, window: AnyWindowHandle, cx: &mut App) {
     on_stage::<ToggleMic>(stage, cx, |stage, _| stage.toggle_mic());
     on_stage::<ToggleCamera>(stage, cx, |stage, _| stage.toggle_camera());
     on_stage::<CopyInvite>(stage, cx, Stage::copy_invite);
+    on_stage::<LockCall>(stage, cx, |stage, _| stage.call.lock(!stage.shut));
     on_stage::<Leave>(stage, cx, |stage, _| {
         if stage.in_call() {
             stage.call.leave();
@@ -105,6 +108,8 @@ pub fn install(stage: &Entity<Stage>, window: AnyWindowHandle, cx: &mut App) {
         live: stage.live(),
         in_call: stage.in_call(),
         invite: stage.invite.is_some(),
+        hosting: stage.hosting(),
+        shut: stage.shut,
     };
     let mut shown = look(stage.read(cx));
     cx.set_menus(menus(shown));
@@ -138,6 +143,7 @@ fn menus(look: Look) -> [Menu; 3] {
             MenuItem::action(camera, ToggleCamera).disabled(!usable(look.camera)),
             MenuItem::separator(),
             MenuItem::action("Copy Link", CopyInvite).disabled(!(look.live && look.invite)),
+            MenuItem::action(if look.shut { "Unlock Call" } else { "Lock Call" }, LockCall).disabled(!look.hosting),
             MenuItem::separator(),
             MenuItem::action("Leave", Leave).disabled(!look.in_call),
         ]),

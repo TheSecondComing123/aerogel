@@ -16,6 +16,8 @@ impl Stage {
             self.clear();
             self.start(None, cx);
         }
+        #[cfg(feature = "shot")]
+        eprintln!("invite {}", link.web());
         self.invite = Some(link);
         self.fresh = fresh;
         self.trouble = None;
@@ -37,11 +39,14 @@ impl Stage {
             }
             return;
         };
+        // Our own, pasted back, must not cost us being its host.
+        let ours = self.invite.clone().filter(|ours| ours.same(&link));
+        if self.live() && ours.is_some() {
+            return;
+        }
+        let link = ours.unwrap_or(link);
         if !self.in_call() {
             return self.wait_at(link, false, window, cx);
-        }
-        if self.invite.as_ref() == Some(&link) {
-            return;
         }
         let answer = window.prompt(
             gpui::PromptLevel::Info,
@@ -64,7 +69,13 @@ impl Stage {
             return;
         };
         let entry = call::Entry {
-            door: call::Door::Ask { site: link.site(), room: link.room.clone(), name: name.clone() },
+            door: call::Door::Ask {
+                site: link.site(),
+                room: link.room.clone(),
+                name: name.clone(),
+                secret: link.secret.clone(),
+                last: Default::default(),
+            },
             key: Some(link.key.clone()),
         };
         remember(&name);
