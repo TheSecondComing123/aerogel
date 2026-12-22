@@ -61,4 +61,4 @@ scripts/wifi.sh
 
 The tests are `cargo test`, `pnpm test`, and with both servers running, `pnpm test:calls`: guests in Chrome doing what people do in a call.
 
-`scripts/bundle.sh` makes `dist/Aerogel.app`, and `scripts/release.sh` a disk image to give to others.
+`scripts/install.sh` builds the app and puts it in Applications. `scripts/bundle.sh` only makes `dist/Aerogel.app`, and `scripts/release.sh` a disk image to give to others.
