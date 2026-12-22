@@ -6,7 +6,8 @@ use call::FrameStats;
 use futures_util::StreamExt;
 use gpui::{
     App, Bounds, FontWeight, Context, QuitMode, TitlebarOptions, Window, WindowBackgroundAppearance,
-    WindowBounds, WindowOptions, div, point, ObjectFit, Pixels, Size, prelude::*, px, size, surface,
+    WindowBounds, WindowOptions, div, point, ObjectFit, Pixels, Rgba, Size, Svg, prelude::*, px, size,
+    surface, svg,
 };
 use objc2_core_foundation::CFRetained;
 use objc2_core_video::{
@@ -18,8 +19,22 @@ mod theme;
 
 use theme::{Edge, Theme};
 
+/// Phosphor icons, colored by the theme.
+mod icon {
+    pub const MIC: &[u8] = include_bytes!("../icons/microphone-duotone.svg");
+    pub const MIC_OFF: &[u8] = include_bytes!("../icons/microphone-slash-duotone.svg");
+    /// Solid, to stay readable at tile size.
+    pub const MIC_OFF_SMALL: &[u8] = include_bytes!("../icons/microphone-slash-fill.svg");
+    pub const CAMERA: &[u8] = include_bytes!("../icons/video-camera-duotone.svg");
+    pub const CAMERA_OFF: &[u8] = include_bytes!("../icons/video-camera-slash-duotone.svg");
+    pub const LEAVE: &[u8] = include_bytes!("../icons/phone-disconnect-duotone.svg");
+}
+
 /// One tile per person in the room, camera or not.
 struct Stage {
+    call: Arc<call::Call>,
+    mic: Device,
+    camera: Device,
     state: call::State,
     /// The title last set, so render only touches the window when the state changed.
     title: String,
@@ -32,6 +47,15 @@ struct Stage {
     /// Window paints, to tell drawn frames from frames that arrived while the window was
     /// hidden (GPUI skips painting an occluded window).
     renders: Arc<AtomicU64>,
+}
+
+/// Our own microphone or camera.
+#[derive(Clone, Copy, PartialEq)]
+enum Device {
+    On,
+    Off,
+    /// Access denied, or none there.
+    Unavailable,
 }
 
 #[derive(Default)]
@@ -185,6 +209,9 @@ impl Stage {
             .detach();
 
         Self {
+            call,
+            mic: Device::On,
+            camera: Device::On,
             state: call::State::Connecting,
             title: String::new(),
             tiles: Vec::new(),
@@ -234,8 +261,28 @@ impl Stage {
                     tile.frame = None;
                 }
             }
+            call::Event::MicUnavailable => self.mic = Device::Unavailable,
+            call::Event::CameraUnavailable => self.camera = Device::Unavailable,
             call::Event::VideoAdded { .. } => unreachable!("handled by the event loop"),
         }
+    }
+
+    fn toggle_mic(&mut self) {
+        self.mic = match self.mic {
+            Device::On => Device::Off,
+            Device::Off => Device::On,
+            Device::Unavailable => return,
+        };
+        self.call.set_mic(self.mic == Device::On);
+    }
+
+    fn toggle_camera(&mut self) {
+        self.camera = match self.camera {
+            Device::On => Device::Off,
+            Device::Off => Device::On,
+            Device::Unavailable => return,
+        };
+        self.call.set_camera(self.camera == Device::On);
     }
 
     /// The tile for this participant, added if new.
@@ -262,7 +309,7 @@ impl Stage {
 }
 
 impl Render for Stage {
-    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders.fetch_add(1, Relaxed);
         // ponytail: the state in the title until Phase 3 draws real call states.
         let title = format!("Aerogel: {:?}", self.state);
@@ -275,7 +322,7 @@ impl Render for Stage {
             call::mark("first render", self.launched);
         }
         #[cfg(feature = "shot")]
-        shot(self.launched, window, _cx);
+        shot(self.launched, window, cx);
         let theme = &self.theme;
         if theme.appearance() != self.background {
             self.background = theme.appearance();
@@ -299,6 +346,7 @@ impl Render for Stage {
                     .left(px(8.))
                     .bottom(px(8.))
                     .flex()
+                    .items_center()
                     .gap(px(5.))
                     .px(px(7.))
                     .pt(px(2.))
@@ -306,10 +354,10 @@ impl Render for Stage {
                     .rounded(px(4.))
                     .bg(theme.label)
                     .text_size(px(theme.name))
-                    .child(tile.name.clone())
                     .when(tile.mic_off, |label| {
-                        label.child(div().text_color(theme.quiet).child("muted"))
-                    });
+                        label.child(icon(icon::MIC_OFF_SMALL, theme.name + 2., theme.ink))
+                    })
+                    .child(tile.name.clone());
                 let cell = match &tile.frame {
                     Some(frame) => cell.child(
                         surface(frame.clone())
@@ -326,17 +374,66 @@ impl Render for Stage {
             .flex()
             .items_center()
             .justify_center()
+            .text_color(theme.quiet)
             .child("aerogel");
+        // Coral only for our own mic and camera being off: that is the one worth a warning.
+        let (mic_icon, mic_word, mic_color) = match self.mic {
+            Device::On => (icon::MIC, "mute", theme.ink),
+            Device::Off => (icon::MIC_OFF, "unmute", theme.leave),
+            Device::Unavailable => (icon::MIC_OFF, "no mic", theme.leave),
+        };
+        let (camera_icon, camera_word, camera_color) = match self.camera {
+            Device::On => (icon::CAMERA, "stop camera", theme.ink),
+            Device::Off => (icon::CAMERA_OFF, "start camera", theme.leave),
+            Device::Unavailable => (icon::CAMERA_OFF, "no camera", theme.leave),
+        };
+        let button = |id: &'static str, svg, word: &'static str, color, off: bool| {
+            div()
+                .id(id)
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .px(px(10.))
+                .py(px(5.))
+                .rounded(px(5.))
+                .cursor_pointer()
+                // The tint sets a device that is off apart from leave, which is coral too.
+                .map(|button| match off {
+                    true => button
+                        .bg(Rgba { a: 0.16, ..theme.leave })
+                        .hover(|button| button.bg(Rgba { a: 0.24, ..theme.leave })),
+                    false => button.hover(|button| button.bg(Rgba { a: 0.08, ..theme.ink })),
+                })
+                .text_color(color)
+                .child(icon(svg, theme.text + 5., color))
+                .child(word)
+        };
         let bar = div()
             .h(px(theme.bar))
             .flex()
             .items_center()
             .justify_center()
-            .gap(px(24.))
-            .text_color(theme.quiet)
-            .child("mute")
-            .child("camera off")
-            .child(div().text_color(theme.leave).child("leave"));
+            .gap(px(6.))
+            .child(
+                button("mic", mic_icon, mic_word, mic_color, self.mic != Device::On).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.toggle_mic();
+                        cx.notify();
+                    },
+                )),
+            )
+            .child(
+                button("camera", camera_icon, camera_word, camera_color, self.camera != Device::On).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.toggle_camera();
+                        cx.notify();
+                    },
+                )),
+            )
+            .child(
+                button("leave", icon::LEAVE, "leave", theme.leave, false)
+                    .on_click(cx.listener(|this, _, _, _| this.call.leave())),
+            );
         let root = div()
             .size_full()
             .flex()
@@ -352,6 +449,10 @@ impl Render for Stage {
             Edge::Bottom => root.child(stage).child(bar),
         }
     }
+}
+
+fn icon(data: &[u8], size: f32, color: Rgba) -> Svg {
+    svg().data(data).size(px(size)).flex_none().text_color(color)
 }
 
 /// Writes the last drawn frame once AEROGEL_SHOT_AFTER seconds have passed, then quits.

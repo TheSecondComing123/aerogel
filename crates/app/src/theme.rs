@@ -60,10 +60,10 @@ impl Default for Theme {
             window: Background::Opaque,
             veil: 0.64,
             font: ".SF NS".into(),
-            weight: 300.,
+            weight: 400.,
             text: 13.,
-            name: 14.,
-            label: rgba(0x0c101680),
+            name: 15.,
+            label: rgba(0x0c1016b3),
             tints: [
                 0x5f7f8c, 0x8c6f5a, 0x6d8a5e, 0x8a5f6b, 0x5f6f8f, 0x8a835c, 0x4f807a, 0x7f6a55,
                 0x6a7f93,
