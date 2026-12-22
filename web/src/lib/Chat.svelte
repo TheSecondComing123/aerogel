@@ -13,7 +13,7 @@
 	const NARROWEST = 200;
 	let windowWidth = $state(innerWidth);
 	/** As wide as they made it. A small window shows less. */
-	let wanted = $state(Number(localStorage.getItem('chat')) || 240);
+	let wanted = $state(Number(localStorage.getItem('chat')) || 280);
 	const fit = (width: number) => Math.max(Math.min(width, windowWidth - PEOPLE), NARROWEST);
 	const width = $derived(fit(wanted));
 	/** From the edge to the mouse, while it is held. */
@@ -57,6 +57,9 @@
 		toEnd();
 	});
 
+	/** Whether someone else wrote the one before. */
+	const first = (i: number) => !i || messages[i - 1].id !== messages[i].id;
+
 	function follow(element: HTMLElement) {
 		const watch = new ResizeObserver(toEnd);
 		watch.observe(element);
@@ -93,25 +96,27 @@
 	<div class="list" role="log" bind:this={list} onscroll={scrolled} {@attach follow}>
 		<div {@attach follow}>
 		{#each messages as message, i (message)}
-			<!-- Said once for all they write in a row. -->
-			{#if !i || messages[i - 1].id !== message.id}<p class="name">{message.name}</p>{/if}
-			<p class={{ lost: message.lost }}>
-				{#if message.link}
-					<a href={message.link} target="_blank" rel="noopener noreferrer">{message.text}</a>
-				{:else if message.pieces}
-					<!-- Fetched with the first formula: few calls have one. -->
-					{#await import('./Formulas.svelte')}
+			<!-- Theirs on the left under their name, said once for all they write in a row. Ours on the right. -->
+			<div class={['said', { first: first(i), ours: !message.id }]}>
+				{#if first(i)}<p class={['name', { hidden: !message.id }]}>{message.name}</p>{/if}
+				<p class={['text', { lost: message.lost }]}>
+					{#if message.link}
+						<a href={message.link} target="_blank" rel="noopener noreferrer">{message.text}</a>
+					{:else if message.pieces}
+						<!-- Fetched with the first formula: few calls have one. -->
+						{#await import('./Formulas.svelte')}
+							{message.text}
+						{:then { default: Formulas }}
+							<Formulas text={message.text} pieces={message.pieces} />
+						{:catch}
+							{message.text}
+						{/await}
+					{:else}
 						{message.text}
-					{:then { default: Formulas }}
-						<Formulas text={message.text} pieces={message.pieces} />
-					{:catch}
-						{message.text}
-					{/await}
-				{:else}
-					{message.text}
-				{/if}
-			</p>
-			{#if message.lost}<p class="lost">didn't send</p>{/if}
+					{/if}
+				</p>
+				{#if message.lost}<p class="lost">didn't send</p>{/if}
+			</div>
 		{/each}
 		</div>
 	</div>
@@ -175,9 +180,36 @@
 		overflow-wrap: anywhere;
 	}
 
+	.said {
+		display: flex;
+		flex-direction: column;
+		align-items: start;
+		margin-top: 3px;
+	}
+
+	.said.first {
+		margin-top: 14px;
+	}
+
+	.said.ours {
+		align-items: end;
+	}
+
 	.name {
-		margin-top: 10px;
-		color: var(--quiet);
+		margin-bottom: 4px;
+		font-weight: 600;
+	}
+
+	.text {
+		max-width: 100%;
+		padding: 5px 10px;
+		border-radius: 6px;
+		background: rgb(from var(--ink) r g b / 0.08);
+		font-size: 15px;
+	}
+
+	.ours .text {
+		background: rgb(from var(--accent) r g b / 0.24);
 	}
 
 	a {
@@ -198,6 +230,7 @@
 		border: 1px solid rgb(from var(--ink) r g b / 0.4);
 		border-radius: 5px;
 		background: none;
+		font-size: 15px;
 	}
 
 	input::placeholder {

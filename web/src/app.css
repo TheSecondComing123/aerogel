@@ -97,6 +97,16 @@ button.leave {
 	outline-offset: 2px;
 }
 
+/* For screen readers. */
+.hidden {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+
 /* Fingers need more room than a mouse. */
 @media (pointer: coarse) {
 	:root {
