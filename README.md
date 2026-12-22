@@ -6,6 +6,7 @@ Zoom grew into a suite of whiteboards and AI summaries, and the call itself got 
 
 - Calls that stay out of the way: the window folds into small floating bubbles when you switch apps
 - Guests by link: anyone joins from Safari or Chrome, no install
+- See how many people are in a call before you join it
 - Speaking shown in type: the speaker's name gets heavier as they talk, instead of a ring around their face
 - Share a screen or a window, sharp enough to read, and draw on it together: pen, highlighter, arrows and boxes that fade by themselves, or stay until you clear them
 - Chat that lasts as long as the call, with LaTeX
@@ -26,6 +27,7 @@ Audio, video, shared screens, drawings and chat are encrypted between the people
 | Who | Sees and hears the call | Knows anyway |
 | --- | --- | --- |
 | Anyone with the whole link | yes | everything |
+| Anyone with the part before `#`, like a chat app making a preview | no | how many people are in the call, and whether it's locked |
 | Whoever runs the server | no | who is in which call and when, names, addresses, who is talking, muted or sharing, and when someone writes or draws |
 | Someone watching the network | no | that there is a call, and how big it is |
 
