@@ -10,9 +10,9 @@ use objc2::runtime::{AnyObject, Bool, ProtocolObject};
 use objc2::{AllocAnyThread, DefinedClass, define_class, msg_send};
 use objc2_av_foundation::{
     AVCaptureConnection, AVCaptureDevice, AVCaptureDeviceInput, AVCaptureDevicePosition,
-    AVCaptureDeviceDiscoverySession, AVCaptureDeviceTypeBuiltInWideAngleCamera,
+    AVCaptureDeviceDiscoverySession, AVCaptureDeviceFormat, AVCaptureDeviceTypeBuiltInWideAngleCamera,
     AVCaptureDeviceTypeContinuityCamera, AVCaptureDeviceTypeDeskViewCamera,
-    AVCaptureDeviceTypeExternal, AVCaptureOutput, AVCaptureSession,
+    AVCaptureDeviceTypeExternal, AVCaptureOutput, AVCaptureSession, AVCaptureSystemUserInterface,
     AVCaptureVideoDataOutput, AVCaptureVideoDataOutputSampleBufferDelegate, AVMediaType,
     AVMediaTypeVideo,
 };
@@ -151,9 +151,27 @@ pub(crate) fn list(chosen: Option<&str>) -> Vec<Choice> {
             keep: device.uniqueID().to_string(),
             name: device.localizedName().to_string(),
             used: used.as_ref() == Some(&device.uniqueID()),
+            effects: hd(&device)
+                .is_some_and(|format| format.isPortraitEffectSupported() || format.isBackgroundReplacementSupported()),
         })
         .collect()
     }
+}
+
+/// A native 720p format, so nothing scales.
+fn hd(device: &AVCaptureDevice) -> Option<Retained<AVCaptureDeviceFormat>> {
+    unsafe {
+        device.formats().iter().find(|format| {
+            let size = CMVideoFormatDescriptionGetDimensions(&format.formatDescription());
+            (size.width, size.height) == (1280, 720)
+        })
+    }
+}
+
+/// Opens macOS's own panel for blurring or replacing what is behind us. It changes the pictures
+/// before we get them.
+pub fn show_effects() {
+    unsafe { AVCaptureDevice::showSystemUserInterface(AVCaptureSystemUserInterface::VideoEffects) };
 }
 
 /// Starts the camera, at native 720p if it has that, delivered as `420f`. Blocks until the user answers the
@@ -192,20 +210,15 @@ pub fn start(sink: Sink, chosen: Option<&str>) -> Result<Camera, String> {
         session.addInput(&input);
         session.addOutput(&output);
         session.startRunning();
-        // A native 720p format, so nothing scales. Set after startRunning, which would
-        // otherwise apply the session preset over it.
-        let format = device.formats().iter().find(|f| {
-            let size = CMVideoFormatDescriptionGetDimensions(&f.formatDescription());
-            (size.width, size.height) == (1280, 720)
-        });
         let camera = Camera {
             session,
             device: device.clone(),
             _delegate: delegate,
             _queue: queue,
         };
+        // Set after startRunning, which would otherwise apply the session preset over it.
         // Without one, the camera's own size is sent as it is.
-        let Some(format) = format else {
+        let Some(format) = hd(&device) else {
             return Ok(camera);
         };
         device

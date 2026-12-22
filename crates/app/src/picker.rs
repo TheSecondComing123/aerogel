@@ -1,7 +1,7 @@
 // The lists that open beside the mic and camera buttons.
 use call::Choice;
 use gpui::{
-    Anchor, Context, Div, FontWeight, IntoElement, MouseButton, Rgba, Stateful, Window, anchored,
+    Anchor, Context, Div, ElementId, FontWeight, IntoElement, MouseButton, Rgba, Stateful, Window, anchored,
     deferred, div, point, prelude::*, px,
 };
 
@@ -24,6 +24,10 @@ pub struct Picker {
 }
 
 impl Picker {
+    pub fn new(kind: Kind) -> Self {
+        Self { kind, choices: None }
+    }
+
     pub fn fill(&mut self, mics: Vec<Choice>, cameras: Vec<Choice>, speakers: Vec<Choice>) {
         self.choices = Some(match self.kind {
             Kind::Mic | Kind::Speaker => vec![(Kind::Mic, mics), (Kind::Speaker, speakers)],
@@ -97,7 +101,7 @@ impl Stage {
             .hover(|arrow| arrow.bg(Rgba { a: 0.08, ..theme.ink }))
             .child(icon(icon::CARET, theme.text - 1., theme.ink))
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.picker = Some(Picker { kind, choices: None });
+                this.picker = Some(Picker::new(kind));
                 this.call.list_devices();
                 cx.notify();
             }));
@@ -190,12 +194,43 @@ impl Stage {
     fn list(&self, sections: &[(Kind, Vec<Choice>)], cx: &mut Context<Self>) -> impl IntoElement {
         let theme = &self.theme;
         let line = Rgba { a: 0.14, ..theme.ink };
+        // Without a picture macOS has nothing to change.
+        let effects = self.camera == Device::On
+            && sections.iter().flat_map(|(_, choices)| choices).any(|choice| choice.used && choice.effects);
         self.panel()
             .children(sections.iter().enumerate().map(|(i, (kind, choices))| {
                 div()
                     .when(i > 0, |section| section.mt(px(4.)).pt(px(4.)).border_t_1().border_color(line))
                     .child(self.section(*kind, choices, cx))
             }))
+            .when(effects, |list| {
+                let background = self
+                    .choice("background")
+                    .debug_selector(|| "background".into())
+                    .child(icon(icon::BACKGROUND, theme.text, theme.ink))
+                    .child("blur or change background")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.picker = None;
+                        call::show_effects();
+                        cx.notify();
+                    }));
+                list.child(div().mt(px(4.)).pt(px(4.)).border_t_1().border_color(line).child(background))
+            })
+    }
+
+    fn choice(&self, id: impl Into<ElementId>) -> Stateful<Div> {
+        let theme = &self.theme;
+        div()
+            .id(id)
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .pl(px(8.))
+            .pr(px(14.))
+            .py(px(5.))
+            .rounded(px(4.))
+            .cursor_pointer()
+            .hover(|row| row.bg(Rgba { a: 0.08, ..theme.ink }))
     }
 
     fn section(&self, kind: Kind, choices: &[Choice], cx: &mut Context<Self>) -> impl IntoElement {
@@ -211,17 +246,7 @@ impl Stage {
             })
             .children(choices.iter().enumerate().map(|(i, choice)| {
                 let (id, keep) = (choice.id.clone(), choice.keep.clone());
-                div()
-                    .id((name, i))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .pl(px(8.))
-                    .pr(px(14.))
-                    .py(px(5.))
-                    .rounded(px(4.))
-                    .cursor_pointer()
-                    .hover(|row| row.bg(Rgba { a: 0.08, ..theme.ink }))
+                self.choice((name, i))
                     .child(div().size(px(theme.text)).when(choice.used, |mark| {
                         mark.child(icon(icon::CHECK, theme.text, theme.ink))
                     }))

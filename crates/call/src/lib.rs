@@ -41,7 +41,7 @@ use objc2_core_video::CVPixelBuffer;
 use tokio::sync::{mpsc, watch};
 use tokio::task::AbortHandle;
 
-pub use camera::Picture;
+pub use camera::{Picture, show_effects};
 pub use draw::{COLORS, Cut, Look, Mark, Tool};
 pub use place::area as shared_area;
 use state::Input;
@@ -134,6 +134,8 @@ pub struct Choice {
     pub name: String,
     /// The one in use, or that would be if it were on.
     pub used: bool,
+    /// A camera whose background macOS can blur or replace.
+    pub effects: bool,
 }
 
 pub type Events = mpsc::UnboundedReceiver<Event>;
@@ -374,6 +376,7 @@ fn choices(devices: Vec<(String, String)>, wanted: Option<&str>) -> Vec<Choice> 
         used: Some(&id) == used.as_ref(),
         keep: if id == "default" { id.clone() } else { name.clone() },
         name: if id == "default" { format!("system {name}") } else { name },
+        effects: false,
         id,
     };
     devices.into_iter().map(choice).collect()

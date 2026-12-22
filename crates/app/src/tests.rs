@@ -610,3 +610,20 @@ fn messages_are_counted_until_the_chat_opens(cx: &mut TestAppContext) {
     happens(call::Event::Said { id: Some("ana".into()), text: "again".into() }, &stage, cx);
     assert_eq!(unread(cx), 0);
 }
+
+#[gpui::test]
+fn the_background_is_offered_while_macos_can_change_it(cx: &mut TestAppContext) {
+    let (stage, cx) = call(false, cx);
+    let mut offers = |camera, effects| {
+        let choice = call::Choice { id: "a".into(), keep: "a".into(), name: "a".into(), used: true, effects };
+        stage.update(cx, |stage, cx| {
+            stage.camera = camera;
+            stage.picker = Some(picker::Picker::new(picker::Kind::Camera));
+            stage.apply(call::Event::Devices { mics: vec![], cameras: vec![choice], speakers: vec![] }, cx);
+        });
+        place_of("background", cx).is_some()
+    };
+    assert!(offers(Device::On, true));
+    assert!(!offers(Device::Off, true));
+    assert!(!offers(Device::On, false));
+}

@@ -53,6 +53,7 @@ mod icon {
     pub const MIC_OFF_SMALL: &[u8] = include_bytes!("../icons/microphone-slash-fill.svg");
     pub const CAMERA: &[u8] = include_bytes!("../icons/video-camera-duotone.svg");
     pub const CAMERA_OFF: &[u8] = include_bytes!("../icons/video-camera-slash-duotone.svg");
+    pub const BACKGROUND: &[u8] = include_bytes!("../icons/user-focus-duotone.svg");
     pub const CARET: &[u8] = include_bytes!("../icons/caret-up.svg");
     pub const CHECK: &[u8] = include_bytes!("../icons/check.svg");
     pub const CLOSE: &[u8] = include_bytes!("../icons/x.svg");
