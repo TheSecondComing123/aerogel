@@ -13,3 +13,6 @@ repository = "https://github.com/TheSecondComing123/aerogel"
 gpui = { path = "../gpui/crates/gpui" }
 gpui_platform = { path = "../gpui/crates/gpui_platform", features = ["font-kit", "runtime_shaders"] }
 livekit = { version = "=0.14.0", features = ["rustls-tls-native-roots"] }
+
+[profile.release]
+strip = true
