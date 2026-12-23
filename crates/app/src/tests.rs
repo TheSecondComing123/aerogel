@@ -508,6 +508,32 @@ fn alone_there_is_a_link_to_send(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn who_waits_at_our_link_shows_over_other_apps(cx: &mut TestAppContext) {
+    let (stage, cx) = door(cx);
+    let ours = Link::mine(&host());
+    let come = |here| call::Event::Crowd { room: ours.room.clone(), crowd: call::Crowd { here, locked: false, full: false } };
+    stage.update(cx, |stage, _| {
+        stage.state = call::State::Waiting;
+        stage.home = true;
+        stage.invite = Some(ours.clone());
+    });
+    let waiting = |cx: &mut VisualTestContext| stage.read_with(cx, |stage, _| stage.waiting());
+    happens(come(7), &stage, cx);
+    assert_eq!(waiting(cx), 7);
+    let (_, panel) = cx.add_window_view(|_, _| before::Before(stage.clone()));
+    assert!(place_of("before", panel).is_some());
+    click("close before", panel);
+    assert!(stage.read_with(panel, |stage, _| stage.before_closed && stage.home), "closing it joins nothing");
+    happens(come(8), &stage, panel);
+    assert!(stage.read_with(panel, |stage, _| stage.before_closed), "one more is no reason to come back");
+    happens(come(0), &stage, panel);
+    assert!(!stage.read_with(panel, |stage, _| stage.before_closed), "the next one to come is");
+    happens(come(1), &stage, panel);
+    stage.update(panel, |stage, _| stage.home = false);
+    assert_eq!(waiting(panel), 0, "at a door or in a call we see them ourselves");
+}
+
+#[gpui::test]
 fn the_door_says_who_is_there(cx: &mut TestAppContext) {
     let (stage, cx) = door(cx);
     let (ours, mut theirs) = (Link::fresh("localhost:1"), Link::fresh("localhost:1"));

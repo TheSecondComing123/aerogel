@@ -17,6 +17,7 @@ use objc2_core_video::{
 };
 
 mod alone;
+mod before;
 mod bubbles;
 mod chat;
 mod director;
@@ -215,6 +216,12 @@ struct Stage {
     strip_closed: bool,
     /// The middle of where it was dragged.
     strip_at: Option<Point<Pixels>>,
+    /// Who waits at our link is shown over other apps, and the window that does.
+    waits: bool,
+    before: Option<AnyWindowHandle>,
+    before_opening: Option<Task<()>>,
+    /// We closed it. It stays away while the same people wait.
+    before_closed: bool,
     /// Where the mouse went down on the bubbles or that bar.
     pressed: Option<Point<Pixels>>,
     /// Waits to see which app stays in front.
@@ -446,6 +453,10 @@ impl Stage {
             strip_opening: None,
             strip_closed: false,
             strip_at: None,
+            waits: true,
+            before: None,
+            before_opening: None,
+            before_closed: false,
             pressed: None,
             looking: None,
             asking: false,
@@ -1136,8 +1147,9 @@ impl Stage {
             loop {
                 cx.background_executor().timer(LOOK).await;
                 let looked = stage.update_in(cx, |stage, window, _| {
-                    if window.is_window_active() {
-                        stage.look();
+                    match window.is_window_active() {
+                        true => stage.look(),
+                        false => stage.look_for_company(),
                     }
                 });
                 if looked.is_err() {
@@ -2047,6 +2059,19 @@ fn shot(window: &mut Window, cx: &mut App) {
                         .unwrap();
                     continue;
                 }
+                // "before:x,y" clicks on who waits at our link.
+                if let Some(at) = at.strip_prefix("before:") {
+                    let before = cx.update(|window, cx| window.root::<Stage>().flatten().unwrap().read(cx).before);
+                    before
+                        .unwrap()
+                        .expect("nobody waits")
+                        .update(cx, |_, window, cx| {
+                            window.draw(cx).clear(cx);
+                            click(at, window, cx);
+                        })
+                        .unwrap();
+                    continue;
+                }
                 // "settings:x,y" clicks in the settings.
                 if let Some(at) = at.strip_prefix("settings:") {
                     let settings = cx.update(|window, cx| window.root::<Stage>().flatten().unwrap().read(cx).settings);
@@ -2091,7 +2116,7 @@ fn shot(window: &mut Window, cx: &mut App) {
             .unwrap();
             let small = cx.update(|window, cx| {
                 let stage = window.root::<Stage>().flatten().unwrap().read(cx);
-                [("-bubbles.png", stage.bubbles), ("-bar.png", stage.strip), ("-settings.png", stage.settings)]
+                [("-bubbles.png", stage.bubbles), ("-bar.png", stage.strip), ("-settings.png", stage.settings), ("-before.png", stage.before)]
             });
             for (name, small) in small.unwrap() {
                 let Some(small) = small else { continue };
@@ -2325,6 +2350,7 @@ fn main() {
                         stage.window = Some(window.window_handle());
                         stage.folds = !kept.stay;
                         stage.chimes = !kept.quiet;
+                        stage.waits = !kept.unwarned;
                         stage.film = kept.film;
                         stage.noting = kept.noting;
                         stage.set_writing(kept.words, cx);

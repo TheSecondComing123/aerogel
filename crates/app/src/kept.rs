@@ -12,6 +12,8 @@ pub struct Kept {
     pub stay: bool,
     /// No sound when someone comes in.
     pub quiet: bool,
+    /// Don't show who waits at our link while another app is in front.
+    pub unwarned: bool,
     /// How wide the chat was made.
     pub chat: Option<f32>,
     /// What we draw with, by its place in `call::Tool::ALL`.

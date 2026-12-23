@@ -69,6 +69,7 @@ impl Stage {
     /// Folds the window into bubbles or back, if that is due.
     pub fn refold(&mut self, cx: &mut Context<Self>) {
         self.strip(cx);
+        self.before(cx);
         let calling = matches!(self.state, call::State::Connected | call::State::Reconnecting);
         let fold = self.away && self.folds && calling && !self.tiles.is_empty();
         if fold == self.folded {

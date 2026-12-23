@@ -84,6 +84,7 @@ impl Stage {
             film: self.film,
             noting: self.noting,
             words: self.writing,
+            unwarned: !self.waits,
             style: self.style.clone(),
         }
     }

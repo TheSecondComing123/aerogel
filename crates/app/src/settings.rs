@@ -297,7 +297,17 @@ impl Stage {
                         .child(self.check("chime", self.chimes, "play a sound when someone joins", |this, on, _| this.chimes = on, cx)),
                 ),
             )
-            .child(part("links").child(side().flex_row().gap(px(8.)).child(renew).child(clear)))
+            .child(
+                part("links").child(
+                    side()
+                        .gap(px(6.))
+                        .child(div().flex().gap(px(8.)).child(renew).child(clear))
+                        .child(self.check("waits", self.waits, "show who waits at my link while i'm in another app", |this, on, cx| {
+                            this.waits = on;
+                            this.before(cx);
+                        }, cx)),
+                ),
+            )
     }
 }
 
