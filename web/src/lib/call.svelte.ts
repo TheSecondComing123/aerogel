@@ -103,6 +103,11 @@ const REFUSED: Record<number, string> = {
 
 class Refused extends Error {}
 
+/** Whether anything was decoded. A few samples count as heard even with the wrong key. */
+function decoded({ type, framesDecoded = 0, totalSamplesReceived = 0, concealedSamples = 0 }: RTCInboundRtpStreamStats) {
+	return type === 'inbound-rtp' && (framesDecoded > 0 || (totalSamplesReceived - concealedSamples) * 10 > totalSamplesReceived);
+}
+
 function picked(): Pick {
 	try {
 		const { tool, thick, color } = JSON.parse(localStorage.getItem('draw') ?? '{}');
@@ -212,6 +217,7 @@ export class Call {
 	#turn = 0;
 	#ready = Promise.resolve();
 	#locked = new SvelteSet<string>();
+	#checking = new Set<string>();
 	#speakers = document.createElement('div');
 
 	constructor(
@@ -680,7 +686,7 @@ export class Call {
 			})
 			.on(RoomEvent.EncryptionError, (e, who) => {
 				console.error(e);
-				if (who) this.#locked.add(who.identity);
+				if (who) this.#check(room, who);
 			})
 			.on(RoomEvent.AudioPlaybackStatusChanged, () => (this.silent = !room.canPlaybackAudio))
 			.on(RoomEvent.RoomMetadataChanged, () => this.#rules(room))
@@ -720,6 +726,33 @@ export class Call {
 
 	#rules(room: Room) {
 		this.shut = readDoor(room.metadata).locked;
+	}
+
+	/**
+	 * Finds out whether our key opens what someone sends. One bad packet doesn't say so, but if it
+	 * doesn't, nothing is ever decoded. The app does the same.
+	 */
+	async #check(room: Room, who: Participant) {
+		const id = who.identity;
+		if (this.#checking.has(id)) return;
+		this.#checking.add(id);
+		while (room.remoteParticipants.get(id) === who) {
+			await new Promise((done) => setTimeout(done, 1000));
+			const tracks = [...who.trackPublications.values()].map(({ track }) => track?.getRTCStatsReport());
+			const stats = (await Promise.all(tracks)).flatMap((report) => [...(report?.values() ?? [])]);
+			if (stats.some(decoded)) {
+				this.#locked.delete(id);
+				break;
+			}
+			this.#locked.add(id);
+		}
+		this.#checking.delete(id);
+	}
+
+	/** Gives those without a place theirs, in turn. */
+	turn() {
+		this.#order = [...this.#order.slice(this.places), ...this.#order.slice(0, this.places)];
+		this.#look(this.#room!);
 	}
 
 	/**
