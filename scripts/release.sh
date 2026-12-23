@@ -12,6 +12,8 @@ export AEROGEL_HOST
 # Without a real signature, asks for the camera and mic again after an update. bundle.sh avoids
 # that by trusting the name alone, which is for your own Mac.
 export SIGN_IDENTITY="${SIGN_IDENTITY:--}"
+# Errors name the file they come from, which would tell everyone what your home folder is called.
+export CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS="--remap-path-prefix=$HOME=~"
 PROFILE=release scripts/bundle.sh
 
 version=$(plutil -extract CFBundleShortVersionString raw dist/Aerogel.app/Contents/Info.plist)
