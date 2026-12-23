@@ -24,16 +24,13 @@ impl Stage {
         self.stir(cx);
     }
 
-    /// In the header, whenever there is no call.
+    /// In the header: the settings, and the way home whenever there is no call.
     pub fn ways_out(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        if self.in_call() {
-            return vec![];
-        }
         let settings = self.button("settings", icon::SETTINGS, "settings", Look::Plain).on_click(cx.listener(|_, _, _, cx| {
             let stage = cx.entity();
             cx.defer(move |cx| settings::open(stage, cx));
         }));
-        let home = self.live().then(|| {
+        let home = (self.live() && !self.in_call()).then(|| {
             let home = self.button("home", icon::HOME, "home", Look::Plain);
             let home = home.on_click(cx.listener(|this, _, window, cx| this.go_home(window, cx)));
             div().absolute().left(px(76.)).child(home).into_any_element()
