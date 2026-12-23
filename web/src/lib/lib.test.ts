@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { describe, type Look, read, shape, understand, write } from './draw.ts';
+import { scene } from './land/film.ts';
 import { beside, forward, people, withShare } from './layout.ts';
 import { address, keyIn } from './link.ts';
 import { pieces } from './math.ts';
@@ -115,4 +116,22 @@ test('says who was in a call and when', () => {
 	assert.deepEqual([1, 2, 3, 4].map((n) => names(who.slice(0, n))), ['Ana', 'Ana and Ben', 'Ana, Ben and 1 other', 'Ana, Ben and 2 others']);
 	const cases = { 59: 'just now', 60: '1 minute ago', 3599: '59 minutes ago', 7200: '2 hours ago', 86400: '1 day ago', 259200: '3 days ago' };
 	for (const [seconds, want] of Object.entries(cases)) assert.equal(ago(Number(seconds) * 1000), want);
+});
+
+test('the picture follows the conversation, and a grid does not', () => {
+	const wide = (view: 'grid' | 'film', t: number) => Object.fromEntries(scene(view, t, false).people.map((p) => [p.who, p.w]));
+	assert.deepEqual(wide('film', 12), { ana: 1001, ben: 74.88, priya: 74.88, you: 76 }, 'whoever talks alone gets all of it');
+	assert.equal(new Set(Object.values(wide('grid', 12))).size, 1);
+	const { ben, priya } = wide('film', 24);
+	assert.deepEqual([ben, priya], [501, 501], 'two who answer each other share it');
+	const laugh = scene('film', 39, false).people.filter((p) => !p.small);
+	assert.ok(laugh.length === 3 && laugh.every((p) => p.w >= 400), 'never thin strips');
+	assert.ok(scene('film', 50, false).shared && scene('film', 50, false).people.every((p) => p.small));
+});
+
+test('a sentence is written once it has been said', () => {
+	const lines = (t: number) => scene('film', t, false).lines.map((l) => l.text);
+	assert.deepEqual(lines(14.5), []);
+	assert.deepEqual(lines(15), ['ok so the demo is friday. the jump feels good now, but people keep falling off level three.']);
+	assert.deepEqual(scene('grid', 15, false).lines, []);
 });
