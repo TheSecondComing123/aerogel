@@ -76,8 +76,9 @@ pub enum Event {
         track: String,
     },
     /// Someone else in the room. Sent for everyone already there on connect, then as they
-    /// come and go; can repeat for the same id after a reconnect.
-    ParticipantJoined { id: String, name: String },
+    /// come and go; can repeat for the same id after a reconnect. The site's word is what makes
+    /// someone the `host`, who started the call.
+    ParticipantJoined { id: String, name: String, host: bool },
     ParticipantLeft { id: String },
     /// Our own microphone or camera can't be used: access denied, or none there.
     MicUnavailable,
@@ -1323,6 +1324,7 @@ fn joined(participant: &RemoteParticipant, tx: &mpsc::UnboundedSender<Event>) {
     tx.send(Event::ParticipantJoined {
         id: participant.identity().to_string(),
         name: participant.name(),
+        host: participant.attributes().contains_key("host"),
     })
     .ok();
     muted(participant, tx);

@@ -29,6 +29,8 @@ export const POST: RequestHandler = async ({ request }) => {
 	const token = new AccessToken(LIVEKIT_API_KEY, LIVEKIT_API_SECRET, {
 		identity: before ?? crypto.randomUUID(),
 		name,
+		// For all to see, and nobody can say it of themselves.
+		attributes: host ? { host: 'yes' } : {},
 		// Only to get in. LiveKit renews it for as long as someone stays.
 		ttl: '10m'
 	});
