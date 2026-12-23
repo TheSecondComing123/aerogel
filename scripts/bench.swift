@@ -2,6 +2,7 @@
 // processor and energy once open and left alone. Every app is measured the same way.
 //
 //   swiftc -O scripts/bench.swift -o target/bench && target/bench
+//   target/bench Aerogel FaceTime  only these
 //   target/bench now Aerogel 60    only looks at what an open app uses, say in a call
 //
 // It opens and quits each app eleven times, and leaves alone any that is open already.
@@ -127,8 +128,11 @@ if words.count > 2, words[1] == "now" {
 }
 
 var apps: [(name: String, url: URL)] = []
-for name in APPS {
-    guard let url = find(name) else { continue }
+for name in words.count > 1 ? Array(words.dropFirst()) : APPS {
+    guard let url = find(name) else {
+        print("\(name) isn't on this mac")
+        continue
+    }
     if running(url) != nil {
         print("\(name) is open, so it is left out. quit it to have it measured.")
         continue
