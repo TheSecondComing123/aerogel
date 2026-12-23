@@ -5,6 +5,7 @@ use gpui::{
 };
 
 use crate::theme::{PALETTES, Style, Theme};
+use crate::words::Able;
 use crate::{Device, Stage, hidden, icon, recent};
 
 const WIDTH: Pixels = px(480.);
@@ -37,7 +38,10 @@ pub fn open(stage: Entity<Stage>, cx: &mut App) {
         ..Default::default()
     };
     cx.open_window(options, move |window, cx| {
-        stage.update(cx, |stage, _| stage.settings = Some(window.window_handle()));
+        stage.update(cx, |stage, cx| {
+            stage.settings = Some(window.window_handle());
+            stage.hark(false, cx);
+        });
         cx.new(|cx| {
             cx.observe(&stage, |_, _, cx| cx.notify()).detach();
             Settings(stage)
@@ -190,6 +194,27 @@ impl Stage {
             .child(words)
     }
 
+    /// Sending what we say as text, or why not.
+    fn words_row(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let quiet = |words: &'static str| div().py(px(5.)).text_color(self.theme.quiet).child(words);
+        match self.able {
+            Able::No => quiet("this mac can't write down what you say. that takes macos 26 on apple silicon.").into_any_element(),
+            Able::Fetch | Able::Fetching => {
+                let fetching = self.able == Able::Fetching;
+                let fetch = self.act("fetch words", if fetching { "fetching" } else { "get it from apple" }, !fetching).when(!fetching, |button| {
+                    button.on_click(cx.listener(|this, _, _, cx| {
+                        this.hark(true, cx);
+                        cx.notify();
+                    }))
+                });
+                div().py(px(3.)).flex().items_center().gap(px(8.)).child(fetch).child(quiet("to send what you say as text. macos keeps it.")).into_any_element()
+            }
+            _ => self
+                .check("words", self.writing, "send what i say as text. written down on this mac", |this, on, cx| this.set_writing(on, cx), cx)
+                .into_any_element(),
+        }
+    }
+
     fn settings(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = &self.theme;
         let part = |name: &'static str| {
@@ -268,6 +293,7 @@ impl Stage {
                         .when(self.film, |side| {
                             side.child(self.check("noting", self.noting, "note who talks when, to tune it. no names or sound", |this, on, cx| this.set_noting(on, cx), cx))
                         })
+                        .when(self.film, |side| side.child(self.words_row(cx)))
                         .child(self.check("chime", self.chimes, "play a sound when someone joins", |this, on, _| this.chimes = on, cx)),
                 ),
             )

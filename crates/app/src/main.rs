@@ -44,6 +44,7 @@ mod strip;
 mod tests;
 mod theme;
 mod tools;
+mod words;
 
 use chat::Chat;
 use field::Field;
@@ -238,6 +239,18 @@ struct Stage {
     /// Write down who talks when, and what there is so far of this call.
     noting: bool,
     notes: Option<notes::Notes>,
+    /// Send what we say as text, if this Mac can write it down, and whether it does so now.
+    writing: bool,
+    able: words::Able,
+    scribing: bool,
+    cutter: words::Cutter,
+    /// Takes what the Mac hears us say.
+    ear: Option<Task<()>>,
+    /// What was said, by us and the others.
+    words: words::Words,
+    /// It is open to be read again, and how far down.
+    missing: bool,
+    missed: gpui::ScrollHandle,
     /// Our own picture, while it is held.
     grab: Option<grab::Grab>,
     /// Where we sit in a call of two.
@@ -447,6 +460,14 @@ impl Stage {
             directing: None,
             noting: false,
             notes: None,
+            writing: false,
+            able: Default::default(),
+            scribing: false,
+            cutter: Default::default(),
+            ear: None,
+            words: Default::default(),
+            missing: false,
+            missed: Default::default(),
             grab: None,
             corner: layout::Corner::BOTTOM_RIGHT,
             room: Default::default(),
@@ -733,7 +754,12 @@ impl Stage {
                 }
                 self.there.insert(room, crowd);
             }
-            call::Event::OwnVoice { step } => self.me.voice = step,
+            call::Event::OwnVoice { step } => {
+                self.me.voice = step;
+                if step >= TALKING {
+                    self.me.spoke = Some(Instant::now());
+                }
+            }
             call::Event::MicUnavailable => self.mic = Device::Unavailable,
             call::Event::CameraUnavailable => {
                 self.camera = Device::Unavailable;
@@ -756,13 +782,14 @@ impl Stage {
                 self.stir(cx);
             }
             call::Event::Unsaid(text) => self.chat.add(None, text, true, &self.theme, cx),
-            call::Event::Told { .. } => {}
+            call::Event::Told { id, phrase } => self.told(&id, phrase, Instant::now()),
             call::Event::VideoAdded { .. } => unreachable!("handled by the event loop"),
         }
         if self.shares.first().is_none_or(|share| share.frame.is_none()) {
             self.lift();
         }
         self.refold(cx);
+        self.scribe();
         if greet {
             self.greet();
         }
@@ -820,6 +847,8 @@ impl Stage {
         self.director = director::Director::new(Instant::now());
         self.directing = None;
         self.notes.take().into_iter().for_each(notes::Notes::save);
+        self.words = Default::default();
+        self.missing = false;
         self.drawing.clear();
         self.wipe(cx);
         self.hush();
@@ -1141,6 +1170,7 @@ impl Stage {
             Device::Unavailable => return,
         };
         self.call.set_mic(self.mic == Device::On);
+        self.scribe();
     }
 
     fn toggle_camera(&mut self) {
@@ -1363,6 +1393,7 @@ impl Render for Stage {
             }))
             .when(alone > 0., |stage| stage.child(self.company(alone, cx)))
             .children(self.removal(window, cx))
+            .children(self.captions(now, window))
             .children(self.column(now, window, cx))
             .when(pair, |stage| stage.child(self.follow_mouse(cx)));
         let bar = div()
@@ -1379,6 +1410,7 @@ impl Render for Stage {
             .children(self.switches(window, cx))
             .child(self.share_button(cx))
             .children(self.everyone_button(cx))
+            .children(self.missed_button(window, cx))
             .child(self.chat_button(cx))
             .children(self.invite_button(window, cx))
             .child(
@@ -2295,6 +2327,7 @@ fn main() {
                         stage.chimes = !kept.quiet;
                         stage.film = kept.film;
                         stage.noting = kept.noting;
+                        stage.set_writing(kept.words, cx);
                         stage.style = kept.style;
                         stage.drawing = drawing;
                         if let Some(width) = kept.chat {

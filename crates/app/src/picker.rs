@@ -83,6 +83,7 @@ impl Stage {
             unseen: self.unseen,
             film: self.film,
             noting: self.noting,
+            words: self.writing,
             style: self.style.clone(),
         }
     }
@@ -144,6 +145,7 @@ impl Stage {
         let close = |this: &mut Self, cx: &mut Context<Self>| {
             this.picker = None;
             this.inviting = false;
+            this.missing = false;
             this.asked = None;
             this.drawing.inking = false;
             cx.notify();

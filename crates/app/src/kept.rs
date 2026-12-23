@@ -25,6 +25,8 @@ pub struct Kept {
     pub film: bool,
     /// Write down who talks when.
     pub noting: bool,
+    /// Send what we say as text.
+    pub words: bool,
     pub style: crate::theme::Style,
 }
 

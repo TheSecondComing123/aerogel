@@ -739,6 +739,39 @@ fn a_film_shows_whoever_talks(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn words_are_with_whoever_said_them(cx: &mut TestAppContext) {
+    let (stage, cx, mut talk) = film(cx);
+    let said = |id: &str, text: &str| call::Event::Told { id: id.into(), phrase: call::Phrase { text: text.into(), ..Default::default() } };
+    let past = |stage: &Entity<Stage>, cx: &mut VisualTestContext| stage.read_with(cx, |stage, _| stage.words.told());
+    talk("ben", 3, cx);
+    happens(said("ana", "one moment, i am not ready"), &stage, cx);
+    let over = place("words ana", cx);
+    assert!(over.y < place("tile ana", cx).y && over.y > place("tile ben", cx).y, "on a plate over her small picture");
+    happens(said("ben", "shall we start with the numbers"), &stage, cx);
+    assert!(place("words ben", cx).y < place("tile ben", cx).y, "under his name");
+    assert_eq!(place_of("words ana", cx), None, "whoever is large is being read");
+    happens(said("priya", "yeah"), &stage, cx);
+    assert_eq!(place_of("words priya", cx), None, "a word under someone else");
+    assert_eq!(past(&stage, cx), ["Ana: one moment, i am not ready", "Ben: shall we start with the numbers", "Priya: yeah"]);
+
+    // Ours go out only while we are heard, and never show on our own picture.
+    let hear = |stage: &Entity<Stage>, cx: &mut VisualTestContext| {
+        stage.update(cx, |stage, cx| {
+            stage.scribing = true;
+            stage.heard(words::Heard::Bit { text: "can you hear me".into(), done: true, late: 1. }, Instant::now(), cx);
+        });
+    };
+    hear(&stage, cx);
+    assert_eq!(past(&stage, cx).len(), 3, "that was someone else in the room");
+    happens(call::Event::OwnVoice { step: TALKING }, &stage, cx);
+    hear(&stage, cx);
+    assert_eq!(past(&stage, cx)[3], "you: can you hear me");
+    assert_eq!(place_of("words ", cx), None);
+    click("missed", cx);
+    assert!(place_of("missed that", cx).is_some());
+}
+
+#[gpui::test]
 fn a_film_can_be_held_and_put_away(cx: &mut TestAppContext) {
     let (stage, cx, mut talk) = film(cx);
     talk("ben", 3, cx);

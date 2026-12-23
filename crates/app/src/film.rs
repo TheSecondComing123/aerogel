@@ -56,6 +56,9 @@ impl Stage {
         if self.noting {
             self.notes.get_or_insert_with(|| Notes::new(now)).tick(now, &here, sharing, self.director.shot());
         }
+        if self.words.tick(now, &self.tiles) {
+            cx.notify();
+        }
         if changed && self.filming() {
             self.watch();
             cx.notify();
