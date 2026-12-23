@@ -16,6 +16,7 @@ const CALL = 'a video call. open the link to join.';
 
 export const handle: Handle = async ({ event, resolve }) => {
 	const path = event.url.pathname;
+	const front = event.route.id === '/';
 	const full = path.startsWith('/api/room/') ? tooCurious : tooMany;
 	if (!dev && path.startsWith('/api/') && full(network(event.getClientAddress())))
 		error(429, 'too many tries. wait a minute.');
@@ -24,7 +25,11 @@ export const handle: Handle = async ({ event, resolve }) => {
 		preload: ({ type, path }) => type !== 'font' || path.includes('aerogel-sans'),
 		// Previews want the whole address of their picture.
 		transformPageChunk: ({ html }) =>
-			html.replaceAll('%origin%', event.url.origin).replaceAll('%about%', event.route.id === '/' ? FRONT : CALL)
+			html
+				.replaceAll('%origin%', event.url.origin)
+				.replaceAll('%about%', front ? FRONT : CALL)
+				// Nobody should find a call by searching.
+				.replaceAll('%robots%', front ? 'all' : 'noindex')
 	});
 	response.headers.set('referrer-policy', 'no-referrer');
 	// Only known when it runs, and vite.config.ts is read when it's built.
