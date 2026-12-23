@@ -9,8 +9,8 @@
 
 {#snippet block(top: string, front: string, side: string)}
 	<g class="block">
-		<path d="M180 590 320 470H860L720 590Z" fill={top} />
-		<path d="M720 590 860 470V1200H720Z" fill={side} />
+		<path d="M180 620V590L320 470H860V480L720 620Z" fill={top} />
+		<path d="M700 590H720L860 470V1200H700Z" fill={side} />
 		<path d="M180 590H720V1200H180Z" fill={front} />
 		<g fill="#121820">
 			<rect x="416" y="664" width="72" height="142" rx="36" />

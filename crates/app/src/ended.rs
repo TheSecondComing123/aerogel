@@ -33,14 +33,14 @@ pub fn picture(reason: Option<&Reason>, theme: &Theme) -> Div {
     let (ours, gap) = match reason {
         Some(Reason::Removed) => (String::new(), String::new()),
         _ => {
-            let block = if left { "" } else { &figure(theme.accent, theme.tints[0], still) };
+            let block = if left { "" } else { &figure(theme.accent, still) };
             let ours = format!(
                 r##"<g {turn} clip-path="url(#small)"><rect x="378" y="220" width="316" height="246" fill="{small}"/><svg x="378" y="220" width="316" height="246" viewBox="-40 340 930 704">{block}</svg></g>"##
             );
             (ours, format!(r#"<rect {turn} x="368" y="210" width="336" height="266" rx="18"/>"#))
         }
     };
-    let theirs = block("#fff", "#eaf3fb", &hex(between(theme.accent, theme.tints[0])), still);
+    let theirs = block("#fff", "#eaf3fb", &hex(shade(theme.accent)), still);
     let svg = format!(
         r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 740 510"><clipPath id="big"><rect width="592" height="400" rx="10"/></clipPath><clipPath id="small"><rect x="378" y="220" width="316" height="246" rx="10"/></clipPath><mask id="gap" maskUnits="userSpaceOnUse" width="740" height="510"><rect width="740" height="510" fill="#fff"/>{gap}</mask><g mask="url(#gap)"><g clip-path="url(#big)"><rect width="592" height="400" fill="{big}"/><svg width="592" height="400" viewBox="70 190 1214 820">{theirs}{HAT}</svg></g></g>{ours}</svg>"##
     );
@@ -91,11 +91,11 @@ fn paint(eye: Bounds<Pixels>, window: &mut Window) {
 /// Someone with their camera off: a block of `color`, `height` high without the hat that whoever
 /// started the call has on. The eyes go `toward` something, each way from -1 to 1. The site draws
 /// the same, web/src/lib/Block.svelte.
-pub fn person(color: Rgba, hat: bool, height: f32, toward: Point<f32>, theme: &Theme) -> Div {
+pub fn person(color: Rgba, hat: bool, height: f32, toward: Point<f32>) -> Div {
     let unit = height / 730.;
     let top = if hat { 200. } else { 470. };
     let (tall, hat) = (1200. - top, if hat { HAT } else { "" });
-    let block = figure(color, theme.tints[0], "");
+    let block = figure(color, "");
     let svg = format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="680" height="{tall}" viewBox="180 {top} 680 {tall}">{block}{hat}</svg>"##);
     let eyes = canvas(
         |_, _, _| {},
@@ -138,22 +138,25 @@ fn looking(picture: Bounds<Pixels>, gaze: Option<Point<Pixels>>) -> [Bounds<Pixe
     [a, b, c, d]
 }
 
-/// A block of `color`, on something as dark as `behind`.
-fn figure(color: Rgba, behind: Rgba, eyes: &str) -> String {
-    block(&hex(between(color, rgb(0xffffff))), &hex(color), &hex(between(color, behind)), eyes)
+/// A block of `color`.
+fn figure(color: Rgba, eyes: &str) -> String {
+    let light = Rgba { r: (color.r + 1.) / 2., g: (color.g + 1.) / 2., b: (color.b + 1.) / 2., a: 1. };
+    block(&hex(light), &hex(color), &hex(shade(color)), eyes)
 }
 
-fn between(a: Rgba, b: Rgba) -> Rgba {
-    Rgba { r: (a.r + b.r) / 2., g: (a.g + b.g) / 2., b: (a.b + b.b) / 2., a: 1. }
+/// Its side, which gets less light but keeps its hue.
+fn shade(color: Rgba) -> Rgba {
+    Rgba { r: 0.8 * color.r * color.r, g: 0.8 * color.g * color.g, b: 0.8 * color.b * color.b, a: 1. }
 }
 
 fn hex(color: Rgba) -> String {
     format!("#{:06x}", u32::from(color) >> 8)
 }
 
+/// The faces reach under each other, or a line would show between them.
 fn block(top: &str, front: &str, side: &str, eyes: &str) -> String {
     format!(
-        r##"<path d="M180 590 320 470H860L720 590Z" fill="{top}"/><path d="M720 590 860 470V1200H720Z" fill="{side}"/><path d="M180 590H720V1200H180Z" fill="{front}"/>{eyes}"##
+        r##"<path d="M180 620V590L320 470H860V480L720 620Z" fill="{top}"/><path d="M700 590H720L860 470V1200H700Z" fill="{side}"/><path d="M180 590H720V1200H180Z" fill="{front}"/>{eyes}"##
     )
 }
 

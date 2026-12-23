@@ -1504,7 +1504,7 @@ impl Stage {
                         .items_center()
                         .justify_center()
                         .gap(px(letters * 0.3))
-                        .child(ended::person(color, host, height, eyes, theme))
+                        .child(ended::person(color, host, height, eyes))
                         .child(label),
                 )
             }
