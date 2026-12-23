@@ -1,7 +1,7 @@
 /* Mona Sans, cut down to the letters most names need. Its license wants another name for that. */
 @font-face {
 	font-family: 'Aerogel Sans';
-	src: url('/aerogel-sans.woff2') format('woff2');
+	src: url('#lib/assets/aerogel-sans.woff2') format('woff2');
 	font-weight: 200 900;
 	font-display: swap;
 }
