@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use call::Reason;
-use gpui::{Bounds, Div, Image, ImageFormat, Pixels, Point, canvas, div, fill, img, point, prelude::*, px, rgb, size};
+use gpui::{Bounds, Div, Image, ImageFormat, Pixels, Point, Rgba, canvas, div, fill, img, point, prelude::*, px, rgb, size};
 
 use crate::Theme;
 
@@ -10,6 +10,7 @@ use crate::Theme;
 /// web/src/lib/Picture.svelte. Before a call it has no eyes: `eyes` go on top.
 pub fn picture(reason: Option<&Reason>, theme: &Theme) -> Div {
     let left = matches!(reason, Some(Reason::HungUp));
+    let (big, small) = (hex(theme.accent), hex(theme.tints[0]));
     let still = if reason.is_some() { EYES } else { "" };
     let turn = match reason {
         None | Some(Reason::HungUp) => "",
@@ -18,16 +19,16 @@ pub fn picture(reason: Option<&Reason>, theme: &Theme) -> Div {
     let (ours, gap) = match reason {
         Some(Reason::Removed) => (String::new(), String::new()),
         _ => {
-            let block = if left { "" } else { &block("#c8e2f7", "#8cc4f0", still) };
+            let block = if left { "" } else { &figure(theme.accent, theme.tints[0], still) };
             let ours = format!(
-                r##"<g {turn} clip-path="url(#small)"><rect x="378" y="220" width="316" height="246" fill="#1d384b"/><svg x="378" y="220" width="316" height="246" viewBox="-40 340 930 704">{block}</svg></g>"##
+                r##"<g {turn} clip-path="url(#small)"><rect x="378" y="220" width="316" height="246" fill="{small}"/><svg x="378" y="220" width="316" height="246" viewBox="-40 340 930 704">{block}</svg></g>"##
             );
             (ours, format!(r#"<rect {turn} x="368" y="210" width="336" height="266" rx="18"/>"#))
         }
     };
-    let theirs = block("#fff", "#eaf3fb", still);
+    let theirs = block("#fff", "#eaf3fb", &hex(between(theme.accent, theme.tints[0])), still);
     let svg = format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 740 510"><clipPath id="big"><rect width="592" height="400" rx="10"/></clipPath><clipPath id="small"><rect x="378" y="220" width="316" height="246" rx="10"/></clipPath><mask id="gap" maskUnits="userSpaceOnUse" width="740" height="510"><rect width="740" height="510" fill="#fff"/>{gap}</mask><g mask="url(#gap)"><g clip-path="url(#big)"><rect width="592" height="400" fill="#8cc4f0"/><svg width="592" height="400" viewBox="70 190 1214 820">{theirs}<g fill="#121820"><ellipse cx="515" cy="528" rx="215" ry="58"/><path d="M369 253 382 519A133 36 0 0 0 648 519L661 253Z" fill="#f08a72"/><path d="M369 253 379 464A136 36 0 0 0 651 464L661 253Z"/><ellipse cx="515" cy="253" rx="146" ry="36" fill="#2b3846"/></g></svg></g></g>{ours}</svg>"##
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 740 510"><clipPath id="big"><rect width="592" height="400" rx="10"/></clipPath><clipPath id="small"><rect x="378" y="220" width="316" height="246" rx="10"/></clipPath><mask id="gap" maskUnits="userSpaceOnUse" width="740" height="510"><rect width="740" height="510" fill="#fff"/>{gap}</mask><g mask="url(#gap)"><g clip-path="url(#big)"><rect width="592" height="400" fill="{big}"/><svg width="592" height="400" viewBox="70 190 1214 820">{theirs}<g fill="#121820"><ellipse cx="515" cy="528" rx="215" ry="58"/><path d="M369 253 382 519A133 36 0 0 0 648 519L661 253Z" fill="#f08a72"/><path d="M369 253 379 464A136 36 0 0 0 651 464L661 253Z"/><ellipse cx="515" cy="253" rx="146" ry="36" fill="#2b3846"/></g></svg></g></g>{ours}</svg>"##
     );
     let (width, height) = (296., 204.);
     div()
@@ -91,9 +92,22 @@ fn looking(picture: Bounds<Pixels>, gaze: Option<Point<Pixels>>) -> [Bounds<Pixe
     [a, b, c, d]
 }
 
-fn block(top: &str, front: &str, eyes: &str) -> String {
+/// A block of `color`, on something as dark as `behind`.
+fn figure(color: Rgba, behind: Rgba, eyes: &str) -> String {
+    block(&hex(between(color, rgb(0xffffff))), &hex(color), &hex(between(color, behind)), eyes)
+}
+
+fn between(a: Rgba, b: Rgba) -> Rgba {
+    Rgba { r: (a.r + b.r) / 2., g: (a.g + b.g) / 2., b: (a.b + b.b) / 2., a: 1. }
+}
+
+fn hex(color: Rgba) -> String {
+    format!("#{:06x}", u32::from(color) >> 8)
+}
+
+fn block(top: &str, front: &str, side: &str, eyes: &str) -> String {
     format!(
-        r##"<path d="M180 590 320 470H860L720 590Z" fill="{top}"/><path d="M720 590 860 470V1200H720Z" fill="#3d7fb8"/><path d="M180 590H720V1200H180Z" fill="{front}"/>{eyes}"##
+        r##"<path d="M180 590 320 470H860L720 590Z" fill="{top}"/><path d="M720 590 860 470V1200H720Z" fill="{side}"/><path d="M180 590H720V1200H180Z" fill="{front}"/>{eyes}"##
     )
 }
 
