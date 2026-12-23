@@ -24,10 +24,10 @@
 	<div>
 		<div class="stats">
 			<p><b>35 mb</b><span>of space.<br />zoom takes 501.</span></p>
-			<p><b>0.16 s</b><span>to open<br />the app</span></p>
-			<p><b>0.35 s</b><span>to join<br />a call</span></p>
+			<p><b>0.23 s</b><span>to open.<br />facetime takes 0.64.</span></p>
+			<p><b>0.35 s</b><span>to join<br />a call.</span></p>
 		</div>
-		<p class="note">measured on one m5 macbook, with zoom 7.2.5. joining was timed on that mac alone, without the internet in between.</p>
+		<p class="note">measured on one m5 macbook, with zoom 7.2.5 and facetime 36. opening is the middle of ten tries, after a first one. joining was timed on that mac alone, without the internet in between.</p>
 	</div>
 </div>
 <!-- To scale by volume: one zoom is 2.44 times as wide. The numbers above say the same. -->
