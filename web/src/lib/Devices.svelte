@@ -4,6 +4,8 @@
 	import type { Call } from './call.svelte.ts';
 	import Icon from './Icon.svelte';
 
+	const NAMES = { audioinput: 'microphone', audiooutput: 'speaker', videoinput: 'camera' };
+
 	type Props = { call: Call; label: string; kinds: MediaDeviceKind[] };
 	let { call, label, kinds }: Props = $props();
 
@@ -31,9 +33,8 @@
 	<button type="button" class="arrow" bind:this={button} popovertarget={id} aria-label="choose {label}"><Icon svg={caret} /></button>
 	<div {id} class="menu" popover bind:this={menu} onbeforetoggle={place}>
 		{#each lists as list (list[0].kind)}
-			{@const name = { audioinput: 'microphone', audiooutput: 'speaker', videoinput: 'camera' }[list[0].kind]}
-			<div role="group" aria-label={name}>
-				{#if lists.length > 1}<p aria-hidden="true">{name}</p>{/if}
+			<div role="group" aria-label={NAMES[list[0].kind]}>
+				{#if lists.length > 1}<p aria-hidden="true">{NAMES[list[0].kind]}</p>{/if}
 				{#each list as device (device.deviceId)}
 					<button
 						type="button"
