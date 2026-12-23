@@ -7,16 +7,19 @@ The world's fastest and lightest video call platform. Open it and you're in: no 
 - See how many people are in a call before you join it
 - Start a call from the browser too, and lock it or remove people as its host
 - A link of your own that stays the same, so people can keep it, until you get a new one
+- Whoever is talking is what you see, and everyone at once is one button away (in the app)
 - Speaking shown in type: the speaker's name gets heavier as they talk, instead of a ring around their face
 - Blur or change what's behind you, with macOS's own effects (in the app, on Macs that have them)
 - Get back to the last few calls you were in, and see how many people are there now; the list stays on your device
 - Share a screen or a window, sharp enough to read, with a small bar over your other apps to mute, change it or stop, and draw on it together: pen, highlighter, arrows and boxes that fade by themselves, or stay until you clear them
 - Chat that lasts as long as the call, with LaTeX
+- What people say as text, next to whoever said it. Each Mac writes down only its own microphone, without sending the sound anywhere, and only if you turn it on. The last two minutes can be read again; nothing is saved (in the app, on macOS 26 and Apple silicon)
+- When someone is waiting at your link, they show at the edge of your screen
 - Whoever starts a call can lock it and remove people
 - Four color themes to pick from, or bring your own: colors live in a config file, reloaded the moment you save
 - Fast by design: it only receives the people it has room to show, and small pictures for the bubbles
 
-It leaves out whiteboards, recording and AI.
+It leaves out whiteboards and recording.
 
 On an M5 MacBook the window is drawn about 0.16 seconds after launch, and a call on a local server connects about 0.35 seconds after you press join.
 
@@ -24,13 +27,13 @@ Under the hood: a Rust client built on GPUI, media through LiveKit, and a small 
 
 ## What the server can see
 
-Audio, video, shared screens, drawings and chat are encrypted between the people in a call. The key is in the part of the link after `#`, which browsers and the app never send.
+Audio, video, shared screens, drawings, chat and what is said as text are encrypted between the people in a call. The key is in the part of the link after `#`, which browsers and the app never send.
 
 | Who | Sees and hears the call | Knows anyway |
 | --- | --- | --- |
 | Anyone with the whole link | yes | everything |
 | Anyone with the part before `#`, like a chat app making a preview | no | how many people are in the call, and whether it's locked. By joining, also who is in it, but then everyone sees them there |
-| Whoever runs the server | no | who is in which call and when, names, addresses, who is talking, muted or sharing, and when someone writes or draws |
+| Whoever runs the server | no | who is in which call and when, names, addresses, who is talking, muted or sharing, and when someone writes, draws or has a sentence written down. Also how often the app looks whether someone is at your link |
 | Someone watching the network | no | that there is a call, and how big it is |
 
 Two limits. A guest in a browser trusts the site to send an honest page, since that page holds the key; the app doesn't have that problem. And removing someone keeps them out while the call is locked, but doesn't change its key: once you unlock it, they can come back as someone new. Your own link stays the same from call to call, so anyone who ever had it can come by; get a new one if it got around. A link that lasts also lets whoever runs the server see which calls were in the same room.
