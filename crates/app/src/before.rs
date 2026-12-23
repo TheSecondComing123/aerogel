@@ -12,7 +12,7 @@ use crate::bubbles::ns_window;
 use crate::link::Link;
 use crate::{Stage, ended, hidden, host};
 
-/// More than this many are a number.
+/// More than this many are only in the words.
 const MOST: usize = 5;
 const HEIGHT: Pixels = px(48.);
 /// From the edges of the screen.
@@ -130,7 +130,6 @@ impl Render for Before {
                 .gap(px(12.))
                 .whitespace_nowrap()
                 .child(div().flex().items_end().gap(px(3.)).children(blocks))
-                .when(waiting > MOST, |row| row.child(div().ml(px(-6.)).text_color(theme.quiet).child(format!("+{}", waiting - MOST))))
                 .child(div().debug_selector(|| "before".into()).child(words))
                 .child(close);
             (row, theme.clone())
