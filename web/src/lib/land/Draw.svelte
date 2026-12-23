@@ -30,7 +30,7 @@
 		line = undefined;
 		if (!drawn || all.calm) return;
 		drawn.done = true;
-		setTimeout(() => lines.splice(lines.indexOf(drawn), 1), 4200);
+		setTimeout(() => lines.splice(lines.indexOf(drawn), 1), 3600);
 	}
 </script>
 
@@ -138,12 +138,10 @@
 		}
 	}
 
-	polyline {
-		transition: opacity 1s 3s;
-	}
-
+	/* As long as in the app, crates/app/src/draw.rs. */
 	polyline.done {
 		opacity: 0;
+		transition: opacity 0.5s 3s;
 	}
 
 	.side {
