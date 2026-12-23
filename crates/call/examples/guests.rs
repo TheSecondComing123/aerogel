@@ -1,7 +1,7 @@
 // Headless fake guests for tile tests: each joins the room and publishes a moving test
 // pattern over H.264. With --talk they also take turns sending a 1 s tone; run whatever
-// listens with AEROGEL_NO_AUDIO=1 or it is audible.
-// Usage: cargo run -p call --release --example guests -- <count> [width height] [room] [prefix] [--talk]
+// listens with AEROGEL_NO_AUDIO=1 or it is audible. --talk=4000 makes it 4 s.
+// Usage: cargo run -p call --release --example guests -- <count> [width height] [room] [prefix] [--talk[=ms]]
 // Identities are <prefix>-<i>, guest by default; a second process needs another prefix.
 // Width 0 joins with no camera and prints when others publish, mute or unmute a track.
 // Guests never open an audio device, so nothing here makes sound.
@@ -28,7 +28,8 @@ const NAMES: [&str; 9] = [
 async fn main() {
     let (flags, args): (Vec<String>, Vec<String>) =
         std::env::args().skip(1).partition(|arg| arg.starts_with("--"));
-    let talk = flags.iter().any(|flag| flag == "--talk");
+    let talk = flags.iter().find_map(|flag| flag.strip_prefix("--talk"));
+    let turn = talk.map(|ms| ms.strip_prefix('=').map_or(1000, |ms| ms.parse().unwrap()));
     let count: usize = args.first().map_or(1, |n| n.parse().unwrap());
     let width: u32 = args.get(1).map_or(640, |n| n.parse().unwrap());
     let height: u32 = args.get(2).map_or(360, |n| n.parse().unwrap());
@@ -45,7 +46,7 @@ async fn main() {
             height,
             i,
             quitting.clone(),
-            talk.then_some(count),
+            turn.map(|turn| (count, turn)),
         )));
     }
     tokio::spawn(async move {
@@ -64,7 +65,7 @@ async fn guest(
     height: u32,
     seed: usize,
     mut quit: tokio::sync::watch::Receiver<()>,
-    talkers: Option<usize>,
+    talkers: Option<(usize, usize)>,
 ) {
     let token = AccessToken::with_api_key("devkey", "secret")
         .with_identity(&identity)
@@ -122,7 +123,7 @@ async fn guest(
         .await
         .expect("publish");
 
-    if let Some(count) = talkers {
+    if let Some((count, turn)) = talkers {
         let source = NativeAudioSource::new(AudioSourceOptions::default(), 48000, 1, 100);
         let track =
             LocalAudioTrack::create_audio_track("mic", RtcAudioSource::Native(source.clone()));
@@ -134,7 +135,7 @@ async fn guest(
             .publish_track(LocalTrack::Audio(track), options)
             .await
             .expect("publish mic");
-        tokio::spawn(talk(identity, source, seed, count));
+        tokio::spawn(talk(identity, source, seed, count, turn));
     }
 
     let mut frame = VideoFrame::new(
@@ -166,16 +167,16 @@ async fn guest(
     }
 }
 
-/// Guests take turns: 1 s of tone, then 1.5 s of quiet before the next one. Each later guest
+/// Guests take turns: `turn` ms of tone, then 1.5 s of quiet before the next one. Each later guest
 /// is 8 dB quieter, so their steps differ.
-async fn talk(identity: String, source: NativeAudioSource, seed: usize, count: usize) {
+async fn talk(identity: String, source: NativeAudioSource, seed: usize, count: usize, turn: usize) {
     const FRAME: usize = 480;
     let amplitude = 0.3 * 10f32.powf(-0.4 * (seed % 4) as f32);
     let start = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as usize;
     let mut was_talking = false;
     for n in 0usize.. {
-        let at = (start + n * 10) % (count * 2500);
-        let talking = (seed * 2500..seed * 2500 + 1000).contains(&at);
+        let at = (start + n * 10) % (count * (turn + 1500));
+        let talking = (0..turn).contains(&at.wrapping_sub(seed * (turn + 1500)));
         if talking != was_talking {
             let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis();
             println!("{now} {identity} {}", if talking { "talks" } else { "stops" });
