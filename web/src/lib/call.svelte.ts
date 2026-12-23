@@ -1,19 +1,4 @@
-import {
-	createLocalTracks,
-	DisconnectReason,
-	ExternalE2EEKeyProvider,
-	isE2EESupported,
-	type LocalAudioTrack,
-	type LocalTrack,
-	type LocalVideoTrack,
-	type Participant,
-	Room,
-	RoomEvent,
-	supportsAudioOutputSelection,
-	Track,
-	TrackEvent,
-	VideoPresets
-} from 'livekit-client';
+import type { DisconnectReason, LocalAudioTrack, LocalTrack, LocalVideoTrack, Participant, Room, Track } from 'livekit-client';
 import { SvelteSet } from 'svelte/reactivity';
 import { crowd, readDoor } from './door.ts';
 import { forward, SHOWN } from './layout.ts';
@@ -24,6 +9,10 @@ import { address, mine, secretOf } from './link.ts';
 import type { Scene } from './Picture.svelte';
 import { pieces, type Piece } from './math.ts';
 import E2EEWorker from 'livekit-client/e2ee-worker?worker';
+
+/** Loaded by itself, so that the page is there before it. Everything that needs it waits. */
+let kit: typeof import('livekit-client');
+const loaded = import('livekit-client').then((it) => (kit = it));
 
 export type Person = {
 	id: string;
@@ -165,7 +154,8 @@ export class Call {
 	/** The browser wants a click before it plays sound. */
 	silent = $state(false);
 
-	readonly supported = isE2EESupported();
+	/** As the SDK sees it, before it is here. */
+	readonly supported = 'RTCRtpScriptTransform' in window || 'createEncodedStreams' in RTCRtpSender.prototype;
 	/** We share our screen. */
 	sharing = $state(false);
 	/** Our screen, as we send it. */
@@ -303,14 +293,15 @@ export class Call {
 	async #prepare() {
 		const turn = ++this.#turn;
 		this.starting = true;
+		await loaded;
 		// Or whatever else there is, if that one is gone.
 		const audio = !this.mic && { deviceId: this.used.audioinput };
-		const video = !this.camera && { deviceId: this.used.videoinput, resolution: VideoPresets.h720.resolution };
+		const video = !this.camera && { deviceId: this.used.videoinput, resolution: kit.VideoPresets.h720.resolution };
 		// Together, so the browser asks once. One of them missing must not cost us the other.
-		const tracks = await createLocalTracks({ audio, video }).catch(async () => {
+		const tracks = await kit.createLocalTracks({ audio, video }).catch(async () => {
 			const each = await Promise.allSettled([
-				audio ? createLocalTracks({ audio, video: false }) : [],
-				video ? createLocalTracks({ audio: false, video }) : []
+				audio ? kit.createLocalTracks({ audio, video: false }) : [],
+				video ? kit.createLocalTracks({ audio: false, video }) : []
 			]);
 			this.#blocked = each.some((got) => got.status === 'rejected' && got.reason?.name === 'NotAllowedError');
 			return each.flatMap((got) => (got.status === 'fulfilled' ? got.value : []));
@@ -344,9 +335,10 @@ export class Call {
 	}
 
 	async findDevices() {
+		await loaded;
 		const found = (await navigator.mediaDevices?.enumerateDevices().catch(console.error)) ?? [];
 		// Without permission they have no id.
-		this.devices = found.filter(({ deviceId, kind }) => deviceId && (kind !== 'audiooutput' || supportsAudioOutputSelection()));
+		this.devices = found.filter(({ deviceId, kind }) => deviceId && (kind !== 'audiooutput' || kit.supportsAudioOutputSelection()));
 	}
 
 	#use(kind: MediaDeviceKind, id?: string) {
@@ -367,8 +359,8 @@ export class Call {
 					// Only asked for, the browser takes it as a hint and gives us the first.
 					await track.setDeviceId({ exact: id });
 				} else {
-					const video = { deviceId: id, resolution: VideoPresets.h720.resolution };
-					const [made] = await createLocalTracks(kind === 'audioinput' ? { audio: { deviceId: id } } : { video });
+					const video = { deviceId: id, resolution: kit.VideoPresets.h720.resolution };
+					const [made] = await kit.createLocalTracks(kind === 'audioinput' ? { audio: { deviceId: id } } : { video });
 					if (turn !== this.#turn) return made.stop();
 					this.#own(made);
 					this.#lookForMissing();
@@ -389,15 +381,15 @@ export class Call {
 	}
 
 	#own(track: LocalTrack) {
-		if (track.kind === Track.Kind.Audio) this.mic = track as LocalAudioTrack;
+		if (track.kind === kit.Track.Kind.Audio) this.mic = track as LocalAudioTrack;
 		else this.camera = track as LocalVideoTrack;
-		const kind = track.kind === Track.Kind.Audio ? 'audioinput' : 'videoinput';
+		const kind = track.kind === kit.Track.Kind.Audio ? 'audioinput' : 'videoinput';
 		const see = () => this.#use(kind, track.mediaStreamTrack.getSettings().deviceId);
 		see();
 		// With another one, if ours was unplugged.
-		track.on(TrackEvent.Restarted, see);
+		track.on(kit.TrackEvent.Restarted, see);
 		// Unplugged. Once it is published the SDK looks for another one itself.
-		track.on(TrackEvent.Ended, () => {
+		track.on(kit.TrackEvent.Ended, () => {
 			if (!this.#room?.localParticipant.trackPublications.size) this.#drop(track);
 		});
 		this.#lookAtUs();
@@ -542,7 +534,7 @@ export class Call {
 	#tidy(room: Room) {
 		const sharing = new Set(
 			[room.localParticipant, ...room.remoteParticipants.values()]
-				.filter((person) => person.getTrackPublication(Track.Source.ScreenShare))
+				.filter((person) => person.getTrackPublication(kit.Track.Source.ScreenShare))
 				.map((person) => person.identity)
 		);
 		const ended = [...this.#shared].filter((id) => !sharing.has(id));
@@ -634,6 +626,7 @@ export class Call {
 	}
 
 	async #connect(name: string) {
+		await loaded;
 		const response = await fetch('/api/token', {
 			method: 'POST',
 			headers: { 'content-type': 'application/json' },
@@ -645,10 +638,10 @@ export class Call {
 		const { url, token } = await response.json();
 		this.#last = token;
 
-		const keyProvider = new ExternalE2EEKeyProvider();
+		const keyProvider = new kit.ExternalE2EEKeyProvider();
 		// The app reads the key as text too; bytes would be stretched another way.
 		await keyProvider.setKey(this.key);
-		const room = new Room({
+		const room = new kit.Room({
 			encryption: { keyProvider, worker: new E2EEWorker() },
 			adaptiveStream: true,
 			dynacast: true,
@@ -664,40 +657,40 @@ export class Call {
 
 		const look = () => this.#look(room);
 		for (const event of [
-			RoomEvent.ParticipantConnected,
-			RoomEvent.ParticipantDisconnected,
-			RoomEvent.ParticipantNameChanged,
-			RoomEvent.TrackPublished,
-			RoomEvent.TrackUnpublished,
-			RoomEvent.LocalTrackPublished,
-			RoomEvent.LocalTrackUnpublished,
-			RoomEvent.TrackMuted,
-			RoomEvent.TrackUnmuted,
-			RoomEvent.ActiveSpeakersChanged,
-			RoomEvent.ParticipantEncryptionStatusChanged
+			kit.RoomEvent.ParticipantConnected,
+			kit.RoomEvent.ParticipantDisconnected,
+			kit.RoomEvent.ParticipantNameChanged,
+			kit.RoomEvent.TrackPublished,
+			kit.RoomEvent.TrackUnpublished,
+			kit.RoomEvent.LocalTrackPublished,
+			kit.RoomEvent.LocalTrackUnpublished,
+			kit.RoomEvent.TrackMuted,
+			kit.RoomEvent.TrackUnmuted,
+			kit.RoomEvent.ActiveSpeakersChanged,
+			kit.RoomEvent.ParticipantEncryptionStatusChanged
 		] as const)
 			room.on(event, look);
 		room
-			.on(RoomEvent.ParticipantConnected, () => {
+			.on(kit.RoomEvent.ParticipantConnected, () => {
 				// Not when it was us who dropped.
 				if (this.stage.at === 'call' && this.stage.back) new Audio(joined).play().catch(console.error);
 			})
-			.on(RoomEvent.TrackSubscribed, (track) => {
-				if (track.kind === Track.Kind.Audio) this.#speakers.append(track.attach());
+			.on(kit.RoomEvent.TrackSubscribed, (track) => {
+				if (track.kind === kit.Track.Kind.Audio) this.#speakers.append(track.attach());
 				look();
 			})
-			.on(RoomEvent.TrackUnsubscribed, (track) => {
-				for (const el of track.detach()) if (track.kind === Track.Kind.Audio) el.remove();
+			.on(kit.RoomEvent.TrackUnsubscribed, (track) => {
+				for (const el of track.detach()) if (track.kind === kit.Track.Kind.Audio) el.remove();
 				look();
 			})
-			.on(RoomEvent.EncryptionError, (e, who) => {
+			.on(kit.RoomEvent.EncryptionError, (e, who) => {
 				console.error(e);
 				if (who) this.#check(room, who);
 			})
-			.on(RoomEvent.AudioPlaybackStatusChanged, () => (this.silent = !room.canPlaybackAudio))
-			.on(RoomEvent.RoomMetadataChanged, () => this.#rules(room))
-			.on(RoomEvent.Reconnecting, () => (this.stage = { at: 'call', back: false }))
-			.on(RoomEvent.Reconnected, () => {
+			.on(kit.RoomEvent.AudioPlaybackStatusChanged, () => (this.silent = !room.canPlaybackAudio))
+			.on(kit.RoomEvent.RoomMetadataChanged, () => this.#rules(room))
+			.on(kit.RoomEvent.Reconnecting, () => (this.stage = { at: 'call', back: false }))
+			.on(kit.RoomEvent.Reconnected, () => {
 				this.stage = { at: 'call', back: true };
 				look();
 				// We may have missed lines, and others may have missed ours.
@@ -705,7 +698,7 @@ export class Call {
 				this.#again();
 				this.#desk?.ask();
 			})
-			.on(RoomEvent.Disconnected, (reason) => this.#over(reason));
+			.on(kit.RoomEvent.Disconnected, (reason) => this.#over(reason));
 
 		room.registerTextStreamHandler(CHAT, async (reader, { identity }) => {
 			// Unencrypted (0) it could be from anyone. Three bytes is the most a letter's code takes.
@@ -776,8 +769,8 @@ export class Call {
 		this.#lookAtUs();
 		this.#tidy(room);
 		const person = (p: Participant): Person => {
-			const camera = p.getTrackPublication(Track.Source.Camera);
-			const screen = p.getTrackPublication(Track.Source.ScreenShare);
+			const camera = p.getTrackPublication(kit.Track.Source.Camera);
+			const screen = p.getTrackPublication(kit.Track.Source.ScreenShare);
 			return {
 				id: p.identity,
 				name: p.name || 'someone',
@@ -807,7 +800,7 @@ export class Call {
 			this.aloneClosed = false;
 		}
 		this.sharing = room.localParticipant.isScreenShareEnabled;
-		this.screen = room.localParticipant.getTrackPublication(Track.Source.ScreenShare)?.track;
+		this.screen = room.localParticipant.getTrackPublication(kit.Track.Source.ScreenShare)?.track;
 		this.talking = room.localParticipant.isSpeaking && this.micOn;
 	}
 
@@ -816,11 +809,11 @@ export class Call {
 		if (this.stage.at !== 'call') return;
 		this.#stop();
 		this.stage =
-			reason === DisconnectReason.CLIENT_INITIATED
+			reason === kit.DisconnectReason.CLIENT_INITIATED
 				? { at: 'over', title: 'you left', detail: 'the link still works if you want back in.', scene: 'left' }
-				: reason === DisconnectReason.PARTICIPANT_REMOVED
+				: reason === kit.DisconnectReason.PARTICIPANT_REMOVED
 					? { at: 'over', title: 'you were removed', detail: 'whoever started the call took you out of it.', scene: 'removed', out: true }
-					: reason === DisconnectReason.ROOM_DELETED
+					: reason === kit.DisconnectReason.ROOM_DELETED
 					? { at: 'over', title: 'the call was closed', detail: '', scene: 'empty' }
 					: {
 							at: 'over',
