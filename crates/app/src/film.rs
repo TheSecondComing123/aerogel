@@ -13,7 +13,7 @@ pub const SOON: Duration = Duration::from_secs(5);
 impl Stage {
     /// With one other person there is nothing to pick, and a shared screen has its own place.
     pub fn filming(&self) -> bool {
-        self.film && !self.everyone && self.shares.is_empty() && self.tiles.len() > 1
+        self.film && self.shares.is_empty() && self.tiles.len() > 1
     }
 
     /// Who is large, if not everyone is the same.
@@ -26,7 +26,8 @@ impl Stage {
 
     pub fn set_film(&mut self, on: bool, cx: &mut Context<Self>) {
         self.film = on;
-        self.roll(cx);
+        self.watch();
+        cx.notify();
     }
 
     pub fn set_noting(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -35,9 +36,9 @@ impl Stage {
         self.roll(cx);
     }
 
-    /// Follows who talks, while that decides what we see.
+    /// Follows who talks and what was said.
     pub fn roll(&mut self, cx: &mut Context<Self>) {
-        self.directing = ((self.film || self.noting) && self.in_call()).then(|| {
+        self.directing = self.in_call().then(|| {
             cx.spawn(async move |this, cx| {
                 while this.update(cx, |this, cx| this.direct(Instant::now(), cx)).is_ok() {
                     cx.background_executor().timer(director::TICK).await;
@@ -139,14 +140,13 @@ impl Stage {
             }))
     }
 
-    /// Shows the grid until it is pressed again.
+    /// Shows the grid, in later calls too, until it is pressed again.
     pub fn everyone_button(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let look = if self.everyone { Look::Open } else { Look::Plain };
-        (self.film && self.shares.is_empty() && self.tiles.len() > 1).then(|| {
+        let look = if self.film { Look::Plain } else { Look::Open };
+        (self.shares.is_empty() && self.tiles.len() > 1).then(|| {
             self.button("everyone", icon::EVERYONE, "everyone", look).on_click(cx.listener(|this, _, _, cx| {
-                this.everyone = !this.everyone;
-                this.watch();
-                cx.notify();
+                this.set_film(!this.film, cx);
+                this.keep();
             }))
         })
     }

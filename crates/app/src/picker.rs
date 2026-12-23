@@ -81,7 +81,7 @@ impl Stage {
             color: self.drawing.color,
             muted: self.muted,
             unseen: self.unseen,
-            film: self.film,
+            grid: !self.film,
             noting: self.noting,
             words: self.writing,
             unwarned: !self.waits,

@@ -239,8 +239,6 @@ struct Stage {
     drawing: draw::Drawing,
     /// Calls are cut like a film, not shown as a grid.
     film: bool,
-    /// Except this one, for now.
-    everyone: bool,
     /// Who we keep in the picture.
     held: Option<String>,
     /// Our own picture is put away.
@@ -469,8 +467,7 @@ impl Stage {
             focus: cx.focus_handle(),
             held_open: false,
             drawing: draw::Drawing::new(&Default::default()),
-            film: false,
-            everyone: false,
+            film: true,
             held: None,
             unshown: false,
             director: director::Director::new(Instant::now()),
@@ -873,7 +870,6 @@ impl Stage {
         self.drawn.clear();
         self.leaving.clear();
         self.grab = None;
-        self.everyone = false;
         self.held = None;
         self.unshown = false;
         self.director = director::Director::new(Instant::now());
@@ -2392,7 +2388,7 @@ fn main() {
                         stage.folds = !kept.stay;
                         stage.chimes = !kept.quiet;
                         stage.waits = !kept.unwarned;
-                        stage.film = kept.film;
+                        stage.film = !kept.grid;
                         stage.noting = kept.noting;
                         stage.set_writing(kept.words, cx);
                         stage.style = kept.style;

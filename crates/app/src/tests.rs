@@ -810,6 +810,12 @@ fn words_are_with_whoever_said_them(cx: &mut TestAppContext) {
     assert_eq!(place_of("words ", cx), None);
     click("missed", cx);
     assert!(place_of("missed that", cx).is_some());
+
+    stage.update(cx, |stage, cx| stage.set_film(false, cx));
+    happens(said("priya", "i can start if nobody else wants to"), &stage, cx);
+    let words = place("words priya", cx);
+    let tile = stage.read_with(cx, |stage, _| stage.tiles[2].motion.unwrap().goal());
+    assert!(words.y > tile.center().y && words.y < tile.bottom(), "over her name in a grid");
 }
 
 #[gpui::test]
@@ -826,6 +832,7 @@ fn a_film_can_be_held_and_put_away(cx: &mut TestAppContext) {
 
     click("everyone", cx);
     assert_eq!(large(&stage, cx).len(), 3, "a grid");
+    assert!(stage.read_with(cx, |stage, _| stage.kept().grid), "and next time too");
     click("everyone", cx);
     assert_eq!(large(&stage, cx), ["priya"]);
 
@@ -961,7 +968,7 @@ fn settings_change_what_they_say(cx: &mut TestAppContext) {
         click(id, cx);
     }
     let kept = stage.read_with(cx, |stage, _| stage.kept());
-    assert!(kept.muted && kept.unseen && kept.stay && kept.quiet && kept.film && kept.noting);
+    assert!(kept.muted && kept.unseen && kept.stay && kept.quiet && kept.grid && kept.noting);
     assert_eq!(kept.style, theme::Style { colors: Some("ember".into()), clear: true, text: Some(15.) });
     stage.read_with(cx, |stage, _| {
         assert_eq!((stage.mic, stage.camera), (Device::Off, Device::Off), "before a call it goes for that one too");
