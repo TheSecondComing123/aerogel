@@ -327,7 +327,7 @@ export class Call {
 		this.missing = !gone.length
 			? undefined
 			: this.#blocked
-				? `${gone.join(' and ')} blocked. allow ${gone.length > 1 ? 'them' : 'it'} from the icon beside the address.`
+				? `${gone.join(' and ')} blocked. allow ${gone.length > 1 ? 'them' : 'it'} beside the address.`
 				: `no ${gone.join(' or ')} found. you can join without.`;
 	}
 
