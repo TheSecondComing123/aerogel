@@ -77,6 +77,7 @@ impl Stage {
                     false => (icon::LOCK, "lock the call"),
                 };
                 rows.child(self.row("lock", svg, word).on_click(cx.listener(|this, _, _, cx| {
+                    this.failed = None;
                     this.call.lock(!this.shut);
                     cx.notify();
                 })))

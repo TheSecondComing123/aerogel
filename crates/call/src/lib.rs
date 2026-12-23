@@ -93,6 +93,8 @@ pub enum Event {
     Sharing(bool),
     /// Whether the call is locked: nobody new gets in.
     Shut(bool),
+    /// What we asked for as the host and didn't get.
+    Failed(&'static str),
     /// Someone wrote something: we did, without an id.
     Said { id: Option<String>, text: String },
     /// Someone draws on a shared screen, or we do.
@@ -674,7 +676,7 @@ async fn run(
     here.sort_by_key(|participant| participant.joined_at());
     for participant in &here {
         if host.is_some() && rules.unwelcome(participant.identity().as_str()) {
-            order(&host, Order::Remove(participant.identity().to_string()));
+            order(&host, Order::Remove(participant.identity().to_string()), &tx);
             continue;
         }
         joined(participant, &tx);
@@ -734,7 +736,7 @@ async fn run(
                 Some(RoomEvent::ParticipantConnected(p))
                     if host.is_some() && rules.unwelcome(p.identity().as_str()) =>
                 {
-                    order(&host, Order::Remove(p.identity().to_string()));
+                    order(&host, Order::Remove(p.identity().to_string()), &tx);
                     continue;
                 }
                 // Stopped while it was being sent again after a reconnect.
@@ -843,11 +845,11 @@ async fn run(
                     continue;
                 }
                 Some(Command::Lock(on)) => {
-                    order(&host, Order::Lock(on));
+                    order(&host, Order::Lock(on), &tx);
                     continue;
                 }
                 Some(Command::Remove(id)) => {
-                    order(&host, Order::Remove(id));
+                    order(&host, Order::Remove(id), &tx);
                     continue;
                 }
                 Some(Command::Enter(_) | Command::Look(..)) => continue,
@@ -928,17 +930,19 @@ enum Order {
 }
 
 /// Tells the server, if we are the host. The room's metadata says when it's done.
-fn order(host: &Option<(String, String)>, order: Order) {
+fn order(host: &Option<(String, String)>, order: Order, tx: &mpsc::UnboundedSender<Event>) {
     let Some((site, secret)) = host.clone() else {
         return;
     };
     tokio::spawn(async move {
-        let done = match order {
-            Order::Lock(on) => ask::lock(&site, &secret, on).await,
-            Order::Remove(id) => ask::remove(&site, &secret, &id).await,
+        let (done, failed) = match order {
+            Order::Lock(true) => (ask::lock(&site, &secret, true).await, "couldn't lock the call. try again."),
+            Order::Lock(false) => (ask::lock(&site, &secret, false).await, "couldn't unlock the call. try again."),
+            Order::Remove(id) => (ask::remove(&site, &secret, &id).await, "couldn't remove them. try again."),
         };
         if let Err(e) = done {
             eprintln!("host: {e}");
+            tx.send(Event::Failed(failed)).ok();
         }
     });
 }

@@ -674,6 +674,10 @@ impl Stage {
                 // The first one comes right after everyone who was here before us.
                 self.looked = true;
             }
+            call::Event::Failed(what) => {
+                self.failed = Some(what);
+                self.stir(cx);
+            }
             call::Event::Crowd { room, crowd } => {
                 if self.invite.as_ref().is_some_and(|link| link.room == room) {
                     self.crowd = Some(crowd);
@@ -747,6 +751,7 @@ impl Stage {
         self.picker = None;
         self.inviting = false;
         self.asked = None;
+        self.failed = None;
         self.shut = false;
         self.looked = false;
         self.met = false;
@@ -1568,6 +1573,9 @@ impl Stage {
                         .with_animation("reconnecting", breath, |word, opacity| word.opacity(opacity))
                         .into_any_element(),
                 )
+            }
+            _ if self.failed.is_some() => {
+                Some(word.text_color(self.theme.leave).children(self.failed).into_any_element())
             }
             _ if self.tiles.len() > self.shown() => {
                 Some(word.child(format!("+{} more", self.tiles.len() - self.shown())).into_any_element())

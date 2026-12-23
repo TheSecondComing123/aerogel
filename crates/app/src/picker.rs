@@ -174,6 +174,7 @@ impl Stage {
             .hover(|row| row.bg(Rgba { a: 0.08, ..theme.ink }))
             .child(format!("remove {}", tile.name))
             .on_click(cx.listener(move |this, _, _, cx| {
+                this.failed = None;
                 this.call.remove(id.clone());
                 this.asked = None;
                 cx.notify();

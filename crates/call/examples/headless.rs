@@ -67,6 +67,7 @@ fn main() {
             call::Event::Unsaid(text) => println!("unsaid {text:?}"),
             call::Event::Crowd { crowd, .. } => println!("{crowd:?}"),
             call::Event::Shut(shut) => println!("shut {shut}"),
+            call::Event::Failed(what) => println!("failed {what}"),
             call::Event::Locked { id, lock } => println!("locked {id} {lock:?}"),
             call::Event::MicUnavailable => println!("mic unavailable"),
             call::Event::CameraUnavailable => println!("camera unavailable"),
