@@ -1129,6 +1129,7 @@ impl Render for Stage {
             .text_color(theme.quiet)
             .relative()
             .child(self.heading())
+            .when(self.sharing, |header| header.child(self.change_button(cx).ml(px(8.))))
             .children(self.aside_word(cx))
             .children(self.ways_out(cx));
         let root = div()
@@ -1282,7 +1283,6 @@ impl Render for Stage {
             .child(div().absolute().left(px(6.)).children(self.wiper(cx)))
             .children(self.hint(window))
             .children(self.switches(window, cx))
-            .when(self.sharing && window.viewport_size().width >= px(820.), |bar| bar.child(self.change_button(cx)))
             .child(self.share_button(cx))
             .child(self.chat_button(cx))
             .children(self.invite_button(window, cx))
@@ -1468,6 +1468,10 @@ impl Stage {
         if self.shut {
             return div().child("this call is locked");
         }
+        if self.in_call() && !self.tiles.is_empty() {
+            let who: Vec<_> = self.tiles.iter().map(|tile| tile.name.clone()).collect();
+            return div().max_w(px(320.)).truncate().child(recent::names(&who));
+        }
         div().text_color(theme.ink).text_size(px(theme.text + 1.)).font_weight(FontWeight(300.)).child("aerogel")
     }
 
@@ -1506,7 +1510,7 @@ impl Stage {
     }
 
     /// To share something else, with what we share now going on until it is picked.
-    fn change_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn change_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         self.button("change", icon::RENEW, "change screen", Look::Plain)
             .on_click(cx.listener(|this, _, _, _| this.call.share_other()))
     }

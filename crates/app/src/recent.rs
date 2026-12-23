@@ -70,7 +70,7 @@ fn add(calls: &mut Vec<Recent>, link: String, name: &str, first: bool, when: u64
 }
 
 /// The site says the same, web/src/lib/recent.ts.
-fn names(who: &[String]) -> String {
+pub fn names(who: &[String]) -> String {
     match who {
         [] => String::new(),
         [one] => one.clone(),
