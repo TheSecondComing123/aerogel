@@ -77,7 +77,8 @@ pub const FEET: Pixels = px(80.);
 
 /// Bounds for the one, two or three people in the large picture. The first has the most of it.
 pub fn large(n: usize, stage: Size<Pixels>, gap: Pixels) -> Vec<Bounds<Pixels>> {
-    let wide = |share: f32| stage.width * share >= stage.height * 0.75;
+    // Less than half of a camera is cut off, or it would be shown whole with empty bands.
+    let wide = |share: f32| stage.width * share >= stage.height * ASPECT / 2.;
     let split = |share: f32, whole: Pixels| ((whole - gap) * share, (whole - gap) * (1. - share));
     let at = |x, y, width, height| Bounds::new(point(x, y), size(width, height));
     let zero = px(0.);
@@ -98,7 +99,7 @@ pub fn large(n: usize, stage: Size<Pixels>, gap: Pixels) -> Vec<Bounds<Pixels>> 
             vec![at(zero, zero, most, stage.height), beside(zero), beside(each + gap)]
         }
         _ => {
-            let ((most, less), (each, _)) = (split(0.6, stage.height), split(0.5, stage.width));
+            let ((most, less), (each, _)) = (split(2. / 3., stage.height), split(0.5, stage.width));
             let under = |x| at(x, most + gap, each, less);
             vec![at(zero, zero, stage.width, most), under(zero), under(each + gap)]
         }
@@ -258,13 +259,13 @@ mod tests {
 
     #[test]
     fn nobody_in_the_large_picture_is_a_thin_strip() {
-        for stage in [size(px(960.), px(520.)), size(px(720.), px(400.)), size(px(420.), px(400.)), size(px(600.), px(900.))] {
+        for stage in [size(px(960.), px(520.)), size(px(720.), px(400.)), size(px(680.), px(520.)), size(px(420.), px(400.)), size(px(600.), px(900.))] {
             let whole = Bounds::new(point(px(0.), px(0.)), stage);
             for n in 1..=3 {
                 let slots = large(n, stage, px(1.));
                 assert_eq!(slots.len(), n);
                 for (i, slot) in slots.iter().enumerate() {
-                    assert!(n == 1 || slot.size.width >= slot.size.height * 0.74, "{n} in {stage:?}: {slot:?}");
+                    assert!(n == 1 || slot.size.width >= slot.size.height * 0.88, "{n} in {stage:?}: {slot:?}");
                     assert!(slot.right() <= whole.right() + px(0.01) && slot.bottom() <= whole.bottom() + px(0.01));
                     assert!(slots[..i].iter().all(|other| !other.intersects(slot)));
                 }
