@@ -71,7 +71,7 @@
 	let read = $state(0);
 	const unread = $derived((call?.written ?? 0) - read);
 	$effect(() => {
-		// Emptied with the call, or on show.
+		// Another call's, or on show.
 		const written = call?.written ?? 0;
 		if (chatting || !written) read = written;
 		if (call?.stage.at === 'over') chatting = false;
@@ -79,10 +79,12 @@
 
 	let name = $state(localStorage.getItem('name') ?? '');
 	let size = $state({ w: 0, h: 0 });
-	/** The others in the order they came, then us. */
-	const others = $derived(
-		Math.min(call?.others.length ?? 0, call?.shown ? beside(size.w, size.h, 1) - 1 : SHOWN)
-	);
+	const places = $derived(call?.shown ? beside(size.w, size.h, 1) - 1 : SHOWN);
+	$effect(() => {
+		if (call) call.places = places;
+	});
+	/** The others who have a place, then us. */
+	const others = $derived(Math.min(call?.others.length ?? 0, places));
 	const seats = $derived.by(() => {
 		const boxes = call?.shown
 			? withShare(others + 1, size.w, size.h, 1).slice(1)
@@ -306,7 +308,9 @@
 			<Invite {call} />
 			<button class="end" onclick={() => call.leave()}><Icon svg={leave} /> leave</button>
 			</div>
-			<span class="more">{call.others.length > others ? `+${call.others.length - others} more` : ''}</span>
+			{#if call.others.length > others}
+				<button class="more" title="show the others" onclick={() => call.turn()}>+{call.others.length - others} more</button>
+			{/if}
 		</div>
 	</main>
 {:else}
@@ -605,6 +609,10 @@
 		color: var(--quiet);
 	}
 
+	.more {
+		justify-self: end;
+	}
+
 	.note {
 		display: flex;
 		align-items: center;
@@ -637,13 +645,13 @@
 			justify-content: center;
 		}
 
+		.more {
+			justify-self: center;
+		}
+
 		/* Still read out by a screen reader. */
 		.note:not(:has(span:not(:empty, .hint, .hidden))) {
 			position: absolute;
-		}
-
-		.more:empty {
-			display: none;
 		}
 	}
 </style>

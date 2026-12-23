@@ -16,6 +16,7 @@ import {
 } from 'livekit-client';
 import { SvelteSet } from 'svelte/reactivity';
 import { crowd, readDoor } from './door.ts';
+import { forward, SHOWN } from './layout.ts';
 import { visited } from './recent.ts';
 import { COLORS, type Cut, Desk, DRAW, hear, isShape, type Look, type Mark, type Pen, type Point, type Said, type Tool, TOOLS } from './draw.ts';
 import joined from './assets/join.m4a';
@@ -193,6 +194,11 @@ export class Call {
 	crowd = $state<string>();
 	/** Set if we started this call: we can lock it and take people out. */
 	readonly #secret: string | undefined;
+	/** How many of the others there is room for. */
+	places = SHOWN;
+	/** The others by id, those with a place first, and when each last talked. */
+	#order: string[] = [];
+	#heard = new Map<string, number>();
 	/** Everyone we met here, by name. */
 	#who = new Set<string>();
 	readonly hosting: boolean;
@@ -783,9 +789,15 @@ export class Call {
 				open: [...p.trackPublications.values()].some((track) => !track.isEncrypted)
 			};
 		};
-		this.others = [...room.remoteParticipants.values()]
+		const here = [...room.remoteParticipants.values()]
 			.sort((a, b) => (a.joinedAt?.getTime() ?? 0) - (b.joinedAt?.getTime() ?? 0))
 			.map(person);
+		const talking = here.filter((person) => person.talking).map((person) => person.id);
+		for (const id of talking) this.#heard.set(id, Date.now());
+		const order = [...new Set([...this.#order, ...here.map((person) => person.id)])];
+		const found = new Map(here.map((person) => [person.id, person]));
+		this.#order = forward(order.filter((id) => found.has(id)), talking, this.#heard, this.places);
+		this.others = this.#order.map((id) => found.get(id)!);
 		if (this.others.length) {
 			const known = this.#who.size;
 			for (const { name } of room.remoteParticipants.values()) if (name) this.#who.add(name);
@@ -837,7 +849,12 @@ export class Call {
 	again(name: string) {
 		const { mic, camera } = this.#off;
 		this.crowd = undefined;
-		return this.prepare();
+		this.#ready = this.#prepare().then(async () => {
+			if (mic) await this.mic?.mute();
+			if (camera) await this.camera?.mute();
+			this.#lookAtUs();
+		});
+		return this.join(name);
 	}
 
 	/** The page is going away. */

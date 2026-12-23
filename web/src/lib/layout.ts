@@ -13,6 +13,24 @@ export const NARROWEST = 96;
 /** How many others get a tile. With us that is nine. */
 export const SHOWN = 8;
 
+/**
+ * Has whoever talks among the first `places` of `order`, in place of who was quiet the longest, so
+ * that nobody else moves. `heard` is when each last talked.
+ */
+export function forward(order: string[], talking: string[], heard: Map<string, number>, places: number) {
+	const now = [...order];
+	for (const id of talking) {
+		const at = now.indexOf(id);
+		if (at < places) continue;
+		const spoke = (i: number) => heard.get(now[i]) ?? 0;
+		let quiet = places - 1;
+		for (let i = quiet; i >= 0; i--) if (spoke(i) < spoke(quiet)) quiet = i;
+		// Everyone talks at once.
+		if (spoke(at) > spoke(quiet)) [now[at], now[quiet]] = [now[quiet], now[at]];
+	}
+	return now;
+}
+
 /** Boxes for `others` people and then us. */
 export function people(others: number, w: number, h: number, gap: number): Box[] {
 	if (others !== 1) return grid(others + 1, w, h, gap);

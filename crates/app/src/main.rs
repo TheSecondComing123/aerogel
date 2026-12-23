@@ -644,6 +644,7 @@ impl Stage {
                     tile.voice = step;
                     if step >= TALKING {
                         tile.spoke = Some(Instant::now());
+                        self.come_forward(&id);
                         self.watch();
                     }
                 }
@@ -796,6 +797,24 @@ impl Stage {
                 self.call.watch(tile.id.clone(), view);
             }
         }
+    }
+
+    /// Gives someone who talks a tile, in place of whoever was quiet the longest. Nobody else
+    /// moves. The site does the same, web/src/lib/layout.ts.
+    fn come_forward(&mut self, id: &str) {
+        let shown = self.shown();
+        let Some(at) = self.tiles.iter().position(|tile| tile.id == id).filter(|at| *at >= shown) else {
+            return;
+        };
+        let quiet = (0..shown).rev().min_by_key(|i| self.tiles[*i].spoke).unwrap();
+        self.tiles.swap(at, quiet);
+    }
+
+    /// Gives those without a tile theirs, in turn.
+    fn take_turns(&mut self, cx: &mut Context<Self>) {
+        let shown = self.shown();
+        self.tiles.rotate_left(shown);
+        cx.notify();
     }
 
     /// Takes someone out of the call.
@@ -1079,7 +1098,7 @@ impl Render for Stage {
             .text_color(theme.quiet)
             .relative()
             .child(self.heading())
-            .children(self.aside_word())
+            .children(self.aside_word(cx))
             .children(self.ways_out(cx));
         let root = div()
             .size_full()
@@ -1557,7 +1576,7 @@ impl Stage {
 
     /// The word at the start of the header, past the window's buttons: about the connection, or
     /// how many people have no tile.
-    fn aside_word(&self) -> Option<AnyElement> {
+    fn aside_word(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let word = div().absolute().left(px(80.)).text_color(self.theme.quiet);
         match self.state {
             call::State::Connecting if self.joined.elapsed() >= SLOW_JOIN => {
@@ -1578,7 +1597,15 @@ impl Stage {
                 Some(word.text_color(self.theme.leave).children(self.failed).into_any_element())
             }
             _ if self.tiles.len() > self.shown() => {
-                Some(word.child(format!("+{} more", self.tiles.len() - self.shown())).into_any_element())
+                let more = div()
+                    .id("more")
+                    .debug_selector(|| "more".into())
+                    .cursor_pointer()
+                    .hover(|more| more.text_color(self.theme.ink))
+                    .tooltip(tools::tip("show the others", &self.theme))
+                    .child(format!("+{} more", self.tiles.len() - self.shown()))
+                    .on_click(cx.listener(|this, _, _, cx| this.take_turns(cx)));
+                Some(word.child(more).into_any_element())
             }
             _ => None,
         }

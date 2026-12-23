@@ -78,7 +78,7 @@ test('the chat takes the keyboard every time it is opened', async () => {
 	const page = await join(link(), 'Ana');
 	await says(page, 'mute');
 	await click(page, 'mute');
-	for (let i = 0; i < 2; i++) {
+	for (const all of ['a b', 'a ba b']) {
 		await click(page, 'chat');
 		assert.equal(await type(page, 'a b'), false);
 		assert.equal(await draft(page), all, 'kept while we were away');
@@ -87,11 +87,8 @@ test('the chat takes the keyboard every time it is opened', async () => {
 		assert.equal(await draft(page), all, 'kept while it was closed');
 		await click(page, 'leave');
 		await click(page, 'rejoin');
-		await says(page, 'mute');
-		await page.keyboard.press('Enter');
 		await page.locator('.bar').waitFor();
-		await says(page, 'mute');
-		await click(page, 'mute');
+		await says(page, 'unmute');
 	}
 	await click(page, 'chat');
 	await page.keyboard.press('Enter');
@@ -170,11 +167,10 @@ test('talking ends with the call', async () => {
 	await page.keyboard.down('Space');
 	await page.keyboard.up('Space');
 	await click(page, 'rejoin');
-	await says(page, 'mute');
-	await page.keyboard.press('Enter');
 	await page.locator('.bar').waitFor();
+	await says(page, 'unmute');
 	await page.keyboard.press('Space');
-	await says(page, 'mute');
+	await says(page, 'unmute');
 	await page.context().close();
 });
 

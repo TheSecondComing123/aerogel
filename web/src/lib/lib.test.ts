@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { describe, type Look, read, shape, understand, write } from './draw.ts';
-import { beside, people, withShare } from './layout.ts';
+import { beside, forward, people, withShare } from './layout.ts';
 import { address, keyIn } from './link.ts';
 import { pieces } from './math.ts';
 import { ago, names } from './recent.ts';
@@ -17,6 +17,13 @@ test('five tiles sit three over two, the short row centered', () => {
 	const boxes = people(4, 1002, 501, 1);
 	assert.equal(new Set(boxes.map((b) => b.y)).size, 2);
 	assert.equal(boxes[3].x, 1002 - boxes[4].x - boxes[4].w);
+});
+
+test('whoever talks gets a place, and nobody else moves', () => {
+	const heard = new Map([['a', 3], ['c', 2], ['e', 4]]);
+	assert.deepEqual(forward(['a', 'b', 'c', 'd', 'e'], ['a', 'e'], heard, 3), ['a', 'e', 'c', 'd', 'b']);
+	assert.deepEqual(forward(['a', 'b'], ['b'], heard, 3), ['a', 'b']);
+	assert.deepEqual(forward(['b', 'd', 'e'], ['e'], heard, 2), ['b', 'e', 'd'], 'the latest of those who never did');
 });
 
 // The same cases as in crates/app/src/math.rs.
