@@ -232,10 +232,15 @@
 		}
 
 		:global(.pg.private) .cast {
-			--u: 32vw;
+			/* As wide as the page, each in front of the side of the one before. */
+			--u: min(44svh, 50vw);
 			--bub: 140px;
-			gap: 3vw;
+			gap: 0;
 			padding-top: 156px;
+		}
+
+		:global(.pg.private .cast > * + *) {
+			margin-left: -8vw;
 		}
 	}
 </style>
