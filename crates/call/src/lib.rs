@@ -1229,6 +1229,8 @@ const CHAT: &str = "chat";
 
 /// And what is said aloud and written down, which is not for the chat.
 const WORDS: &str = "words";
+/// More words than anyone says in one go. They would stay on screen for as long as it takes to read them.
+const WORDY: usize = 80;
 
 /// The longest message, in UTF-16 units, as the site counts them.
 pub const LONGEST: usize = 500;
@@ -1256,7 +1258,7 @@ async fn hear(reader: TextStreamReader, id: String, sealed: bool, spoken: bool, 
     }
     match reader.read_all().await {
         Ok(text) if spoken => match serde_json::from_str::<Phrase>(&text) {
-            Ok(phrase) if !phrase.text.trim().is_empty() => drop(tx.send(Event::Told { id, phrase })),
+            Ok(phrase) if (1..=WORDY).contains(&phrase.text.split_whitespace().count()) => drop(tx.send(Event::Told { id, phrase })),
             _ => eprintln!("words from {id} make no sense"),
         },
         Ok(text) if text.encode_utf16().count() <= LONGEST && !text.trim().is_empty() => {
