@@ -6,7 +6,7 @@
 	import Icon from './Icon.svelte';
 	import Link from './Link.svelte';
 
-	let { call }: { call: Call } = $props();
+	let { call, within }: { call: Call; within: number } = $props();
 
 	const id = $props.id();
 	let button = $state<HTMLElement>();
@@ -25,7 +25,7 @@
 	<Icon svg={call.shut ? lock : invite} />
 	<span class="longest" data-longest="locked">{call.shut ? 'locked' : 'invite'}</span>
 </button>
-<div {id} class="menu" popover bind:this={menu} onbeforetoggle={place}>
+<div {id} class="menu" style:--within="{within}px" popover bind:this={menu} onbeforetoggle={place}>
 	<h2>invite people</h2>
 	<p>{call.shut ? 'the call is locked, so nobody new can join.' : 'anyone with the link can join.'}</p>
 	<Link link={location.href} />
@@ -52,10 +52,10 @@
 		font-weight: 600;
 	}
 
-	/* Over its button, and never off the screen. */
+	/* Over its button, and never off the screen or over the chat. */
 	.menu {
 		--wide: min(300px, 100vw - 16px);
-		inset: auto auto var(--up) clamp(8px, var(--left), 100vw - var(--wide) - 8px);
+		inset: auto auto var(--up) clamp(8px, var(--left), var(--within) - var(--wide) - 8px);
 		width: var(--wide);
 		padding: 12px 14px;
 		text-align: left;

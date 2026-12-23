@@ -322,7 +322,7 @@
 				{#if unread > 0}<span class="count">{unread > 9 ? '9+' : unread}</span>{:else}<Icon svg={chat} />{/if}
 				<span class="longest" data-longest="chat">chat</span>
 			</button>
-			<Invite {call} />
+			<Invite {call} within={size.w} />
 			<button class="end" onclick={() => call.leave()}><Icon svg={leave} /> leave</button>
 			</div>
 			{#if call.others.length > others}
