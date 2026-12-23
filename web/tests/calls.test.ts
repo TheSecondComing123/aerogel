@@ -595,7 +595,7 @@ test('whoever starts a call in the browser can lock it and remove people', async
 	await ana.keyboard.press('Escape');
 	await ben.locator('.bar button', { hasText: 'locked' }).waitFor({ state: 'detached' });
 	await eve.evaluate(() => dispatchEvent(new Event('focus')));
-	await eve.locator('.problem').waitFor({ state: 'detached' });
+	await eve.locator('.problem', { hasText: /^$/ }).waitFor({ state: 'attached' });
 	await eve.keyboard.press('Enter');
 	await eve.locator('.bar').waitFor();
 	await ana.locator('button.name', { hasText: 'Eve' }).waitFor();

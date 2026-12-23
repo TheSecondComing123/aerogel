@@ -357,9 +357,8 @@
 					<span class="longest" data-longest="joining">{call.stage.at === 'joining' ? 'joining' : 'join'}</span>
 				</button>
 			</div>
-			{#if call.stage.at === 'door' && call.stage.problem}
-				<p class="problem" role="alert">{call.stage.problem}</p>
-			{/if}
+			<!-- Always there, so that nothing moves when it has something to say. -->
+			<p class="problem" role="alert">{call.stage.at === 'door' ? call.stage.problem : ''}</p>
 		</form>
 		{#if onMac}<p class="quiet">have the app? <a href={inApp}>open it in aerogel</a></p>{/if}
 	</main>
@@ -487,6 +486,7 @@
 	}
 
 	.problem {
+		min-height: 1lh;
 		color: var(--leave);
 	}
 
