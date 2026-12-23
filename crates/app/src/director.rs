@@ -261,7 +261,9 @@ impl Director {
 
     fn show(&mut self, next: Vec<String>, resting: bool) {
         if next != self.shot {
-            let new = self.people.iter_mut().filter(|person| next.contains(&person.id) && !self.shot.contains(&person.id));
+            // Out of the picture of everyone, it is theirs from now on too.
+            let own = self.resting && !resting;
+            let new = self.people.iter_mut().filter(|person| next.contains(&person.id) && (own || !self.shot.contains(&person.id)));
             new.for_each(|person| person.entered = self.now);
             self.shot = next;
             self.since = self.now;

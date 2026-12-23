@@ -21,6 +21,8 @@ pub struct Kept {
     /// Calls start with the mic off, or the camera.
     pub muted: bool,
     pub unseen: bool,
+    /// Show whoever talks, not everyone in a grid.
+    pub film: bool,
     pub style: crate::theme::Style,
 }
 

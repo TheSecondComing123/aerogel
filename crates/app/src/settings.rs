@@ -264,6 +264,7 @@ impl Stage {
                 part("during calls").child(
                     side()
                         .child(self.check("fold", self.folds, "fold into bubbles when i switch apps", |this, on, _| this.folds = on, cx))
+                        .child(self.check("film", self.film, "show whoever is talking instead of a grid", |this, on, cx| this.set_film(on, cx), cx))
                         .child(self.check("chime", self.chimes, "play a sound when someone joins", |this, on, _| this.chimes = on, cx)),
                 ),
             )

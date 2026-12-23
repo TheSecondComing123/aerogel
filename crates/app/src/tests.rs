@@ -683,6 +683,94 @@ fn everyone_looks_at_whoever_talks(cx: &mut TestAppContext) {
     assert_eq!(ways(cx), at_ana, "nobody talks, so nobody turns");
 }
 
+/// Ana, Ben and Priya, shown like a film, and what to pass the time with: who talks, and for how long.
+fn film(cx: &mut TestAppContext) -> (Entity<Stage>, &mut VisualTestContext, impl FnMut(&str, u32, &mut VisualTestContext)) {
+    let (stage, cx) = call(false, cx);
+    // Everyone is where they go at once, to be clicked on.
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    for name in ["Ben", "Priya"] {
+        happens(call::Event::ParticipantJoined { id: name.to_lowercase(), name: name.into(), host: false }, &stage, cx);
+    }
+    let mut now = Instant::now();
+    stage.update(cx, |stage, cx| {
+        stage.set_film(true, cx);
+        // Only the test says what time it is.
+        stage.directing = None;
+        stage.director = director::Director::new(now);
+        stage.direct(now, cx);
+    });
+    let whose = stage.clone();
+    (stage, cx, move |who: &str, seconds: u32, cx: &mut VisualTestContext| {
+        for id in ["ana", "ben", "priya"] {
+            happens(call::Event::Voice { id: id.into(), step: if who == id { TALKING } else { 0 } }, &whose, cx);
+        }
+        for _ in 0..seconds * 10 {
+            now += director::TICK;
+            whose.update(cx, |stage, cx| stage.direct(now, cx));
+        }
+        cx.run_until_parked();
+    })
+}
+
+fn large(stage: &Entity<Stage>, cx: &mut VisualTestContext) -> Vec<String> {
+    stage.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    stage.read_with(cx, |stage, _| stage.tiles.iter().filter(|tile| !tile.small).map(|tile| tile.id.clone()).collect())
+}
+
+#[gpui::test]
+fn a_film_shows_whoever_talks(cx: &mut TestAppContext) {
+    let (stage, cx, mut talk) = film(cx);
+    assert_eq!(large(&stage, cx), ["ana", "ben", "priya"], "nobody has said anything");
+    talk("ben", 3, cx);
+    assert_eq!(large(&stage, cx), ["ben"]);
+    let slot = |id: &str, cx: &mut VisualTestContext| stage.read_with(cx, |stage, _| stage.tiles.iter().find(|tile| tile.id == id).unwrap().motion.unwrap().goal());
+    let quiet = slot("ana", cx);
+    talk("ana", 1, cx);
+    assert_eq!(large(&stage, cx), ["ben"], "not for one word");
+    assert!(slot("ana", cx).top() < quiet.top(), "but she comes up");
+    talk("ana", 4, cx);
+    assert_eq!(large(&stage, cx), ["ana", "ben"], "an answer");
+    talk("ana", 6, cx);
+    assert_eq!(large(&stage, cx), ["ana"]);
+    happens(call::Event::ParticipantLeft { id: "ana".into() }, &stage, cx);
+    talk("", 1, cx);
+    assert_eq!(large(&stage, cx), ["ben", "priya"], "with two there is nothing to pick");
+}
+
+#[gpui::test]
+fn a_film_can_be_held_and_put_away(cx: &mut TestAppContext) {
+    let (stage, cx, mut talk) = film(cx);
+    talk("ben", 3, cx);
+    large(&stage, cx);
+    click("tile ana", cx);
+    assert_eq!(large(&stage, cx), ["ana"]);
+    talk("priya", 8, cx);
+    assert_eq!(large(&stage, cx), ["ana"], "she is held");
+    click("tile ana", cx);
+    assert_eq!(large(&stage, cx), ["priya"]);
+
+    click("everyone", cx);
+    assert_eq!(large(&stage, cx).len(), 3, "a grid");
+    click("everyone", cx);
+    assert_eq!(large(&stage, cx), ["priya"]);
+
+    let me = stage.read_with(cx, |stage, _| stage.me.motion.unwrap().goal().center());
+    cx.simulate_mouse_move(me + point(px(0.), px(36.)), None, Modifiers::default());
+    click("hide me", cx);
+    assert!(stage.read_with(cx, |stage, _| stage.held.is_none()), "not whoever is behind it");
+    large(&stage, cx);
+    assert!(stage.read_with(cx, |stage, _| stage.me.motion.is_none()));
+    click("show me", cx);
+    large(&stage, cx);
+    assert!(stage.read_with(cx, |stage, _| stage.me.motion.is_some()));
+
+    // Someone held who leaves is let go.
+    click("tile ana", cx);
+    happens(call::Event::ParticipantLeft { id: "ana".into() }, &stage, cx);
+    assert!(stage.read_with(cx, |stage, _| stage.held.is_none()));
+}
+
 #[gpui::test]
 fn whoever_talks_has_a_tile(cx: &mut TestAppContext) {
     let (stage, cx) = call(false, cx);
@@ -784,11 +872,11 @@ fn settings_change_what_they_say(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let window = stage.read_with(cx, |stage, _| stage.settings).unwrap();
     let cx = &mut VisualTestContext::from_window(window, cx);
-    for id in ["start muted", "start unseen", "ember", "large", "clear", "fold", "chime"] {
+    for id in ["start muted", "start unseen", "ember", "large", "clear", "fold", "film", "chime"] {
         click(id, cx);
     }
     let kept = stage.read_with(cx, |stage, _| stage.kept());
-    assert!(kept.muted && kept.unseen && kept.stay && kept.quiet);
+    assert!(kept.muted && kept.unseen && kept.stay && kept.quiet && kept.film);
     assert_eq!(kept.style, theme::Style { colors: Some("ember".into()), clear: true, text: Some(15.) });
     stage.read_with(cx, |stage, _| {
         assert_eq!((stage.mic, stage.camera), (Device::Off, Device::Off), "before a call it goes for that one too");

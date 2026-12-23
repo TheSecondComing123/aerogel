@@ -24,6 +24,7 @@ mod door;
 mod draw;
 mod ended;
 mod field;
+mod film;
 mod grab;
 mod home;
 mod greet;
@@ -63,6 +64,7 @@ mod icon {
     pub const CLOSE: &[u8] = include_bytes!("../icons/x.svg");
     pub const COPY: &[u8] = include_bytes!("../icons/copy-duotone.svg");
     pub const INVITE: &[u8] = include_bytes!("../icons/user-plus-duotone.svg");
+    pub const EVERYONE: &[u8] = include_bytes!("../icons/users-three-duotone.svg");
     pub const LOCK: &[u8] = include_bytes!("../icons/lock-simple-duotone.svg");
     pub const UNLOCK: &[u8] = include_bytes!("../icons/lock-simple-open-duotone.svg");
     pub const RENEW: &[u8] = include_bytes!("../icons/arrows-clockwise-duotone.svg");
@@ -222,6 +224,16 @@ struct Stage {
     /// Unmuted only for as long as the space bar is down.
     held_open: bool,
     drawing: draw::Drawing,
+    /// Calls are cut like a film, not shown as a grid.
+    film: bool,
+    /// Except this one, for now.
+    everyone: bool,
+    /// Who we keep in the picture.
+    held: Option<String>,
+    /// Our own picture is put away.
+    unshown: bool,
+    director: director::Director,
+    directing: Option<Task<()>>,
     /// Our own picture, while it is held.
     grab: Option<grab::Grab>,
     /// Where we sit in a call of two.
@@ -270,6 +282,8 @@ struct Tile {
     host: bool,
     /// It is what they share, not them.
     screen: bool,
+    /// They stand in front of the large picture.
+    small: bool,
     /// The camera track subscribed, if any.
     track: Option<String>,
     /// How large we asked the server to send it.
@@ -420,6 +434,12 @@ impl Stage {
             focus: cx.focus_handle(),
             held_open: false,
             drawing: draw::Drawing::new(&Default::default()),
+            film: false,
+            everyone: false,
+            held: None,
+            unshown: false,
+            director: director::Director::new(Instant::now()),
+            directing: None,
             grab: None,
             corner: layout::Corner::BOTTOM_RIGHT,
             room: Default::default(),
@@ -582,6 +602,7 @@ impl Stage {
                 match state {
                     call::State::Connected => {
                         self.connected.get_or_insert_with(Instant::now);
+                        self.roll(cx);
                         if self.state == call::State::Reconnecting {
                             self.catch_up();
                         }
@@ -785,6 +806,11 @@ impl Stage {
         self.drawn.clear();
         self.leaving.clear();
         self.grab = None;
+        self.everyone = false;
+        self.held = None;
+        self.unshown = false;
+        self.director = director::Director::new(Instant::now());
+        self.directing = None;
         self.drawing.clear();
         self.wipe(cx);
         self.hush();
@@ -798,6 +824,7 @@ impl Stage {
     /// How many of the others have a tile.
     fn shown(&self) -> usize {
         let room = match self.shares.is_empty() {
+            true if self.filming() => layout::standing(self.room.0),
             true => layout::SHOWN,
             false => layout::beside(self.room.0, self.room.1) - 1,
         };
@@ -808,9 +835,12 @@ impl Stage {
     fn watch(&mut self) {
         self.choose_bubbles();
         let shown = self.shown();
+        let shot = self.shot();
         for (i, tile) in self.tiles.iter_mut().enumerate() {
+            let soon = tile.spoke.is_some_and(|spoke| spoke.elapsed() < film::SOON);
             let view = match self.folded {
                 true if self.bubbled.contains(&tile.id) => call::View::Small,
+                false if i < shown && shot.as_ref().is_some_and(|shot| !soon && !shot.contains(&tile.id)) => call::View::Small,
                 false if i < shown => call::View::Whole,
                 _ => call::View::Off,
             };
@@ -828,8 +858,11 @@ impl Stage {
         let Some(at) = self.tiles.iter().position(|tile| tile.id == id).filter(|at| *at >= shown) else {
             return;
         };
-        let quiet = (0..shown).rev().min_by_key(|i| self.tiles[*i].spoke).unwrap();
-        self.tiles.swap(at, quiet);
+        let shot = self.shot().unwrap_or_default();
+        let others = (0..shown).rev().filter(|i| !shot.contains(&self.tiles[*i].id));
+        if let Some(quiet) = others.min_by_key(|i| self.tiles[*i].spoke) {
+            self.tiles.swap(at, quiet);
+        }
     }
 
     /// Gives those without a tile theirs, in turn.
@@ -842,6 +875,7 @@ impl Stage {
     /// Takes someone out of the call.
     fn depart(&mut self, id: &str) {
         self.asked.take_if(|(asked, _)| asked == id);
+        self.held.take_if(|held| held == id);
         self.tiles.retain(|t| t.id != id);
         self.drawing.forget(id);
         // Their tracks were removed just before this, so the current tile is already
@@ -862,6 +896,8 @@ impl Stage {
         // Tiles stay glued to the window while it is resized.
         let jump = reduce_motion || room != self.room && !self.chat.turned();
         self.room = room;
+        let shot = self.shot();
+        shot.iter().flatten().for_each(|id| self.come_forward(id));
         let shown = self.shown();
         if self.tiles.iter().take_while(|tile| tile.motion.is_some()).count() != shown {
             self.tiles[shown..].iter_mut().for_each(|tile| tile.motion = None);
@@ -870,6 +906,12 @@ impl Stage {
         if !self.pair() {
             self.grab = None;
         }
+        if let Some(shot) = shot {
+            self.place(&shot, shown);
+            self.watch_talker(shown);
+            return self.advance(jump);
+        }
+        self.tiles.iter_mut().chain([&mut self.me]).for_each(|tile| tile.small = false);
         let held = self.grab.is_some();
         let slots = match self.shares.first_mut() {
             Some(share) => {
@@ -1252,17 +1294,18 @@ impl Render for Stage {
         let theme = &self.theme;
         // Newcomers start underneath, uncovered as the others make room; leavers are closed over.
         let mut tiles: Vec<_> = self.leaving.iter().chain(&self.shares).chain(&self.tiles).filter(|tile| tile.motion.is_some()).collect();
-        tiles.sort_by_key(|tile| tile.motion.is_some_and(|motion| motion.opacity() == 1.));
+        tiles.sort_by_key(|tile| (tile.small, tile.motion.is_some_and(|motion| motion.opacity() == 1.)));
         // Over the others: with one of them we sit in their corner.
         tiles.push(&self.me);
         let pair = self.pair();
+        let filming = self.filming();
         let stage = div()
             .relative()
             .flex_1()
             .min_h_0()
             .overflow_hidden()
             .children(tiles.into_iter().filter_map(|tile| {
-                let cell = self.moving(tile)?;
+                let cell = self.moving(tile)?.when(filming, |cell| self.film_cell(cell, tile, cx));
                 Some(match pair && tile.id.is_empty() {
                     true => cell
                         .cursor(match self.grab {
@@ -1326,6 +1369,7 @@ impl Render for Stage {
             .children(self.hint(window))
             .children(self.switches(window, cx))
             .child(self.share_button(cx))
+            .children(self.everyone_button(cx))
             .child(self.chat_button(cx))
             .children(self.invite_button(window, cx))
             .child(
@@ -1402,19 +1446,22 @@ impl Stage {
                 surface(frame).object_fit(ObjectFit::Contain).w_full().h(bounds.size.height - layout::TOOLS)
             }));
         }
+        let camera_off = if mine { self.camera != Device::On } else { tile.camera_off };
+        // Without a picture there is a block, with the name in large letters under it.
+        let large = camera_off && tile.frame.is_none() && tile.lock.is_none();
+        let small = tile.small && !self.folded;
         let cell = cell
-            .bg(theme.tints[tile.tint % theme.tints.len()])
+            // A small block stands there by itself.
+            .when(!(small && large), |cell| cell.bg(theme.tints[tile.tint % theme.tints.len()]))
             // The gap other tiles have between them, where we sit on top of one.
-            .when(mine && self.pair(), |cell| {
+            .when(mine && self.pair() || small && !large, |cell| {
                 cell.border(px(theme.gap)).border_color(theme.base)
             });
         // The level takes a moment to settle, but a mute is at once.
         let voice = if mic_off { 0 } else { tile.voice };
         let loudness = voice as f32 / call::VOICE_STEPS as f32;
-        let camera_off = if mine { self.camera != Device::On } else { tile.camera_off };
-        // Without a picture there is a block, with the name in large letters under it.
-        let large = camera_off && tile.frame.is_none() && tile.lock.is_none();
         let letters = match large {
+            _ if small => theme.text - 1.,
             true => (f32::from(bounds.size.height) / 9.).clamp(theme.name, 48.),
             false => theme.name,
         };
@@ -1422,7 +1469,7 @@ impl Stage {
         let weight = rest + (theme.loud - rest) * loudness;
         let talking = voice >= TALKING;
         let color = theme.person(tile.tint);
-        let ink = match (talking, large) {
+        let ink = match (talking, large && !small) {
             (true, true) => color,
             (true, false) => theme.dark,
             (false, _) => theme.ink,
@@ -1438,15 +1485,24 @@ impl Stage {
             }
             _ => Bounds::new(point(px(0.), px(0.)), bounds.size),
         };
-        let left = if mine { seen.left() } else { seen.left().max(self.aside()) } + px(8.);
+        let edge = if small { px(3.) } else { px(8.) };
+        let left = if mine { seen.left() } else { seen.left().max(self.aside()) } + edge;
+        // Those in front of the large picture would cover it at the bottom.
+        let filmed = self.filming() && !self.folded && !small;
         let label = self
             .tag()
             .map(|label| match large {
+                true if small => label.relative().max_w_full().bg(if talking { color } else { theme.label }),
+                false if filmed => label
+                    .left(left)
+                    .top(seen.top() + edge)
+                    .max_w(seen.right() - left - edge)
+                    .bg(if talking { color } else { theme.label }),
                 true => label.relative().max_w_full().gap(px(letters / 4.)).text_size(px(letters)).line_height(px(letters * 1.25)),
                 false => label
                     .left(left)
-                    .bottom(bounds.size.height - seen.bottom() + px(8.))
-                    .max_w(seen.right() - left - px(8.))
+                    .bottom(bounds.size.height - seen.bottom() + edge)
+                    .max_w(seen.right() - left - edge)
                     .bg(if talking { color } else { theme.label }),
             })
             .text_color(ink)
@@ -1455,14 +1511,18 @@ impl Stage {
                 label.child(icon(icon::MIC_OFF_SMALL, (letters * 0.7).max(theme.name + 2.), ink))
             })
             .child(div().min_w_0().truncate().child(tile.name.clone()))
+            .when(filmed && self.held.as_ref() == Some(&tile.id), |label| {
+                label.child(icon(icon::PIN, letters * 0.8, ink))
+            })
             // As a right click on them does.
-            .when(!mine && !self.folded && self.hosting(), |label| {
+            .when(!mine && !small && !self.folded && self.hosting(), |label| {
                 let (stage, id) = (self.this.clone(), tile.id.clone());
                 label
                     .debug_selector(|| "options".into())
                     .cursor_pointer()
                     .child(icon(icon::MORE, theme.name + 2., ink))
                     .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+                        cx.stop_propagation();
                         let asked = Some((id.clone(), event.position));
                         stage.update(cx, |stage, cx| {
                             stage.asked = asked;
@@ -1492,7 +1552,11 @@ impl Stage {
         match large {
             true => {
                 let host = if mine { self.invite.as_ref().is_some_and(|link| link.secret.is_some()) } else { tile.host };
-                let height = f32::from((bounds.size.height * 0.42).min(bounds.size.width * 0.5));
+                let height = match small {
+                    true => f32::from(bounds.size.height) * 0.5,
+                    false => f32::from((bounds.size.height * 0.42).min(bounds.size.width * 0.5)),
+                };
+                let floor = filmed && bounds.bottom() > self.room.0.height - layout::FEET;
                 // The small windows aren't laid out here.
                 let eyes = tile.eyes.filter(|_| !self.folded).map_or(Point::default(), |eyes| eyes.bounds().origin.map(|way| f32::from(way) / 100.));
                 cell.child(
@@ -1503,8 +1567,9 @@ impl Stage {
                         .flex()
                         .flex_col()
                         .items_center()
-                        .justify_center()
-                        .gap(px(letters * 0.3))
+                        .map(|block| if small { block.justify_end() } else { block.justify_center() })
+                        .when(floor, |block| block.pb(layout::FEET))
+                        .gap(px(if small { 2. } else { letters * 0.3 }))
                         .child(ended::person(color, host, height, eyes))
                         .child(label),
                 )
@@ -1698,6 +1763,7 @@ impl Stage {
             _ if self.failed.is_some() => {
                 Some(word.text_color(self.theme.leave).children(self.failed).into_any_element())
             }
+            _ if self.unshown && self.filming() => Some(word.child(self.show_me(cx)).into_any_element()),
             _ if self.tiles.len() > self.shown() => {
                 let more = div()
                     .id("more")
@@ -2218,6 +2284,7 @@ fn main() {
                         stage.window = Some(window.window_handle());
                         stage.folds = !kept.stay;
                         stage.chimes = !kept.quiet;
+                        stage.film = kept.film;
                         stage.style = kept.style;
                         stage.drawing = drawing;
                         if let Some(width) = kept.chat {

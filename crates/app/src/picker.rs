@@ -81,6 +81,7 @@ impl Stage {
             color: self.drawing.color,
             muted: self.muted,
             unseen: self.unseen,
+            film: self.film,
             style: self.style.clone(),
         }
     }

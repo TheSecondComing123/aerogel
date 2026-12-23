@@ -67,6 +67,60 @@ pub fn people(others: usize, corner: Corner, stage: Size<Pixels>, gap: Pixels) -
     vec![Bounds::new(point(px(0.), px(0.)), stage), corner.slot(stage)]
 }
 
+/// Someone who isn't in the large picture, how far they come up when they talk, and the space
+/// around them.
+const SMALL: Size<Pixels> = size(px(96.), px(72.));
+const LIFT: Pixels = px(12.);
+const AROUND: Pixels = px(8.);
+/// What they cover at the bottom.
+pub const FEET: Pixels = px(80.);
+
+/// Bounds for the one, two or three people in the large picture. The first has the most of it.
+pub fn large(n: usize, stage: Size<Pixels>, gap: Pixels) -> Vec<Bounds<Pixels>> {
+    let wide = |share: f32| stage.width * share >= stage.height * 0.75;
+    let split = |share: f32, whole: Pixels| ((whole - gap) * share, (whole - gap) * (1. - share));
+    let at = |x, y, width, height| Bounds::new(point(x, y), size(width, height));
+    let zero = px(0.);
+    match n {
+        0 => Vec::new(),
+        1 => vec![at(zero, zero, stage.width, stage.height)],
+        2 if wide(0.5) => {
+            let (each, _) = split(0.5, stage.width);
+            vec![at(zero, zero, each, stage.height), at(each + gap, zero, each, stage.height)]
+        }
+        2 => {
+            let (each, _) = split(0.5, stage.height);
+            vec![at(zero, zero, stage.width, each), at(zero, each + gap, stage.width, each)]
+        }
+        _ if wide(0.6) => {
+            let ((most, less), (each, _)) = (split(0.6, stage.width), split(0.5, stage.height));
+            let beside = |y| at(most + gap, y, less, each);
+            vec![at(zero, zero, most, stage.height), beside(zero), beside(each + gap)]
+        }
+        _ => {
+            let ((most, less), (each, _)) = (split(0.6, stage.height), split(0.5, stage.width));
+            let under = |x| at(x, most + gap, each, less);
+            vec![at(zero, zero, stage.width, most), under(zero), under(each + gap)]
+        }
+    }
+}
+
+/// Where the others stand in front of it, from the left. We are on the right, which is None.
+pub fn small(i: Option<usize>, up: bool, stage: Size<Pixels>) -> Bounds<Pixels> {
+    let x = match i {
+        Some(i) => AROUND + (SMALL.width + AROUND) * i as f32,
+        None => stage.width - SMALL.width - AROUND,
+    };
+    let y = stage.height - SMALL.height - AROUND - if up { LIFT } else { px(0.) };
+    Bounds::new(point(x, y), SMALL)
+}
+
+/// How many of the others there is room for in all, if one of them is in the large picture.
+pub fn standing(stage: Size<Pixels>) -> usize {
+    let room = stage.width - SMALL.width - AROUND * 2.;
+    ((room / (SMALL.width + AROUND)) as usize + 1).clamp(4, SHOWN)
+}
+
 /// How many people, with us, there is room for beside a shared screen.
 pub fn beside(stage: Size<Pixels>, gap: Pixels) -> usize {
     let (long, side) = match stage.width >= stage.height {
@@ -199,6 +253,25 @@ mod tests {
             assert!(people.iter().all(|tile| whole.dilate(px(0.01)).contains(&tile.origin)));
             assert!(people[8].right() <= stage.width + px(0.01) && people[8].bottom() <= stage.height + px(0.01));
             assert!(people.iter().all(|tile| !share.intersects(tile)));
+        }
+    }
+
+    #[test]
+    fn nobody_in_the_large_picture_is_a_thin_strip() {
+        for stage in [size(px(960.), px(520.)), size(px(720.), px(400.)), size(px(420.), px(400.)), size(px(600.), px(900.))] {
+            let whole = Bounds::new(point(px(0.), px(0.)), stage);
+            for n in 1..=3 {
+                let slots = large(n, stage, px(1.));
+                assert_eq!(slots.len(), n);
+                for (i, slot) in slots.iter().enumerate() {
+                    assert!(n == 1 || slot.size.width >= slot.size.height * 0.74, "{n} in {stage:?}: {slot:?}");
+                    assert!(slot.right() <= whole.right() + px(0.01) && slot.bottom() <= whole.bottom() + px(0.01));
+                    assert!(slots[..i].iter().all(|other| !other.intersects(slot)));
+                }
+            }
+            // Those in front of it leave our place free.
+            let last = small(Some(standing(stage) - 2), false, stage);
+            assert!(last.right() <= small(None, false, stage).left(), "{stage:?}");
         }
     }
 
