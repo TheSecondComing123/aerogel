@@ -16,7 +16,7 @@ ink = "#eef6ee"
 quiet = "#adc8b6"
 leave = "#f7a288"
 accent = "#c3e07f"
-others = ["#8fd6c9", "#f2cf8a", "#f3b4c6"]
+others = ["#8fd6c9", "#f2cf8a", "#f3b4c6", "#9cc8f2", "#f5bd97"]
 label = "#1d3529e6"
 tints = ["#1d3529"]"##,
     ),
@@ -27,7 +27,7 @@ ink = "#fdf0e8"
 quiet = "#dcb9aa"
 leave = "#ff9f8f"
 accent = "#ffc76e"
-others = ["#f7a9c4", "#a8d8f0", "#c9e08a"]
+others = ["#f7a9c4", "#a8d8f0", "#c9e08a", "#8fe0cf", "#f5e6b0"]
 label = "#3e1f1be6"
 tints = ["#3e1f1b"]"##,
     ),
@@ -145,7 +145,7 @@ impl Default for Theme {
             quiet: rgb(0xa9c0d0),
             leave: rgb(0xf59b86),
             accent: rgb(0x8cc4f0),
-            others: vec![rgb(0x9fdcc0), rgb(0xf2cf8a), rgb(0xf3b4c6)],
+            others: vec![rgb(0x9fdcc0), rgb(0xf2cf8a), rgb(0xf3b4c6), rgb(0xd0e38c), rgb(0xf5bd97)],
             dark: rgb(0x11181f),
             window: Background::Opaque,
             veil: 0.64,
@@ -197,8 +197,9 @@ impl Theme {
 
     /// The color of someone in a call. We are 0.
     pub fn person(&self, i: usize) -> Rgba {
-        let colors = [self.accent].into_iter().chain(self.others.iter().copied());
-        colors.cycle().nth(i % (self.others.len() + 1)).unwrap()
+        // Past the last color others share theirs, but nobody has ours.
+        let other = i.checked_sub(1).and_then(|i| self.others.iter().cycle().nth(i % self.others.len().max(1)));
+        other.copied().unwrap_or(self.accent)
     }
 
     /// Size of a screen's title.
@@ -278,6 +279,7 @@ mod tests {
                 let is = contrast(color, on);
                 assert!(is >= least, "{name}: {what} is {is}");
             }
+            assert!((1..20).all(|i| theme.person(i) != theme.accent), "{name}: someone has our color");
             for i in 0..=theme.others.len() {
                 let color = theme.person(i);
                 let (name_on, block_on) = (contrast(theme.dark, color), contrast(color, theme.tints[0]).min(contrast(color, theme.base)));

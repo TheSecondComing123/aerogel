@@ -5,6 +5,7 @@
 	import type { Track } from 'livekit-client';
 	import type { Snippet } from 'svelte';
 	import Block from './Block.svelte';
+	import { color } from './color.ts';
 	import Icon from './Icon.svelte';
 	import { NARROWEST } from './layout.ts';
 
@@ -92,7 +93,7 @@
 	class={['tile', { off: off && !track, screen: !name }]}
 	style:--x="{bars.x}px"
 	style:--y="{bars.y}px"
-	style:--color="var(--person-{tint % 4})"
+	style:--color="{color(tint)}"
 	style:--voice={talking ? voice : 0}
 	oncontextmenu={byRightClick}
 	bind:clientWidth={tile.w}
