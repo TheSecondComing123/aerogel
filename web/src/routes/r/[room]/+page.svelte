@@ -38,7 +38,10 @@
 		if (now?.supported) untrack(() => now.prepare());
 		const look = () => now?.findDevices();
 		navigator.mediaDevices?.addEventListener('devicechange', look);
+		// Whoever waits at a locked call sees it open.
+		const watch = setInterval(() => document.hidden || now?.look(), 10_000);
 		return () => {
+			clearInterval(watch);
 			navigator.mediaDevices?.removeEventListener('devicechange', look);
 			now?.close();
 			chatting = false;

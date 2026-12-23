@@ -267,7 +267,11 @@ export class Call {
 		if (this.stage.at !== 'door') return;
 		try {
 			const response = await fetch(`/api/room/${this.id}`);
-			this.crowd = response.ok ? crowd(await response.json(), this.hosting || !!this.#last) : '';
+			const found = response.ok ? await response.json() : undefined;
+			this.crowd = found ? crowd(found, this.hosting || !!this.#last) : '';
+			// What kept us out may be over.
+			const over = [found?.locked === false && REFUSED[423], found?.full === false && REFUSED[409]];
+			if (this.stage.at === 'door' && this.stage.problem && over.includes(this.stage.problem)) this.stage = { at: 'door' };
 		} catch (e) {
 			console.error(e);
 			this.crowd = '';
