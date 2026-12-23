@@ -7,7 +7,9 @@ if pgrep -xq aerogel; then
   echo "Aerogel is open. Quit it first." >&2
   exit 1
 fi
-env -u AEROGEL_HOST PROFILE=release scripts/bundle.sh
+# New calls are on your own server, once deploy/.env says where it is.
+[ ! -f deploy/.env ] || export AEROGEL_HOST="${AEROGEL_HOST:-$(sed -n 's/^DOMAIN=//p' deploy/.env)}"
+PROFILE=release scripts/bundle.sh
 # Moved, not copied, or a search would find two.
 rm -rf /Applications/Aerogel.app
 mv dist/Aerogel.app /Applications/
