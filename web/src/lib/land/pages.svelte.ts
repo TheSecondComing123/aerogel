@@ -117,8 +117,7 @@ export class Book {
 			const at = pages.map((p) => p.start.offsetTop);
 			const i = at.findLastIndex((top) => top <= scrollY + 1);
 			const end = (at[i + 1] ?? Infinity) - innerHeight;
-			const turned = (scrollY - end) / innerHeight;
-			if (scrollY > end + 0.5) scrollTo({ top: turned > (way > 0 ? 0.06 : 0.94) ? at[i + 1] : end, behavior: 'smooth' });
+			if (scrollY > end + 0.5) scrollTo({ top: way > 0 ? at[i + 1] : end, behavior: 'smooth' });
 			else if (i !== home) {
 				home = i;
 				// Rest in the middle of the hold, so the page is as steady going back as going on.
@@ -148,6 +147,16 @@ export class Book {
 		addEventListener('touchstart', touch(true), quiet);
 		addEventListener('touchend', touch(false), quiet);
 		addEventListener('touchcancel', touch(false), quiet);
+
+		// What has the focus may be under a later page, and the browser thinks it can be seen.
+		addEventListener(
+			'focusin',
+			(e) => {
+				const page = pages.find((p) => p.el.contains(e.target as Node));
+				if (page && !page.live) scrollTo({ top: page.start.offsetTop, behavior: 'instant' });
+			},
+			quiet
+		);
 
 		// The blocks blink, one at a time. Whichever it is, so from here and not from each of them.
 		let wink: ReturnType<typeof setTimeout>;
