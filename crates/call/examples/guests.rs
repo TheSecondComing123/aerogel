@@ -1,5 +1,5 @@
 // Headless fake guests for tile tests: each joins the room and publishes a moving test
-// pattern over H.264. With --talk they also take turns sending a 1 s tone; run whatever
+// pattern over H.264. With --talk they also take turns talking for 1 s, more or less; run whatever
 // listens with AEROGEL_NO_AUDIO=1 or it is audible. --talk=4000 makes it 4 s.
 // Usage: cargo run -p call --release --example guests -- <count> [width height] [room] [prefix] [--talk[=ms]]
 // Identities are <prefix>-<i>, guest by default; a second process needs another prefix.
@@ -19,6 +19,9 @@ use livekit::webrtc::video_frame::{I420Buffer, VideoFrame, VideoRotation};
 use livekit::webrtc::video_source::native::NativeVideoSource;
 use livekit::webrtc::video_source::{RtcVideoSource, VideoResolution};
 use livekit_api::access_token::{AccessToken, VideoGrants};
+
+#[path = "../src/vowel.rs"]
+mod vowel;
 
 const NAMES: [&str; 9] = [
     "Maya", "Theo", "Priya", "Jonas", "Ines", "Kofi", "Lena", "Noor", "Robin",
@@ -167,11 +170,12 @@ async fn guest(
     }
 }
 
-/// Guests take turns: `turn` ms of tone, then 1.5 s of quiet before the next one. Each later guest
+/// Guests take turns: `turn` ms of a vowel, then 1.5 s of quiet before the next one. Each later guest
 /// is 8 dB quieter, so their steps differ.
 async fn talk(identity: String, source: NativeAudioSource, seed: usize, count: usize, turn: usize) {
     const FRAME: usize = 480;
-    let amplitude = 0.3 * 10f32.powf(-0.4 * (seed % 4) as f32);
+    let amplitude = 0.9 * 10f64.powf(-0.4 * (seed % 4) as f64);
+    let mut voice = vowel::vowel(48000).into_iter().cycle();
     let start = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as usize;
     let mut was_talking = false;
     for n in 0usize.. {
@@ -184,9 +188,8 @@ async fn talk(identity: String, source: NativeAudioSource, seed: usize, count: u
         }
         let mut frame = AudioFrame::new(48000, 1, FRAME as u32);
         if talking {
-            for (i, sample) in frame.data.to_mut().iter_mut().enumerate() {
-                let t = (n * FRAME + i) as f32 / 48000.;
-                *sample = ((t * 220. * std::f32::consts::TAU).sin() * amplitude * 32767.) as i16;
+            for (sample, x) in frame.data.to_mut().iter_mut().zip(&mut voice) {
+                *sample = (x * amplitude * 32767.) as i16;
             }
         }
         // Waits when the source's queue is full, which paces the loop.

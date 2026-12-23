@@ -10,8 +10,11 @@ mod fake_mic;
 mod place;
 mod share;
 mod sleep;
+mod speech;
 mod state;
 mod voice;
+#[cfg(any(test, feature = "fake-camera"))]
+mod vowel;
 
 use std::collections::HashMap;
 use std::ptr::NonNull;
@@ -47,6 +50,7 @@ pub use draw::{COLORS, Cut, Look, Mark, Tool};
 pub use place::area as shared_area;
 use state::Input;
 pub use state::{Reason, State};
+use speech::Speech;
 use voice::{Voice, rms};
 pub use voice::STEPS as VOICE_STEPS;
 
@@ -1278,11 +1282,14 @@ async fn check_key(id: String, track: RemoteTrack, tx: mpsc::UnboundedSender<Eve
 /// Follows how loud one person's audio is. LiveKit's own speaker levels are rounded to eighths,
 /// which makes a quiet voice and a loud one look the same.
 async fn listen(id: String, track: RtcAudioTrack, tx: mpsc::UnboundedSender<Event>) {
-    let mut frames = NativeAudioStream::new(track, 48000, 1);
+    let mut frames = NativeAudioStream::new(track, speech::RATE as i32, 1);
     let mut voice = Voice::default();
+    let mut speech = Speech::default();
     while let Some(frame) = frames.next().await {
-        let length = Duration::from_secs_f32(frame.samples_per_channel as f32 / 48000.);
-        if let Some(step) = voice.hear(rms(&frame.data), length) {
+        let length = Duration::from_secs_f32(frame.samples_per_channel as f32 / speech::RATE as f32);
+        // Only talking counts, or a dog gets the picture.
+        let loudness = if speech.hear(&frame.data) { rms(&frame.data) } else { 0. };
+        if let Some(step) = voice.hear(loudness, length) {
             tx.send(Event::Voice { id: id.clone(), step }).ok();
         }
     }
