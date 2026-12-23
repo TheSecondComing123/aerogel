@@ -119,7 +119,7 @@ impl Stage {
         .detach();
     }
 
-    fn enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.name.read(cx).text().trim().to_string();
         if name.is_empty() {
             self.nameless = true;
@@ -129,13 +129,14 @@ impl Stage {
         let Some(link) = &self.invite else {
             return;
         };
+        let last = self.seats.entry(link.room.clone()).or_default().clone();
         let entry = call::Entry {
             door: call::Door::Ask {
                 site: link.site(),
                 room: link.room.clone(),
                 name: name.clone(),
                 secret: link.secret.clone(),
-                last: Default::default(),
+                last,
             },
             key: Some(link.key.clone()),
         };

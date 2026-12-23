@@ -137,6 +137,10 @@ struct Stage {
     asked: Option<(String, Point<Pixels>)>,
     /// Nobody new gets in.
     shut: bool,
+    /// What we asked for as the host and didn't get.
+    failed: Option<&'static str>,
+    /// The last way in we had to each call, by room: a locked one knows us by it.
+    seats: std::collections::HashMap<String, Arc<std::sync::Mutex<Option<String>>>>,
     /// We were told who was here before us.
     looked: bool,
     /// Someone else has been in this call.
@@ -346,6 +350,8 @@ impl Stage {
             there: std::collections::HashMap::new(),
             picker: None,
             asked: None,
+            failed: None,
+            seats: Default::default(),
             shut: false,
             looked: false,
             met: false,

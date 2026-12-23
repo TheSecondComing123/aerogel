@@ -524,6 +524,26 @@ fn the_door_says_who_is_there(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_locked_call_knows_us_again(cx: &mut TestAppContext) {
+    let (stage, cx) = door(cx);
+    let link = Link::fresh("localhost:1");
+    let seat = |stage: &mut Stage, window: &mut Window, cx: &mut Context<Stage>| {
+        stage.state = call::State::Waiting;
+        stage.wait_at(link.clone(), false, window, cx);
+        stage.name = cx.new(|cx| Field::new("Ana".into(), door::LONGEST_NAME, cx));
+        stage.enter(window, cx);
+        let Some(call::Entry { door: call::Door::Ask { last, .. }, .. }) = &stage.join.entry else { panic!() };
+        last.clone()
+    };
+    cx.update(|window, cx| {
+        stage.update(cx, |stage, cx| {
+            *seat(stage, window, cx).lock().unwrap() = Some("token".into());
+            assert_eq!(seat(stage, window, cx).lock().unwrap().as_deref(), Some("token"));
+        })
+    });
+}
+
+#[gpui::test]
 fn only_newcomers_are_greeted(cx: &mut TestAppContext) {
     use call::{Event, State};
     let (stage, cx) = door(cx);
