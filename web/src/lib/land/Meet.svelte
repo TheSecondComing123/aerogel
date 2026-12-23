@@ -3,30 +3,33 @@
 	import play from '@phosphor-icons/core/assets/duotone/play-duotone.svg?raw';
 	import { onMount } from 'svelte';
 	import Icon from '#lib/Icon.svelte';
-	import { END, JUMPS, START } from './film.ts';
+	import { END, SHOTS, shotAt } from './film.ts';
 	import { book, leaf } from './pages.svelte.ts';
 	import Stage from './Stage.svelte';
 
 	const all = book();
 	const page = leaf();
 	/** Seconds into the call. Until it plays, a moment with two people in it. */
-	let t = $state(24);
+	let t = $state(12);
 	let going = $state(false);
-	const chapter = $derived(JUMPS.findLastIndex(([at]) => t >= at));
+	/** Everyone in a box of their own, whatever is said. */
+	let grid = $state(false);
+	const shot = $derived(shotAt(t));
+	const line = $derived(grid ? 'a grid, like any other call. one button away in the app too.' : shot.line);
 
 	onMount(() => {
 		if (all.calm) return;
-		t = START;
+		t = 0;
 		going = true;
 	});
-	// Plays only while this page can be seen.
+	// Plays only while this page can be seen, and not before it has come up.
 	$effect(() => {
-		if (!going || !page.live) return;
+		if (!going || !page.live || !page.on) return;
 		let last = performance.now();
 		let frame = requestAnimationFrame(function tick(now) {
 			t += Math.min(0.1, (now - last) / 1000);
 			last = now;
-			if (t >= END) t = START;
+			if (t >= END) t = 0;
 			frame = requestAnimationFrame(tick);
 		});
 		return () => cancelAnimationFrame(frame);
@@ -34,80 +37,108 @@
 </script>
 
 <h2>the call follows the conversation.</h2>
-<p class="big">most calls put everyone in the same small box and leave you to find who's talking. the mac app shows you the right person, the way a film does.</p>
-<div class="jumps">
+<p class="big">{#key line}<span>{line}</span>{/key}</p>
+<!-- The sentence says what is in it. -->
+<div class="fit" aria-hidden="true"><Stage {t} {grid} /></div>
+<div class="shots">
 	<button class="play" aria-label={going ? 'pause' : 'play'} onclick={() => (going = !going)}><Icon svg={going ? pause : play} /></button>
-	{#each JUMPS as [at, name], i (at)}
+	{#each SHOTS.filter((shot) => shot.name) as { at, name } (at)}
 		<button
-			aria-current={i === chapter ? 'true' : undefined}
+			data-bold={name}
+			aria-current={!grid && at === shot.at ? 'true' : undefined}
 			onclick={() => {
 				t = at;
+				grid = false;
 				going = true;
 			}}>{name}</button
 		>
 	{/each}
-</div>
-<div class="duo">
-	{#each ['grid', 'film'] as const as view, i (view)}
-		<div class={view}>
-			<h3 id={view}>{i ? 'the same call in aerogel' : 'a normal call'}</h3>
-			<p class="why" id="why-{view}">{JUMPS[chapter][2 + i]}</p>
-			<div class="fit" role="img" aria-labelledby={view} aria-describedby="why-{view}"><Stage {view} {t} tall={all.tall} /></div>
-		</div>
-	{/each}
+	<button class="all" data-bold="show the grid" aria-pressed={grid} onclick={() => (grid = !grid)}>show the grid</button>
 </div>
 
 <style>
 	:global(.pg.meet) {
 		display: flex;
 		flex-direction: column;
-		justify-content: center;
-		padding-top: 84px;
-		padding-bottom: 28px;
+		padding-bottom: 24px;
 		background: var(--dark);
 		color: var(--ink);
 	}
 
 	h2 {
 		max-width: none;
-		font-size: clamp(38px, 4.4vw, 64px);
 	}
 
 	.big {
-		max-width: 44em;
-		margin-top: 0.7em;
+		max-width: none;
+		margin-top: 0.5em;
+		font-size: clamp(19px, 1.9vw, 30px);
 	}
 
-	.jumps {
+	.big span {
+		display: block;
+		transition: opacity 0.35s var(--ease);
+
+		@starting-style {
+			opacity: 0;
+		}
+	}
+
+	/* All the page has left. */
+	.fit {
+		position: relative;
+		flex: 1 0 180px;
+		margin: clamp(16px, 2.8svh, 28px) 0 14px;
+		overflow: hidden;
+		border-radius: 5px;
+		background: var(--tile);
+		transition: background-color 0.6s;
+	}
+
+	.shots {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 6px clamp(18px, 2vw, 30px);
-		margin: clamp(14px, 2.6svh, 26px) 0;
 	}
 
-	.jumps button {
+	.shots button:not(.play) {
+		display: block;
+	}
+
+	.shots button {
 		padding: 5px 0;
 		background: none;
 		font-size: clamp(17px, 1.4vw, 20px);
 		font-weight: 400;
+		text-align: left;
 		transition: font-weight 0.3s var(--ease);
 	}
 
-	.jumps button:not(.play):is(:hover, :active) {
+	/* As wide as it gets, so the rest stay put when it does. */
+	.shots button::after {
+		content: attr(data-bold);
+		display: block;
+		height: 0;
+		overflow: hidden;
+		font-weight: 800;
+		visibility: hidden;
+	}
+
+	.shots button:not(.play):is(:hover, :active) {
 		background: none;
 	}
 
-	.jumps button:not(.play):hover {
+	.shots button:not(.play):hover {
 		text-decoration: underline;
 		text-underline-offset: 5px;
 	}
 
-	.jumps button[aria-current] {
+	.shots :is([aria-current], [aria-pressed='true']) {
 		font-weight: 800;
 	}
 
-	.jumps .play {
+	.shots .play {
 		flex: none;
 		width: 44px;
 		height: 44px;
@@ -116,86 +147,28 @@
 		color: var(--dark);
 	}
 
-	.jumps .play:active {
+	.shots .play:active {
 		scale: 0.95;
 	}
 
-	.duo {
-		display: grid;
-		grid-template-columns: 2fr 3fr;
-		gap: 0 clamp(24px, 3vw, 44px);
-		/* As big as leaves the whole page in the window, but never too small to read. */
-		width: min(100%, max(640px, calc((100svh - 300px - 10.5vw) * 2.72)));
-	}
-
-	h3 {
-		font-size: clamp(22px, 2vw, 29px);
-		font-weight: 400;
-		line-height: 1.1;
-	}
-
-	.film h3 {
-		font-weight: 800;
-	}
-
-	.why {
-		min-height: 2.64em;
-		margin: 0.35em 0 0.8em;
-		font-size: clamp(16px, 1.35vw, 19px);
-		line-height: 1.32;
-		text-wrap: balance;
-	}
-
-	.fit {
-		position: relative;
-		aspect-ratio: 1000 / 625;
-		overflow: hidden;
-		container-type: inline-size;
-		border-radius: 5px;
-		background: var(--tile);
-		transition: background-color 0.6s;
+	.shots .all {
+		margin-left: auto;
+		text-align: right;
 	}
 
 	@media (max-width: 760px) {
-		:global(.pg.meet) {
-			padding-top: 80px;
-		}
-
+		/* Room for the longest, so the picture holds still. */
 		.big {
-			display: none;
+			min-height: 2.76em;
 		}
 
-		.jumps {
-			flex-wrap: nowrap;
-			margin-right: calc(var(--x) * -1);
-			overflow-x: auto;
-			scrollbar-width: none;
+		.shots {
+			gap: 4px 16px;
 		}
 
-		.jumps button {
-			flex: none;
-			white-space: nowrap;
-		}
-
-		.duo {
-			grid-template-columns: 1fr;
-			width: 100%;
-		}
-
-		.why {
-			margin-bottom: 0.5em;
-		}
-
-		.film {
-			margin-top: 12px;
-		}
-
-		.grid .fit {
-			aspect-ratio: 560 / 240;
-		}
-
-		.film .fit {
-			aspect-ratio: 560 / 380;
+		.shots .all {
+			margin-left: 0;
+			text-align: left;
 		}
 	}
 </style>

@@ -1,50 +1,46 @@
 <script lang="ts">
-	import { fade } from 'svelte/transition';
 	import Block from '#lib/Block.svelte';
-	import { scene, type View, WIDER } from './film.ts';
+	import { scene, SHOTS, WIDER } from './film.ts';
 	import Game from './Game.svelte';
 
-	let { view, t, tall }: { view: View; t: number; tall: boolean } = $props();
+	let { t, grid }: { t: number; grid: boolean } = $props();
 
-	const now = $derived(scene(view, t, tall));
-	const grid = $derived(view === 'grid');
+	/** How high it is, in its own lengths. */
+	const H = 625;
+	// About what it is on a laptop, until it is measured.
+	let w = $state(1296);
+	let h = $state(580);
+	const W = $derived((H * w) / Math.max(1, h));
+	const all = $derived(grid || t < SHOTS[1].at);
+	const now = $derived(scene(t, W, H, all));
 	/** A length of the stage, whatever size it is shown at. */
 	const u = (n: number) => `calc(var(--u) * ${+n.toFixed(2)})`;
 </script>
 
-<div class="stage" style:--w={now.W}>
+<div class="stage" bind:clientWidth={w} bind:clientHeight={h} style:--u="{h / H}px">
 	<div class="share" style:left={u(now.share.x)} style:top={u(now.share.y)} style:width={u(now.share.w)} style:height={u(now.share.h)} style:opacity={now.shared ? 1 : 0}>
 		<Game cam={t >= WIDER ? 0.62 : 1.25} slow />
 	</div>
-	<div class="lines">
-		{#each now.lines as line (line.said)}
-			<p class={{ up: line.up }} style:left={u(line.x)} style:top={u(line.y)} style:width={u(line.w)} transition:fade={{ duration: 300 }}>
-				{#if line.away}<b style:color="var(--{line.who})">{line.who}</b>{/if}
-				{line.text}
-			</p>
-		{/each}
-	</div>
 	{#each now.people as p (p.who)}
 		<div
-			class={['panel', { tile: grid, room: !grid && !p.small, slim: grid && p.w < 300, ring: p.ring }]}
+			class={['panel', { tile: all, room: !all && !p.small, slim: all && now.shared, ring: p.ring }]}
 			style:--color="var(--{p.who})"
 			style:left={u(p.x)}
 			style:top={u(p.y)}
 			style:width={u(p.w)}
 			style:height={u(p.h)}
-			style:z-index={p.small ? 3 : 1}
+			style:z-index={p.small || (all && now.shared) ? 3 : 1}
 		>
-			<div class="block" style:height={u(p.block)} style:bottom={u(-p.sink)} style:scale={p.loud ? `${1 - p.loud * 0.012} ${1 + p.loud * 0.03}` : null}>
+			<div class="block" style:height={u(p.block)} style:bottom={u(-p.sink)} style:scale={p.loud && !all ? `${1 - p.loud * 0.012} ${1 + p.loud * 0.03}` : null}>
 				<Block hat={p.who === 'ana'} room x={(p.eyes[0] * 88) / 90} y={(p.eyes[1] * 44) / 45} />
 			</div>
-			<b class={{ heard: p.loud > 0, hidden: p.small && !grid }}>{p.who}</b>
+			<b class={{ heard: p.loud > 0 && !all, hidden: p.small }}>{p.who}</b>
 		</div>
 	{/each}
 </div>
 
 <style>
 	.stage {
-		--u: calc(100cqw / var(--w));
 		--t: 0.85s;
 		position: absolute;
 		inset: 0;
@@ -61,7 +57,7 @@
 			top var(--t) var(--move),
 			width var(--t) var(--move),
 			height var(--t) var(--move),
-			background-color var(--t);
+			background-color 0.2s;
 	}
 
 	.room {
@@ -80,10 +76,6 @@
 		transition:
 			height var(--t) var(--move),
 			bottom var(--t) var(--move);
-	}
-
-	.slim .block {
-		left: 72%;
 	}
 
 	.block :global(svg) {
@@ -117,16 +109,22 @@
 		opacity: 0;
 	}
 
-	.tile b {
-		font-size: calc(var(--u) * 34);
-		font-weight: 400;
+	/* Beside a shared screen there is no room for it. */
+	.slim b {
+		opacity: 0;
 	}
 
-	.ring::after {
+	.panel::after {
 		content: '';
 		position: absolute;
 		inset: 0;
 		border: calc(var(--u) * 6) solid var(--color);
+		opacity: 0;
+		transition: opacity 0.25s;
+	}
+
+	.ring::after {
+		opacity: 1;
 	}
 
 	.share {
@@ -135,33 +133,9 @@
 		background: #1b3345;
 		transition:
 			left var(--t) var(--move),
+			top var(--t) var(--move),
 			width var(--t) var(--move),
 			height var(--t) var(--move),
 			opacity 0.4s;
-	}
-
-	.lines {
-		inset: 0;
-		z-index: 4;
-		pointer-events: none;
-	}
-
-	.lines p {
-		position: absolute;
-		font-size: calc(var(--u) * 27);
-		line-height: 1.3;
-		font-weight: 450;
-		transition:
-			left var(--t) var(--move),
-			top var(--t) var(--move),
-			width var(--t) var(--move);
-	}
-
-	.lines p.up {
-		translate: 0 -100%;
-	}
-
-	.lines b {
-		font-weight: 750;
 	}
 </style>

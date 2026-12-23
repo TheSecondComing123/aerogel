@@ -3,8 +3,8 @@
 	let { cam, slow = false }: { cam: number; slow?: boolean } = $props();
 </script>
 
-<!-- What gets shared: a level of a game, as flat as the rest. -->
-<svg viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+<!-- What gets shared: a level of a game, as flat as the rest. Where it doesn't fit, the ground stays. -->
+<svg viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
 	<rect width="1600" height="1000" fill="#1b3345" />
 	<g class={{ slow }} style:transform="scale({cam})">
 		<path d="M-2000 760H640V2200H-2000Z" fill="#0f1c27" />
