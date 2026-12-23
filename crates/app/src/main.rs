@@ -35,6 +35,7 @@ mod link;
 mod math;
 mod menu;
 mod motion;
+mod notes;
 mod picker;
 mod recent;
 mod settings;
@@ -234,6 +235,9 @@ struct Stage {
     unshown: bool,
     director: director::Director,
     directing: Option<Task<()>>,
+    /// Write down who talks when, and what there is so far of this call.
+    noting: bool,
+    notes: Option<notes::Notes>,
     /// Our own picture, while it is held.
     grab: Option<grab::Grab>,
     /// Where we sit in a call of two.
@@ -310,6 +314,7 @@ impl Stage {
 
         // Leave so the far side sees us go at once instead of after a timeout.
         cx.on_app_quit(|this: &mut Self, _| {
+            this.notes.take().into_iter().for_each(notes::Notes::save);
             let call = this.call.clone();
             call.leave();
             async move { call.ended().await }
@@ -440,6 +445,8 @@ impl Stage {
             unshown: false,
             director: director::Director::new(Instant::now()),
             directing: None,
+            noting: false,
+            notes: None,
             grab: None,
             corner: layout::Corner::BOTTOM_RIGHT,
             room: Default::default(),
@@ -811,6 +818,7 @@ impl Stage {
         self.unshown = false;
         self.director = director::Director::new(Instant::now());
         self.directing = None;
+        self.notes.take().into_iter().for_each(notes::Notes::save);
         self.drawing.clear();
         self.wipe(cx);
         self.hush();
@@ -2285,6 +2293,7 @@ fn main() {
                         stage.folds = !kept.stay;
                         stage.chimes = !kept.quiet;
                         stage.film = kept.film;
+                        stage.noting = kept.noting;
                         stage.style = kept.style;
                         stage.drawing = drawing;
                         if let Some(width) = kept.chat {

@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 use gpui::{Context, Div, IntoElement, MouseButton, MouseDownEvent, SharedString, div, prelude::*, px};
 
 use crate::motion::Motion;
+use crate::notes::Notes;
 use crate::{Look, Stage, TALKING, Tile, director, icon, layout};
 
 /// Someone who talked this recently may be large soon, so their video is asked for in full.
@@ -28,9 +29,15 @@ impl Stage {
         self.roll(cx);
     }
 
+    pub fn set_noting(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.noting = on;
+        self.notes = None;
+        self.roll(cx);
+    }
+
     /// Follows who talks, while that decides what we see.
     pub fn roll(&mut self, cx: &mut Context<Self>) {
-        self.directing = (self.film && self.in_call()).then(|| {
+        self.directing = ((self.film || self.noting) && self.in_call()).then(|| {
             cx.spawn(async move |this, cx| {
                 while this.update(cx, |this, cx| this.direct(Instant::now(), cx)).is_ok() {
                     cx.background_executor().timer(director::TICK).await;
@@ -44,7 +51,12 @@ impl Stage {
         let us = self.mic == crate::Device::On && self.me.voice >= TALKING;
         let others = self.tiles.iter().map(|tile| (tile.id.as_str(), talks(tile)));
         let here: Vec<_> = [("", us)].into_iter().chain(others).collect();
-        if self.director.tick(now, &here, !self.shares.is_empty()) && self.filming() {
+        let sharing = !self.shares.is_empty();
+        let changed = self.director.tick(now, &here, sharing);
+        if self.noting {
+            self.notes.get_or_insert_with(|| Notes::new(now)).tick(now, &here, sharing, self.director.shot());
+        }
+        if changed && self.filming() {
             self.watch();
             cx.notify();
         }

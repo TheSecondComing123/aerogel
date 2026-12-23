@@ -765,10 +765,21 @@ fn a_film_can_be_held_and_put_away(cx: &mut TestAppContext) {
     large(&stage, cx);
     assert!(stage.read_with(cx, |stage, _| stage.me.motion.is_some()));
 
+    // Written down once it is over, and only if asked.
+    let calls = Theme::path().with_file_name("calls");
+    let written = || std::fs::read_dir(&calls).into_iter().flatten().map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap()).collect::<Vec<_>>();
+    assert!(written().is_empty());
+    stage.update(cx, |stage, _| stage.noting = true);
+    talk("ben", 3, cx);
+
     // Someone held who leaves is let go.
     click("tile ana", cx);
     happens(call::Event::ParticipantLeft { id: "ana".into() }, &stage, cx);
     assert!(stage.read_with(cx, |stage, _| stage.held.is_none()));
+
+    happens(call::Event::State(call::State::Ended(call::Reason::HungUp)), &stage, cx);
+    let [notes] = &written()[..] else { panic!("one call") };
+    assert!(notes.contains("talks p2 0") && notes.contains("end 2.9") && !notes.contains("ana"), "{notes}");
 }
 
 #[gpui::test]
@@ -872,11 +883,11 @@ fn settings_change_what_they_say(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let window = stage.read_with(cx, |stage, _| stage.settings).unwrap();
     let cx = &mut VisualTestContext::from_window(window, cx);
-    for id in ["start muted", "start unseen", "ember", "large", "clear", "fold", "film", "chime"] {
+    for id in ["start muted", "start unseen", "ember", "large", "clear", "fold", "film", "noting", "chime"] {
         click(id, cx);
     }
     let kept = stage.read_with(cx, |stage, _| stage.kept());
-    assert!(kept.muted && kept.unseen && kept.stay && kept.quiet && kept.film);
+    assert!(kept.muted && kept.unseen && kept.stay && kept.quiet && kept.film && kept.noting);
     assert_eq!(kept.style, theme::Style { colors: Some("ember".into()), clear: true, text: Some(15.) });
     stage.read_with(cx, |stage, _| {
         assert_eq!((stage.mic, stage.camera), (Device::Off, Device::Off), "before a call it goes for that one too");

@@ -82,6 +82,7 @@ impl Stage {
             muted: self.muted,
             unseen: self.unseen,
             film: self.film,
+            noting: self.noting,
             style: self.style.clone(),
         }
     }

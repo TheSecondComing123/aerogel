@@ -23,6 +23,8 @@ pub struct Kept {
     pub unseen: bool,
     /// Show whoever talks, not everyone in a grid.
     pub film: bool,
+    /// Write down who talks when.
+    pub noting: bool,
     pub style: crate::theme::Style,
 }
 
