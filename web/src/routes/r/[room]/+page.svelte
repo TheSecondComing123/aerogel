@@ -91,6 +91,17 @@
 			: people(others, size.w, size.h, 1);
 		return boxes.map((box, i) => ({ ...box, person: i < others ? call?.others[i] : undefined }));
 	});
+	/** Which way everyone's eyes go: to whoever talks, whose own go straight ahead. As in the app. */
+	const eyes = $derived.by(() => {
+		const talks = seats.find(({ person }) => (person?.id ?? 'us') === call?.talker);
+		return seats.map((seat) => {
+			if (!talks) return { x: 0, y: 0 };
+			const x = talks.x + talks.w / 2 - seat.x - seat.w / 2;
+			const y = talks.y + talks.h / 2 - seat.y - seat.h / 2;
+			const far = Math.hypot(x, y) + 80;
+			return { x: x / far, y: y / far };
+		});
+	});
 	const screen = $derived(withShare(seats.length, size.w, size.h, 1)[0]);
 	const word = $derived(
 		call?.failed ??
@@ -231,7 +242,7 @@
 					</Tile>
 				</div>
 			{/if}
-			{#each seats as { x, y, w, h, person } (person?.id ?? 'us')}
+			{#each seats as { x, y, w, h, person }, i (person?.id ?? 'us')}
 				<div
 					class={['place', { corner: !person && seats.length === 2 && !call.shown }]}
 					style:width="{w}px"
@@ -245,6 +256,10 @@
 							off={person.off}
 							muted={person.muted}
 							talking={person.talking}
+							voice={person.voice}
+							tint={person.tint}
+							host={person.host}
+							eyes={eyes[i]}
 							remove={call.hosting ? () => call.remove(person) : undefined}
 							locks={!call.shut}
 						/>
@@ -256,6 +271,9 @@
 							off={!call.cameraOn}
 							muted={!call.micOn}
 							talking={call.talking}
+							voice={call.voice}
+							host={call.hosting}
+							eyes={eyes[i]}
 						/>
 					{/if}
 				</div>
@@ -300,9 +318,9 @@
 				</button>
 			{/if}
 			<button class={{ on: chatting }} aria-expanded={chatting} onclick={() => (chatting = !chatting)}>
-				<Icon svg={chat} />
+				<!-- In place of the icon, so nothing beside it moves. -->
+				{#if unread > 0}<span class="count">{unread > 9 ? '9+' : unread}</span>{:else}<Icon svg={chat} />{/if}
 				<span class="longest" data-longest="chat">chat</span>
-				{#if unread > 0}<span class="count">{unread > 99 ? '99+' : unread}</span>{/if}
 			</button>
 			<Invite {call} />
 			<button class="end" onclick={() => call.leave()}><Icon svg={leave} /> leave</button>
@@ -325,6 +343,7 @@
 				mirrored
 				video={call.cameraOn ? call.camera : undefined}
 				off={!call.cameraOn && !call.starting}
+				host={call.hosting}
 				muted={!call.micOn}
 			/>
 		</div>
@@ -564,8 +583,7 @@
 	}
 
 	.count {
-		min-width: 18px;
-		padding: 0 5px;
+		width: 18px;
 		border-radius: 4px;
 		background: var(--ink);
 		color: var(--dark);
@@ -586,11 +604,7 @@
 		content: attr(data-longest) / '';
 		height: 0;
 		overflow: hidden;
-		font-weight: 850;
-	}
-
-	.on {
-		font-weight: 850;
+		font-weight: 600;
 	}
 
 	.talking {

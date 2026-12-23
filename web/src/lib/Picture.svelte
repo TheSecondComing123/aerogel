@@ -4,6 +4,8 @@
 </script>
 
 <script lang="ts">
+	import Hat from './Hat.svelte';
+
 	let { scene }: { scene: Scene } = $props();
 </script>
 
@@ -24,12 +26,7 @@
 	<div class="tile big">
 		<svg viewBox="70 190 1214 820">
 			{@render block('#fff', '#eaf3fb', '#3d7fb8')}
-			<g class="hat" fill="#121820">
-				<ellipse cx="515" cy="528" rx="215" ry="58" />
-				<path d="M369 253 382 519A133 36 0 0 0 648 519L661 253Z" fill="#f08a72" />
-				<path d="M369 253 379 464A136 36 0 0 0 651 464L661 253Z" />
-				<ellipse cx="515" cy="253" rx="146" ry="36" fill="#2b3846" />
-			</g>
+			<g class="hat"><Hat /></g>
 		</svg>
 	</div>
 	<div class="tile small">

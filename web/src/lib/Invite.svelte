@@ -40,10 +40,6 @@
 </div>
 
 <style>
-	.on {
-		font-weight: 850;
-	}
-
 	.longest {
 		display: inline-grid;
 		text-align: left;
@@ -53,7 +49,7 @@
 		content: attr(data-longest) / '';
 		height: 0;
 		overflow: hidden;
-		font-weight: 850;
+		font-weight: 600;
 	}
 
 	/* Over its button, and never off the screen. */

@@ -12,8 +12,12 @@
 	--ink: #eaf2fc;
 	--quiet: #a9c0d0;
 	--leave: #f59b86;
-	/* Whoever is talking. */
 	--accent: #8cc4f0;
+	/* Everyone has one, and we have the first. */
+	--person-0: var(--accent);
+	--person-1: #9fdcc0;
+	--person-2: #f2cf8a;
+	--person-3: #f3b4c6;
 	/* On a light color. */
 	--dark: #11181f;
 	--label: #1d384be6;
@@ -61,6 +65,28 @@ button {
 	border-radius: 5px;
 	background: none;
 	cursor: pointer;
+	transition:
+		background-color 120ms,
+		opacity 120ms,
+		scale 80ms;
+}
+
+button:not(:disabled):active {
+	scale: 0.97;
+}
+
+button:not(.main, .off, .end, :disabled):active {
+	background: rgb(from var(--ink) r g b / 0.16);
+}
+
+button:is(.main, .end):not(:disabled):active {
+	opacity: 0.76;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	button:not(:disabled):active {
+		scale: none;
+	}
 }
 
 button:disabled {
@@ -81,6 +107,11 @@ button.second {
 
 button.off {
 	background: rgb(from var(--leave) r g b / 0.2);
+	font-weight: 600;
+}
+
+button.on {
+	background: rgb(from var(--ink) r g b / 0.12);
 	font-weight: 600;
 }
 
@@ -108,11 +139,11 @@ button.leave {
 }
 
 @media (hover: hover) {
-	button:not(.main, .off, .end, :disabled):hover {
+	button:not(.main, .off, .on, .end, :disabled, :active):hover {
 		background: rgb(from var(--ink) r g b / 0.08);
 	}
 
-	button:is(.main, .end):not(:disabled):hover {
+	button:is(.main, .end):not(:disabled, :active):hover {
 		opacity: 0.88;
 	}
 }

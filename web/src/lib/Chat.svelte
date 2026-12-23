@@ -98,7 +98,7 @@
 		{#each messages as message, i (message)}
 			<!-- Theirs on the left under their name, said once for all they write in a row. Ours on the right. -->
 			<div class={['said', { first: first(i), ours: !message.id }]}>
-				{#if first(i)}<p class={['name', { hidden: !message.id }]}>{message.name}</p>{/if}
+				{#if first(i)}<p class={['name', { hidden: !message.id }]} style:color="var(--person-{message.tint % 4})">{message.name}</p>{/if}
 				<p class={['text', { lost: message.lost }]}>
 					{#if message.link}
 						<a href={message.link} target="_blank" rel="noopener noreferrer">{message.text}</a>

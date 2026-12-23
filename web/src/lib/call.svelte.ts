@@ -10,6 +10,9 @@ import type { Scene } from './Picture.svelte';
 import { pieces, type Piece } from './math.ts';
 import E2EEWorker from 'livekit-client/e2ee-worker?worker';
 
+/** As the weight of their name shows it. Someone who talks quietly is at 0.05 or so. */
+const loudness = (p: Participant) => Math.min(1, 0.5 + 4 * p.audioLevel);
+
 /** Loaded by itself, so that the page is there before it. Everything that needs it waits. */
 let kit: typeof import('livekit-client');
 const loaded = import('livekit-client').then((it) => (kit = it));
@@ -22,6 +25,12 @@ export type Person = {
 	off: boolean;
 	muted: boolean;
 	talking: boolean;
+	/** From 0 to 1. */
+	voice: number;
+	/** Whose color they have. We are 0. */
+	tint: number;
+	/** They started the call. */
+	host: boolean;
 	/** Sends something unencrypted, which we don't take. */
 	open: boolean;
 	/** Their screen. */
@@ -32,6 +41,7 @@ export type Message = {
 	/** Who wrote it. None for our own. */
 	id?: string;
 	name: string;
+	tint: number;
 	text: string;
 	/** The address, if the message is one and nothing else. */
 	link?: string;
@@ -120,6 +130,9 @@ export class Call {
 	stage = $state<Stage>({ at: 'door' });
 	others = $state.raw<Person[]>([]);
 	talking = $state(false);
+	voice = $state(0);
+	/** Who talked last, 'us' for ourselves. Those with the camera off look at them. */
+	talker = $state<string>();
 	mic = $state.raw<LocalAudioTrack>();
 	camera = $state.raw<LocalVideoTrack>();
 	micOn = $state(false);
@@ -189,6 +202,7 @@ export class Call {
 	/** The others by id, those with a place first, and when each last talked. */
 	#order: string[] = [];
 	#heard = new Map<string, number>();
+	#tints = new Map<string, number>();
 	/** Everyone we met here, by name. */
 	#who = new Set<string>();
 	readonly hosting: boolean;
@@ -581,10 +595,10 @@ export class Call {
 	async say(text: string) {
 		try {
 			await this.#room!.localParticipant.sendText(text, { topic: CHAT });
-			this.#add({ name: 'you', text });
+			this.#add({ name: 'you', tint: 0, text });
 		} catch (e) {
 			console.error(e);
-			this.#add({ name: 'you', text, lost: true });
+			this.#add({ name: 'you', tint: 0, text, lost: true });
 		}
 	}
 
@@ -707,7 +721,7 @@ export class Call {
 				return void reader[Symbol.asyncIterator]().return();
 			const text = await reader.readAll().catch(() => '');
 			if (!text.trim() || text.length > LONGEST) return;
-			this.#add({ id: identity, name: room.remoteParticipants.get(identity)?.name || 'someone', text });
+			this.#add({ id: identity, name: room.remoteParticipants.get(identity)?.name || 'someone', tint: this.#tint(identity), text });
 		});
 
 		room.registerTextStreamHandler(DRAW, (reader, { identity }) =>
@@ -764,7 +778,19 @@ export class Call {
 				if (track.isDesired !== track.isEncrypted) track.setSubscribed(track.isEncrypted);
 	}
 
+	/** The lowest nobody here has, as in the app. */
+	#tint(id: string) {
+		const had = this.#tints.get(id);
+		if (had) return had;
+		const taken = new Set(this.#tints.values());
+		let tint = 1;
+		while (taken.has(tint)) tint++;
+		this.#tints.set(id, tint);
+		return tint;
+	}
+
 	#look(room: Room) {
+		for (const id of this.#tints.keys()) if (!room.remoteParticipants.has(id)) this.#tints.delete(id);
 		this.#take(room);
 		this.#lookAtUs();
 		this.#tidy(room);
@@ -779,6 +805,9 @@ export class Call {
 				screen: screen?.track,
 				muted: !p.isMicrophoneEnabled,
 				talking: p.isSpeaking && p.isMicrophoneEnabled,
+				voice: loudness(p),
+				tint: this.#tint(p.identity),
+				host: 'host' in p.attributes,
 				open: [...p.trackPublications.values()].some((track) => !track.isEncrypted)
 			};
 		};
@@ -802,6 +831,9 @@ export class Call {
 		this.sharing = room.localParticipant.isScreenShareEnabled;
 		this.screen = room.localParticipant.getTrackPublication(kit.Track.Source.ScreenShare)?.track;
 		this.talking = room.localParticipant.isSpeaking && this.micOn;
+		this.voice = loudness(room.localParticipant);
+		const now = this.talking ? [...talking, 'us'] : talking;
+		if (!now.includes(this.talker!)) this.talker = now[0] ?? this.talker;
 	}
 
 	#over(reason?: DisconnectReason) {

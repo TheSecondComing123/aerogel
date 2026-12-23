@@ -68,6 +68,12 @@
 		padding: 8px;
 	}
 
+	@media (hover: hover) and (pointer: fine) {
+		li:not(:hover, :focus-within) :global(button) {
+			opacity: 0;
+		}
+	}
+
 	a {
 		display: flex;
 		flex: 1;

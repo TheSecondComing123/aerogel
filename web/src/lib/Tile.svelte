@@ -4,6 +4,7 @@
 	import micOff from '@phosphor-icons/core/assets/fill/microphone-slash-fill.svg?raw';
 	import type { Track } from 'livekit-client';
 	import type { Snippet } from 'svelte';
+	import Block from './Block.svelte';
 	import Icon from './Icon.svelte';
 	import { NARROWEST } from './layout.ts';
 
@@ -16,6 +17,14 @@
 		mirrored?: boolean;
 		muted?: boolean;
 		talking?: boolean;
+		/** Whose color it has. We are 0. */
+		tint?: number;
+		/** They started the call. */
+		host?: boolean;
+		/** Which way they look with the camera off. */
+		eyes?: { x: number; y: number };
+		/** How loud they are, from 0 to 1. It makes their name bolder. */
+		voice?: number;
 		/** Takes them out of the call. Only whoever started it can. */
 		remove?: () => void;
 		/** Which locks the call too. */
@@ -27,7 +36,7 @@
 		/** Whose screen it is. */
 		sharer?: string;
 	};
-	let { name, video, off = false, mirrored = false, muted = false, talking = false, remove, locks = false, over, under, sharer }: Props = $props();
+	let { name, video, off = false, mirrored = false, muted = false, talking = false, tint = 0, host = false, eyes, voice = 1, remove, locks = false, over, under, sharer }: Props = $props();
 
 	let picture = $state({ w: 0, h: 0 });
 	let tile = $state({ w: 0, h: 0 });
@@ -83,6 +92,8 @@
 	class={['tile', { off: off && !track, screen: !name }]}
 	style:--x="{bars.x}px"
 	style:--y="{bars.y}px"
+	style:--color="var(--person-{tint % 4})"
+	style:--voice={talking ? voice : 0}
 	oncontextmenu={byRightClick}
 	bind:clientWidth={tile.w}
 	bind:clientHeight={tile.h}
@@ -106,6 +117,7 @@
 			<div class="under" style:top="{(room + picture.h * scale) / 2}px" bind:clientHeight={foot}>{@render under()}</div>
 		{/if}
 	{/if}
+	{#if name && off && !track}<Block hat={host} {...eyes} />{/if}
 	{#if name && remove}
 		<button class={['name', { talking }]} aria-haspopup="true" onclick={byName}>{@render label()}<Icon svg={more} /></button>
 		<div class="menu" popover bind:this={menu}>
@@ -175,12 +187,15 @@
 		border-radius: 4px;
 		background: var(--label);
 		font-size: 15px;
+		/* Its rest, and as heavy as they are loud. */
+		--rest: 400;
+		font-weight: calc(var(--rest) + (850 - var(--rest)) * var(--voice));
+		transition: font-weight 120ms;
 	}
 
 	.name.talking {
-		background: var(--accent);
+		background: var(--color);
 		color: var(--dark);
-		font-weight: 850;
 	}
 
 	.shared {
@@ -194,15 +209,22 @@
 		color: var(--leave);
 	}
 
-	/* Without a picture the name takes its place. */
+	/* Without a picture there is a block, with the name in large letters under it. */
+	.off {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+	}
+
 	.off .name {
-		inset: 50% auto auto 50%;
-		translate: -50% -50%;
-		width: max-content;
+		position: relative;
+		inset: auto;
+		max-width: calc(100% - 16px);
+		margin-top: 0.3em;
 		gap: 0.25em;
 		background: none;
-		font-size: clamp(15px, 16.7cqh, 56px);
-		font-weight: 400;
+		font-size: clamp(15px, 11.1cqh, 48px);
 		line-height: 1.25;
 	}
 
@@ -213,13 +235,12 @@
 
 	@container (min-height: 96px) {
 		.off .name {
-			font-weight: 250;
+			--rest: 250;
 		}
 	}
 
 	.off .name.talking {
-		color: var(--accent);
-		font-weight: 850;
+		color: var(--color);
 	}
 
 	button.name {
