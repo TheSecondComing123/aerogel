@@ -212,6 +212,8 @@ struct Stage {
     pressed: Option<Point<Pixels>>,
     /// Waits to see which app stays in front.
     looking: Option<Task<()>>,
+    /// Whether to leave is being asked.
+    asking: bool,
     /// Takes the keys that no text field wants.
     focus: FocusHandle,
     /// Unmuted only for as long as the space bar is down.
@@ -399,6 +401,7 @@ impl Stage {
             strip_at: None,
             pressed: None,
             looking: None,
+            asking: false,
             focus: cx.focus_handle(),
             held_open: false,
             drawing: draw::Drawing::new(&Default::default()),
@@ -940,6 +943,29 @@ impl Stage {
 
     fn in_call(&self) -> bool {
         self.live() && self.state != call::State::Waiting
+    }
+
+    /// The window is to be closed. In a call that would end it, so we ask first, and stay open.
+    fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.in_call() {
+            return true;
+        }
+        if !std::mem::replace(&mut self.asking, true) {
+            let answers = [gpui::PromptButton::new("Leave"), gpui::PromptButton::cancel("Stay")];
+            let answer = window.prompt(gpui::PromptLevel::Info, "Leave this call?", None, &answers, cx);
+            cx.spawn(async move |this, cx| {
+                let leave = answer.await == Ok(0);
+                this.update(cx, |this, _| {
+                    this.asking = false;
+                    if leave && this.in_call() {
+                        this.call.leave();
+                    }
+                })
+                .ok();
+            })
+            .detach();
+        }
+        false
     }
 
     /// Just the two of us, so that we sit in a corner of their picture.
@@ -2147,6 +2173,10 @@ fn main() {
                         }
                     })
                     .detach();
+                    let closing = stage.clone();
+                    window.on_window_should_close(cx, move |window, cx| {
+                        closing.update(cx, |stage, cx| stage.may_close(window, cx))
+                    });
                     field::bind_keys(cx);
                     menu::install(&stage, window.window_handle(), cx);
                     stage

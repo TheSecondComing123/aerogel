@@ -125,9 +125,19 @@ pub fn install(stage: &Entity<Stage>, window: AnyWindowHandle, cx: &mut App) {
     on_window::<Zoom>(window, cx, |window| window.zoom_window());
     on_window::<FullScreen>(window, cx, |window| window.toggle_fullscreen());
     // Whichever is in front.
+    let closer = stage.downgrade();
     cx.on_action(move |_: &Close, cx| {
         let front = cx.active_window().unwrap_or(window);
-        cx.defer(move |cx| drop(front.update(cx, |_, window, _| window.remove_window())));
+        let stage = closer.clone();
+        cx.defer(move |cx| {
+            front
+                .update(cx, |_, its, cx| {
+                    if front != window || stage.update(cx, |stage, cx| stage.may_close(its, cx)).unwrap_or(true) {
+                        its.remove_window();
+                    }
+                })
+                .ok();
+        });
     });
 
     let look = |stage: &Stage| Look {

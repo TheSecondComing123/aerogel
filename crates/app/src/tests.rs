@@ -647,6 +647,19 @@ fn the_chat_is_still_there_after_coming_back(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn closing_the_window_asks_before_it_ends_a_call(cx: &mut TestAppContext) {
+    let (stage, cx) = door(cx);
+    let may = |cx: &mut VisualTestContext| stage.update_in(cx, |stage, window, cx| stage.may_close(window, cx));
+    assert!(may(cx));
+    happens(call::Event::State(call::State::Connected), &stage, cx);
+    assert!(!may(cx) && !may(cx));
+    cx.simulate_prompt_answer("Stay");
+    cx.run_until_parked();
+    assert!(!cx.has_pending_prompt(), "asked once");
+    assert!(!may(cx) && cx.has_pending_prompt());
+}
+
+#[gpui::test]
 fn whoever_talks_has_a_tile(cx: &mut TestAppContext) {
     let (stage, cx) = call(false, cx);
     let first = |cx: &mut VisualTestContext| stage.read_with(cx, |stage, _| stage.tiles[..stage.shown()].iter().map(|tile| tile.id.clone()).collect::<Vec<_>>());
