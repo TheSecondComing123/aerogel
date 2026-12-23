@@ -47,13 +47,20 @@ func use(_ app: pid_t) -> Use {
     return all
 }
 
+/// Since the mouse, trackpad or keyboard was last used.
+func untouched() -> Double {
+    CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+}
+
 /// What it uses over `seconds`: memory at the end, processor in % of one core, and watts.
 func watch(_ app: pid_t, _ seconds: Double) -> String {
     let (before, from) = (use(app), Date())
     Thread.sleep(forTimeInterval: seconds)
     let (after, took) = (use(app), Date().timeIntervalSince(from))
+    // An app that is drawing isn't idle, and Aerogel's blocks watch the mouse.
+    let idle = untouched() > took ? "" : " (the mac was in use, so this isn't idle)"
     return String(
-        format: "%.0f mb in %d processes, %.1f%% of a core, %.3f w",
+        format: "%.0f mb in %d processes, %.1f%% of a core, %.3f w\(idle)",
         after.memory, after.processes, (after.seconds - before.seconds) / took * 100, (after.joules - before.joules) / took)
 }
 
@@ -154,7 +161,8 @@ for round in 0...TIMES {
         if !quit(app) { print("  \(name) doesn't want to quit") }
     }
 }
-print("\nleft alone for 15 s, then watched for 15 s")
+print("\nhands off the mouse and keyboard now, until this is done")
+print("left alone for 15 s, then watched for 15 s")
 for (name, url) in apps {
     let version = Bundle(url: url)?.infoDictionary?["CFBundleShortVersionString"] ?? "?"
     print("\n\(name) \(version)")
