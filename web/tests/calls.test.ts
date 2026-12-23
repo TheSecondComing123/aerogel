@@ -556,7 +556,7 @@ test('whoever starts a call in the browser can lock it and remove people', async
 	const box = (await ana.locator('.menu:popover-open').boundingBox())!;
 	assert.ok(box.x >= 0 && box.y >= 0 && box.y + box.height <= 600, 'the menu is on the screen');
 	if (process.env.SHOTS) await ana.screenshot({ path: `${process.env.SHOTS}/remove.png` });
-	await ana.locator('.menu:popover-open button').click();
+	await ana.locator('.menu:popover-open button', { hasText: 'and lock the call' }).click();
 	await ben.locator('h1', { hasText: 'you were removed' }).waitFor();
 	await ana.locator('.bar button', { hasText: 'locked' }).waitFor();
 	assert.equal(await ana.locator('button.name').count(), 1, 'Eve is still in');

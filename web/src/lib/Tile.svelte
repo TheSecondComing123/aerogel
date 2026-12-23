@@ -18,6 +18,8 @@
 		talking?: boolean;
 		/** Takes them out of the call. Only whoever started it can. */
 		remove?: () => void;
+		/** Which locks the call too. */
+		locks?: boolean;
 		/** Lies over the picture, without the bars beside it. */
 		over?: Snippet<[w: number, h: number]>;
 		/** Goes below the picture, which makes room for it. */
@@ -25,7 +27,7 @@
 		/** Whose screen it is. */
 		sharer?: string;
 	};
-	let { name, video, off = false, mirrored = false, muted = false, talking = false, remove, over, under, sharer }: Props = $props();
+	let { name, video, off = false, mirrored = false, muted = false, talking = false, remove, locks = false, over, under, sharer }: Props = $props();
 
 	let picture = $state({ w: 0, h: 0 });
 	let tile = $state({ w: 0, h: 0 });
@@ -107,7 +109,11 @@
 	{#if name && remove}
 		<button class={['name', { talking }]} aria-haspopup="true" onclick={byName}>{@render label()}<Icon svg={more} /></button>
 		<div class="menu" popover bind:this={menu}>
-			<button class="leave" onclick={() => { menu?.hidePopover(); remove(); }}>remove {name}</button>
+			<button class="leave" onclick={() => { menu?.hidePopover(); remove(); }}>
+				<span class="text">remove {name}</span>
+				<!-- Or they'd walk back in with the link they still have. -->
+				{#if locks}<span class="also">and lock the call</span>{/if}
+			</button>
 		</div>
 	{:else if name}
 		<span class={['name', { talking }]}>{@render label()}</span>
@@ -229,6 +235,21 @@
 		position: fixed;
 		inset: 0 auto auto 0;
 		max-width: 260px;
+	}
+
+	.menu button {
+		display: grid;
+		justify-items: start;
+		gap: 0;
+		max-width: 100%;
+	}
+
+	.menu .text {
+		max-width: 100%;
+	}
+
+	.also {
+		color: var(--quiet);
 	}
 
 	.text {

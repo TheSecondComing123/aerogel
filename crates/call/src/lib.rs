@@ -941,6 +941,7 @@ fn order(host: &Option<(String, String)>, order: Order, tx: &mpsc::UnboundedSend
     let Some((site, secret)) = host.clone() else {
         return;
     };
+    let tx = tx.clone();
     tokio::spawn(async move {
         let (done, failed) = match order {
             Order::Lock(true) => (ask::lock(&site, &secret, true).await, "couldn't lock the call. try again."),

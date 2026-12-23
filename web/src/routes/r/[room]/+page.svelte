@@ -247,6 +247,7 @@
 							muted={person.muted}
 							talking={person.talking}
 							remove={call.hosting ? () => call.remove(person) : undefined}
+							locks={!call.shut}
 						/>
 					{:else}
 						<Tile

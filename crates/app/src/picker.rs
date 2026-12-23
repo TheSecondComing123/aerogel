@@ -165,14 +165,15 @@ impl Stage {
         let row = div()
             .id("remove")
             .max_w(px(260.))
-            .truncate()
             .px(px(12.))
             .py(px(5.))
             .rounded(px(4.))
             .cursor_pointer()
             .text_color(theme.leave)
             .hover(|row| row.bg(Rgba { a: 0.08, ..theme.ink }))
-            .child(format!("remove {}", tile.name))
+            .child(div().truncate().child(format!("remove {}", tile.name)))
+            // Or they'd walk back in with the link they still have.
+            .when(!self.shut, |row| row.child(div().text_color(theme.quiet).child("and lock the call")))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.failed = None;
                 this.call.remove(id.clone());
