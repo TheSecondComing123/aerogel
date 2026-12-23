@@ -47,6 +47,7 @@ impl Stage {
             Kind::Mic => {
                 self.call.use_mic(id);
                 self.join.mic_device = Some(keep);
+                self.rewrite();
             }
             Kind::Speaker => {
                 self.call.use_speaker(id);

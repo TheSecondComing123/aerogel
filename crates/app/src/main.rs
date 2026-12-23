@@ -785,6 +785,7 @@ impl Stage {
             }
             call::Event::OwnVoice { step } => {
                 self.me.voice = step;
+                words::us(step >= TALKING);
                 if step >= TALKING {
                     self.me.spoke = Some(Instant::now());
                 }

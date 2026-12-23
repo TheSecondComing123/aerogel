@@ -4,6 +4,7 @@
 use std::collections::VecDeque;
 use std::ffi::{CStr, CString, c_char};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 use call::Phrase;
@@ -16,6 +17,8 @@ use crate::{Device, Look, Stage, TALKING, Tile, icon, layout};
 
 /// How long what was said can be read again.
 const PAST: Duration = Duration::from_secs(120);
+/// And how many phrases. Nobody says more in that time.
+const MOST: usize = 200;
 /// Words come and go in this.
 const FADE: f32 = 0.25;
 /// A phrase stays this long, and longer if it is long: people read about three words a second.
@@ -25,8 +28,6 @@ const A_WORD: f32 = 0.33;
 const LONGEST: Duration = Duration::from_secs(6);
 /// Later than this after it was said, a phrase is no longer shown with the picture.
 const LATE: f64 = 4.5;
-/// Sound we send as text must be ours: we were heard this shortly before the phrase ended.
-const OURS: f64 = 2.;
 /// How wide the tools under a shared screen are, in the middle of where the words go.
 const TOOLS: Pixels = px(300.);
 /// Talking this long is worth a line where no words came.
@@ -55,10 +56,12 @@ pub enum Heard {
 
 static HEARD: Mutex<Option<UnboundedSender<Heard>>> = Mutex::new(None);
 static SPEECH: Mutex<Option<call::Speech>> = Mutex::new(None);
+/// We are being heard in the call, where the sound of the others is taken out of ours.
+static US: AtomicBool = AtomicBool::new(false);
 
 unsafe extern "C" {
     fn words_check(fetch: bool, done: extern "C" fn(i32));
-    fn words_start(file: *const c_char, talking: extern "C" fn(*const i16, usize) -> bool, heard: extern "C" fn(*const c_char, bool, f64));
+    fn words_start(file: *const c_char, mic: *const c_char, talking: extern "C" fn(*const i16, usize) -> bool, heard: extern "C" fn(*const c_char, bool, f64));
     fn words_stop();
 }
 
@@ -77,10 +80,16 @@ extern "C" fn bit(text: *const c_char, done: bool, late: f64) {
     pass(Heard::Bit { text, done, late });
 }
 
-/// A keyboard or a door is not written down.
+/// Whether our own voice is in the call right now.
+pub fn us(heard: bool) {
+    US.store(heard, Relaxed);
+}
+
+/// A keyboard or a door is not written down, and neither is what comes out of the speakers: this
+/// microphone picks it up, and it is for whoever said it to send.
 extern "C" fn talking(samples: *const i16, count: usize) -> bool {
     let samples = unsafe { std::slice::from_raw_parts(samples, count) };
-    SPEECH.lock().unwrap().get_or_insert_default().hear(samples)
+    SPEECH.lock().unwrap().get_or_insert_default().hear(samples) && US.load(Relaxed)
 }
 
 /// Cuts what the Mac hears into phrases to send. It hears a sentence grow word by word, and then
@@ -158,7 +167,7 @@ impl Words {
         // Who talked without words is only known a while after.
         let i = self.past.partition_point(|past| past.at <= at);
         self.past.insert(i, Past { id: who.id.clone(), name: who.name.clone(), tint: who.tint, phrase, at });
-        while self.past.front().is_some_and(|past| at.saturating_duration_since(past.at) > PAST) {
+        while self.past.len() > MOST || self.past.front().is_some_and(|past| at.saturating_duration_since(past.at) > PAST) {
             self.past.pop_front();
         }
     }
@@ -255,6 +264,14 @@ impl Stage {
         self.scribe();
     }
 
+    /// The microphone is another one now.
+    pub fn rewrite(&mut self) {
+        if std::mem::take(&mut self.scribing) {
+            unsafe { words_stop() };
+        }
+        self.scribe();
+    }
+
     /// Starts writing down what we say, or stops, if that is due. Muted, nothing is heard at all.
     pub fn scribe(&mut self) {
         // In a test build a file can stand in for the microphone, which those never open.
@@ -267,9 +284,11 @@ impl Stage {
         self.scribing = due;
         self.cutter = Cutter::default();
         *SPEECH.lock().unwrap() = None;
-        let file = file.map(|file| CString::new(file).unwrap());
+        let text = |text: Option<String>| text.map(|text| CString::new(text).unwrap());
+        let (file, mic) = (text(file), text(self.join.mic_device.clone()));
+        let pointer = |text: &Option<CString>| text.as_ref().map_or(std::ptr::null(), |text| text.as_ptr());
         match due {
-            true => unsafe { words_start(file.as_ref().map_or(std::ptr::null(), |file| file.as_ptr()), talking, bit) },
+            true => unsafe { words_start(pointer(&file), pointer(&mic), talking, bit) },
             false => unsafe { words_stop() },
         }
     }
@@ -282,10 +301,7 @@ impl Stage {
             }
             Heard::Bit { text, done, late } => {
                 let Some(phrase) = self.cutter.hear(&text, done, late, now) else { return };
-                // What the microphone picks up of the others is theirs to send. We count as heard
-                // only once their sound is taken out of ours.
-                let ours = self.me.spoke.is_some_and(|at| now.duration_since(at).as_secs_f64() < late + OURS);
-                if self.scribing && ours {
+                if self.scribing {
                     self.call.tell(phrase.clone());
                     let me = self.me.clone();
                     self.words.add(&me, phrase, false, now);

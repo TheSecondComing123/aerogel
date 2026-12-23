@@ -49,22 +49,27 @@ private func able(fetch: Bool) async -> Int32 {
 
 
 @available(macOS 26, *)
-private final class Scribe: @unchecked Sendable {
-    static let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: false)!
-    /// Only with the real microphone.
-    var engine: AVAudioEngine?
+private final class Scribe: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
+    static let rate = 16000.0
+    static let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: rate, channels: 1, interleaved: false)!
+    /// How much is held back, so the start of a word isn't lost before it is known to be one.
+    static let back = Int(rate * 0.3)
+    let session = AVCaptureSession()
+    /// Sound comes here, and the microphone is changed here.
+    let line = DispatchQueue(label: "words")
+    /// What the microphone picked in the app is called. None is the Mac's own choice.
+    let mic: String?
     let feed: AsyncStream<AnalyzerInput>.Continuation
     let talking: Talking
     /// Samples gone in.
     let fed = OSAllocatedUnfairLock(initialState: 0)
-    /// Held back one step, so the start of a word isn't lost before it is known to be one.
-    var last: (AVAudioPCMBuffer, Bool)?
-    var converter: AVAudioConverter?
+    var held: [(AVAudioPCMBuffer, Bool)] = []
     var file: Task<Void, Never>?
 
-    init(file: String?, talking: Talking, heard: Heard) {
+    init(file: String?, mic: String?, talking: Talking, heard: Heard) {
         let (inputs, feed) = AsyncStream<AnalyzerInput>.makeStream()
-        (self.feed, self.talking) = (feed, talking)
+        (self.feed, self.mic, self.talking) = (feed, mic, talking)
+        super.init()
         let fed = fed
         Task {
             guard let transcriber = await transcriber() else { return }
@@ -99,48 +104,71 @@ private final class Scribe: @unchecked Sendable {
             return
         }
         #endif
-        let engine = AVAudioEngine()
-        self.engine = engine
-        // ponytail: the Mac's own choice of microphone, which AVAudioEngine can't be talked out of.
-        // If another is picked in the app, the words are of what this one hears.
-        engine.inputNode.installTap(onBus: 0, bufferSize: 4800, format: nil) { [weak self] sound, _ in self?.take(sound) }
-        do { try engine.start() } catch { NSLog("words: %@", "\(error)") }
+        let output = AVCaptureAudioDataOutput()
+        output.audioSettings = [
+            AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: Self.rate, AVNumberOfChannelsKey: 1,
+            AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false,
+        ]
+        output.setSampleBufferDelegate(self, queue: line)
+        session.addOutput(output)
+        for change in [AVCaptureDevice.wasConnectedNotification, AVCaptureDevice.wasDisconnectedNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(changed), name: change, object: nil)
+        }
+        line.async {
+            self.listen()
+            self.session.startRunning()
+        }
     }
 
-    /// Takes sound as it comes, and passes on what is talking.
+    /// The Mac takes a moment to settle on a new microphone.
+    @objc func changed() {
+        line.asyncAfter(deadline: .now() + 0.5) { self.listen() }
+    }
+
+    /// Listens to the microphone the call has, or else the Mac's.
+    func listen() {
+        let all = AVCaptureDevice.DiscoverySession(deviceTypes: [.microphone, .external], mediaType: .audio, position: .unspecified).devices
+        guard let mic = all.first(where: { $0.localizedName == mic }) ?? .default(for: .audio) else { return }
+        let old = session.inputs.first as? AVCaptureDeviceInput
+        if old?.device == mic { return }
+        session.beginConfiguration()
+        if let old { session.removeInput(old) }
+        do { session.addInput(try AVCaptureDeviceInput(device: mic)) } catch { NSLog("words: %@", "\(error)") }
+        session.commitConfiguration()
+    }
+
+    func captureOutput(_ output: AVCaptureOutput, didOutput sound: CMSampleBuffer, from connection: AVCaptureConnection) {
+        let count = AVAudioFrameCount(CMSampleBufferGetNumSamples(sound))
+        guard count > 0, let ours = AVAudioPCMBuffer(pcmFormat: Self.format, frameCapacity: count) else { return }
+        ours.frameLength = count
+        guard CMSampleBufferCopyPCMDataIntoAudioBufferList(sound, at: 0, frameCount: Int32(count), into: ours.mutableAudioBufferList) == noErr else { return }
+        take(ours)
+    }
+
+    /// Takes sound as it comes, and passes on what is us talking. The rest goes in as quiet.
     func take(_ sound: AVAudioPCMBuffer) {
-        if converter?.inputFormat != sound.format {
-            converter = AVAudioConverter(from: sound.format, to: Self.format)
-        }
-        let room = AVAudioFrameCount(Double(sound.frameLength) * 16000 / sound.format.sampleRate) + 64
-        guard let converter, let ours = AVAudioPCMBuffer(pcmFormat: Self.format, frameCapacity: room) else { return }
-        var given = false
-        converter.convert(to: ours, error: nil) { _, status in
-            status.pointee = given ? .noDataNow : .haveData
-            defer { given = true }
-            return given ? nil : sound
-        }
-        guard ours.frameLength > 0, let samples = ours.int16ChannelData?[0] else { return }
-        let count = Int(ours.frameLength)
-        let now = talking(samples, count)
-        if let (before, then) = last {
-            if !(then || now), let quiet = before.int16ChannelData?[0] {
-                quiet.update(repeating: 0, count: Int(before.frameLength))
+        guard let samples = sound.int16ChannelData?[0] else { return }
+        held.append((sound, talking(samples, Int(sound.frameLength))))
+        var after = held.dropFirst().reduce(0) { $0 + Int($1.0.frameLength) }
+        while after >= Self.back {
+            let any = held.contains { $0.1 }
+            let (first, _) = held.removeFirst()
+            if !any, let quiet = first.int16ChannelData?[0] {
+                quiet.update(repeating: 0, count: Int(first.frameLength))
             }
-            fed.withLock { $0 += Int(before.frameLength) }
-            feed.yield(AnalyzerInput(buffer: before))
+            fed.withLock { $0 += Int(first.frameLength) }
+            feed.yield(AnalyzerInput(buffer: first))
+            after -= Int(held.first?.0.frameLength ?? 0)
         }
-        last = (ours, now)
     }
 
     #if SHOT
-    /// A file in place of the microphone, at the speed it was said, then quiet.
+    /// A file in place of the microphone, 16000 samples a second, at the speed it was said, then quiet.
     func play(_ path: String) async {
-        guard let file = try? AVAudioFile(forReading: URL(fileURLWithPath: path)) else { return NSLog("words: no %@", path) }
-        let step = AVAudioFrameCount(file.processingFormat.sampleRate / 10)
-        while !Task.isCancelled, let sound = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: step) {
-            try? file.read(into: sound, frameCount: step)
-            sound.frameLength = step
+        guard let file = try? AVAudioFile(forReading: URL(fileURLWithPath: path), commonFormat: .pcmFormatInt16, interleaved: false), file.processingFormat == Self.format else { return NSLog("words: no %@", path) }
+        while !Task.isCancelled, let sound = AVAudioPCMBuffer(pcmFormat: Self.format, frameCapacity: 1600) {
+            try? file.read(into: sound, frameCount: 1600)
+            sound.frameLength = 1600
             take(sound)
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
@@ -148,10 +176,13 @@ private final class Scribe: @unchecked Sendable {
     #endif
 
     func stop() {
+        NotificationCenter.default.removeObserver(self)
         file?.cancel()
-        engine?.inputNode.removeTap(onBus: 0)
-        engine?.stop()
-        feed.finish()
+        // Not on the thread that draws: it waits for the microphone.
+        line.async {
+            self.session.stopRunning()
+            self.feed.finish()
+        }
     }
 }
 
@@ -163,11 +194,11 @@ public func check(fetch: Bool, done: Able) {
     Task { done(await able(fetch: fetch)) }
 }
 
-/// Starts listening to the microphone, or to `file` in a test build. Call `words_stop` first if it runs.
+/// Starts listening to the microphone called `mic`, or to `file` in a test build. Call `words_stop` first if it runs.
 @_cdecl("words_start")
-public func start(file: UnsafePointer<CChar>?, talking: Talking, heard: Heard) {
+public func start(file: UnsafePointer<CChar>?, mic: UnsafePointer<CChar>?, talking: Talking, heard: Heard) {
     guard #available(macOS 26, *) else { return }
-    scribe = Scribe(file: file.map { String(cString: $0) }, talking: talking, heard: heard)
+    scribe = Scribe(file: file.map { String(cString: $0) }, mic: mic.map { String(cString: $0) }, talking: talking, heard: heard)
 }
 
 /// What was said up to now still comes.
@@ -179,6 +210,6 @@ public func stop() {
 }
 #else
 @_cdecl("words_check") public func check(fetch: Bool, done: Able) { done(0) }
-@_cdecl("words_start") public func start(file: UnsafePointer<CChar>?, talking: Talking, heard: Heard) {}
+@_cdecl("words_start") public func start(file: UnsafePointer<CChar>?, mic: UnsafePointer<CChar>?, talking: Talking, heard: Heard) {}
 @_cdecl("words_stop") public func stop() {}
 #endif

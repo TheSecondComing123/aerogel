@@ -207,7 +207,7 @@ impl Stage {
                         cx.notify();
                     }))
                 });
-                div().py(px(3.)).flex().items_center().gap(px(8.)).child(fetch).child(quiet("to send what you say as text. macos keeps it.")).into_any_element()
+                div().py(px(3.)).flex().items_center().gap(px(8.)).child(fetch).child(quiet("to send what you say as text. one download, and it stays on this mac.")).into_any_element()
             }
             _ => self
                 .check("words", self.writing, "send what i say as text. written down on this mac", |this, on, cx| this.set_writing(on, cx), cx)

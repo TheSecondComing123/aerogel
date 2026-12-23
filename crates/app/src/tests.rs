@@ -795,16 +795,13 @@ fn words_are_with_whoever_said_them(cx: &mut TestAppContext) {
     assert_eq!(place_of("words priya", cx), None, "a word under someone else");
     assert_eq!(past(&stage, cx), ["Ana: one moment, i am not ready", "Ben: shall we start with the numbers", "Priya: yeah"]);
 
-    // Ours go out only while we are heard, and never show on our own picture.
+    // Ours never show on our own picture.
     let hear = |stage: &Entity<Stage>, cx: &mut VisualTestContext| {
         stage.update(cx, |stage, cx| {
             stage.scribing = true;
             stage.heard(words::Heard::Bit { text: "can you hear me".into(), done: true, late: 1. }, Instant::now(), cx);
         });
     };
-    hear(&stage, cx);
-    assert_eq!(past(&stage, cx).len(), 3, "that was someone else in the room");
-    happens(call::Event::OwnVoice { step: TALKING }, &stage, cx);
     hear(&stage, cx);
     assert_eq!(past(&stage, cx)[3], "you: can you hear me");
     assert_eq!(place_of("words ", cx), None);
