@@ -1597,7 +1597,11 @@ impl Stage {
             })
             .text_color(words)
             .font_weight(FontWeight(look.weight(theme)))
-            .child(icon(svg, theme.text + 5., picture))
+            .child(match (id, self.chat.unread) {
+                // In place of the icon, so nothing beside it moves.
+                ("chat", 1..) => chat::count(self.chat.unread, theme).w(px(theme.text + 5.)).px_0().into_any_element(),
+                _ => icon(svg, theme.text + 5., picture).into_any_element(),
+            })
             .map(|button| match id {
                 // As wide as when they are open, so the bar holds still.
                 "chat" | "invite" => button.child(

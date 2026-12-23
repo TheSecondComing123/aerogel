@@ -155,7 +155,7 @@ pub fn count(unread: usize, theme: &Theme) -> Div {
         .text_size(px(theme.text - 1.))
         .font_weight(FontWeight(600.))
         .text_center()
-        .child(if unread > 99 { "99+".into() } else { unread.to_string() })
+        .child(if unread > 9 { "9+".into() } else { unread.to_string() })
 }
 
 fn fit(width: Pixels, window: Pixels) -> Pixels {
@@ -174,7 +174,6 @@ impl Stage {
         let theme = &self.theme;
         let look = if self.chat.open { Look::Open } else { Look::Plain };
         self.button("chat", icon::CHAT, "chat", look)
-            .when(self.chat.unread > 0, |button| button.child(count(self.chat.unread, theme)))
             .on_click(cx.listener(|this, _, window, cx| this.toggle_chat(window, cx)))
     }
 
