@@ -6,9 +6,8 @@ export type Door = {
 	inside: string[];
 };
 
-/** What someone about to join is told. `ours` if they started it or were in it. */
-export function crowd({ here, locked, full }: { here: number; locked: boolean; full: boolean }, ours = false) {
-	if (locked && !ours) return 'this call is locked';
+/** What someone about to join is told. */
+export function crowd({ here, full }: { here: number; full: boolean }) {
 	if (full) return 'this call is full';
 	if (!here) return "nobody's here yet";
 	return here === 1 ? '1 person is here' : `${here} people are here`;

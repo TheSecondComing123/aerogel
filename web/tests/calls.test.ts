@@ -465,7 +465,8 @@ test('the door says who is there', async () => {
 		headers: { 'content-type': 'application/json' },
 		body: JSON.stringify({ host: secret, locked: true })
 	});
-	await says('this call is locked');
+	await ben.evaluate(() => dispatchEvent(new Event('focus')));
+	await ben.locator('.problem', { hasText: 'this call is locked. ask' }).waitFor();
 	assert.equal((await ben.locator('.mirror').boundingBox())!.y, top, 'nothing moved');
 	await Promise.all([ana.context().close(), ben.context().close()]);
 });

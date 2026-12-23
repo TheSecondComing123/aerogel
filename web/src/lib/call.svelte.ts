@@ -294,10 +294,13 @@ export class Call {
 		try {
 			const response = await fetch(`/api/room/${this.id}`);
 			const found = response.ok ? await response.json() : undefined;
-			this.crowd = found ? crowd(found, this.hosting || !!this.#last) : '';
+			const out = found?.locked && !this.hosting && !this.#last;
+			this.crowd = found && !out ? crowd(found) : '';
 			// What kept us out may be over.
 			const over = [found?.locked === false && REFUSED[423], found?.full === false && REFUSED[409]];
 			if (this.stage.at === 'door' && this.stage.problem && over.includes(this.stage.problem)) this.stage = { at: 'door' };
+			// Said before they try, too.
+			if (out && this.stage.at === 'door' && !this.stage.problem) this.stage = { at: 'door', problem: REFUSED[423] };
 		} catch (e) {
 			console.error(e);
 			this.crowd = '';

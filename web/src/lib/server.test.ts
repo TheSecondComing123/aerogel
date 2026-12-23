@@ -54,12 +54,10 @@ test('too many from one address, until they are old', () => {
 });
 
 test('says who is there', () => {
-	assert.equal(crowd({ here: 0, locked: false, full: false }), "nobody's here yet");
-	assert.equal(crowd({ here: 1, locked: false, full: false }), '1 person is here');
-	assert.equal(crowd({ here: 3, locked: false, full: false }), '3 people are here');
-	assert.equal(crowd({ here: 3, locked: true, full: false }), 'this call is locked');
-	assert.equal(crowd({ here: 3, locked: true, full: false }, true), '3 people are here');
-	assert.equal(crowd({ here: 3, locked: false, full: true }, true), 'this call is full');
+	assert.equal(crowd({ here: 0, full: false }), "nobody's here yet");
+	assert.equal(crowd({ here: 1, full: false }), '1 person is here');
+	assert.equal(crowd({ here: 3, full: false }), '3 people are here');
+	assert.equal(crowd({ here: 3, full: true }), 'this call is full');
 });
 
 test('a call made in the browser is ours to the server', async () => {

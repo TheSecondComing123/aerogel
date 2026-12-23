@@ -89,9 +89,14 @@ impl Stage {
         }
     }
 
-    fn behind(&self) -> Option<String> {
+    /// Said before they try, too.
+    fn locked_out(&self) -> Option<&'static str> {
         let ours = self.invite.as_ref().is_some_and(|link| link.secret.is_some());
-        self.crowd.filter(|crowd| crowd.here > 0 || !self.fresh).map(|crowd| crowd_words(crowd, ours))
+        self.crowd.filter(|crowd| crowd.locked && !ours).map(|_| "this call is locked. ask whoever started it to unlock it.")
+    }
+
+    fn behind(&self) -> Option<String> {
+        self.crowd.filter(|crowd| (crowd.here > 0 || !self.fresh) && self.locked_out().is_none()).map(crowd_words)
     }
 
     /// Someone opened or pasted this. In a call, it asks before leaving that one.
@@ -283,7 +288,7 @@ impl Stage {
                         div().text_color(theme.quiet).child(format!("this one is on {}", link.host()))
                     })),
             )
-            .children(self.trouble.map(|trouble| div().mt(px(4.)).text_color(theme.leave).child(trouble)));
+            .children(self.trouble.or(self.locked_out()).map(|trouble| div().mt(px(4.)).text_color(theme.leave).child(trouble)));
         div()
             .flex_1()
             .relative()
@@ -314,9 +319,8 @@ impl Stage {
 }
 
 /// Who is in a call, for those not in it. The browser says the same, web/src/lib/door.ts.
-fn crowd_words(crowd: call::Crowd, ours: bool) -> String {
+fn crowd_words(crowd: call::Crowd) -> String {
     match crowd {
-        call::Crowd { locked: true, .. } if !ours => "this call is locked".into(),
         call::Crowd { full: true, .. } => "this call is full".into(),
         call::Crowd { here: 0, .. } => "nobody's here yet".into(),
         call::Crowd { here: 1, .. } => "1 person is here".into(),
