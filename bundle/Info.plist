@@ -31,6 +31,9 @@
 	</array>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<!-- Balloons for a thumbs up, unless someone wants them. Looking for hands takes a lot of power. -->
+	<key>NSCameraReactionEffectGesturesEnabledDefault</key>
+	<false/>
 	<key>NSCameraUsageDescription</key>
 	<string>Aerogel sends your camera to the people in your call.</string>
 	<key>NSMicrophoneUsageDescription</key>
