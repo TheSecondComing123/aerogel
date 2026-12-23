@@ -1530,9 +1530,13 @@ impl Stage {
         // The level takes a moment to settle, but a mute is at once.
         let voice = if mic_off { 0 } else { tile.voice };
         let loudness = voice as f32 / call::VOICE_STEPS as f32;
+        // Those in front of the large picture would cover it at the bottom.
+        let filmed = self.filming() && !self.folded && !small;
+        let feet = if filmed && bounds.bottom() > self.room.0.height - layout::FEET { layout::FEET } else { px(0.) };
+        let free = bounds.size.height - feet;
         let letters = match large {
             _ if small => theme.text - 1.,
-            true => (f32::from(bounds.size.height) / 9.).clamp(theme.name, 48.),
+            true => (f32::from(free) / 9.).clamp(theme.name, 48.),
             false => theme.name,
         };
         let rest = if large && letters > theme.name { theme.light } else { theme.weight };
@@ -1557,8 +1561,6 @@ impl Stage {
         };
         let edge = if small { px(3.) } else { px(8.) };
         let left = if mine { seen.left() } else { seen.left().max(self.aside()) } + edge;
-        // Those in front of the large picture would cover it at the bottom.
-        let filmed = self.filming() && !self.folded && !small;
         let label = self
             .tag()
             .map(|label| match large {
@@ -1624,9 +1626,8 @@ impl Stage {
                 let host = if mine { self.invite.as_ref().is_some_and(|link| link.secret.is_some()) } else { tile.host };
                 let height = match small {
                     true => f32::from(bounds.size.height) * 0.5,
-                    false => f32::from((bounds.size.height * 0.42).min(bounds.size.width * 0.5)),
+                    false => f32::from((free * 0.42).min(bounds.size.width * 0.5)),
                 };
-                let floor = filmed && bounds.bottom() > self.room.0.height - layout::FEET;
                 // The small windows aren't laid out here.
                 let eyes = tile.eyes.filter(|_| !self.folded).map_or(Point::default(), |eyes| eyes.bounds().origin.map(|way| f32::from(way) / 100.));
                 cell.child(
@@ -1638,9 +1639,9 @@ impl Stage {
                         .flex_col()
                         .items_center()
                         .map(|block| if small { block.justify_end() } else { block.justify_center() })
-                        .when(floor, |block| block.pb(layout::FEET))
+                        .pb(feet)
                         .gap(px(if small { 2. } else { letters * 0.3 }))
-                        .child(ended::person(color, host, height, eyes))
+                        .child(ended::person(color, host, height, eyes).debug_selector(|| format!("block {}", tile.id)))
                         .child(label),
                 )
             }

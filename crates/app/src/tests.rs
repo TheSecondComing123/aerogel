@@ -760,6 +760,23 @@ fn large(stage: &Entity<Stage>, cx: &mut VisualTestContext) -> Vec<String> {
 }
 
 #[gpui::test]
+fn a_block_stands_clear_of_those_in_front(cx: &mut TestAppContext) {
+    let (stage, cx, _) = film(cx);
+    stage.update(cx, |stage, _| stage.tiles.iter_mut().for_each(|tile| tile.camera_off = true));
+    // As narrow as with the chat open: one above, two under them.
+    cx.simulate_resize(size(px(680.), px(600.)));
+    assert_eq!(large(&stage, cx).len(), 3);
+    let tile = stage.read_with(cx, |stage, _| stage.tiles[1].motion.unwrap().goal());
+    place("block ben", cx);
+    let block = cx.debug_bounds("block ben").unwrap();
+    assert!(tile.size.height < px(200.));
+    // Its name is under it.
+    let name = px(26.);
+    assert!(block.size.height + name <= tile.size.height - layout::FEET, "{block:?} in {tile:?}");
+    assert!(block.bottom() + name <= px(600.) - px(44.) - layout::FEET, "{block:?}");
+}
+
+#[gpui::test]
 fn a_film_shows_whoever_talks(cx: &mut TestAppContext) {
     let (stage, cx, mut talk) = film(cx);
     assert_eq!(large(&stage, cx), ["ana", "ben", "priya"], "nobody has said anything");
