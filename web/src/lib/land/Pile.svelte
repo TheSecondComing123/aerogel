@@ -4,12 +4,12 @@
 
 	const all = book();
 	const COLORS = ['you', 'ben', 'ana', 'priya', 'coral'];
-	/** Thirteen in rows from the ground up, each a block further right and up than the last. */
+	/** Fourteen in rows from the ground up, each a block further right and up than the last. */
 	const pile = $derived(
-		(all.tall ? [3, 3, 3, 2, 2] : [5, 4, 3, 1]).flatMap((n, row) =>
+		(all.tall ? [3, 3, 3, 3, 2] : [5, 4, 3, 2]).flatMap((n, row) =>
 			Array.from({ length: n }, (_, k) => ({
 				color: COLORS[(k * 2 + row * 3) % 5],
-				x: (all.tall ? (n === 2 ? 0.5 : 0) + k : row === 3 ? 2 : row * 0.5 + k) * 540,
+				x: (all.tall ? (n === 2 ? 0.5 : 0) + k : row * 0.5 + k) * 540,
 				y: row * 540
 			}))
 		)
@@ -18,24 +18,24 @@
 
 <div class="head">
 	<div>
-		<h2>thirteen of these fit in one zoom.</h2>
+		<h2>fourteen of these fit in one zoom.</h2>
 		<p class="big">zoom comes with email, a calendar, documents and whiteboards. aerogel comes with calls. leaving the rest out is why it's this small, and why it's ready when you are.</p>
 	</div>
 	<div>
 		<div class="stats">
-			<p><b>38 mb</b><span>on your mac.<br />zoom is 501.</span></p>
+			<p><b>35 mb</b><span>on your mac.<br />zoom is 501.</span></p>
 			<p><b>0.16 s</b><span>to open<br />the app</span></p>
 			<p><b>0.35 s</b><span>to join<br />a call</span></p>
 		</div>
 		<p class="note">both apps measured on the same m5 macbook, zoom 7.2.5. joining was timed with the server on that mac.</p>
 	</div>
 </div>
-<!-- To scale by volume: one zoom is 2.36 times as wide. The numbers above say the same. -->
+<!-- To scale by volume: one zoom is 2.44 times as wide. The numbers above say the same. -->
 <div class="pile" aria-hidden="true">
 	{#each pile as { color, x, y }, i (i)}
 		<span class="drop" style:--color="var(--{color})" style:--px={x} style:--py={y} style:--i={i}><Block cube x={86 / 90} /></span>
 	{/each}
-	<p class="tag"><b>13 aerogels</b>38 mb each</p>
+	<p class="tag"><b>14 aerogels</b>35 mb each</p>
 </div>
 <div class="zoom" aria-hidden="true">
 	<span class="up">
@@ -47,7 +47,7 @@
 </div>
 
 <style>
-	:global(.pg.thirteen) {
+	:global(.pg.pile-up) {
 		/* How wide one block is. The pile is four of them high, and needs that much room. */
 		--b: min(7vw, 11.5svh);
 		padding-bottom: calc(var(--b) * 4.3);
@@ -123,7 +123,7 @@
 	}
 
 	.zoom {
-		--u: calc(var(--b) * 2.36 / 540);
+		--u: calc(var(--b) * 2.44 / 540);
 		--color: #6b7f8c;
 		--top: #b5bfc6;
 		--side: #3b4a54;
@@ -165,7 +165,7 @@
 	}
 
 	@media (max-width: 760px) {
-		:global(.pg.thirteen) {
+		:global(.pg.pile-up) {
 			--b: 13.5vw;
 			min-height: max(100svh, 800px);
 			padding-bottom: calc(var(--b) * 5.3);

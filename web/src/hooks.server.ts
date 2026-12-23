@@ -11,7 +11,7 @@ const tooCurious = limiter(120, 60_000);
 
 /** What a search or a pasted link says we are: the front page, and a call. */
 const FRONT =
-	'a mac app for video calls that opens in a blink and is a thirteenth the size of zoom. your friends join from a link, with nothing to install.';
+	'a mac app for video calls that opens in a blink and is a fourteenth the size of zoom. your friends join from a link, with nothing to install.';
 const CALL = 'a video call. open the link to join.';
 
 export const handle: Handle = async ({ event, resolve }) => {

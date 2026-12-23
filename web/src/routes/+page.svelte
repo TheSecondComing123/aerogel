@@ -10,9 +10,9 @@
 	import Page from '#lib/land/Page.svelte';
 	import { Book } from '#lib/land/pages.svelte.ts';
 	import Person from '#lib/land/Person.svelte';
+	import Pile from '#lib/land/Pile.svelte';
 	import { THEMES } from '#lib/land/themes.ts';
 	import Themes from '#lib/land/Themes.svelte';
-	import Thirteen from '#lib/land/Thirteen.svelte';
 
 	const book = new Book();
 	setContext('book', book);
@@ -33,7 +33,7 @@
 	<Nav />
 	<main>
 		<Page class="hero" at="top"><Hero /></Page>
-		<Page class="thirteen" at="size"><Thirteen /></Page>
+		<Page class="pile-up" at="size"><Pile /></Page>
 		<Page class="meet" at="meetings" night><Meet /></Page>
 		<Page class="scene cams">
 			<h2>camera off? you're still in the room.</h2>
