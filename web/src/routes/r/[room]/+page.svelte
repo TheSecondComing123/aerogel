@@ -202,7 +202,7 @@
 		<div class="acts">
 			{#if !call.stage.out}
 				<!-- The button that had the focus is gone. -->
-				<button class="main rejoin" {@attach focus} aria-describedby="said" onclick={() => call.again()}><Icon svg={again} /> rejoin</button>
+				<button class="main rejoin" {@attach focus} aria-describedby="said" onclick={() => call.again(name.trim())}><Icon svg={again} /> rejoin</button>
 			{/if}
 			<!-- Our own call is the one we just left. -->
 			{#if call.stage.out || mine()?.room !== call.id}<Start main={call.stage.out} />{/if}

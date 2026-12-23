@@ -800,9 +800,9 @@ export class Call {
 		if (this.stage.at === 'call' && this.hosting && locked && !removed.length && this.others.length) this.lock(false);
 	}
 
-	/** Back to the start, with the camera on again. */
-	again() {
-		this.stage = { at: 'door' };
+	/** Straight back into the call, as we were in it. */
+	again(name: string) {
+		const { mic, camera } = this.#off;
 		this.crowd = undefined;
 		return this.prepare();
 	}

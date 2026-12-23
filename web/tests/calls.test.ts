@@ -93,6 +93,14 @@ test('the chat takes the keyboard every time it is opened', async () => {
 		await says(page, 'mute');
 		await click(page, 'mute');
 	}
+	await click(page, 'chat');
+	await page.keyboard.press('Enter');
+	await page.locator('aside', { hasText: 'a ba b' }).waitFor();
+	await click(page, 'leave');
+	await click(page, 'rejoin');
+	await page.locator('.bar').waitFor();
+	await click(page, 'chat');
+	await page.locator('aside', { hasText: 'a ba b' }).waitFor();
 	await page.context().close();
 });
 
