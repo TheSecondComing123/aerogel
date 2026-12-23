@@ -2,7 +2,8 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, Bounds, Context, DisplayId, Div, Entity, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Size, Task,
+    App, Bounds, Context, DisplayId, Div, Entity, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Rgba, Size, Stateful,
+    Task,
     Window, WindowBounds, WindowHandle, WindowKind, WindowOptions, div, point, prelude::*, px, size,
 };
 use objc2::rc::Retained;
@@ -15,7 +16,7 @@ use crate::{Device, Stage, hidden, icon};
 /// More would be another window in the way.
 const MOST: usize = 4;
 const BUBBLE: Size<Pixels> = size(px(160.), px(90.));
-/// The line under them, when there is something to say.
+/// The line under them, with our microphone.
 const LINE: Pixels = px(24.);
 /// From the edges of the screen, at first.
 const INSET: Pixels = px(16.);
@@ -96,25 +97,56 @@ impl Stage {
         self.bubbled = who(std::mem::take(&mut self.bubbled), &people);
     }
 
-    /// What the line under the bubbles says, if anything, and whether it's about our mic being off.
-    fn line(&self) -> Option<(String, bool)> {
+    /// What the line under the bubbles says beside our microphone, if anything.
+    fn line(&self) -> Option<String> {
         let more = self.tiles.len().saturating_sub(MOST);
         if self.state == call::State::Reconnecting {
-            Some(("reconnecting".into(), false))
-        } else if self.mic != Device::On {
-            Some((if self.mic == Device::Off { "you're muted" } else { "no mic" }.into(), true))
+            Some("reconnecting".into())
         } else if let Some(share) = self.shares.first() {
-            Some((format!("{} is sharing", share.name), false))
+            Some(format!("{} is sharing", share.name))
         } else {
-            (more > 0).then(|| (format!("+{more} more"), false))
+            (more > 0).then(|| format!("+{more} more"))
         }
+    }
+
+    /// Our microphone, to turn it off or on without going back to the call.
+    fn small_mic(&self, stage: &Entity<Self>) -> Stateful<Div> {
+        let theme = &self.theme;
+        let on = self.mic == Device::On;
+        let (word, color) = match self.mic {
+            Device::On => ("mute", theme.ink),
+            Device::Off => ("you're muted", theme.leave),
+            Device::Unavailable => ("no mic", theme.leave),
+        };
+        let stage = stage.clone();
+        div()
+            .id("small mic")
+            .debug_selector(|| "small mic".into())
+            .flex_none()
+            .h_full()
+            .px(px(8.))
+            .flex()
+            .items_center()
+            .gap(px(5.))
+            .text_color(color)
+            .hover(|mic| mic.bg(Rgba { a: 0.08, ..theme.ink }))
+            .child(icon(if on { icon::MIC } else { icon::MIC_OFF_SMALL }, theme.text + if on { 3. } else { 0. }, color))
+            // Beside something else it has to do with its picture.
+            .when(self.line().is_none() || self.mic == Device::Off, |mic| mic.child(word))
+            // Only the rest moves the bubbles, or leads back.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(move |_, _, cx| {
+                stage.update(cx, |stage, cx| {
+                    stage.toggle_mic();
+                    cx.notify();
+                })
+            })
     }
 
     fn stack(&self) -> Size<Pixels> {
         let gap = px(self.theme.gap);
         let n = self.bubbled().count().max(1) as f32;
-        let line = if self.line().is_some() || self.chat.unread > 0 { LINE } else { px(0.) };
-        size(BUBBLE.width, BUBBLE.height * n + gap * (n - 1.) + line)
+        size(BUBBLE.width, BUBBLE.height * n + gap * (n - 1.) + LINE)
     }
 }
 
@@ -236,24 +268,21 @@ impl Render for Bubbles {
             stage.draw(tile, Bounds::new(point(px(0.), step * i as f32), BUBBLE), false)
         }).collect();
         let unread = stage.chat.unread;
-        let line = stage.line().or((unread > 0).then(|| (String::new(), false))).map(|(words, off)| {
-            let color = if off { theme.leave } else { theme.quiet };
-            div()
-                .absolute()
-                .bottom_0()
-                .h(LINE)
-                .w_full()
-                .px(px(8.))
-                .flex()
-                .items_center()
-                .gap(px(5.))
-                .text_color(color)
-                .when(off, |line| line.child(icon(icon::MIC_OFF_SMALL, theme.text, color)))
-                .child(div().flex_1().min_w_0().truncate().child(words))
-                .when(unread > 0, |line| {
-                    line.child(icon(icon::CHAT, theme.text + 3., theme.ink)).child(crate::chat::count(unread, theme))
-                })
-        });
+        let line = div()
+            .absolute()
+            .bottom_0()
+            .h(LINE)
+            .w_full()
+            .pr(px(8.))
+            .flex()
+            .items_center()
+            .gap(px(5.))
+            .text_color(theme.quiet)
+            .child(stage.small_mic(&self.stage))
+            .child(div().flex_1().min_w_0().truncate().children(stage.line()))
+            .when(unread > 0, |line| {
+                line.child(icon(icon::CHAT, theme.text + 3., theme.ink)).child(crate::chat::count(unread, theme))
+            });
         let root = div()
             .size_full()
             .relative()
@@ -263,7 +292,7 @@ impl Render for Bubbles {
             .text_color(theme.ink)
             .cursor_pointer()
             .children(tiles)
-            .children(line);
+            .child(line);
         loose(root, &self.stage)
     }
 }
