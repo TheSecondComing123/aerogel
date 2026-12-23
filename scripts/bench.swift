@@ -139,16 +139,17 @@ for name in words.count > 1 ? Array(words.dropFirst()) : APPS {
     }
     apps.append((name, url))
 }
-// In turns, so that whatever else the Mac is doing hits them all. The first time is only to warm up.
+// In turns, so that whatever else the Mac is doing hits them all. The first time is
+// told apart: macOS has yet to read the app from disk, if it wasn't open since the Mac started.
 var times: [String: [Double]] = [:]
 for round in 0...TIMES {
-    print(round == 0 ? "opening each once to warm up" : "round \(round) of \(TIMES)")
+    print(round == 0 ? "opening each for the first time" : "round \(round) of \(TIMES)")
     for (name, url) in apps {
         guard let (app, took) = open(url) else {
             print("  \(name): no window")
             continue
         }
-        if round > 0 { times[name, default: []].append(took) }
+        if round > 0 { times[name, default: []].append(took) } else { print(String(format: "  \(name): %.2f s", took)) }
         Thread.sleep(forTimeInterval: 0.5)
         if !quit(app) { print("  \(name) doesn't want to quit") }
     }
