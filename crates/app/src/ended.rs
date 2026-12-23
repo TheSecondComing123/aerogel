@@ -40,10 +40,10 @@ pub fn picture(reason: Option<&Reason>, theme: &Theme) -> Div {
         }
     };
     let theirs = block("#fff", "#eaf3fb", &hex(shade(theme.accent)), still);
-    let svg = format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 740 510"><clipPath id="big"><rect width="592" height="400" rx="10"/></clipPath><clipPath id="small"><rect x="378" y="220" width="316" height="246" rx="10"/></clipPath><mask id="gap" maskUnits="userSpaceOnUse" width="740" height="510"><rect width="740" height="510" fill="#fff"/>{gap}</mask><g mask="url(#gap)"><g clip-path="url(#big)"><rect width="592" height="400" fill="{big}"/><svg width="592" height="400" viewBox="70 190 1214 820">{theirs}{HAT}</svg></g></g>{ours}</svg>"##
-    );
     let (width, height) = (WHOLE.width.as_f32(), WHOLE.height.as_f32());
+    let svg = format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 740 510"><clipPath id="big"><rect width="592" height="400" rx="10"/></clipPath><clipPath id="small"><rect x="378" y="220" width="316" height="246" rx="10"/></clipPath><mask id="gap" maskUnits="userSpaceOnUse" width="740" height="510"><rect width="740" height="510" fill="#fff"/>{gap}</mask><g mask="url(#gap)"><g clip-path="url(#big)"><rect width="592" height="400" fill="{big}"/><svg width="592" height="400" viewBox="70 190 1214 820">{theirs}{HAT}</svg></g></g>{ours}</svg>"##
+    );
     div()
         .relative()
         .flex_none()
@@ -82,7 +82,9 @@ pub fn person(color: Rgba, hat: bool, height: f32, toward: Point<f32>) -> Div {
     let top = if hat { 200. } else { 470. };
     let (tall, hat) = (1200. - top, if hat { HAT } else { "" });
     let block = figure(color, "");
-    let svg = format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="680" height="{tall}" viewBox="180 {top} 680 {tall}">{block}{hat}</svg>"##);
+    let drawn = drawn(height) / 730.;
+    let (across, down) = (680. * drawn, tall * drawn);
+    let svg = format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="{across}" height="{down}" viewBox="180 {top} 680 {tall}">{block}{hat}</svg>"##);
     let eyes = canvas(
         |_, _, _| {},
         move |place, _, window, _| {
@@ -97,6 +99,12 @@ pub fn person(color: Rgba, hat: bool, height: f32, toward: Point<f32>) -> Div {
         .h(px(tall * unit))
         .child(img(Arc::new(Image::from_bytes(ImageFormat::SVG, svg.into_bytes()))).size_full())
         .child(eyes.absolute().top_0().left_0().size_full())
+}
+
+/// How high a block is drawn to be shown `height` high. Each size stays in memory, and a new one
+/// takes a moment to appear, so there are few: beside words, in a window, and filling a large screen.
+fn drawn(height: f32) -> f32 {
+    [32., 384.].into_iter().find(|&drawn| height <= drawn).unwrap_or(730.)
 }
 
 /// Which way to look at something `away`, and how far: less when it's close.
@@ -197,6 +205,13 @@ fn eyes_follow_and_stay_on_the_face() {
     for i in 0..4 {
         assert!(at(0., 300.)[i].left() < at(960., 300.)[i].left());
         assert!(at(300., 0.)[i].top() < at(300., 600.)[i].top());
+    }
+}
+
+#[test]
+fn blocks_are_drawn_no_larger_than_needed() {
+    for (shown, want) in [(18., 32.), (22., 32.), (33., 384.), (384., 384.), (385., 730.)] {
+        assert_eq!(drawn(shown), want);
     }
 }
 
