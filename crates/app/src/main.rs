@@ -1522,10 +1522,9 @@ impl Stage {
         let large = camera_off && tile.frame.is_none() && tile.lock.is_none();
         let small = tile.small && !self.folded;
         let cell = cell
-            // A small block stands there by itself.
-            .when(!(small && large), |cell| cell.bg(theme.tints[tile.tint % theme.tints.len()]))
+            .bg(theme.tints[tile.tint % theme.tints.len()])
             // The gap other tiles have between them, where we sit on top of one.
-            .when(mine && self.pair() || small && !large, |cell| {
+            .when(mine && self.pair() || small, |cell| {
                 cell.border(px(theme.gap)).border_color(theme.base)
             });
         // The level takes a moment to settle, but a mute is at once.
