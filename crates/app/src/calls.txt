@@ -1,0 +1,69 @@
+call polite
+here ana 5.8 61.5
+here ben 3.2 61.5
+here priya 1.2 61.5
+share 42.2 55.4
+talks ana 10 14.6
+talks ana 15 18.8
+talks ben 19.4 21.8
+talks priya 22.1 24.9
+talks ben 25.2 26.6
+talks priya 27 29.4
+talks ben 29.8 31.8
+talks you 33.2 36.6
+talks ana 37 40.6
+talks priya 37.3 40.2
+talks ben 37.8 40.8
+talks priya 43.4 46.6
+talks priya 47.8 51.4
+talks ana 52 54.6
+talks ana 56.4 59.6
+talks ben 58.4 60.4
+talks priya 58.9 60.6
+shot 9 ana+ben+priya
+shot 11.2 ana
+shot 20.6 ben
+shot 23.3 ben+priya
+shot 34.4 ben+priya+ana
+shot 42.5 share
+shot 55.4 ben+priya+ana
+shot 57.6 ana
+end 61.5
+call messy
+here ana 5.8 74.5
+here ben 3.2 74.5
+here priya 1.2 74.5
+here kai 47 59.6
+talks ana 10 15.6
+talks priya 13.6 14.1
+talks ana 16.2 20.4
+talks priya 21 21.7
+talks ben 21.6 25.4
+talks priya 25.8 26.4
+talks ana 26.2 29.6
+talks priya 30 34.6
+talks ana 35.2 35.8
+talks ana 44.6 49.6
+talks kai 50.2 53.4
+talks ben 54 57.4
+talks kai 58 59.6
+talks ben 61 65
+talks ana 62.5 66.5
+talks you 67.4 70
+talks ana 70.6 73
+shot 9 ana+ben+priya
+shot 11.2 ana
+shot 22.8 ben
+shot 27.4 ben+ana
+shot 31.4 priya
+shot 41.7 priya+ana+ben
+shot 45.8 ana
+shot 51.4 kai
+shot 55.2 kai+ben
+shot 59.6 ben
+shot 64.5 ben+ana
+shot 68.6 ben+ana+priya
+shot 71.8 ana
+up 22.1 priya
+up 30.6 
+end 74.5

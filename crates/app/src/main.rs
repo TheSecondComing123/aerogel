@@ -19,6 +19,7 @@ use objc2_core_video::{
 mod alone;
 mod bubbles;
 mod chat;
+mod director;
 mod door;
 mod draw;
 mod ended;
