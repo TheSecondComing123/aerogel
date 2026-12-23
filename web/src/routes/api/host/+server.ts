@@ -1,23 +1,16 @@
 import { error } from '@sveltejs/kit';
 import { roomOf } from '#lib/entry.ts';
+import { guard, inTurn } from '#lib/guard.ts';
 import { doorOf, rooms } from '#lib/livekit.ts';
 import type { RequestHandler } from './$types';
-
-/** Changes still being made, by room. One at a time, or the later would undo the earlier. */
-const busy = new Map<string, Promise<unknown>>();
 
 /** What only whoever started a call can do: lock it, and remove someone, which locks it too. */
 export const POST: RequestHandler = async ({ request }) => {
 	const body = await request.json().catch(() => null);
 	if (typeof body?.host !== 'string') error(400, 'no secret');
 	const room = roomOf(body.host);
-	const turn = (busy.get(room) ?? Promise.resolve()).catch(() => {}).then(() => change(room, body));
-	busy.set(room, turn);
-	try {
-		await turn;
-	} finally {
-		if (busy.get(room) === turn) busy.delete(room);
-	}
+	await inTurn(room, () => change(room, body));
+	guard(room);
 	return new Response(null, { status: 204 });
 };
 

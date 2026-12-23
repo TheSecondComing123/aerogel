@@ -574,7 +574,12 @@ test('whoever starts a call in the browser can lock it and remove people', async
 	await ana.fill('#name', 'Ana');
 	await ana.keyboard.press('Enter');
 	await ana.locator('.bar').waitFor();
-	const ben = await join(link(room), 'Ben');
+	const ben = await open(link(room));
+	const given = ben.waitForResponse('**/api/token');
+	await ben.fill('#name', 'Ben');
+	await ben.keyboard.press('Enter');
+	const { token: pass } = await (await given).json();
+	await ben.locator('.bar').waitFor();
 	assert.equal(await ben.locator('.rows').count(), 0, 'a guest has no lock');
 	assert.equal(await ben.locator('button.name').count(), 0, 'nor anyone to remove');
 
@@ -619,6 +624,14 @@ test('whoever starts a call in the browser can lock it and remove people', async
 	await ben.reload();
 	await back(ben);
 	await ben.locator('.problem', { hasText: 'you were removed' }).waitFor();
+	// Nor with the way in they were given before, straight to the call server.
+	const sneak = new WebSocket(`ws://localhost:7880/rtc?access_token=${pass}`);
+	await new Promise((ok, no) => ((sneak.onmessage = ok), (sneak.onclose = no)));
+	const here = async () => (await rooms.listParticipants(room)).length;
+	assert.equal(await here(), 3);
+	await new Promise((later) => setTimeout(later, 2500));
+	assert.equal(await here(), 2, 'they are out again');
+	sneak.close();
 
 	// The lock is not in the way of the one who can open it.
 	await ana.reload();

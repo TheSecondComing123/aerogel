@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { crowd, readDoor } from './door.ts';
-import { refusal, roomOf } from './entry.ts';
+import { due, refusal, roomOf } from './entry.ts';
 import { limiter, network } from './limit.ts';
 import { find, fresh, keyIn, ROOM } from './link.ts';
 
@@ -20,6 +20,18 @@ test('a locked call takes back its own people and nobody new', () => {
 	assert.equal(refusal(door, 'mallory', false)?.status, 403);
 	assert.equal(refusal(door, undefined, true), undefined);
 	assert.equal(refusal(readDoor(''), undefined, false), undefined);
+});
+
+test('a locked call is rid of whoever has no place in it, and opens when nobody can open it', () => {
+	const door = { locked: true, removed: [] as string[], inside: ['maya', 'mallory'] };
+	const who = (identity: string, host = '') => ({ identity, attributes: { host } });
+	const here = [who('maya'), who('spare'), who('ana', 'yes')];
+	assert.deepEqual(due(door, here, 0), { out: ['spare'], stuck: false });
+	assert.equal(due(door, [who('maya')], 29_000).stuck, false, 'they may only load the page again');
+	assert.equal(due(door, [who('maya')], 30_000).stuck, true);
+	const removed = { ...door, removed: ['mallory'] };
+	assert.deepEqual(due(removed, [who('maya'), who('mallory')], 60_000), { out: ['mallory'], stuck: false });
+	assert.deepEqual(due({ ...removed, locked: false }, [who('mallory'), who('new')], 0).out, ['mallory']);
 });
 
 test('nonsense in the metadata is an open door', () => {
