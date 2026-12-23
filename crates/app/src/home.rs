@@ -70,7 +70,7 @@ impl Stage {
                     .flex()
                     .justify_between()
                     .text_color(theme.quiet)
-                    .child("your link, the same every time")
+                    .child(if there > 0 { "your link" } else { "your link, the same every time" })
                     .when(there > 0, |row| row.child(div().text_color(theme.accent).child(recent::there_now(there)))),
             )
             .child(div().mt(px(6.)).flex().gap(px(8.)).child(self.link_box(cx).flex_1().min_w_0()).child(open));
