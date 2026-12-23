@@ -159,10 +159,13 @@ impl Stage {
     }
 
     pub fn paste_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        self.button("paste", icon::LINK, "paste a link to join", Look::Plain).on_click(cx.listener(|this, _, window, cx| {
-            let copied = cx.read_from_clipboard().and_then(|item| item.text());
-            this.visit(&copied.unwrap_or_default(), window, cx);
-        }))
+        self.button("paste", icon::LINK, "paste a link to join", Look::Plain).on_click(cx.listener(|this, _, window, cx| this.paste(window, cx)))
+    }
+
+    /// Goes to the link they copied.
+    pub fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let copied = cx.read_from_clipboard().and_then(|item| item.text());
+        self.visit(&copied.unwrap_or_default(), window, cx);
     }
 
     /// A microphone or camera we can't use: what is missing, and where macOS lets us have it.

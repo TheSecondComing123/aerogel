@@ -16,7 +16,7 @@ impl Stage {
         let title = if self.met { "everyone left" } else { "you're the only one here" };
         let (detail, open) = match self.shut {
             true => ("the call is locked, so nobody new can join.", false),
-            false => ("anyone with the link can join, from a browser too.", self.invite.is_some()),
+            false => ("send someone the link. it opens in a browser too.", self.invite.is_some()),
         };
         let words = div()
             .flex()
@@ -27,13 +27,25 @@ impl Stage {
             .id("copy")
             .debug_selector(|| "copy".into())
             .flex_none()
-            .p(px(8.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .px(px(12.))
+            .py(px(7.))
             .rounded(px(5.))
             .cursor_pointer()
             .bg(theme.ink)
+            .text_color(theme.dark)
+            .font_weight(FontWeight(650.))
             .hover(|button| button.opacity(0.88))
-            .tooltip(tip("copy link", theme))
             .child(self.copy_icon(theme.dark))
+            .child(
+                // As wide as with its longer word.
+                div()
+                    .relative()
+                    .child(div().invisible().child("copy link"))
+                    .child(div().absolute().top_0().left_0().child(if self.copied.is_some() { "copied" } else { "copy link" })),
+            )
             .on_click(cx.listener(|this, _, _, cx| this.copy_invite(cx)));
         let close = self.close_button("close alone", "close").debug_selector(|| "close alone".into()).on_click(cx.listener(|this, _, _, cx| {
             this.alone_closed = true;

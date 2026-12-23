@@ -265,11 +265,11 @@
 				<div class={['alone', { higher: call.shown }]}>
 					<div>
 						<h1>{call.met ? 'everyone left' : "you're the only one here"}</h1>
-						<p>{call.shut ? 'the call is locked, so nobody new can join.' : 'anyone with the link can join.'}</p>
+						<p>{call.shut ? 'the call is locked, so nobody new can join.' : 'send someone the link. it opens in any browser.'}</p>
 					</div>
 					<div class="acts">
 						{#if !call.shut}
-							<Copy link={location.href} main />
+							<Copy link={location.href} main word />
 						{/if}
 						<Close onclick={() => (call.aloneClosed = true)} />
 					</div>
