@@ -8,7 +8,7 @@
 </script>
 
 <h1>the world's fastest and lightest video call platform.</h1>
-<p class="big">it opens in a blink and takes a fourteenth of the space zoom does. your friends just tap a link.</p>
+<p class="big">aerogel is for video calls with people you know. start one, send the link, and they're in.</p>
 <div class="acts">
 	<a class="btn" href="/new"><Icon svg={camera} />start a call</a>
 	<a class="btn line" href={DOWNLOAD}><Icon svg={down} />download for mac</a>

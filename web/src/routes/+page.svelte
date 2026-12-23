@@ -33,14 +33,14 @@
 	<Nav />
 	<main>
 		<Page class="hero" at="top"><Hero /></Page>
-		<Page class="pile-up" at="size"><Pile /></Page>
 		<Page class="scene link" at="guests"><Guests /></Page>
 		<Page class="meet" at="meetings" night><Meet /></Page>
 		<Page class="scene name"><Name /></Page>
 		<Page class="draw" at="drawing"><Draw /></Page>
+		<Page class="pile-up" at="size"><Pile /></Page>
 		<Page class="scene private" at="privacy">
 			<h2>nobody else can listen. not even us.</h2>
-			<p class="big">your call is locked before it leaves your device, and only the people in it can unlock it. there's no account, so there's no profile of you either.</p>
+			<p class="big">every call has to pass through a computer in the middle, called a server. ours can't see or hear your call. only the people in it can. and there's no account, so there's no profile of you.</p>
 			<!-- The server stands between them, with no eyes. -->
 			<div class="cast">
 				<Person who="ana" hat say="can it hear us?" look={[0.9, 0.1]} pop s={0.95} i={0} />

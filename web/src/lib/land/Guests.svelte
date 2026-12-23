@@ -25,7 +25,7 @@
 </script>
 
 <h2>they tap a link. they're in.</h2>
-<p class="big">no account, no app to install, no “hold on, it’s updating.” it opens in the browser they already have, on a laptop or a phone.</p>
+<p class="big">ana starts a call and sends the link. ben and priya tap it, and the call opens right in their browser. no account, nothing to install. their cameras are off, so they show up as blocks.</p>
 <div class="copy"><Icon svg={chain} /><span>your call</span><button onclick={send}>send to a friend</button></div>
 <div class="cast" bind:this={cast}>
 	<Person who="ana" hat follow say="call?" pop s={0.95} />

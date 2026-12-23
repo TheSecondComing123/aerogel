@@ -62,7 +62,7 @@
 </div>
 <div class="side">
 	<h2>just circle it.</h2>
-	<p class="big">no more “up a bit, no, left.” everyone can draw right on a shared screen. marks fade by themselves, or stay if you need them. try it on this one.</p>
+	<p class="big">when someone shows their screen, everyone can draw right on it. no more “up a bit, no, left.” the marks fade by themselves. go on, draw on this one.</p>
 	<div class="cast">
 		<Person who="ben" say="people quit here." look={[-1, -0.6]} pop s={0.7} i={0} right />
 		<Person who="ana" hat say="they jump too early." look={[-1, -0.4]} pop s={1.2} i={1} right />

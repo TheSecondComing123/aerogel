@@ -16,7 +16,7 @@
 </script>
 
 <h2>you always know who's talking.</h2>
-<p class="big">their name gets bolder while they speak. with your camera off, you're a block that looks at them, not a gray circle.</p>
+<p class="big">when someone speaks, their name gets bold. if your camera's off, your block turns to look at them, so it still feels like you're there.</p>
 <!-- It gets heavy when she starts talking and stays heavy until she stops. -->
 <div class={['giant', { loud }]} aria-hidden="true">priya</div>
 <!-- Says his line first, but stands in front of her. -->

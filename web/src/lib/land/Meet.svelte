@@ -14,12 +14,13 @@
 	let going = $state(false);
 	/** Everyone in a box of their own, whatever is said. */
 	let grid = $state(false);
-	const shot = $derived(shotAt(t));
-	const line = $derived(grid ? 'a grid, like any other call. one button away in the app too.' : shot.line);
+	const shot = $derived(shotAt(Math.max(0, t)));
+	const line = $derived(grid ? "like the boxes better? they're one button away." : shot.line);
 
 	onMount(() => {
 		if (all.calm) return;
-		t = 0;
+		// The page is still turning, and the first sentence takes a moment to read.
+		t = -1.8;
 		going = true;
 	});
 	// Plays only while this page can be seen, and not before it has come up.
@@ -29,7 +30,7 @@
 		let frame = requestAnimationFrame(function tick(now) {
 			t += Math.min(0.1, (now - last) / 1000);
 			last = now;
-			if (t >= END) t = 0;
+			if (t >= END) t = -1;
 			frame = requestAnimationFrame(tick);
 		});
 		return () => cancelAnimationFrame(frame);
@@ -39,7 +40,7 @@
 <h2>the call follows the conversation.</h2>
 <p class="big">{#key line}<span>{line}</span>{/key}</p>
 <!-- The sentence says what is in it. -->
-<div class="fit" aria-hidden="true"><Stage {t} {grid} /></div>
+<div class="fit" aria-hidden="true"><Stage t={Math.max(0, t)} {grid} /></div>
 <div class="shots">
 	<button class="play" aria-label={going ? 'pause' : 'play'} onclick={() => (going = !going)}><Icon svg={going ? pause : play} /></button>
 	{#each SHOTS.filter((shot) => shot.name) as { at, name } (at)}

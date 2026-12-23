@@ -6,11 +6,11 @@ export type Who = (typeof ALL)[number];
 export type Shot = { at: number; on: Who[]; share?: boolean; name?: string; line: string };
 /** What is shown from when on. The first is the grid. */
 export const SHOTS: Shot[] = [
-	{ at: 0, on: [], line: 'most calls: four equal boxes.' },
-	{ at: 3.4, on: ['ana'], name: 'one person', line: 'ana is talking, so the mac app gives her the screen.' },
-	{ at: 9.5, on: ['ben', 'priya'], name: 'two people', line: 'ben and priya go back and forth, so you see both.' },
-	{ at: 17.5, on: ['ana', 'ben', 'priya'], name: 'everyone', line: "when it's everyone, you see everyone." },
-	{ at: 23.5, on: [], share: true, name: 'a shared screen', line: 'priya shares her screen, so it gets the space.' }
+	{ at: 0, on: [], line: 'in most calls, everyone gets the same small box.' },
+	{ at: 3.4, on: ['ana'], name: 'one person', line: "in the mac app, whoever talks gets the screen. right now that's ana." },
+	{ at: 9.5, on: ['ben', 'priya'], name: 'two people', line: 'now ben and priya are talking, so you see both.' },
+	{ at: 17.5, on: ['ana', 'ben', 'priya'], name: 'everyone', line: 'everyone laughs at once, so you see everyone.' },
+	{ at: 23.5, on: [], share: true, name: 'a shared screen', line: 'priya shows her screen, so it gets the space.' }
 ];
 export const END = 33;
 /** When what is on the shared screen is seen from further back. */

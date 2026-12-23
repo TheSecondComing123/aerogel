@@ -18,16 +18,16 @@
 
 <div class="head">
 	<div>
-		<h2>fourteen of these fit in one zoom.</h2>
-		<p class="big">zoom comes with email, a calendar, documents and whiteboards. aerogel comes with calls. leaving the rest out is why it's this small, and why it's ready when you are.</p>
+		<h2>it's tiny. fourteen fit in one zoom.</h2>
+		<p class="big">zoom also does email, calendars and documents. aerogel only does calls, so it takes up very little of your mac and it's ready as soon as you open it.</p>
 	</div>
 	<div>
 		<div class="stats">
-			<p><b>35 mb</b><span>on your mac.<br />zoom is 501.</span></p>
+			<p><b>35 mb</b><span>of space.<br />zoom takes 501.</span></p>
 			<p><b>0.16 s</b><span>to open<br />the app</span></p>
 			<p><b>0.35 s</b><span>to join<br />a call</span></p>
 		</div>
-		<p class="note">both apps measured on the same m5 macbook, zoom 7.2.5. joining was timed with the server on that mac.</p>
+		<p class="note">measured on one m5 macbook, with zoom 7.2.5. joining was timed on that mac alone, without the internet in between.</p>
 	</div>
 </div>
 <!-- To scale by volume: one zoom is 2.44 times as wide. The numbers above say the same. -->

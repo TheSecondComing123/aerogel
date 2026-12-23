@@ -781,16 +781,16 @@ test('the front page turns a page at a time, and a call starts from its menu', a
 	await page.locator('.hero .btn').first().focus();
 	assert.equal(await at(), 0, 'what has the focus can be seen');
 	await page.locator('nav a', { hasText: 'guests' }).click();
-	assert.equal(await at(), 2);
+	assert.equal(await at(), 1);
 	assert.equal(await page.locator('nav [aria-current]').innerText(), 'guests');
 	await page.locator('button', { hasText: 'send to a friend' }).click();
 	assert.equal(await page.locator('.link .who').count(), 4, 'whoever it is sent to comes in');
 	await page.locator('nav a', { hasText: 'meetings' }).click();
-	assert.equal(await at(), 3);
+	assert.equal(await at(), 2);
 	await page.locator('.shots button', { hasText: 'two people' }).click();
 	await page.locator('.meet .big', { hasText: 'so you see both' }).waitFor();
 	await page.locator('.shots .all').click();
-	await page.locator('.meet .big', { hasText: 'a grid, like any other call' }).waitFor();
+	await page.locator('.meet .big', { hasText: 'like the boxes better' }).waitFor();
 	await page.locator('button', { hasText: 'ember' }).click();
 	assert.equal(await page.locator('.land').evaluate((land) => getComputedStyle(land).getPropertyValue('--base')), '#59302a');
 
