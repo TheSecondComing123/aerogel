@@ -29,7 +29,7 @@ Audio, video, shared screens, drawings and chat are encrypted between the people
 | Who | Sees and hears the call | Knows anyway |
 | --- | --- | --- |
 | Anyone with the whole link | yes | everything |
-| Anyone with the part before `#`, like a chat app making a preview | no | how many people are in the call, and whether it's locked |
+| Anyone with the part before `#`, like a chat app making a preview | no | how many people are in the call, and whether it's locked. By joining, also who is in it, but then everyone sees them there |
 | Whoever runs the server | no | who is in which call and when, names, addresses, who is talking, muted or sharing, and when someone writes or draws |
 | Someone watching the network | no | that there is a call, and how big it is |
 
