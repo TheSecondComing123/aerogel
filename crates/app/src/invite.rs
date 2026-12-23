@@ -15,7 +15,7 @@ impl Stage {
             false => (icon::INVITE, "invite"),
         };
         let look = if self.inviting || self.shut { Look::Open } else { Look::Plain };
-        let button = self.button("invite", svg, word, look).on_click(cx.listener(|this, _, _, cx| {
+        let button = self.short("invite", svg, word, look, window).on_click(cx.listener(|this, _, _, cx| {
             this.inviting = true;
             cx.notify();
         }));

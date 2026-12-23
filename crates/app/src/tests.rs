@@ -782,6 +782,7 @@ fn a_film_shows_whoever_talks(cx: &mut TestAppContext) {
 #[gpui::test]
 fn words_are_with_whoever_said_them(cx: &mut TestAppContext) {
     let (stage, cx, mut talk) = film(cx);
+    let bar = place("chat", cx);
     let said = |id: &str, text: &str| call::Event::Told { id: id.into(), phrase: call::Phrase { text: text.into(), ..Default::default() } };
     let past = |stage: &Entity<Stage>, cx: &mut VisualTestContext| stage.read_with(cx, |stage, _| stage.words.told());
     talk("ben", 3, cx);
@@ -804,6 +805,7 @@ fn words_are_with_whoever_said_them(cx: &mut TestAppContext) {
     };
     hear(&stage, cx);
     assert_eq!(past(&stage, cx)[3], "you: can you hear me");
+    assert_eq!(place("chat", cx), bar, "the bar held still");
     assert_eq!(place_of("words ", cx), None);
     click("missed", cx);
     assert!(place_of("missed that", cx).is_some());
@@ -998,7 +1000,20 @@ fn large_text_fits_in_the_smallest_window(cx: &mut TestAppContext) {
         stage.theme = theme::Style { text: Some(15.), ..Default::default() }.theme();
         stage.camera = Device::Off;
     });
+    happens(call::Event::ParticipantJoined { id: "ben".into(), name: "Ben".into(), host: false }, &stage, cx);
+    stage.update(cx, |stage, _| stage.invite = Some(Link::fresh("localhost:1")));
+    assert!(stage.read_with(cx, |stage, _| stage.hosting()));
     fits(cx, ["mic", "leave"]);
+    // As small as it gets with every word.
+    for text in [13., 15.] {
+        let width = px(text * 72.);
+        stage.update(cx, |stage, _| stage.theme = theme::Style { text: Some(text), ..Default::default() }.theme());
+        cx.simulate_resize(size(width, px(480.)));
+        assert!(place("mic", cx).x > px(0.) && place("leave", cx).x < width);
+        let (first, last) = (cx.debug_bounds("mic").unwrap(), cx.debug_bounds("leave").unwrap());
+        assert!(first.left() >= px(0.) && last.right() <= width, "{text} {first:?} {last:?}");
+    }
+    cx.simulate_resize(size(px(720.), px(480.)));
     stage.update(cx, |stage, _| stage.state = call::State::Waiting);
     fits(cx, ["paste", "enter"]);
 }

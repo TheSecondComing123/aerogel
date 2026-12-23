@@ -170,9 +170,9 @@ fn address(text: &str) -> Option<&str> {
 }
 
 impl Stage {
-    pub fn chat_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub fn chat_button(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let look = if self.chat.open { Look::Open } else { Look::Plain };
-        self.button("chat", icon::CHAT, "chat", look)
+        self.short("chat", icon::CHAT, "chat", look, window)
             .on_click(cx.listener(|this, _, window, cx| this.toggle_chat(window, cx)))
     }
 

@@ -1439,13 +1439,13 @@ impl Render for Stage {
             .children(self.hint(window))
             .children(self.switches(window, cx))
             .child(self.share_button(cx))
-            .children(self.everyone_button(cx))
+            .children(self.everyone_button(window, cx))
             .children(self.missed_button(window, cx))
-            .child(self.chat_button(cx))
+            .child(self.chat_button(window, cx))
             .children(self.invite_button(window, cx))
             .child(
                 self.button("leave", icon::LEAVE, "leave", Look::Leave)
-                    .ml(px(8.))
+                    .ml(px(16.))
                     .on_click(cx.listener(|this, _, _, _| this.call.leave())),
             );
         match theme.bar_at {
@@ -1764,6 +1764,14 @@ impl Stage {
             }))
     }
 
+    /// Only its picture, where the bar has no room for every word.
+    fn short(&self, id: &'static str, svg: &[u8], word: &'static str, look: Look, window: &Window) -> Stateful<Div> {
+        match self.in_call() && window.viewport_size().width < px(self.theme.text * 72.) {
+            true => self.button(id, svg, "", look).py(px(8.)).tooltip(tools::tip(word, &self.theme)),
+            false => self.button(id, svg, word, look),
+        }
+    }
+
     fn button(&self, id: &'static str, svg: &[u8], word: &'static str, look: Look) -> Stateful<Div> {
         let theme = &self.theme;
         let (words, picture) = match look {
@@ -1807,6 +1815,7 @@ impl Stage {
                         .child(div().invisible().font_weight(FontWeight(600.)).child(word))
                         .child(div().absolute().top_0().left_0().child(word)),
                 ),
+                _ if word.is_empty() => button,
                 _ => button.child(word),
             })
     }

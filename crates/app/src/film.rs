@@ -1,7 +1,7 @@
 //! A call cut like a film: whoever talks is large, and the others stand in front of them.
 use std::time::{Duration, Instant};
 
-use gpui::{Context, Div, IntoElement, MouseButton, MouseDownEvent, SharedString, div, prelude::*, px};
+use gpui::{Context, Div, IntoElement, MouseButton, MouseDownEvent, SharedString, Window, div, prelude::*, px};
 
 use crate::motion::Motion;
 use crate::notes::Notes;
@@ -135,10 +135,10 @@ impl Stage {
     }
 
     /// Shows the grid, in later calls too, until it is pressed again.
-    pub fn everyone_button(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+    pub fn everyone_button(&self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let look = if self.film { Look::Plain } else { Look::Open };
         (self.shares.is_empty() && self.tiles.len() > 1).then(|| {
-            self.button("everyone", icon::EVERYONE, "everyone", look).on_click(cx.listener(|this, _, _, cx| {
+            self.short("everyone", icon::EVERYONE, "everyone", look, window).on_click(cx.listener(|this, _, _, cx| {
                 this.set_film(!this.film, cx);
                 this.keep();
             }))

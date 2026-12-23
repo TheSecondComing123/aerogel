@@ -416,17 +416,21 @@ impl Stage {
         plates
     }
 
-    /// Opens what was said in the last two minutes. Only there once words have come, or go out.
+    /// Opens what was said in the last two minutes. There before anything was, so the bar holds still.
     pub fn missed_button(&self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        if !self.words.any() && !self.scribing {
+        if self.tiles.is_empty() {
             return None;
         }
         let look = if self.missing { Look::Open } else { Look::Plain };
-        let button = self.button("missed", icon::AGAIN, "missed that", look).on_click(cx.listener(|this, _, _, cx| {
-            this.missing = true;
-            this.missed.scroll_to_bottom();
-            cx.notify();
-        }));
+        let button = self.short("missed", icon::AGAIN, "missed that", look, window);
+        let button = match self.words.any() || self.scribing {
+            true => button.on_click(cx.listener(|this, _, _, cx| {
+                this.missing = true;
+                this.missed.scroll_to_bottom();
+                cx.notify();
+            })),
+            false => button.opacity(0.45).cursor_default(),
+        };
         let panel = self.missing.then(|| {
             let (spot, corner) = match self.theme.bar_at {
                 Edge::Bottom => (div().top(px(-6.)), Anchor::BottomLeft),
