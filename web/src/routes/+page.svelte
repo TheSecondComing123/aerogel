@@ -34,9 +34,10 @@
 	<main>
 		<Page class="hero" at="top"><Hero /></Page>
 		<Page class="pile-up" at="size"><Pile /></Page>
+		<Page class="scene link" at="guests"><Guests /></Page>
 		<Page class="meet" at="meetings" night><Meet /></Page>
 		<Page class="scene name"><Name /></Page>
-		<Page class="scene link" at="guests"><Guests /></Page>
+		<Page class="draw" at="drawing"><Draw /></Page>
 		<Page class="scene private" at="privacy">
 			<h2>nobody else can listen. not even us.</h2>
 			<p class="big">your call is locked before it leaves your device, and only the people in it can unlock it. there's no account, so there's no profile of you either.</p>
@@ -47,7 +48,6 @@
 				<Person who="ben" say="nope. it just passes the call along." look={[-0.9, 0.1]} pop s={0.8} i={2} right />
 			</div>
 		</Page>
-		<Page class="draw" at="drawing"><Draw /></Page>
 		<Page class="themes" at="themes" night><Themes /></Page>
 		<Page class="end" night><End /></Page>
 	</main>
