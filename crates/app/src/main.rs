@@ -756,6 +756,7 @@ impl Stage {
                 self.stir(cx);
             }
             call::Event::Unsaid(text) => self.chat.add(None, text, true, &self.theme, cx),
+            call::Event::Told { .. } => {}
             call::Event::VideoAdded { .. } => unreachable!("handled by the event loop"),
         }
         if self.shares.first().is_none_or(|share| share.frame.is_none()) {

@@ -60,6 +60,7 @@ fn main() {
             }
             call::Event::Sharing(sharing) => println!("sharing {sharing}"),
             call::Event::Said { id, text } => println!("said {id:?} {text:?}"),
+            call::Event::Told { id, phrase } => println!("told {id} {phrase:?}"),
             call::Event::Drawn(mark) => println!("drawn {mark:?}"),
             call::Event::Cut { by, on, cut } => println!("cut {by} {on:?} {cut:?}"),
             call::Event::Asked(by) => println!("asked {by}"),

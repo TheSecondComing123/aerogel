@@ -50,7 +50,7 @@ pub use draw::{COLORS, Cut, Look, Mark, Tool};
 pub use place::area as shared_area;
 use state::Input;
 pub use state::{Reason, State};
-use speech::Speech;
+pub use speech::Speech;
 use voice::{Voice, rms};
 pub use voice::STEPS as VOICE_STEPS;
 
@@ -112,10 +112,24 @@ pub enum Event {
     Us(String),
     /// What we wrote didn't get out.
     Unsaid(String),
+    /// Something someone said aloud, as their own Mac wrote it down.
+    Told { id: String, phrase: Phrase },
     /// Why we can't see or hear someone, or None once we can.
     Locked { id: String, lock: Option<Lock> },
     /// The answer to `Call::list_devices`.
     Devices { mics: Vec<Choice>, cameras: Vec<Choice>, speakers: Vec<Choice> },
+}
+
+/// A few words someone said, written down where they were said.
+#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct Phrase {
+    pub text: String,
+    /// Which of its words may be wrong, counted from 0.
+    #[serde(default)]
+    pub unsure: Vec<usize>,
+    /// Written down too long after it was said to be read along with.
+    #[serde(default)]
+    pub late: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -225,6 +239,11 @@ impl Call {
         self.commands.send(Command::Say(text)).ok();
     }
 
+    /// Sends what we just said aloud, as text, to everyone in the call.
+    pub fn tell(&self, phrase: Phrase) {
+        self.commands.send(Command::Tell(phrase)).ok();
+    }
+
     /// Draws on the screen `on` shares, to a point across and down it, from 0 to 1.
     pub fn draw(&self, on: String, look: Look, to: (f32, f32)) {
         self.commands.send(Command::Draw(on, look, to)).ok();
@@ -291,6 +310,7 @@ enum Command {
     Lock(bool),
     Remove(String),
     Say(String),
+    Tell(Phrase),
 }
 
 enum DeviceCommand {
@@ -806,6 +826,16 @@ async fn run(
                     tokio::spawn(say(room.local_participant(), text, tx.clone()));
                     continue;
                 }
+                Some(Command::Tell(phrase)) => {
+                    let us = room.local_participant();
+                    tokio::spawn(async move {
+                        let text = serde_json::to_string(&phrase).unwrap();
+                        if let Err(e) = us.send_text(&text, SendTextOptions::new_with_topic(WORDS)).await {
+                            eprintln!("tell: {e}");
+                        }
+                    });
+                    continue;
+                }
                 Some(Command::Draw(on, look, to)) => {
                     desk.draw(on, look, to);
                     continue;
@@ -981,7 +1011,7 @@ fn early(command: Option<Command>, join: &mut Join, devices: &mut Devices, web: 
             join.camera = on;
         }
         Some(Command::Device(command)) => devices.handle(command),
-        Some(Command::Draw(..) | Command::Lift | Command::Cut(..) | Command::Ask | Command::Again(..) | Command::Watch(..) | Command::WatchShares(_) | Command::Share(_) | Command::ShareOther | Command::Lock(_) | Command::Remove(_) | Command::Say(_)) => {}
+        Some(Command::Draw(..) | Command::Lift | Command::Cut(..) | Command::Ask | Command::Again(..) | Command::Watch(..) | Command::WatchShares(_) | Command::Share(_) | Command::ShareOther | Command::Lock(_) | Command::Remove(_) | Command::Say(_) | Command::Tell(_)) => {}
         Some(Command::Leave) | None => return false,
     }
     true
@@ -1121,9 +1151,9 @@ fn handle(
             })
             .ok();
         }
-        RoomEvent::TextStreamOpened { reader, topic, participant_identity } if topic == CHAT => {
+        RoomEvent::TextStreamOpened { reader, topic, participant_identity } if topic == CHAT || topic == WORDS => {
             if let Some(reader) = reader.take() {
-                tokio::spawn(hear(reader, participant_identity.to_string(), sealed, tx.clone()));
+                tokio::spawn(hear(reader, participant_identity.to_string(), sealed, topic == WORDS, tx.clone()));
             }
         }
         RoomEvent::ParticipantConnected(participant) => {
@@ -1197,6 +1227,9 @@ fn handle(
 /// What the chat's text streams are called, on the site too.
 const CHAT: &str = "chat";
 
+/// And what is said aloud and written down, which is not for the chat.
+const WORDS: &str = "words";
+
 /// The longest message, in UTF-16 units, as the site counts them.
 pub const LONGEST: usize = 500;
 
@@ -1211,7 +1244,7 @@ async fn say(us: LocalParticipant, text: String, tx: mpsc::UnboundedSender<Event
     tx.send(event).ok();
 }
 
-async fn hear(reader: TextStreamReader, id: String, sealed: bool, tx: mpsc::UnboundedSender<Event>) {
+async fn hear(reader: TextStreamReader, id: String, sealed: bool, spoken: bool, tx: mpsc::UnboundedSender<Event>) {
     let info = reader.info();
     // As with sound and video: unencrypted, it could be from anyone.
     if sealed && info.encryption_type == EncryptionType::None {
@@ -1222,6 +1255,10 @@ async fn hear(reader: TextStreamReader, id: String, sealed: bool, tx: mpsc::Unbo
         return eprintln!("chat from {id} is too long");
     }
     match reader.read_all().await {
+        Ok(text) if spoken => match serde_json::from_str::<Phrase>(&text) {
+            Ok(phrase) if !phrase.text.trim().is_empty() => drop(tx.send(Event::Told { id, phrase })),
+            _ => eprintln!("words from {id} make no sense"),
+        },
         Ok(text) if text.encode_utf16().count() <= LONGEST && !text.trim().is_empty() => {
             tx.send(Event::Said { id: Some(id), text }).ok();
         }

@@ -1,7 +1,8 @@
 // Headless fake guests for tile tests: each joins the room and publishes a moving test
 // pattern over H.264. With --talk they also take turns talking for 1 s, more or less; run whatever
 // listens with AEROGEL_NO_AUDIO=1 or it is audible. --talk=4000 makes it 4 s.
-// Usage: cargo run -p call --release --example guests -- <count> [width height] [room] [prefix] [--talk[=ms]]
+// With --words each also sends what it "said" as text when its turn ends, as a Mac that writes it down would.
+// Usage: cargo run -p call --release --example guests -- <count> [width height] [room] [prefix] [--talk[=ms]] [--words]
 // Identities are <prefix>-<i>, guest by default; a second process needs another prefix.
 // Width 0 joins with no camera and prints when others publish, mute or unmute a track.
 // Guests never open an audio device, so nothing here makes sound.
@@ -27,11 +28,20 @@ const NAMES: [&str; 9] = [
     "Maya", "Theo", "Priya", "Jonas", "Ines", "Kofi", "Lena", "Noor", "Robin",
 ];
 
+/// As `call::Phrase` goes over the wire.
+const SAID: [&str; 4] = [
+    r#"{"text":"we cut the picture too often, four seconds feels calmer."}"#,
+    r#"{"text":"can you send me the link again?"}"#,
+    r#"{"text":"let's move the review to thursday so korea can make it.","unsure":[7]}"#,
+    r#"{"text":"the server only knows how many people are waiting, never their names."}"#,
+];
+
 #[tokio::main]
 async fn main() {
     let (flags, args): (Vec<String>, Vec<String>) =
         std::env::args().skip(1).partition(|arg| arg.starts_with("--"));
     let talk = flags.iter().find_map(|flag| flag.strip_prefix("--talk"));
+    let words = flags.iter().any(|flag| flag == "--words");
     let turn = talk.map(|ms| ms.strip_prefix('=').map_or(1000, |ms| ms.parse().unwrap()));
     let count: usize = args.first().map_or(1, |n| n.parse().unwrap());
     let width: u32 = args.get(1).map_or(640, |n| n.parse().unwrap());
@@ -49,7 +59,7 @@ async fn main() {
             height,
             i,
             quitting.clone(),
-            turn.map(|turn| (count, turn)),
+            turn.map(|turn| (count, turn, words)),
         )));
     }
     tokio::spawn(async move {
@@ -68,7 +78,7 @@ async fn guest(
     height: u32,
     seed: usize,
     mut quit: tokio::sync::watch::Receiver<()>,
-    talkers: Option<(usize, usize)>,
+    talkers: Option<(usize, usize, bool)>,
 ) {
     let token = AccessToken::with_api_key("devkey", "secret")
         .with_identity(&identity)
@@ -126,7 +136,7 @@ async fn guest(
         .await
         .expect("publish");
 
-    if let Some((count, turn)) = talkers {
+    if let Some((count, turn, words)) = talkers {
         let source = NativeAudioSource::new(AudioSourceOptions::default(), 48000, 1, 100);
         let track =
             LocalAudioTrack::create_audio_track("mic", RtcAudioSource::Native(source.clone()));
@@ -138,7 +148,7 @@ async fn guest(
             .publish_track(LocalTrack::Audio(track), options)
             .await
             .expect("publish mic");
-        tokio::spawn(talk(identity, source, seed, count, turn));
+        tokio::spawn(talk(identity, source, seed, count, turn, words.then(|| room.local_participant())));
     }
 
     let mut frame = VideoFrame::new(
@@ -172,7 +182,7 @@ async fn guest(
 
 /// Guests take turns: `turn` ms of a vowel, then 1.5 s of quiet before the next one. Each later guest
 /// is 8 dB quieter, so their steps differ.
-async fn talk(identity: String, source: NativeAudioSource, seed: usize, count: usize, turn: usize) {
+async fn talk(identity: String, source: NativeAudioSource, seed: usize, count: usize, turn: usize, words: Option<LocalParticipant>) {
     const FRAME: usize = 480;
     let amplitude = 0.9 * 10f64.powf(-0.4 * (seed % 4) as f64);
     let mut voice = vowel::vowel(48000).into_iter().cycle();
@@ -185,6 +195,10 @@ async fn talk(identity: String, source: NativeAudioSource, seed: usize, count: u
             let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis();
             println!("{now} {identity} {}", if talking { "talks" } else { "stops" });
             was_talking = talking;
+            if let Some(us) = words.as_ref().filter(|_| !talking) {
+                let phrase = SAID[(n / 7 + seed) % SAID.len()];
+                us.send_text(phrase, livekit::data_stream::api::SendTextOptions::new_with_topic("words")).await.ok();
+            }
         }
         let mut frame = AudioFrame::new(48000, 1, FRAME as u32);
         if talking {
