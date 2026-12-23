@@ -97,6 +97,12 @@ impl Motion {
         Bounds::new(point(x, y), size(w, h))
     }
 
+    /// Where it is heading.
+    pub fn goal(&self) -> Bounds<Pixels> {
+        let [x, y, w, h, _] = self.to.map(px);
+        Bounds::new(point(x, y), size(w, h))
+    }
+
     pub fn opacity(&self) -> f32 {
         self.now[4].position
     }

@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use call::Reason;
-use gpui::{Bounds, Div, Image, ImageFormat, Pixels, Point, Rgba, canvas, div, fill, img, point, prelude::*, px, rgb, size};
+use gpui::{Bounds, Div, Image, ImageFormat, Pixels, Point, Rgba, Size, Window, canvas, div, fill, img, point, prelude::*, px, rgb, size};
 
 use crate::Theme;
 
@@ -42,7 +42,7 @@ pub fn picture(reason: Option<&Reason>, theme: &Theme) -> Div {
     };
     let theirs = block("#fff", "#eaf3fb", &hex(between(theme.accent, theme.tints[0])), still);
     let svg = format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 740 510"><clipPath id="big"><rect width="592" height="400" rx="10"/></clipPath><clipPath id="small"><rect x="378" y="220" width="316" height="246" rx="10"/></clipPath><mask id="gap" maskUnits="userSpaceOnUse" width="740" height="510"><rect width="740" height="510" fill="#fff"/>{gap}</mask><g mask="url(#gap)"><g clip-path="url(#big)"><rect width="592" height="400" fill="{big}"/><svg width="592" height="400" viewBox="70 190 1214 820">{theirs}<g fill="#121820"><ellipse cx="515" cy="528" rx="215" ry="58"/><path d="M369 253 382 519A133 36 0 0 0 648 519L661 253Z" fill="#f08a72"/><path d="M369 253 379 464A136 36 0 0 0 651 464L661 253Z"/><ellipse cx="515" cy="253" rx="146" ry="36" fill="#2b3846"/></g></svg></g></g>{ours}</svg>"##
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 740 510"><clipPath id="big"><rect width="592" height="400" rx="10"/></clipPath><clipPath id="small"><rect x="378" y="220" width="316" height="246" rx="10"/></clipPath><mask id="gap" maskUnits="userSpaceOnUse" width="740" height="510"><rect width="740" height="510" fill="#fff"/>{gap}</mask><g mask="url(#gap)"><g clip-path="url(#big)"><rect width="592" height="400" fill="{big}"/><svg width="592" height="400" viewBox="70 190 1214 820">{theirs}{HAT}</svg></g></g>{ours}</svg>"##
     );
     let (width, height) = (WHOLE.width.as_f32(), WHOLE.height.as_f32());
     div()
@@ -66,6 +66,8 @@ pub fn picture(reason: Option<&Reason>, theme: &Theme) -> Div {
         })
 }
 
+const HAT: &str = r##"<g fill="#121820"><ellipse cx="515" cy="528" rx="215" ry="58"/><path d="M369 253 382 519A133 36 0 0 0 648 519L661 253Z" fill="#f08a72"/><path d="M369 253 379 464A136 36 0 0 0 651 464L661 253Z"/><ellipse cx="515" cy="253" rx="146" ry="36" fill="#2b3846"/></g>"##;
+
 const EYES: &str = r##"<g fill="#121820"><rect x="416" y="664" width="72" height="142" rx="36"/><rect x="572" y="664" width="72" height="142" rx="36"/></g>"##;
 
 /// Both blocks' eyes, on `gaze`, a place in the window. Without one they look ahead, as in `EYES`.
@@ -73,9 +75,7 @@ pub fn eyes(gaze: Option<Point<Pixels>>) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |picture, _, window, _| {
-            for eye in looking(picture, gaze) {
-                window.paint_quad(fill(eye, rgb(0x121820)).corner_radii(eye.size.width / 2.));
-            }
+            looking(picture, gaze).into_iter().for_each(|eye| paint(eye, window));
         },
     )
     .absolute()
@@ -84,23 +84,55 @@ pub fn eyes(gaze: Option<Point<Pixels>>) -> impl IntoElement {
     .size_full()
 }
 
+fn paint(eye: Bounds<Pixels>, window: &mut Window) {
+    window.paint_quad(fill(eye, rgb(0x121820)).corner_radii(eye.size.width / 2.));
+}
+
+/// Someone with their camera off: a block of `color`, `height` high without the hat that whoever
+/// started the call has on. The eyes go `toward` something, each way from -1 to 1. The site draws
+/// the same, web/src/lib/Block.svelte.
+pub fn person(color: Rgba, hat: bool, height: f32, toward: Point<f32>, theme: &Theme) -> Div {
+    let unit = height / 730.;
+    let top = if hat { 200. } else { 470. };
+    let (tall, hat) = (1200. - top, if hat { HAT } else { "" });
+    let block = figure(color, theme.tints[0], "");
+    let svg = format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="680" height="{tall}" viewBox="180 {top} 680 {tall}">{block}{hat}</svg>"##);
+    let eyes = canvas(
+        |_, _, _| {},
+        move |place, _, window, _| {
+            let face = place.origin + point(px(270. * unit), px((735. - top) * unit));
+            pair(face, unit, toward).into_iter().for_each(|eye| paint(eye, window));
+        },
+    );
+    div()
+        .relative()
+        .flex_none()
+        .w(px(680. * unit))
+        .h(px(tall * unit))
+        .child(img(Arc::new(Image::from_bytes(ImageFormat::SVG, svg.into_bytes()))).size_full())
+        .child(eyes.absolute().top_0().left_0().size_full())
+}
+
+/// Which way to look at something `away`, and how far: less when it's close.
+pub fn toward(away: Point<Pixels>) -> Point<f32> {
+    let far = f32::from(away.x).hypot(away.y.into()) + 80.;
+    point(f32::from(away.x) / far, f32::from(away.y) / far)
+}
+
+/// The eyes of a face with its middle at `face`.
+fn pair(face: Point<Pixels>, unit: f32, toward: Point<f32>) -> [Bounds<Pixels>; 2] {
+    [-78., 78.].map(|side| {
+        let middle = face + point(px((toward.x * 90. + side) * unit), px(toward.y * 45. * unit));
+        Bounds::centered_at(middle, size(px(72. * unit), px(142. * unit)))
+    })
+}
+
 fn looking(picture: Bounds<Pixels>, gaze: Option<Point<Pixels>>) -> [Bounds<Pixels>; 4] {
     // The middle of each face, and the size of its block's units in the picture.
     let faces = [(point(px(74.1), px(106.3)), 0.195), (point(px(217.8), px(143.)), 0.136)];
     let pairs = faces.map(|(face, unit)| {
         let face = picture.origin + face;
-        let toward = match gaze {
-            Some(gaze) => {
-                let away = gaze - face;
-                let far = f32::from(away.x).hypot(away.y.into()) + 80.;
-                point(f32::from(away.x) / far, f32::from(away.y) / far)
-            }
-            None => point(80. / 90., 0.),
-        };
-        [-78., 78.].map(|side| {
-            let middle = face + point(px((toward.x * 90. + side) * unit), px(toward.y * 45. * unit));
-            Bounds::centered_at(middle, size(px(72. * unit), px(142. * unit)))
-        })
+        pair(face, unit, gaze.map_or(point(80. / 90., 0.), |gaze| toward(gaze - face)))
     });
     let [[a, b], [c, d]] = pairs;
     [a, b, c, d]

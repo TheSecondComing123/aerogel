@@ -280,7 +280,7 @@ mod tests {
             }
             for i in 0..=theme.others.len() {
                 let color = theme.person(i);
-                let (name_on, block_on) = (contrast(theme.dark, color), contrast(color, theme.tints[0]));
+                let (name_on, block_on) = (contrast(theme.dark, color), contrast(color, theme.tints[0]).min(contrast(color, theme.base)));
                 assert!(name_on >= 7. && block_on >= 4.5, "{name}: person {i} is {name_on} and {block_on}");
             }
         }

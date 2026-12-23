@@ -49,7 +49,7 @@ fn call(muted: bool, cx: &mut TestAppContext) -> (Entity<Stage>, &mut VisualTest
     let (stage, cx) = door(cx);
     stage.update(cx, |stage, cx| {
         stage.apply(call::Event::State(call::State::Connected), cx);
-        stage.apply(call::Event::ParticipantJoined { id: "ana".into(), name: "Ana".into() }, cx);
+        stage.apply(call::Event::ParticipantJoined { id: "ana".into(), name: "Ana".into(), host: false }, cx);
         if muted {
             stage.toggle_mic();
         }
@@ -483,7 +483,7 @@ fn alone_there_is_a_link_to_send(cx: &mut TestAppContext) {
         place("chat", cx);
         cx.debug_bounds("alone").is_some()
     };
-    let ana = || Event::ParticipantJoined { id: "ana".into(), name: "Ana".into() };
+    let ana = || Event::ParticipantJoined { id: "ana".into(), name: "Ana".into(), host: false };
     happens(Event::State(State::Connected), &stage, cx);
     assert!(!shown(cx), "someone may be here");
     happens(Event::Shut(false), &stage, cx);
@@ -549,7 +549,7 @@ fn only_newcomers_are_greeted(cx: &mut TestAppContext) {
     let (stage, cx) = door(cx);
     let new = |id: &str, cx: &mut VisualTestContext| {
         let new = stage.read_with(cx, |stage, _| stage.newcomer(id));
-        happens(Event::ParticipantJoined { id: id.into(), name: String::new() }, &stage, cx);
+        happens(Event::ParticipantJoined { id: id.into(), name: String::new(), host: false }, &stage, cx);
         new
     };
     happens(Event::State(State::Connected), &stage, cx);
@@ -660,11 +660,35 @@ fn closing_the_window_asks_before_it_ends_a_call(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn everyone_looks_at_whoever_talks(cx: &mut TestAppContext) {
+    let (stage, cx) = call(false, cx);
+    happens(call::Event::ParticipantJoined { id: "ben".into(), name: "Ben".into(), host: true }, &stage, cx);
+    // Ana, Ben and us, from left to right.
+    let ways = |cx: &mut VisualTestContext| {
+        stage.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        stage.read_with(cx, |stage, _| {
+            stage.tiles.iter().chain([&stage.me]).map(|tile| tile.eyes.unwrap().goal().origin.x.as_f32().signum()).collect::<Vec<_>>()
+        })
+    };
+    let talks = |id: &str, step, cx: &mut VisualTestContext| happens(call::Event::Voice { id: id.into(), step }, &stage, cx);
+    talks("ben", TALKING, cx);
+    let at_ben = ways(cx);
+    talks("ana", TALKING, cx);
+    assert_eq!(ways(cx), at_ben, "Ben isn't done");
+    talks("ben", 0, cx);
+    assert_ne!(ways(cx), at_ben);
+    let at_ana = ways(cx);
+    talks("ana", 0, cx);
+    assert_eq!(ways(cx), at_ana, "nobody talks, so nobody turns");
+}
+
+#[gpui::test]
 fn whoever_talks_has_a_tile(cx: &mut TestAppContext) {
     let (stage, cx) = call(false, cx);
     let first = |cx: &mut VisualTestContext| stage.read_with(cx, |stage, _| stage.tiles[..stage.shown()].iter().map(|tile| tile.id.clone()).collect::<Vec<_>>());
     for i in 1..=9 {
-        happens(call::Event::ParticipantJoined { id: i.to_string(), name: i.to_string() }, &stage, cx);
+        happens(call::Event::ParticipantJoined { id: i.to_string(), name: i.to_string(), host: false }, &stage, cx);
     }
     let talks = |id: &str, cx: &mut VisualTestContext| happens(call::Event::Voice { id: id.into(), step: TALKING }, &stage, cx);
     talks("7", cx);
@@ -717,7 +741,7 @@ fn home_keeps_the_way_back_to_calls(cx: &mut TestAppContext) {
             stage.invite = Some(link.clone());
         });
         happens(Event::State(State::Connected), &stage, cx);
-        happens(Event::ParticipantJoined { id: "ana".into(), name: "Ana".into() }, &stage, cx);
+        happens(Event::ParticipantJoined { id: "ana".into(), name: "Ana".into(), host: false }, &stage, cx);
         happens(Event::State(State::Ended(call::Reason::HungUp)), &stage, cx);
     }
     home(cx);

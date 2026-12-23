@@ -227,6 +227,8 @@ struct Stage {
     corner: layout::Corner,
     /// The space last laid out in and the gap between tiles.
     room: (Size<Pixels>, Pixels),
+    /// Who talked last. Those with the camera off look at them.
+    heard: Option<String>,
     /// When tiles were last moved, while any are moving.
     moved: Option<Instant>,
     launched: Instant,
@@ -263,6 +265,8 @@ struct Tile {
     missing: bool,
     /// Why we can't see or hear them.
     lock: Option<call::Lock>,
+    /// They started the call.
+    host: bool,
     /// It is what they share, not them.
     screen: bool,
     /// The camera track subscribed, if any.
@@ -274,6 +278,8 @@ struct Tile {
     frame: Option<CFRetained<CVPixelBuffer>>,
     /// None until first laid out.
     motion: Option<Motion>,
+    /// Where the eyes go with the camera off, in hundredths.
+    eyes: Option<Motion>,
 }
 
 impl Stage {
@@ -416,6 +422,7 @@ impl Stage {
             grab: None,
             corner: layout::Corner::BOTTOM_RIGHT,
             room: Default::default(),
+            heard: None,
             moved: None,
             launched,
             background: theme.appearance(),
@@ -603,10 +610,11 @@ impl Stage {
                 self.state = state;
                 self.stir(cx);
             }
-            call::Event::ParticipantJoined { id, name } => {
+            call::Event::ParticipantJoined { id, name, host } => {
                 self.keep_recent(&name);
                 let tile = self.tile(&id);
                 tile.missing = false;
+                tile.host = host;
                 if !name.is_empty() {
                     tile.name = name;
                 }
@@ -782,6 +790,8 @@ impl Stage {
         self.me.frame = None;
         self.me.voice = 0;
         self.me.motion = None;
+        self.me.eyes = None;
+        self.heard = None;
     }
 
     /// How many of the others have a tile.
@@ -875,7 +885,24 @@ impl Stage {
                 motion.go(slot);
             }
         }
+        self.watch_talker(shown);
         self.advance(jump)
+    }
+
+    /// Turns everyone's eyes to whoever talks. Theirs go straight ahead.
+    fn watch_talker(&mut self, shown: usize) {
+        let everyone = || self.tiles[..shown].iter().chain([&self.me]);
+        let talks = |tile: &&Tile| tile.voice >= TALKING;
+        if !everyone().filter(talks).any(|tile| self.heard.as_ref() == Some(&tile.id)) {
+            self.heard = everyone().find(talks).map(|tile| tile.id.clone()).or(self.heard.take());
+        }
+        let middle = |tile: &Tile| tile.motion.map(|motion| motion.goal().center());
+        let talker = everyone().find(|tile| self.heard.as_ref() == Some(&tile.id)).and_then(middle);
+        for tile in self.tiles[..shown].iter_mut().chain([&mut self.me]) {
+            let away = talker.zip(middle(tile)).map_or(Point::default(), |(talker, own)| talker - own);
+            let toward = Bounds::new(ended::toward(away).map(|way| px(way * 100.)), Size::default());
+            tile.eyes.get_or_insert_with(|| Motion::at(toward)).go(toward);
+        }
     }
 
     /// Moves every tile on by the time since the last frame. Returns whether any are still moving.
@@ -885,7 +912,7 @@ impl Stage {
         let mut moving = false;
         let tiles = self.tiles.iter_mut().chain(&mut self.shares);
         let tiles = tiles.chain(&mut self.leaving).chain([&mut self.me]);
-        for motion in tiles.filter_map(|tile| tile.motion.as_mut()) {
+        for motion in tiles.flat_map(|tile| tile.motion.iter_mut().chain(&mut tile.eyes)) {
             if jump {
                 motion.jump();
             }
@@ -1384,10 +1411,10 @@ impl Stage {
         let voice = if mic_off { 0 } else { tile.voice };
         let loudness = voice as f32 / call::VOICE_STEPS as f32;
         let camera_off = if mine { self.camera != Device::On } else { tile.camera_off };
-        // Without a picture the name takes its place.
+        // Without a picture there is a block, with the name in large letters under it.
         let large = camera_off && tile.frame.is_none() && tile.lock.is_none();
         let letters = match large {
-            true => (f32::from(bounds.size.height) / 6.).clamp(theme.name, 56.),
+            true => (f32::from(bounds.size.height) / 9.).clamp(theme.name, 48.),
             false => theme.name,
         };
         let rest = if large && letters > theme.name { theme.light } else { theme.weight };
@@ -1462,7 +1489,25 @@ impl Stage {
             )
         }));
         match large {
-            true => cell.child(div().absolute().inset_0().px(px(8.)).flex().items_center().justify_center().child(label)),
+            true => {
+                let host = if mine { self.invite.as_ref().is_some_and(|link| link.secret.is_some()) } else { tile.host };
+                let height = f32::from((bounds.size.height * 0.42).min(bounds.size.width * 0.5));
+                // The small windows aren't laid out here.
+                let eyes = tile.eyes.filter(|_| !self.folded).map_or(Point::default(), |eyes| eyes.bounds().origin.map(|way| f32::from(way) / 100.));
+                cell.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .px(px(8.))
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(letters * 0.3))
+                        .child(ended::person(color, host, height, eyes, theme))
+                        .child(label),
+                )
+            }
             false => cell.child(label),
         }
     }
