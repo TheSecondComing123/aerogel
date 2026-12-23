@@ -35,14 +35,6 @@
 		<Page class="hero" at="top"><Hero /></Page>
 		<Page class="pile-up" at="size"><Pile /></Page>
 		<Page class="meet" at="meetings" night><Meet /></Page>
-		<Page class="scene cams">
-			<h2>camera off? you're still in the room.</h2>
-			<p class="big">turn it on and people see you, like any call. leave it off and you're a block that looks at whoever is talking, not a gray circle with your initials.</p>
-			<div class="cast">
-				<Person who="ben" follow say="my hair's a mess." pop s={0.72} i={0} />
-				<Person who="priya" follow say="we can't tell." pop s={1} i={1} />
-			</div>
-		</Page>
 		<Page class="scene name"><Name /></Page>
 		<Page class="scene link" at="guests"><Guests /></Page>
 		<Page class="scene private" at="privacy">
@@ -208,10 +200,6 @@
 		padding-bottom: 0;
 	}
 
-	:global(.pg.cams) {
-		background: var(--ana);
-	}
-
 	:global(.pg.private) {
 		background: var(--you);
 	}
@@ -227,10 +215,6 @@
 	}
 
 	@media (max-width: 760px) {
-		:global(.pg.cams) .cast {
-			--u: min(44svh, 51vw);
-		}
-
 		:global(.pg.private) .cast {
 			/* As wide as the page, each in front of the side of the one before. */
 			--u: min(44svh, 50vw);

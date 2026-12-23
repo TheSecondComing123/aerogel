@@ -16,9 +16,11 @@
 </script>
 
 <h2>you always know who's talking.</h2>
-<p class="big">their name gets bolder while they speak. you'll notice it without looking for it.</p>
+<p class="big">their name gets bolder while they speak. with your camera off, you're a block that looks at them, not a gray circle.</p>
 <!-- It gets heavy when she starts talking and stays heavy until she stops. -->
 <div class={['giant', { loud }]} aria-hidden="true">priya</div>
+<!-- Says his line first, but stands in front of her. -->
+<div class="ben"><Person who="ben" follow look={loud ? [0.9, -0.45] : undefined} say="my hair's a mess." pop /></div>
 <button
 	class={['stand', { loud }]}
 	aria-label="hold to make priya talk"
@@ -30,14 +32,15 @@
 	onkeyup={release}
 	onblur={release}
 >
-	<Person who="priya" say="press and hold me." look={[-0.9, 0.5]} pop />
+	<Person who="priya" say="we can't tell. press and hold me." look={[-0.9, 0.5]} pop i={1} />
 </button>
 
 <style>
 	:global(.pg.scene.name) {
+		--tall: min(56svh, 36vw);
 		/* Room for her name. */
-		padding-bottom: 21vw;
-		background: var(--ben);
+		padding-bottom: 19.5vw;
+		background: var(--ana);
 		user-select: none;
 		-webkit-user-select: none;
 	}
@@ -46,7 +49,7 @@
 		position: absolute;
 		left: var(--x);
 		bottom: 0.17em;
-		font-size: 21vw;
+		font-size: 19.5vw;
 		font-weight: 230;
 		line-height: 0.8;
 		letter-spacing: -0.04em;
@@ -59,12 +62,25 @@
 		font-weight: 860;
 	}
 
-	.stand {
+	.stand,
+	.ben {
 		position: absolute;
 		right: 3vw;
 		bottom: 0;
+		height: var(--tall);
+	}
+
+	/* Between her name at its boldest and her eyes. */
+	.ben {
+		--bub: 150px;
+		z-index: 1;
+		right: calc(3vw + var(--tall) * 0.87);
+		height: calc(var(--tall) * 0.45);
+		pointer-events: none;
+	}
+
+	.stand {
 		display: block;
-		height: min(56svh, 36vw);
 		padding: 0;
 		border-radius: 0;
 	}
@@ -82,17 +98,18 @@
 		:global(.pg.scene.name) {
 			--tall: min(40svh, 74vw);
 			/* Room for her and what she says. */
-			padding-bottom: calc(var(--tall) + 100px);
+			padding-bottom: calc(var(--tall) + 126px);
+		}
+
+		.ben {
+			--bub: 112px;
+			right: calc(3vw + var(--tall) * 0.8);
 		}
 
 		.giant {
 			position: static;
 			margin-top: max(14px, 30svh - 239px);
 			font-size: 30vw;
-		}
-
-		.stand {
-			height: var(--tall);
 		}
 	}
 </style>
