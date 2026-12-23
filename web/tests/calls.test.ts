@@ -537,7 +537,7 @@ test('whoever starts a call in the browser can lock it and remove people', async
 	assert.equal(await ben.locator('button.name').count(), 0, 'nor anyone to remove');
 
 	await click(ana, 'invite');
-	await click(ana, 'lock the call');
+	await ana.locator('.rows button', { hasText: 'lock the call' }).click();
 	await ben.locator('.bar button', { hasText: 'locked' }).waitFor();
 	const eve = await open(link(room));
 	await eve.fill('#name', 'Eve');
@@ -583,6 +583,25 @@ test('whoever starts a call in the browser can lock it and remove people', async
 	await ana.keyboard.press('Enter');
 	await ana.locator('.bar button', { hasText: 'locked' }).waitFor();
 	await Promise.all([ana, ben, eve].map((page) => page.context().close()));
+});
+
+test('whoever starts a call takes its lock with them', async () => {
+	const secret = randomBytes(16).toString('hex');
+	const url = link(createHash('sha256').update(secret).digest('hex').slice(0, 20));
+	const { room } = /r\/(?<room>\w+)/.exec(url)!.groups!;
+	const ana = await open(url);
+	await ana.evaluate((kept) => localStorage.setItem('hosted', JSON.stringify([kept])), [room, secret]);
+	await ana.reload();
+	await ana.fill('#name', 'Ana');
+	await ana.keyboard.press('Enter');
+	const ben = await join(url, 'Ben');
+	await click(ana, 'invite');
+	await ana.locator('.rows button', { hasText: 'lock the call' }).click();
+	await ana.keyboard.press('Escape');
+	await ben.locator('.bar button', { hasText: 'locked' }).waitFor();
+	await click(ana, 'leave');
+	await ben.locator('.bar button', { hasText: 'locked' }).waitFor({ state: 'detached' });
+	await Promise.all([ana, ben].map((page) => page.context().close()));
 });
 
 test('a call starts from the front page, and another once it is over', async () => {

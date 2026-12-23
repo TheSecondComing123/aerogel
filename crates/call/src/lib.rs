@@ -857,7 +857,14 @@ async fn run(
                 Some(Command::Leave) | None => {
                     // ponytail: close can await many tasks during a reconnect; bounded so
                     // leaving always finishes.
-                    tokio::time::timeout(Duration::from_secs(5), room.close()).await.ok();
+                    let unlock = async {
+                        // Nobody else can. Someone we removed would walk back in, though.
+                        let stuck = rules.locked && rules.removed.is_empty() && !room.remote_participants().is_empty();
+                        if let Some((site, secret)) = host.as_ref().filter(|_| stuck) {
+                            ask::lock(site, secret, false).await.map_err(|e| eprintln!("host: {e}")).ok();
+                        }
+                    };
+                    tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(unlock, room.close()) }).await.ok();
                     Input::Left
                 }
             },

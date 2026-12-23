@@ -246,7 +246,8 @@ export class Call {
 			const response = await fetch('/api/host', {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ host: this.#secret, ...what })
+				body: JSON.stringify({ host: this.#secret, ...what }),
+				keepalive: true
 			});
 			if (!response.ok) throw new Error(`host: ${response.status}`);
 		} catch (e) {
@@ -759,7 +760,14 @@ export class Call {
 	}
 
 	leave() {
+		this.#unlock();
 		this.#room?.disconnect();
+	}
+
+	/** Nobody else can once we are gone. Someone we removed would walk back in, though. */
+	#unlock() {
+		const { locked, removed } = readDoor(this.#room?.metadata);
+		if (this.stage.at === 'call' && this.hosting && locked && !removed.length && this.others.length) this.lock(false);
 	}
 
 	/** Back to the start, with the camera on again. */
@@ -772,6 +780,7 @@ export class Call {
 	/** The page is going away. */
 	close() {
 		this.#gone = true;
+		this.#unlock();
 		this.#room?.disconnect();
 		this.#stop();
 	}
