@@ -21,7 +21,7 @@ The world's fastest and lightest video call platform. Open it and you're in: no 
 
 It leaves out whiteboards and recording.
 
-On an M5 MacBook the window is drawn about 0.16 seconds after launch, and a call on a local server connects about 0.35 seconds after you press join.
+On an M5 MacBook the window is on screen 0.23 seconds after you open the app (FaceTime takes 0.64; `scripts/bench.swift` measures both), and a call on a local server connects about 0.35 seconds after you press join.
 
 Under the hood: a Rust client built on GPUI, media through LiveKit, and a small SvelteKit site for guests. Licensed under GPL-3.0.
 
