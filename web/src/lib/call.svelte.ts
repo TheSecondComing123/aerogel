@@ -174,7 +174,7 @@ export class Call {
 	/** Who shares theirs. Only one is shown; two people can start at the same moment. */
 	readonly sharer = $derived(this.others.find((person) => person.screen));
 	readonly canShare = !!navigator.mediaDevices?.getDisplayMedia;
-	/** What people wrote. It lasts as long as the call does. */
+	/** What people wrote. It is still here when we come back. */
 	messages = $state.raw<Message[]>([]);
 	/** How many there were, with those we no longer keep. */
 	written = $state(0);
@@ -832,7 +832,5 @@ export class Call {
 		this.others = [];
 		this.met = false;
 		this.aloneClosed = false;
-		this.messages = [];
-		this.written = 0;
 	}
 }

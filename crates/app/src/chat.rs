@@ -1,4 +1,4 @@
-//! What people write during a call. It lasts as long as the call does.
+//! What people write during a call. It is still here when we come back to the same one.
 use std::time::{Duration, Instant};
 
 use gpui::{App, Canvas, Context, Div, Entity, FontWeight, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Rgba, ScrollHandle, SharedString, Window, canvas, div, prelude::*, px};
@@ -27,6 +27,8 @@ struct Message {
 }
 
 pub struct Chat {
+    /// The room it is from.
+    room: Option<String>,
     messages: Vec<Message>,
     field: Entity<Field>,
     open: bool,
@@ -46,6 +48,7 @@ pub struct Chat {
 impl Chat {
     pub fn new(cx: &mut Context<Stage>) -> Self {
         Self {
+            room: None,
             messages: Vec::new(),
             field: cx.new(|cx| Field::new(String::new(), call::LONGEST, cx)),
             open: false,
@@ -58,11 +61,21 @@ impl Chat {
         }
     }
 
-    pub fn clear(&mut self, cx: &mut Context<Stage>) {
+    /// We are about to enter `room`.
+    pub fn enter(&mut self, room: &str, cx: &mut Context<Stage>) {
+        if self.room.as_deref() == Some(room) {
+            return;
+        }
+        self.room = Some(room.into());
         self.messages.drain(..).filter_map(|message| message.math).for_each(|math| math.drop(cx));
         // Meant for the people in that call.
         self.field.update(cx, |field, _| field.take());
-        (self.open, self.unread, self.pulled, self.slide) = (false, 0, None, Fade::still(0.));
+        self.unread = 0;
+    }
+
+    /// Out of the way, once the call is over.
+    pub fn shut(&mut self) {
+        (self.open, self.pulled, self.slide) = (false, None, Fade::still(0.));
     }
 
     /// `from` is their id and name.

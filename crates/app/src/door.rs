@@ -141,6 +141,7 @@ impl Stage {
             key: Some(link.key.clone()),
         };
         remember(&name);
+        self.chat.enter(&link.room, cx);
         link.remember();
         window.focus(&self.focus.clone(), cx);
         self.join.entry = Some(entry.clone());

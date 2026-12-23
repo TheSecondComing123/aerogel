@@ -757,7 +757,7 @@ impl Stage {
         self.met = false;
         self.alone = Fade::still(0.);
         self.alone_closed = false;
-        self.chat.clear(cx);
+        self.chat.shut();
         self.tiles.clear();
         self.shares.clear();
         self.sharing = false;

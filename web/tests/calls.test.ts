@@ -81,10 +81,10 @@ test('the chat takes the keyboard every time it is opened', async () => {
 	for (let i = 0; i < 2; i++) {
 		await click(page, 'chat');
 		assert.equal(await type(page, 'a b'), false);
-		assert.equal(await draft(page), 'a b');
+		assert.equal(await draft(page), all, 'kept while we were away');
 		await click(page, 'chat');
 		await click(page, 'chat');
-		assert.equal(await draft(page), 'a b', 'kept while it was closed');
+		assert.equal(await draft(page), all, 'kept while it was closed');
 		await click(page, 'leave');
 		await click(page, 'rejoin');
 		await says(page, 'mute');

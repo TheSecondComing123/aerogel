@@ -633,6 +633,36 @@ fn messages_are_counted_until_the_chat_opens(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_chat_is_still_there_after_coming_back(cx: &mut TestAppContext) {
+    let (stage, cx) = call(false, cx);
+    stage.update(cx, |stage, cx| {
+        stage.chat.enter("a", cx);
+        stage.apply(call::Event::Said { id: Some("ana".into()), text: "hi".into() }, cx);
+        stage.apply(call::Event::State(call::State::Ended(call::Reason::HungUp)), cx);
+        stage.chat.enter("a", cx);
+        assert_eq!(stage.chat.unread, 1);
+        stage.chat.enter("b", cx);
+        assert_eq!(stage.chat.unread, 0);
+    });
+}
+
+#[gpui::test]
+fn whoever_talks_has_a_tile(cx: &mut TestAppContext) {
+    let (stage, cx) = call(false, cx);
+    let first = |cx: &mut VisualTestContext| stage.read_with(cx, |stage, _| stage.tiles[..stage.shown()].iter().map(|tile| tile.id.clone()).collect::<Vec<_>>());
+    for i in 1..=9 {
+        happens(call::Event::ParticipantJoined { id: i.to_string(), name: i.to_string() }, &stage, cx);
+    }
+    let talks = |id: &str, cx: &mut VisualTestContext| happens(call::Event::Voice { id: id.into(), step: TALKING }, &stage, cx);
+    talks("7", cx);
+    assert_eq!(first(cx), ["ana", "1", "2", "3", "4", "5", "6", "7"]);
+    talks("8", cx);
+    assert_eq!(first(cx), ["ana", "1", "2", "3", "4", "5", "8", "7"]);
+    click("more", cx);
+    assert_eq!(first(cx)[..3], ["6", "9", "ana"], "everyone else in turn");
+}
+
+#[gpui::test]
 fn the_background_is_offered_while_macos_can_change_it(cx: &mut TestAppContext) {
     let (stage, cx) = call(false, cx);
     let mut offers = |camera, effects| {

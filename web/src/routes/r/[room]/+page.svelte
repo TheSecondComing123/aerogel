@@ -45,6 +45,7 @@
 			navigator.mediaDevices?.removeEventListener('devicechange', look);
 			now?.close();
 			chatting = false;
+			draft = '';
 		};
 	});
 
@@ -73,10 +74,7 @@
 		// Emptied with the call, or on show.
 		const written = call?.written ?? 0;
 		if (chatting || !written) read = written;
-		if (call?.stage.at === 'over') {
-			chatting = false;
-			draft = '';
-		}
+		if (call?.stage.at === 'over') chatting = false;
 	});
 
 	let name = $state(localStorage.getItem('name') ?? '');
