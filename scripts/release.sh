@@ -9,6 +9,9 @@ cd "$(dirname "$0")/.."
 
 : "${AEROGEL_HOST:?set it to the server new calls are on}"
 export AEROGEL_HOST
+# Without a real signature, asks for the camera and mic again after an update. bundle.sh avoids
+# that by trusting the name alone, which is for your own Mac.
+export SIGN_IDENTITY="${SIGN_IDENTITY:--}"
 PROFILE=release scripts/bundle.sh
 
 version=$(plutil -extract CFBundleShortVersionString raw dist/Aerogel.app/Contents/Info.plist)
@@ -17,7 +20,7 @@ folder=$(mktemp -d)
 cp -R dist/Aerogel.app "$folder"
 ln -s /Applications "$folder/Applications"
 hdiutil create -quiet -ov -volname Aerogel -srcfolder "$folder" -format ULFO "$dmg"
-codesign --force --sign "${SIGN_IDENTITY:--}" "$dmg"
+codesign --force --sign "$SIGN_IDENTITY" "$dmg"
 
 if [ -n "${NOTARY_PROFILE:-}" ]; then
   xcrun notarytool submit "$dmg" --keychain-profile "$NOTARY_PROFILE" --wait

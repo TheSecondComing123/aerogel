@@ -12,6 +12,7 @@ mkdir -p dist/Aerogel.app/Contents/{MacOS,Resources}
 cp bundle/Info.plist dist/Aerogel.app/Contents/
 cp bundle/Aerogel.icns dist/Aerogel.app/Contents/Resources/
 cp "target/$profile/aerogel" dist/Aerogel.app/Contents/MacOS/
+scripts/licenses.py > dist/Aerogel.app/Contents/Resources/licenses.txt
 
 sign=(--sign "${SIGN_IDENTITY:--}")
 if [ -z "${SIGN_IDENTITY:-}" ]; then
