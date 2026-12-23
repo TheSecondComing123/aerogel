@@ -20,7 +20,7 @@ import { forward, SHOWN } from './layout.ts';
 import { visited } from './recent.ts';
 import { COLORS, type Cut, Desk, DRAW, hear, isShape, type Look, type Mark, type Pen, type Point, type Said, type Tool, TOOLS } from './draw.ts';
 import joined from './assets/join.m4a';
-import { address, secretOf } from './link.ts';
+import { address, mine, secretOf } from './link.ts';
 import type { Scene } from './Picture.svelte';
 import { pieces, type Piece } from './math.ts';
 import E2EEWorker from 'livekit-client/e2ee-worker?worker';
@@ -801,8 +801,8 @@ export class Call {
 		if (this.others.length) {
 			const known = this.#who.size;
 			for (const { name } of room.remoteParticipants.values()) if (name) this.#who.add(name);
-			// Ours has a link that lasts.
-			if (this.#who.size > known && !this.hosting) visited(this.id, this.key, [...this.#who]);
+			// The link that is always ours has its own place.
+			if (this.#who.size > known && mine()?.room !== this.id) visited(this.id, this.key, [...this.#who]);
 			this.met = true;
 			this.aloneClosed = false;
 		}

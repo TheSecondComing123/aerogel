@@ -27,6 +27,8 @@
 			<p role="status">{done || 'your link, the same every time'}</p>
 			<div>
 				<Link link={`${location.origin}/r/${ours.room}#${ours.key}`} />
+				<!-- A whole new page, as when a link is opened. -->
+				<button class="second go" onclick={() => location.assign(`/r/${ours!.room}#${ours!.key}`)}>start</button>
 				<button class="second" title="get a new link" aria-label="get a new link" onclick={change}><Icon svg={again} /></button>
 			</div>
 		</div>
@@ -50,7 +52,7 @@
 		gap: 8px;
 	}
 
-	.ours .second {
+	.ours .second:not(.go) {
 		padding: 8px;
 		aspect-ratio: 1;
 	}

@@ -50,6 +50,14 @@ function hosted(): [room: string, secret: string][] {
 	}
 }
 
+/** Keeps what makes us its host, or a reload would leave a call locked for good. */
+function host(room: string, secret: string) {
+	const [ours] = (localStorage.getItem('mine') ?? '').split('#');
+	// However many calls come after it, our own link stays ours.
+	const others = hosted().sort(([a], [b]) => Number(b === ours) - Number(a === ours));
+	localStorage.setItem('hosted', JSON.stringify([[room, secret], ...others].slice(0, CALLS)));
+}
+
 /** The secret of a call we started. */
 export function secretOf(room: string) {
 	return hosted().find(([its]) => its === room)?.[1];
@@ -62,17 +70,20 @@ export function mine(): { room: string; key: string } | undefined {
 	return ROOM.test(room) && key && secretOf(room) ? { room, key } : undefined;
 }
 
-/** Makes it another one. The secret is kept, or a reload would leave a call locked for good. */
+/** Makes it another one. */
 export async function renew() {
 	const { room, key, secret } = await fresh();
-	localStorage.setItem('hosted', JSON.stringify([[room, secret], ...hosted()].slice(0, CALLS)));
+	host(room, secret);
 	localStorage.setItem('mine', `${room}#${key}`);
 	return { room, key };
 }
 
-/** Goes to our call. */
+/** Goes to a new call. */
 export async function start() {
-	const { room, key } = mine() ?? (await renew());
+	// To be found on the front page the next time.
+	if (!mine()) await renew();
+	const { room, key, secret } = await fresh();
+	host(room, secret);
 	// A whole new page, so nothing of the last call is left.
 	location.assign(`/r/${room}#${key}`);
 }

@@ -16,7 +16,7 @@
 	import Front from '#lib/Front.svelte';
 	import Icon from '#lib/Icon.svelte';
 	import { beside, people, SHOWN, withShare } from '#lib/layout.ts';
-	import { keyIn, mine } from '#lib/link.ts';
+	import { keyIn } from '#lib/link.ts';
 	import Copy from '#lib/Copy.svelte';
 	import Devices from '#lib/Devices.svelte';
 	import Invite from '#lib/Invite.svelte';
@@ -206,8 +206,7 @@
 				<!-- The button that had the focus is gone. -->
 				<button class="main rejoin" {@attach focus} aria-describedby="said" onclick={() => call.again(name.trim())}><Icon svg={again} /> rejoin</button>
 			{/if}
-			<!-- Our own call is the one we just left. -->
-			{#if call.stage.out || mine()?.room !== call.id}<Start main={call.stage.out} />{/if}
+			<Start main={call.stage.out} />
 		</div>
 	</Front>
 {:else if call.stage.at === 'call'}

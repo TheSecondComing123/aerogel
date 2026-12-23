@@ -1,4 +1,4 @@
-// The calls of others we were in lately, to get back to without looking for the link. Only in this
+// The calls we were in lately, to get back to without looking for the link. Only in this
 // browser. The app does the same, crates/app/src/recent.rs.
 import { keyIn, ROOM } from './link.ts';
 
