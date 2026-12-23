@@ -1591,9 +1591,11 @@ impl Stage {
             .map(|button| match look {
                 Look::Off => button
                     .bg(Rgba { a: 0.2, ..theme.leave })
-                    .hover(|button| button.bg(Rgba { a: 0.28, ..theme.leave })),
-                Look::Leave => button.bg(theme.leave).hover(|button| button.opacity(0.88)),
-                _ => button.hover(|button| button.bg(Rgba { a: 0.08, ..theme.ink })),
+                    .hover(|button| button.bg(Rgba { a: 0.28, ..theme.leave }))
+                    .active(|button| button.bg(Rgba { a: 0.36, ..theme.leave })),
+                Look::Leave => button.bg(theme.leave).hover(|button| button.opacity(0.88)).active(|button| button.opacity(0.76)),
+                Look::Open => button.bg(Rgba { a: 0.12, ..theme.ink }),
+                _ => button.hover(|button| button.bg(Rgba { a: 0.08, ..theme.ink })).active(|button| button.bg(Rgba { a: 0.16, ..theme.ink })),
             })
             .text_color(words)
             .font_weight(FontWeight(look.weight(theme)))
@@ -1607,7 +1609,7 @@ impl Stage {
                 "chat" | "invite" => button.child(
                     div()
                         .relative()
-                        .child(div().invisible().font_weight(FontWeight(theme.loud)).child(word))
+                        .child(div().invisible().font_weight(FontWeight(600.)).child(word))
                         .child(div().absolute().top_0().left_0().child(word)),
                 ),
                 _ => button.child(word),
@@ -1670,8 +1672,8 @@ impl Stage {
             .text_color(ink)
             .cursor_pointer()
             .map(|button| match main {
-                true => button.bg(theme.ink).font_weight(FontWeight(650.)).hover(|button| button.opacity(0.88)),
-                false => button.hover(|button| button.bg(Rgba { a: 0.08, ..theme.ink })),
+                true => button.bg(theme.ink).font_weight(FontWeight(650.)).hover(|button| button.opacity(0.88)).active(|button| button.opacity(0.76)),
+                false => button.hover(|button| button.bg(Rgba { a: 0.08, ..theme.ink })).active(|button| button.bg(Rgba { a: 0.16, ..theme.ink })),
             })
             .children(svg.map(|svg| icon(svg, theme.text + 5., ink)))
             .child(word)
@@ -1770,8 +1772,8 @@ impl Look {
     fn weight(self, theme: &Theme) -> f32 {
         match self {
             Self::Plain => theme.weight,
-            Self::Off | Self::Leave => 600.,
-            Self::Open | Self::Talking => theme.loud,
+            Self::Open | Self::Off | Self::Leave => 600.,
+            Self::Talking => theme.loud,
         }
     }
 }

@@ -104,7 +104,7 @@ impl Stage {
             .py(px(8.))
             .rounded(px(5.))
             .cursor_pointer()
-            .hover(|arrow| arrow.bg(Rgba { a: 0.08, ..theme.ink }))
+            .hover(|arrow| arrow.bg(Rgba { a: 0.08, ..theme.ink })).active(|arrow| arrow.bg(Rgba { a: 0.16, ..theme.ink }))
             .child(icon(icon::CARET, theme.text - 1., theme.ink))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.picker = Some(Picker::new(kind));
@@ -170,7 +170,7 @@ impl Stage {
             .rounded(px(4.))
             .cursor_pointer()
             .text_color(theme.leave)
-            .hover(|row| row.bg(Rgba { a: 0.08, ..theme.ink }))
+            .hover(|row| row.bg(Rgba { a: 0.08, ..theme.ink })).active(|row| row.bg(Rgba { a: 0.16, ..theme.ink }))
             .child(div().truncate().child(format!("remove {}", tile.name)))
             // Or they'd walk back in with the link they still have.
             .when(!self.shut, |row| row.child(div().text_color(theme.quiet).child("and lock the call")))
@@ -242,7 +242,7 @@ impl Stage {
             .py(px(5.))
             .rounded(px(4.))
             .cursor_pointer()
-            .hover(|row| row.bg(Rgba { a: 0.08, ..theme.ink }))
+            .hover(|row| row.bg(Rgba { a: 0.08, ..theme.ink })).active(|row| row.bg(Rgba { a: 0.16, ..theme.ink }))
     }
 
     fn section(&self, kind: Kind, choices: &[Choice], cx: &mut Context<Self>) -> impl IntoElement {

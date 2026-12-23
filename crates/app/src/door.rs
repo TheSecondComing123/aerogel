@@ -216,7 +216,7 @@ impl Stage {
             .text_color(theme.dark)
             .font_weight(FontWeight(650.))
             .cursor_pointer()
-            .hover(|button| button.opacity(0.88))
+            .hover(|button| button.opacity(0.88)).active(|button| button.opacity(0.76))
             .child(if first { "start" } else { "join" })
             .on_click(cx.listener(|this, _, window, cx| this.enter(window, cx)));
         let below = div()

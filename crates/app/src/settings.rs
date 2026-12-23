@@ -166,7 +166,7 @@ impl Stage {
                 .cursor_pointer()
                 .map(|size| match used {
                     true => size.bg(theme.ink).text_color(theme.dark).font_weight(FontWeight(650.)),
-                    false => size.hover(|size| size.bg(Rgba { a: 0.08, ..theme.ink })),
+                    false => size.hover(|size| size.bg(Rgba { a: 0.08, ..theme.ink })).active(|size| size.bg(Rgba { a: 0.16, ..theme.ink })),
                 })
                 .child(name)
                 .on_click(cx.listener(move |this, _, _, cx| this.pick_style(|style| style.text = text, cx)))
@@ -184,7 +184,7 @@ impl Stage {
             .border_1()
             .border_color(Rgba { a: 0.4, ..theme.ink })
             .map(|button| match usable {
-                true => button.cursor_pointer().hover(|button| button.bg(Rgba { a: 0.08, ..theme.ink })),
+                true => button.cursor_pointer().hover(|button| button.bg(Rgba { a: 0.08, ..theme.ink })).active(|button| button.bg(Rgba { a: 0.16, ..theme.ink })),
                 false => button.opacity(0.45),
             })
             .child(words)

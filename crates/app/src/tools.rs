@@ -187,7 +187,7 @@ impl Stage {
                 .py(px(3.))
                 .rounded(px(5.))
                 .cursor_pointer()
-                .hover(|button| button.bg(Rgba { a: 0.08, ..theme.ink }))
+                .hover(|button| button.bg(Rgba { a: 0.08, ..theme.ink })).active(|button| button.bg(Rgba { a: 0.16, ..theme.ink }))
                 .child("clear drawings")
                 .on_click(cx.listener(|this, _, _, cx| this.clear_lines(None, cx)))
         })

@@ -51,7 +51,7 @@ impl Stage {
             .border_1()
             .border_color(Rgba { a: 0.4, ..theme.ink })
             .cursor_pointer()
-            .hover(|link| link.bg(Rgba { a: 0.06, ..theme.ink }))
+            .hover(|link| link.bg(Rgba { a: 0.06, ..theme.ink })).active(|link| link.bg(Rgba { a: 0.16, ..theme.ink }))
             .tooltip(tip("copy link", theme))
             .child(div().flex_1().min_w_0().truncate().child(self.address()))
             .child(div().flex_none().p(px(6.)).rounded(px(4.)).bg(theme.ink).child(self.copy_icon(theme.dark)))
@@ -119,7 +119,7 @@ impl Stage {
             .gap(px(8.))
             .rounded(px(4.))
             .cursor_pointer()
-            .hover(|row| row.bg(Rgba { a: 0.08, ..theme.ink }))
+            .hover(|row| row.bg(Rgba { a: 0.08, ..theme.ink })).active(|row| row.bg(Rgba { a: 0.16, ..theme.ink }))
             .child(icon(svg, theme.text + 5., theme.ink))
             .child(word)
     }

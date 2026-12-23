@@ -129,7 +129,7 @@ impl Stage {
             .items_center()
             .gap(px(5.))
             .text_color(color)
-            .hover(|mic| mic.bg(Rgba { a: 0.08, ..theme.ink }))
+            .hover(|mic| mic.bg(Rgba { a: 0.08, ..theme.ink })).active(|mic| mic.bg(Rgba { a: 0.16, ..theme.ink }))
             .child(icon(if on { icon::MIC } else { icon::MIC_OFF_SMALL }, theme.text + if on { 3. } else { 0. }, color))
             // Beside something else it has to do with its picture.
             .when(self.line().is_none() || self.mic == Device::Off, |mic| mic.child(word))

@@ -37,7 +37,7 @@ impl Stage {
             .bg(theme.ink)
             .text_color(theme.dark)
             .font_weight(FontWeight(650.))
-            .hover(|button| button.opacity(0.88))
+            .hover(|button| button.opacity(0.88)).active(|button| button.opacity(0.76))
             .child(self.copy_icon(theme.dark))
             .child(
                 // As wide as with its longer word.
@@ -85,7 +85,7 @@ impl Stage {
             .p(px(8.))
             .rounded(px(5.))
             .cursor_pointer()
-            .hover(|button| button.bg(Rgba { a: 0.08, ..theme.ink }))
+            .hover(|button| button.bg(Rgba { a: 0.08, ..theme.ink })).active(|button| button.bg(Rgba { a: 0.16, ..theme.ink }))
             .tooltip(tip(word, theme))
             .child(icon(icon::CLOSE, theme.text + 3., theme.ink))
     }
