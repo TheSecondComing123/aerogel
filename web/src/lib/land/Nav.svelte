@@ -4,7 +4,7 @@
 	import { onMount } from 'svelte';
 	import Icon from '#lib/Icon.svelte';
 	import Link from '#lib/Link.svelte';
-	import { mine, renew, start } from '#lib/link.ts';
+	import { mine, renew } from '#lib/link.ts';
 	import Paste from '#lib/Paste.svelte';
 	import { recent } from '#lib/recent.ts';
 	import Recents from '#lib/Recents.svelte';
@@ -50,7 +50,7 @@
 			{#if back}<Recents />{/if}
 		</div>
 	</details>
-	<button class="btn" onclick={start}>start a call</button>
+	<a class="btn" href="/new">start a call</a>
 </nav>
 
 <style>

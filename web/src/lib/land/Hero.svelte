@@ -2,7 +2,6 @@
 	import down from '@phosphor-icons/core/assets/duotone/download-simple-duotone.svg?raw';
 	import camera from '@phosphor-icons/core/assets/duotone/video-camera-duotone.svg?raw';
 	import Icon from '#lib/Icon.svelte';
-	import { start } from '#lib/link.ts';
 	import { DOWNLOAD } from './links.ts';
 	import Person from './Person.svelte';
 	import Sunset from './Sunset.svelte';
@@ -11,7 +10,7 @@
 <h1>the world's fastest and lightest video call platform.</h1>
 <p class="big">it opens in a blink and takes a thirteenth of the space zoom does. your friends just tap a link.</p>
 <div class="acts">
-	<button class="btn" onclick={start}><Icon svg={camera} />start a call</button>
+	<a class="btn" href="/new"><Icon svg={camera} />start a call</a>
 	<a class="btn line" href={DOWNLOAD}><Icon svg={down} />download for mac</a>
 </div>
 <Sunset />

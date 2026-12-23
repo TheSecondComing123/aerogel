@@ -34,7 +34,7 @@
 </script>
 
 <h2>the call follows the conversation.</h2>
-<p class="big">most calls put everyone in the same small box and leave you to find who's talking. aerogel shows you the right person, the way a film does.</p>
+<p class="big">most calls put everyone in the same small box and leave you to find who's talking. the mac app shows you the right person, the way a film does.</p>
 <div class="jumps">
 	<button class="play" aria-label={going ? 'pause' : 'play'} onclick={() => (going = !going)}><Icon svg={going ? pause : play} /></button>
 	{#each JUMPS as [at, name], i (at)}

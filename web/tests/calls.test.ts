@@ -668,7 +668,7 @@ test('a call starts from the front page, and another once it is over', async () 
 	await page.goto(SITE);
 	// It can be read before its script runs, but not pressed.
 	await page.locator('.land.js').waitFor();
-	await page.locator('main button', { hasText: 'start a call' }).first().click();
+	await page.locator('main a', { hasText: 'start a call' }).first().click();
 	const first = await enter();
 	await click(page, 'leave');
 	await page.locator('h1', { hasText: 'you left' }).waitFor();
@@ -759,6 +759,13 @@ test('the front page turns a page at a time, and a call starts from its menu', a
 	assert.equal(await roll(25, -40), 1, 'and back');
 	await page.keyboard.press('PageDown');
 	assert.equal(await at(), 2);
+	for (let i = 0; i < 4; i++) {
+		await page.keyboard.press('ArrowDown');
+		await page.waitForTimeout(700);
+	}
+	assert.equal(await at(), 3, 'one slow step after another gets somewhere');
+	await page.locator('.hero .btn').first().focus();
+	assert.equal(await at(), 0, 'what has the focus can be seen');
 	await page.locator('nav a', { hasText: 'guests' }).click();
 	assert.equal(await at(), 5);
 	assert.equal(await page.locator('nav [aria-current]').innerText(), 'guests');
@@ -767,9 +774,17 @@ test('the front page turns a page at a time, and a call starts from its menu', a
 	await page.locator('button', { hasText: 'ember' }).click();
 	assert.equal(await page.locator('.land').evaluate((land) => getComputedStyle(land).getPropertyValue('--base')), '#59302a');
 
-	await page.locator('nav button', { hasText: 'start a call' }).click();
+	await page.locator('nav a', { hasText: 'start a call' }).click();
 	await page.waitForURL(/\/r\/[a-z0-9]{20}#.{22}$/);
+	await page.goBack();
+	await page.waitForURL((url) => url.pathname === '/');
 	await context.close();
+
+	const plain = await (await browser.newContext({ javaScriptEnabled: false })).newPage();
+	await plain.goto(SITE);
+	await plain.locator('main a', { hasText: 'start a call' }).first().click();
+	await plain.locator('noscript p').waitFor();
+	await plain.context().close();
 });
 
 test('a camera, microphone and speaker can be picked, before the call and in it', async () => {

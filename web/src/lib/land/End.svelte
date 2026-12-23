@@ -3,7 +3,6 @@
 	import github from '@phosphor-icons/core/assets/duotone/github-logo-duotone.svg?raw';
 	import camera from '@phosphor-icons/core/assets/duotone/video-camera-duotone.svg?raw';
 	import Icon from '#lib/Icon.svelte';
-	import { start } from '#lib/link.ts';
 	import { DOWNLOAD, GITHUB } from './links.ts';
 	import Person from './Person.svelte';
 	import Sunset from './Sunset.svelte';
@@ -12,7 +11,7 @@
 <h2>go on, call someone.</h2>
 <p class="big">it's free, it's open source, and there's nothing to sign up for.</p>
 <div class="go">
-	<button class="btn" onclick={start}><Icon svg={camera} />start a call</button>
+	<a class="btn" href="/new"><Icon svg={camera} />start a call</a>
 	<a class="btn line" href={DOWNLOAD}><Icon svg={down} />download for mac</a>
 	<p><a class="quiet" href={GITHUB}><Icon svg={github} />github</a><span>made by one person</span></p>
 </div>

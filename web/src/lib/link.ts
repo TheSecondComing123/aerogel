@@ -85,5 +85,6 @@ export async function start() {
 	const { room, key, secret } = await fresh();
 	host(room, secret);
 	// A whole new page, so nothing of the last call is left.
-	location.assign(`/r/${room}#${key}`);
+	// Going back leads to where it was asked for, not to yet another call.
+	location.replace(`/r/${room}#${key}`);
 }
