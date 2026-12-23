@@ -7,7 +7,7 @@
 // It opens and quits each app eleven times, and leaves alone any that is open already.
 import AppKit
 
-let APPS = ["Aerogel", "zoom.us", "Slack", "Telegram", "TencentMeeting"]
+let APPS = ["Aerogel", "FaceTime", "zoom.us", "Slack", "Telegram", "TencentMeeting"]
 let TIMES = 10
 
 struct Use {
@@ -108,7 +108,7 @@ func size(_ url: URL) -> Int {
 }
 
 func find(_ name: String) -> URL? {
-    ["/Applications", NSHomeDirectory() + "/Applications"].map { URL(fileURLWithPath: "\($0)/\(name).app") }
+    ["/Applications", NSHomeDirectory() + "/Applications", "/System/Applications"].map { URL(fileURLWithPath: "\($0)/\(name).app") }
         .first { FileManager.default.fileExists(atPath: $0.path) }
 }
 
@@ -152,7 +152,9 @@ for round in 0...TIMES {
 print("\nleft alone for 15 s, then watched for 15 s")
 for (name, url) in apps {
     let version = Bundle(url: url)?.infoDictionary?["CFBundleShortVersionString"] ?? "?"
-    print("\n\(name) \(version)\n  \(size(url)) mb on disk")
+    print("\n\(name) \(version)")
+    // Most of an app of Apple's is in macOS itself, on disk and in memory.
+    print(url.path.hasPrefix("/System") ? "  part of macos, so what it takes up isn't all counted" : "  \(size(url)) mb on disk")
     let all = (times[name] ?? []).sorted()
     if !all.isEmpty {
         print(String(format: "  %.2f s to a window (middle of %d, %.2f to %.2f)", (all[(all.count - 1) / 2] + all[all.count / 2]) / 2, all.count, all.first!, all.last!))
