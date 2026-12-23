@@ -508,6 +508,21 @@ fn alone_there_is_a_link_to_send(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_call_that_is_over_says_who_was_in_it(cx: &mut TestAppContext) {
+    let (stage, cx) = call(false, cx);
+    happens(call::Event::ParticipantJoined { id: "ben".into(), name: "Ben".into(), host: false }, &stage, cx);
+    happens(call::Event::ParticipantLeft { id: "ben".into() }, &stage, cx);
+    happens(call::Event::Sharing(true), &stage, cx);
+    happens(call::Event::Sharing(false), &stage, cx);
+    assert_eq!(place_of("after", cx), None);
+    happens(call::Event::State(call::State::Ended(call::Reason::HungUp)), &stage, cx);
+    assert!(place_of("after", cx).is_some());
+    let (company, showed) = stage.read_with(cx, |stage, _| (stage.company.clone(), stage.showed.clone()));
+    let names: Vec<_> = company.iter().map(|(_, name, _)| name.as_str()).collect();
+    assert_eq!((names, showed), (vec!["Ana", "Ben"], vec![String::new()]), "also who left before us");
+}
+
+#[gpui::test]
 fn who_waits_at_our_link_shows_over_other_apps(cx: &mut TestAppContext) {
     let (stage, cx) = door(cx);
     let ours = Link::mine(&host());

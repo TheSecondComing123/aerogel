@@ -179,6 +179,10 @@ struct Stage {
     connected: Option<Instant>,
     /// How long the call that ended was.
     lasted: Option<Duration>,
+    /// Everyone who was in the call, with their color, and whose screens were shown: ours is "".
+    /// To say once it is over, and gone with the next call.
+    company: Vec<(String, String, usize)>,
+    showed: Vec<String>,
     stats: Arc<FrameStats>,
     mic: Device,
     camera: Device,
@@ -427,6 +431,8 @@ impl Stage {
             joined: Instant::now(),
             connected: None,
             lasted: None,
+            company: Vec::new(),
+            showed: Vec::new(),
             stats,
             mic: if join.mic { Device::On } else { Device::Off },
             camera: if join.camera { Device::On } else { Device::Off },
@@ -541,6 +547,9 @@ impl Stage {
                     if screen {
                         let (id, name) = (tile.id.clone(), tile.name.clone());
                         let track = Some(track.clone());
+                        if !this.showed.contains(&id) {
+                            this.showed.push(id.clone());
+                        }
                         this.shares.push(Tile { id, name, track, screen, ..Default::default() });
                         // Of the lines on it, only those to come would reach us.
                         this.call.ask();
@@ -627,6 +636,8 @@ impl Stage {
         self.call = Arc::new(call);
         self.joined = Instant::now();
         self.connected = None;
+        self.company.clear();
+        self.showed.clear();
         self.listen(events, cx);
         cx.notify();
     }
@@ -678,6 +689,11 @@ impl Stage {
                 tile.host = host;
                 if !name.is_empty() {
                     tile.name = name;
+                }
+                let came = (tile.id.clone(), tile.name.clone(), tile.tint);
+                match self.company.iter_mut().find(|known| known.0 == came.0) {
+                    Some(known) => *known = came,
+                    None => self.company.push(came),
                 }
                 self.met = true;
                 self.alone_closed = false;
@@ -738,7 +754,12 @@ impl Stage {
                 self.sharing = sharing;
                 match sharing {
                     // Something else than before, maybe, and then nothing drawn is in its place.
-                    true => self.clear_lines(None, cx),
+                    true => {
+                        if !self.showed.contains(&String::new()) {
+                            self.showed.insert(0, String::new());
+                        }
+                        self.clear_lines(None, cx)
+                    }
                     false => {
                         self.strip_closed = false;
                         self.wipe(cx);
@@ -1858,6 +1879,25 @@ impl Stage {
             .child(word)
     }
 
+    /// Who was there and whether a screen was shown, but nothing of what was on it.
+    fn after(&self) -> Div {
+        let theme = &self.theme;
+        let blocks = self.company.iter().take(5).map(|(.., tint)| ended::person(theme.person(*tint), false, 18., Point::default()));
+        let names: Vec<_> = self.company.iter().map(|(_, name, _)| name.clone()).collect();
+        let name = |id: &String| match self.company.iter().find(|known| known.0 == *id) {
+            Some((_, name, _)) => name.clone(),
+            None => "you".into(),
+        };
+        let showed: Vec<_> = self.showed.iter().map(name).collect();
+        let (with, shared) = ended::after(&names, &showed);
+        div()
+            .debug_selector(|| "after".into())
+            .mt(px(14.))
+            .text_color(theme.quiet)
+            .child(div().flex().items_center().gap(px(8.)).child(div().flex().flex_none().gap(px(2.)).children(blocks)).child(with))
+            .children(shared.map(|shared| div().mt(px(4.)).child(shared)))
+    }
+
     /// What fills the window once the call is over: what happened, and what to do now.
     fn ended(&self, reason: &call::Reason, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         use call::Reason;
@@ -1899,6 +1939,7 @@ impl Stage {
             .flex_col()
             .child(div().text_size(px(theme.title())).line_height(px(theme.title() * 1.2)).font_weight(FontWeight(theme.light)).child(title))
             .child(div().mt(px(10.)).text_color(theme.quiet).child(detail))
+            .children(self.lasted.map(|_| self.after()))
             .child(
                 div()
                     .mt(px(26.))

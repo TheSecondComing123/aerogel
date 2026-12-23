@@ -171,6 +171,31 @@ pub fn spoken(time: Duration) -> String {
     }
 }
 
+/// Who the call was with, and who showed a screen in it, if anyone.
+pub fn after(company: &[String], showed: &[String]) -> (String, Option<String>) {
+    let with = match company {
+        [] => "nobody else came.".into(),
+        _ => format!("with {}.", crate::recent::names(company)),
+    };
+    let shared = match showed {
+        [] => None,
+        [you] if you == "you" => Some("you shared your screen.".into()),
+        [one] => Some(format!("{one} shared a screen.")),
+        _ => Some(format!("{} shared screens.", crate::recent::names(showed))),
+    };
+    (with, shared)
+}
+
+#[test]
+fn a_call_is_summed_up_without_what_was_shown() {
+    let names = |names: &[&str]| names.iter().map(|name| name.to_string()).collect::<Vec<_>>();
+    assert_eq!(after(&[], &[]), ("nobody else came.".into(), None));
+    assert_eq!(after(&names(&["Ana"]), &names(&["you"])), ("with Ana.".into(), Some("you shared your screen.".into())));
+    let (with, shared) = after(&names(&["Ana", "Ben", "Priya", "Kai"]), &names(&["you", "Ben"]));
+    assert_eq!((with.as_str(), shared.as_deref()), ("with Ana, Ben and 2 others.", Some("you and Ben shared screens.")));
+    assert_eq!(after(&names(&["Ana"]), &names(&["Ana"])).1.as_deref(), Some("Ana shared a screen."));
+}
+
 #[test]
 fn eyes_follow_and_stay_on_the_face() {
     let picture = Bounds::new(point(px(150.), px(150.)), size(px(296.), px(204.)));
