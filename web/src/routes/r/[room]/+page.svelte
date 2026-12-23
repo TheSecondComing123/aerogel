@@ -169,7 +169,7 @@
 
 {#snippet switches(call: Call)}
 	<span class="switch mic">
-	<button type="button" class={{ off: !call.micOn, talking: call.held }} disabled={!call.mic} onclick={() => call.toggleMic()}>
+	<button type="button" class={{ off: !call.micOn, talking: call.held }} disabled={!call.mic && call.starting} onclick={() => (call.mic ? call.toggleMic() : call.retry())}>
 		<Icon svg={call.micOn ? mic : micOff} />
 		{!call.mic ? (call.starting ? 'starting' : 'no mic') : !call.micOn ? 'unmute' : call.held ? 'talking' : 'mute'}
 	</button>
@@ -179,8 +179,8 @@
 	<button
 		type="button"
 		class={{ off: !call.cameraOn }}
-		disabled={!call.camera}
-		onclick={() => call.toggleCamera()}
+		disabled={!call.camera && call.starting}
+		onclick={() => (call.camera ? call.toggleCamera() : call.retry())}
 	>
 		<Icon svg={call.cameraOn ? camera : cameraOff} />
 		{!call.camera ? (call.starting ? 'starting' : 'no camera') : call.cameraOn ? 'stop camera' : 'start camera'}

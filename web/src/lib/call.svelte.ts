@@ -135,6 +135,10 @@ export class Call {
 	starting = $state(false);
 	/** What the browser wouldn't give us. */
 	missing = $state<string>();
+	/** Because it isn't allowed to, and not because there is none. */
+	#blocked = false;
+	/** What was off when the last call ended. It is off in the next. */
+	#off = { mic: false, camera: false };
 	/** What there is to pick from. Empty until the browser lets us know. */
 	devices = $state.raw<MediaDeviceInfo[]>([]);
 	/** Which of them we use. */
@@ -219,6 +223,12 @@ export class Call {
 		this.#last = sessionStorage.getItem(this.#seat) ?? undefined;
 		// A copy of this tab gets a copy of this too, and would push us out of the call.
 		sessionStorage.removeItem(this.#seat);
+		for (const name of ['camera', 'microphone'] as PermissionName[])
+			navigator.permissions
+				?.query({ name })
+				.then((status) => (status.onchange = () => status.state === 'granted' && !this.#gone && this.retry()))
+				// Not every browser knows these.
+				.catch(console.warn);
 	}
 
 	get #seat() {
@@ -282,14 +292,15 @@ export class Call {
 		const turn = ++this.#turn;
 		this.starting = true;
 		// Or whatever else there is, if that one is gone.
-		const audio = { deviceId: this.used.audioinput };
-		const video = { deviceId: this.used.videoinput, resolution: VideoPresets.h720.resolution };
+		const audio = !this.mic && { deviceId: this.used.audioinput };
+		const video = !this.camera && { deviceId: this.used.videoinput, resolution: VideoPresets.h720.resolution };
 		// Together, so the browser asks once. One of them missing must not cost us the other.
 		const tracks = await createLocalTracks({ audio, video }).catch(async () => {
 			const each = await Promise.allSettled([
-				createLocalTracks({ audio }),
-				createLocalTracks({ video })
+				audio ? createLocalTracks({ audio, video: false }) : [],
+				video ? createLocalTracks({ audio: false, video }) : []
 			]);
+			this.#blocked = each.some((got) => got.status === 'rejected' && got.reason?.name === 'NotAllowedError');
 			return each.flatMap((got) => (got.status === 'fulfilled' ? got.value : []));
 		});
 		if (turn !== this.#turn) return tracks.forEach((track) => track.stop());
@@ -300,10 +311,24 @@ export class Call {
 	}
 
 	#lookForMissing() {
-		this.missing =
-			this.mic && this.camera
-				? undefined
-				: `no ${[!this.camera && 'camera', !this.mic && 'microphone'].filter(Boolean).join(' or ')}. check this site's permissions, or join without.`;
+		const gone = [!this.camera && 'camera', !this.mic && 'mic'].filter(Boolean);
+		this.missing = !gone.length
+			? undefined
+			: this.#blocked
+				? `${gone.join(' and ')} blocked. allow ${gone.length > 1 ? 'them' : 'it'} from the icon beside the address.`
+				: `no ${gone.join(' or ')} found. you can join without.`;
+	}
+
+	/** Asks once more for what the browser wouldn't give us. */
+	async retry() {
+		if (this.starting || !this.missing || this.stage.at === 'over') return;
+		const { mic, camera } = this;
+		this.failed = undefined;
+		await (this.#ready = this.#prepare());
+		if (this.stage.at !== 'call') return;
+		if (!mic) await this.#publish(this.mic);
+		if (!camera) await this.#publish(this.camera);
+		this.failed = this.missing;
 	}
 
 	async findDevices() {
@@ -581,6 +606,7 @@ export class Call {
 		// The prompt may still be waiting for an answer.
 		await this.#ready;
 		await Promise.all([this.#publish(this.mic), this.#publish(this.camera)]);
+		if (this.#blocked) this.failed = this.missing;
 	}
 
 	async #publish(track?: LocalTrack) {
@@ -792,6 +818,7 @@ export class Call {
 	#stop() {
 		this.#turn++;
 		this.starting = false;
+		this.#off = { mic: !!this.mic && (!this.micOn || this.held), camera: !!this.camera && !this.cameraOn };
 		this.mic?.stop();
 		this.camera?.stop();
 		this.mic = this.camera = undefined;

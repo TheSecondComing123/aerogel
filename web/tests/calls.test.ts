@@ -170,6 +170,42 @@ test('talking ends with the call', async () => {
 	await page.context().close();
 });
 
+test('the chat says when links are different, and only then', async () => {
+	const url = link();
+	const [ana, ben] = await Promise.all([join(url, 'Ana'), join(url, 'Ben')]);
+	await ana.waitForTimeout(3000);
+	assert.equal(await ana.getByText('different link').count(), 0);
+	const eve = await join(url.replace(/#.*/, `#${'x'.repeat(22)}`), 'Eve');
+	await ana.locator('.note', { hasText: 'Eve joined with a different link' }).waitFor();
+	await Promise.all([ana, ben, eve].map((page) => page.context().close()));
+});
+
+test('the buttons ask again for a camera or mic that was blocked', async () => {
+	const context = await browser.newContext({ viewport: { width: 1100, height: 600 } });
+	const page = await context.newPage();
+	page.setDefaultTimeout(9000);
+	page.on('pageerror', (e) => errors.push(String(e)));
+	await page.addInitScript(() => {
+		const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+		navigator.mediaDevices.getUserMedia = async (what) => {
+			if (!sessionStorage.allowed) throw new DOMException('no', 'NotAllowedError');
+			return real(what);
+		};
+	});
+	await page.goto(link());
+	await page.getByText('camera and mic blocked. allow them').waitFor();
+	await page.fill('#name', 'Ana');
+	await page.keyboard.press('Enter');
+	await page.locator('.note', { hasText: 'blocked' }).waitFor();
+	if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/blocked.png` });
+	await page.evaluate(() => (sessionStorage.allowed = 'yes'));
+	await click(page, 'no mic');
+	await says(page, 'mute');
+	await page.locator('.note', { hasText: 'blocked' }).waitFor({ state: 'detached' });
+	await page.locator('.place video').waitFor();
+	await context.close();
+});
+
 test('enter joins after clicking a switch', async () => {
 	const page = await open(link());
 	await page.keyboard.type('Ana');
