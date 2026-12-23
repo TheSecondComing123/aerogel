@@ -38,7 +38,7 @@ test('finds formulas', () => {
 	assert.deepEqual(pieces('$n$th'), [m('n'), t('th')]);
 	assert.deepEqual(pieces('$\\text{\\$5}$'), [m('\\text{\\$5}')]);
 	assert.deepEqual(pieces('é $é$ é'), [t('é '), m('é'), t(' é')]);
-	const plain = ["it's $5 and $10", '$5-$10', '$5 (not $3)', '\\$x$', '$', '$$', '$$$$', '$ x $', '$x', '\\(x', '\\', 'é'];
+	const plain = ["it's $5 and $10", '$5-$10', '$5 (not $3)', '\\$x$', '$', '$$', '$$$$', '$ x $', '$x', '\\(x', '\\', 'é', 'cp $HOME/$USER .', '$A:$B', 'PATH=$PATH:${HOME}/bin', '"${A}" "${B}"', '$FOO$BAR'];
 	for (const text of plain) assert.deepEqual(pieces(text), [t(text)]);
 });
 

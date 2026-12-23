@@ -42,7 +42,8 @@ fn read(text: &str) -> Vec<Piece<'_>> {
                 let price = open == "$"
                     && (math.starts_with(char::is_whitespace)
                         || math.ends_with(char::is_whitespace)
-                        || after.starts_with(|c: char| c.is_ascii_digit()));
+                        || after.starts_with(|c: char| c.is_ascii_digit())
+                        || shell(math, after));
                 (!math.trim().is_empty() && !price).then_some((math, display, text.len() - after.len()))
             });
         let Some((math, display, end)) = found else {
@@ -63,6 +64,13 @@ fn read(text: &str) -> Vec<Piece<'_>> {
         pieces.push(Piece::Text(&text[from..]));
     }
     pieces
+}
+
+/// "$HOME/$USER": what looks like it closes starts another name.
+fn shell(math: &str, after: &str) -> bool {
+    let letter = |c: char| c.is_ascii_alphabetic() || c == '_';
+    let named = math.chars().take(2).filter(|&c| letter(c)).count() == 2;
+    after.starts_with(|c| letter(c) || c == '{') && (named || math.ends_with(['/', ':', '=', '.', ',', '"', '\'', '@', '+', '-']))
 }
 
 /// Where `close` is, past anything escaped.
@@ -272,7 +280,7 @@ mod tests {
 
     #[test]
     fn leaves_the_rest_alone() {
-        for text in ["it's $5 and $10", "$5-$10", "$5 (not $3)", "\\$x$", "$", "$$", "$$$$", "$ x $", "$x", "\\(x", "\\", "é"] {
+        for text in ["it's $5 and $10", "$5-$10", "$5 (not $3)", "\\$x$", "$", "$$", "$$$$", "$ x $", "$x", "\\(x", "\\", "é", "cp $HOME/$USER .", "$A:$B", "PATH=$PATH:${HOME}/bin", "\"${A}\" \"${B}\"", "$FOO$BAR"] {
             assert_eq!(read(text), [Text(text)], "{text}");
         }
     }
