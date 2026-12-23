@@ -31,7 +31,9 @@
 	<button type="button" class="arrow" bind:this={button} popovertarget={id} aria-label="choose {label}"><Icon svg={caret} /></button>
 	<div {id} class="menu" popover bind:this={menu} onbeforetoggle={place}>
 		{#each lists as list (list[0].kind)}
-			<div role="group" aria-label={{ audioinput: 'microphone', audiooutput: 'speaker', videoinput: 'camera' }[list[0].kind]}>
+			{@const name = { audioinput: 'microphone', audiooutput: 'speaker', videoinput: 'camera' }[list[0].kind]}
+			<div role="group" aria-label={name}>
+				{#if lists.length > 1}<p aria-hidden="true">{name}</p>{/if}
 				{#each list as device (device.deviceId)}
 					<button
 						type="button"
@@ -77,6 +79,11 @@
 		justify-content: start;
 		gap: 8px;
 		padding: 5px 14px 5px 8px;
+	}
+
+	p {
+		padding: 3px 8px 0;
+		color: var(--quiet);
 	}
 
 	.check {

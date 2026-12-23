@@ -209,6 +209,10 @@ impl Stage {
             .children(sections.iter().enumerate().map(|(i, (kind, choices))| {
                 div()
                     .when(i > 0, |section| section.mt(px(4.)).pt(px(4.)).border_t_1().border_color(line))
+                    .when(sections.len() > 1, |section| {
+                        let name = if *kind == Kind::Mic { "microphone" } else { "speaker" };
+                        section.child(div().px(px(8.)).pt(px(3.)).text_color(theme.quiet).child(name))
+                    })
                     .child(self.section(*kind, choices, cx))
             }))
             .when(effects, |list| {
