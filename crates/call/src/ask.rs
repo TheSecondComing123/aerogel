@@ -1,4 +1,5 @@
 // Asks the site a link belongs to for a way in: its server's address and a token for it.
+use reqwest::Client;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -11,6 +12,7 @@ pub struct Pass {
 /// `again` is the last token we had for this call, which says we were in it. `secret` says we
 /// started it.
 pub async fn ask(
+    web: &Client,
     site: &str,
     room: &str,
     name: &str,
@@ -18,7 +20,7 @@ pub async fn ask(
     secret: Option<&str>,
 ) -> Result<Pass, &'static str> {
     let body = json!({ "room": room, "name": name, "again": again, "host": secret });
-    let answer = post(site, "token", body).await?;
+    let answer = post(web, site, "token", body).await?;
     let pass: Pass = answer.json().await.map_err(|e| {
         eprintln!("ask: {e:?}");
         "that isn't an aerogel server."
@@ -39,22 +41,22 @@ pub struct Crowd {
     pub full: bool,
 }
 
-pub async fn crowd(site: &str, room: &str) -> Result<Crowd, reqwest::Error> {
-    reqwest::get(format!("{site}/api/room/{room}")).await?.error_for_status()?.json().await
+pub async fn crowd(web: &Client, site: &str, room: &str) -> Result<Crowd, reqwest::Error> {
+    web.get(format!("{site}/api/room/{room}")).send().await?.error_for_status()?.json().await
 }
 
 /// Locks or unlocks a call we started.
-pub async fn lock(site: &str, secret: &str, locked: bool) -> Result<(), &'static str> {
-    post(site, "host", json!({ "host": secret, "locked": locked })).await.map(drop)
+pub async fn lock(web: &Client, site: &str, secret: &str, locked: bool) -> Result<(), &'static str> {
+    post(web, site, "host", json!({ "host": secret, "locked": locked })).await.map(drop)
 }
 
 /// Removes someone from a call we started, and locks it.
-pub async fn remove(site: &str, secret: &str, id: &str) -> Result<(), &'static str> {
-    post(site, "host", json!({ "host": secret, "remove": id })).await.map(drop)
+pub async fn remove(web: &Client, site: &str, secret: &str, id: &str) -> Result<(), &'static str> {
+    post(web, site, "host", json!({ "host": secret, "remove": id })).await.map(drop)
 }
 
-async fn post(site: &str, route: &str, body: Value) -> Result<reqwest::Response, &'static str> {
-    let answer = reqwest::Client::new()
+async fn post(web: &Client, site: &str, route: &str, body: Value) -> Result<reqwest::Response, &'static str> {
+    let answer = web
         .post(format!("{site}/api/{route}"))
         .json(&body)
         .send()

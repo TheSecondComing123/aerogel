@@ -596,6 +596,8 @@ async fn run(
     };
     devices.apply_mic();
     devices.apply_speaker();
+    // One for the whole visit: seeing who is there leaves a connection ready for the join.
+    let web = reqwest::Client::new();
     // Asked for now, so both prompts come before the call and not in it. Opening the mic before
     // this is decided blocks libwebrtc's worker thread in CoreAudio, stalling received video too.
     let (allow, access) = tokio::sync::oneshot::channel();
@@ -614,7 +616,7 @@ async fn run(
         if let Some(entry) = join.entry.take() {
             break entry;
         }
-        if !early(commands.recv().await, &mut join, &mut devices) {
+        if !early(commands.recv().await, &mut join, &mut devices, &web) {
             return Ok(Reason::HungUp);
         }
     };
@@ -624,7 +626,7 @@ async fn run(
     // In an encrypted call we pick what to take ourselves, see `take`.
     let sealed = entry.key.is_some();
     let host = match &entry.door {
-        Door::Ask { site, secret: Some(secret), .. } => Some((site.clone(), secret.clone())),
+        Door::Ask { site, secret: Some(secret), .. } => Some((web.clone(), site.clone(), secret.clone())),
         _ => None,
     };
     options.auto_subscribe = !sealed;
@@ -642,7 +644,7 @@ async fn run(
             Door::Token { url, token } => (url, token),
             Door::Ask { site, room, name, secret, last } => {
                 let again = last.lock().unwrap().clone();
-                let pass = ask::ask(&site, &room, &name, again, secret.as_deref()).await?;
+                let pass = ask::ask(&web, &site, &room, &name, again, secret.as_deref()).await?;
                 mark("token", started);
                 *last.lock().unwrap() = Some(pass.token.clone());
                 (pass.url, pass.token)
@@ -657,7 +659,7 @@ async fn run(
     let connected = loop {
         tokio::select! {
             connected = &mut connect => break connected,
-            command = commands.recv() => if !early(command, &mut join, &mut devices) {
+            command = commands.recv() => if !early(command, &mut join, &mut devices, &web) {
                 return Ok(Reason::HungUp);
             },
         }
@@ -860,8 +862,8 @@ async fn run(
                     let unlock = async {
                         // Nobody else can. Someone we removed would walk back in, though.
                         let stuck = rules.locked && rules.removed.is_empty() && !room.remote_participants().is_empty();
-                        if let Some((site, secret)) = host.as_ref().filter(|_| stuck) {
-                            ask::lock(site, secret, false).await.map_err(|e| eprintln!("host: {e}")).ok();
+                        if let Some((web, site, secret)) = host.as_ref().filter(|_| stuck) {
+                            ask::lock(web, site, secret, false).await.map_err(|e| eprintln!("host: {e}")).ok();
                         }
                     };
                     tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(unlock, room.close()) }).await.ok();
@@ -937,16 +939,16 @@ enum Order {
 }
 
 /// Tells the server, if we are the host. The room's metadata says when it's done.
-fn order(host: &Option<(String, String)>, order: Order, tx: &mpsc::UnboundedSender<Event>) {
-    let Some((site, secret)) = host.clone() else {
+fn order(host: &Option<(reqwest::Client, String, String)>, order: Order, tx: &mpsc::UnboundedSender<Event>) {
+    let Some((web, site, secret)) = host.clone() else {
         return;
     };
     let tx = tx.clone();
     tokio::spawn(async move {
         let (done, failed) = match order {
-            Order::Lock(true) => (ask::lock(&site, &secret, true).await, "couldn't lock the call. try again."),
-            Order::Lock(false) => (ask::lock(&site, &secret, false).await, "couldn't unlock the call. try again."),
-            Order::Remove(id) => (ask::remove(&site, &secret, &id).await, "couldn't remove them. try again."),
+            Order::Lock(true) => (ask::lock(&web, &site, &secret, true).await, "couldn't lock the call. try again."),
+            Order::Lock(false) => (ask::lock(&web, &site, &secret, false).await, "couldn't unlock the call. try again."),
+            Order::Remove(id) => (ask::remove(&web, &site, &secret, &id).await, "couldn't remove them. try again."),
         };
         if let Err(e) = done {
             eprintln!("host: {e}");
@@ -956,13 +958,13 @@ fn order(host: &Option<(String, String)>, order: Order, tx: &mpsc::UnboundedSend
 }
 
 /// Handles a command given before there is a room. False means leave.
-fn early(command: Option<Command>, join: &mut Join, devices: &mut Devices) -> bool {
+fn early(command: Option<Command>, join: &mut Join, devices: &mut Devices, web: &reqwest::Client) -> bool {
     match command {
         Some(Command::Enter(entry)) => join.entry = Some(entry),
         Some(Command::Look(site, room)) => {
-            let tx = devices.tx.clone();
+            let (tx, web) = (devices.tx.clone(), web.clone());
             tokio::spawn(async move {
-                match ask::crowd(&site, &room).await {
+                match ask::crowd(&web, &site, &room).await {
                     Ok(crowd) => drop(tx.send(Event::Crowd { room, crowd })),
                     Err(e) => eprintln!("look: {e}"),
                 }
