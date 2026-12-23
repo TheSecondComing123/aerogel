@@ -496,6 +496,7 @@ test('the front page leads back to a call, until it is forgotten', async () => {
 	await ana.locator('.name', { hasText: 'Ben' }).first().waitFor();
 	await click(ana, 'leave');
 	await ana.locator('header a').click();
+	await ana.locator('summary', { hasText: 'your calls' }).click();
 	const back = ana.locator('a', { hasText: 'Ben' });
 	await back.getByText('1 person there now').waitFor();
 	if (process.env.SHOTS) await ana.screenshot({ path: `${process.env.SHOTS}/recent.png` });
@@ -504,11 +505,12 @@ test('the front page leads back to a call, until it is forgotten', async () => {
 	assert.equal(ana.url(), url);
 	await click(ben, 'leave');
 	await ana.goto(SITE);
+	await ana.locator('summary').click();
 	await back.getByText('just now').waitFor();
 	await ana.getByLabel('forget').click();
 	await back.waitFor({ state: 'detached' });
 	await ana.reload();
-	await ana.locator('h1').waitFor();
+	await ana.locator('summary', { hasText: 'have a link?' }).click();
 	assert.equal(await back.count(), 0);
 	for (const page of [ana, ben]) await page.context().close();
 });
@@ -658,21 +660,28 @@ test('a call starts from the front page, and another once it is over', async () 
 		await page.locator('.rows button', { hasText: 'lock the call' }).waitFor({ state: 'attached' });
 		return page.url();
 	};
+	/** What someone who was here before comes back to, behind one word in the menu. */
+	const home = async () => {
+		await page.locator('header a').click();
+		await page.locator('summary', { hasText: 'your calls' }).click();
+	};
 	await page.goto(SITE);
-	await click(page, 'start a call');
+	// It can be read before its script runs, but not pressed.
+	await page.locator('.land.js').waitFor();
+	await page.locator('main button', { hasText: 'start a call' }).first().click();
 	const first = await enter();
 	await click(page, 'leave');
 	await page.locator('h1', { hasText: 'you left' }).waitFor();
 	await click(page, 'start a new call');
 	assert.notEqual(await enter(), first, 'nobody from the last call walks in');
 	await click(page, 'leave');
-	await page.locator('header a').click();
+	await home();
 	await page.getByLabel('copy link').click();
 	const ours = await page.evaluate(() => navigator.clipboard.readText());
 	await page.locator('.ours .go').click();
 	assert.equal(await enter(), ours, 'our link lasts');
 	await click(page, 'leave');
-	await page.locator('header a').click();
+	await home();
 	page.once('dialog', (dialog) => dialog.accept());
 	await page.getByLabel('get a new link').click();
 	await page.locator('.ours', { hasText: 'you have a new link' }).waitFor();
@@ -689,7 +698,7 @@ test('a call starts from the front page, and another once it is over', async () 
 	await click(page, 'start a new call');
 	await enter();
 	await click(page, 'leave');
-	await page.locator('header a').click();
+	await home();
 	await page.locator('h1', { hasText: 'fastest and lightest' }).waitFor();
 
 	const paste = async (text: string) => {
@@ -712,6 +721,54 @@ test('a call starts from the front page, and another once it is over', async () 
 	await page.locator('h1', { hasText: 'this link is cut off' }).waitFor();
 	await paste(first);
 	await page.locator('.mic', { hasText: 'mute' }).waitFor();
+	await context.close();
+});
+
+test('the front page turns a page at a time, and a call starts from its menu', async () => {
+	const words = await (await fetch(SITE)).text();
+	assert.match(words, /<h1[^>]*>the world's fastest and lightest video call platform\.<\/h1>/, 'readable before any script');
+	assert.ok(words.includes('releases/latest') && words.includes('og:description" content="a mac app'));
+
+	const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+	const page = await context.newPage();
+	page.on('pageerror', (e) => errors.push(String(e)));
+	page.setDefaultTimeout(9000);
+	await page.goto(SITE);
+	await page.locator('.land.js').waitFor();
+	/** Which page fills the window, or -1 between two. */
+	const at = async () => {
+		await page.waitForTimeout(1300);
+		return page.evaluate(() => {
+			const tops = [...document.querySelectorAll('.pg')].map((p) => p.getBoundingClientRect().top);
+			// Those under it stick where they were.
+			const i = tops.findLastIndex((top) => top < innerHeight - 1);
+			return Math.abs(tops[i]) < 2 ? i : -1;
+		});
+	};
+	const roll = async (steps: number, by: number) => {
+		for (let i = 0; i < steps; i++) {
+			await page.mouse.wheel(0, by);
+			await page.waitForTimeout(12);
+		}
+		return at();
+	};
+	await page.mouse.move(700, 500);
+	assert.equal(await roll(1, 100), 0, 'one notch of a wheel is held');
+	assert.equal(await roll(25, 40), 1, 'a roll in many small steps turns one page');
+	assert.equal(await roll(60, 8), 2);
+	assert.equal(await roll(25, -40), 1, 'and back');
+	await page.keyboard.press('PageDown');
+	assert.equal(await at(), 2);
+	await page.locator('nav a', { hasText: 'guests' }).click();
+	assert.equal(await at(), 5);
+	assert.equal(await page.locator('nav [aria-current]').innerText(), 'guests');
+	await page.locator('button', { hasText: 'send to a friend' }).click();
+	assert.equal(await page.locator('.link .who').count(), 4, 'whoever it is sent to comes in');
+	await page.locator('button', { hasText: 'ember' }).click();
+	assert.equal(await page.locator('.land').evaluate((land) => getComputedStyle(land).getPropertyValue('--base')), '#59302a');
+
+	await page.locator('nav button', { hasText: 'start a call' }).click();
+	await page.waitForURL(/\/r\/[a-z0-9]{20}#.{22}$/);
 	await context.close();
 });
 

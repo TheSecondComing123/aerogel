@@ -1,6 +1,6 @@
 <script lang="ts" module>
 	/** What the picture says happened. */
-	export type Scene = 'whole' | 'left' | 'lost' | 'removed' | 'cut' | 'empty';
+	export type Scene = 'left' | 'lost' | 'removed' | 'cut' | 'empty';
 </script>
 
 <script lang="ts">
@@ -42,7 +42,7 @@
 		aspect-ratio: 694 / 466;
 	}
 
-	/* Every scene but the first starts from the whole picture, so that you see what happened. */
+	/* Every scene starts from the whole picture, so that you see what happened. */
 	.tile {
 		position: absolute;
 		border-radius: clamp(5px, 0.7vw, 10px);
@@ -100,17 +100,6 @@
 		@starting-style {
 			transform: none;
 		}
-	}
-
-	/* They come up into the call one after the other. */
-	.whole :is(.block, .hat) {
-		@starting-style {
-			transform: translateY(800px);
-		}
-	}
-
-	.whole .small .block {
-		transition-delay: 180ms;
 	}
 
 	:is(.left, .cut, .empty) .small .block,
