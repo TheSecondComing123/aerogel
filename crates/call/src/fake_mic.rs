@@ -15,7 +15,16 @@ pub fn start() -> RtcAudioSource {
     let out = source.clone();
     tokio::spawn(async move {
         let voice = vowel(RATE).into_iter().cycle().take(RATE as usize * 3 / 2).map(|x| (x * 0.6 * 32767.) as i16);
-        let mut samples = voice.chain(std::iter::repeat_n(0, RATE as usize * 3 / 2)).cycle();
+        let turns = voice.chain(std::iter::repeat_n(0, RATE as usize * 3 / 2)).cycle();
+        // Or what is in a file, once: samples and nothing else.
+        let file = std::env::var("AEROGEL_FAKE_MIC").ok().and_then(|file| std::fs::read(file).ok());
+        let mut samples: Box<dyn Iterator<Item = i16> + Send> = match file {
+            Some(file) => {
+                let said: Vec<i16> = file.as_chunks().0.iter().map(|&b| i16::from_le_bytes(b)).collect();
+                Box::new(said.into_iter().chain(std::iter::repeat(0)))
+            }
+            None => Box::new(turns),
+        };
         loop {
             let data: Vec<i16> = samples.by_ref().take(480).collect();
             let frame = AudioFrame {
