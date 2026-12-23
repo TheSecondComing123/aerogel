@@ -30,12 +30,6 @@ impl Stage {
         cx.notify();
     }
 
-    pub fn set_noting(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.noting = on;
-        self.notes = None;
-        self.roll(cx);
-    }
-
     /// Follows who talks and what was said.
     pub fn roll(&mut self, cx: &mut Context<Self>) {
         self.directing = self.in_call().then(|| {

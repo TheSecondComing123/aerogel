@@ -199,7 +199,7 @@ impl Stage {
         let quiet = |words: &'static str| div().py(px(5.)).text_color(self.theme.quiet).child(words);
         match self.able {
             Able::No => quiet("this mac can't write down what you say. that takes macos 26 on apple silicon.").into_any_element(),
-            Able::Fetch | Able::Fetching => {
+            Able::Fetch | Able::Fetching | Able::Failed => {
                 let fetching = self.able == Able::Fetching;
                 let fetch = self.act("fetch words", if fetching { "fetching" } else { "get it from apple" }, !fetching).when(!fetching, |button| {
                     button.on_click(cx.listener(|this, _, _, cx| {
@@ -207,7 +207,10 @@ impl Stage {
                         cx.notify();
                     }))
                 });
-                div().py(px(3.)).flex().items_center().gap(px(8.)).child(fetch).child(quiet("to send what you say as text. one download, and it stays on this mac.")).into_any_element()
+                div().py(px(3.)).flex().items_center().gap(px(8.)).child(fetch).child(match self.able {
+                    Able::Failed => quiet("that didn't work. check your internet and try again.").text_color(self.theme.leave),
+                    _ => quiet("to send what you say as text. one download, and it stays on this mac."),
+                }).into_any_element()
             }
             _ => self
                 .check("words", self.writing, "send what i say as text. written down on this mac", |this, on, cx| this.set_writing(on, cx), cx)
@@ -290,7 +293,6 @@ impl Stage {
                     side()
                         .child(self.check("fold", self.folds, "fold into bubbles when i switch apps", |this, on, _| this.folds = on, cx))
                         .child(self.check("film", self.film, "show whoever is talking instead of a grid", |this, on, cx| this.set_film(on, cx), cx))
-                        .child(self.check("noting", self.noting, "note who talks when, to tune it. no names or sound", |this, on, cx| this.set_noting(on, cx), cx))
                         .child(self.words_row(cx))
                         .child(self.check("chime", self.chimes, "play a sound when someone joins", |this, on, _| this.chimes = on, cx)),
                 ),

@@ -961,11 +961,11 @@ fn settings_change_what_they_say(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let window = stage.read_with(cx, |stage, _| stage.settings).unwrap();
     let cx = &mut VisualTestContext::from_window(window, cx);
-    for id in ["start muted", "start unseen", "ember", "large", "clear", "fold", "film", "noting", "chime"] {
+    for id in ["start muted", "start unseen", "ember", "large", "clear", "fold", "film", "chime"] {
         click(id, cx);
     }
     let kept = stage.read_with(cx, |stage, _| stage.kept());
-    assert!(kept.muted && kept.unseen && kept.stay && kept.quiet && kept.grid && kept.noting);
+    assert!(kept.muted && kept.unseen && kept.stay && kept.quiet && kept.grid);
     assert_eq!(kept.style, theme::Style { colors: Some("ember".into()), clear: true, text: Some(15.) });
     stage.read_with(cx, |stage, _| {
         assert_eq!((stage.mic, stage.camera), (Device::Off, Device::Off), "before a call it goes for that one too");

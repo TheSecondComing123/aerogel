@@ -46,6 +46,8 @@ pub enum Able {
     /// Once macOS has fetched the language.
     Fetch,
     Fetching,
+    /// It couldn't be fetched just now.
+    Failed,
 }
 
 /// What comes from words.swift, on a thread of its own.
@@ -296,7 +298,12 @@ impl Stage {
     pub fn heard(&mut self, heard: Heard, now: Instant, cx: &mut Context<Self>) {
         match heard {
             Heard::Able(able) => {
-                self.able = [Able::No, Able::Yes, Able::Fetch][able.clamp(0, 2) as usize];
+                self.able = match able {
+                    0 => Able::No,
+                    1 => Able::Yes,
+                    _ if self.able == Able::Fetching => Able::Failed,
+                    _ => Able::Fetch,
+                };
                 self.scribe();
             }
             Heard::Bit { text, done, late } => {
