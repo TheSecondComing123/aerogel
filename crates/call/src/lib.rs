@@ -1065,7 +1065,10 @@ fn publish_mic(
             tx.send(Event::MicUnavailable).ok();
             return;
         }
-        tokio::join!(log_audio(room, mic_track.clone()), hear_ourselves(mic_track, tx));
+        // Numbers only a test reads.
+        #[cfg(feature = "fake-camera")]
+        tokio::spawn(log_audio(room, mic_track.clone()));
+        hear_ourselves(mic_track, tx).await;
     });
     mic
 }
@@ -1340,6 +1343,7 @@ fn muted(participant: &RemoteParticipant, tx: &mpsc::UnboundedSender<Event>) {
 
 /// Every 2 s: bytes the mic sent, and per remote audio track the samples played and how
 /// many of them were concealment (lost or late audio filled in).
+#[cfg(feature = "fake-camera")]
 async fn log_audio(room: std::sync::Arc<Room>, mic: LocalAudioTrack) {
     loop {
         tokio::time::sleep(Duration::from_secs(2)).await;

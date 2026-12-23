@@ -282,6 +282,7 @@ impl Stage {
         cx: &mut Context<Self>,
     ) -> Self {
         let stats = Arc::new(FrameStats::default());
+        #[cfg(feature = "shot")]
         let counted = stats.clone();
 
         // Leave so the far side sees us go at once instead of after a timeout.
@@ -312,8 +313,12 @@ impl Stage {
         .detach();
 
         let renders = Arc::new(AtomicU64::new(0));
+        // Numbers only a test reads.
+        #[cfg(feature = "shot")]
         let paints = renders.clone();
+        #[cfg(feature = "shot")]
         let executor = cx.background_executor().clone();
+        #[cfg(feature = "shot")]
         cx.background_executor()
             .spawn(async move {
                 loop {
