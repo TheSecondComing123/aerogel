@@ -90,7 +90,7 @@ pub fn install(stage: &Entity<Stage>, window: AnyWindowHandle, cx: &mut App) {
                 .update(cx, |_, window, cx| {
                     stage.update(cx, |stage, cx| {
                         if !stage.in_call() {
-                            stage.wait_at(Link::mine(&host()), true, window, cx);
+                            stage.wait_at(Link::fresh(&host()), true, window, cx);
                         }
                     })
                 })

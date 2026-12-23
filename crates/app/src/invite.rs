@@ -66,6 +66,7 @@ impl Stage {
             false => "anyone with the link can join, from a browser too.",
         };
         let link = self.link_box(cx).mt(px(10.));
+        let renews = !self.in_call() && self.at_ours();
         let rows = div()
             .mt(px(12.))
             .pt(px(6.))
@@ -82,13 +83,13 @@ impl Stage {
                     cx.notify();
                 })))
             })
-            .when(!self.in_call() && self.fresh, |rows| {
+            .when(renews, |rows| {
                 rows.child(self.row("renew", icon::RENEW, "get a new link").on_click(cx.listener(|this, _, window, cx| {
                     this.inviting = false;
                     this.renew(window, cx);
                 })))
             });
-        let any = self.hosting() || !self.in_call() && self.fresh;
+        let any = self.hosting() || renews;
         self.panel()
             .w(px(300.))
             .px(px(14.))

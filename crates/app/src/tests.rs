@@ -694,9 +694,11 @@ fn home_keeps_the_way_back_to_calls(cx: &mut TestAppContext) {
     };
     let mut theirs = Link::fresh("localhost:1");
     theirs.secret = None;
-    for link in [&Link::mine(&host()), &theirs] {
+    // One we started counts too, but not the link that is always ours.
+    for link in [&Link::mine(&host()), &theirs, &Link::fresh(&host())] {
         home(cx);
-        assert!(place_of("new call", cx).is_some() && place_of("recent 0", cx).is_none(), "nothing to go back to");
+        assert!(place_of("new call", cx).is_some());
+        stage.update(cx, |stage, _| stage.recent.truncate(1));
         stage.update(cx, |stage, _| {
             stage.home = false;
             stage.invite = Some(link.clone());
@@ -706,9 +708,10 @@ fn home_keeps_the_way_back_to_calls(cx: &mut TestAppContext) {
         happens(Event::State(State::Ended(call::Reason::HungUp)), &stage, cx);
     }
     home(cx);
-    assert!(place_of("recent 1", cx).is_none(), "our own isn't one of them");
+    assert!(place_of("recent 1", cx).is_some() && place_of("recent 2", cx).is_none());
     // Keys for the microphone and camera do nothing here.
     assert!(stage.read_with(cx, |stage, _| !stage.live() && !stage.in_call()));
+    click("forget 1", cx);
     click("forget 0", cx);
     assert!(place_of("recent 0", cx).is_none());
     assert!(stage.read_with(cx, |stage, _| stage.home), "only forgotten");
@@ -724,7 +727,7 @@ fn home_fits_in_the_smallest_window(cx: &mut TestAppContext) {
             stage.theme = theme::Style { text, ..Default::default() }.theme();
             stage.recent = (0..recent::CALLS).map(|_| recent::Recent::of(&Link::fresh("localhost:1"))).collect();
         });
-        for id in ["new call", "paste", "link", "recent 4", "settings"] {
+        for id in ["new call", "paste", "link", "yours", "recent 4", "settings"] {
             place(id, cx);
             let at = cx.debug_bounds(id).unwrap();
             assert!(at.left() >= px(0.) && at.top() >= px(0.) && at.right() <= px(720.) && at.bottom() <= px(480.), "{id} {at:?}");

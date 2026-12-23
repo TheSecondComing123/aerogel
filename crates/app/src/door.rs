@@ -51,13 +51,13 @@ impl Stage {
             if answer.await == Ok(0) {
                 this.update_in(cx, |this, window, cx| {
                     if !this.in_call() {
+                        let ours = this.at_ours();
                         let link = Link::renew(&host());
-                        match this.home {
-                            true => {
-                                this.invite = Some(link);
-                                cx.notify();
-                            }
-                            false => this.wait_at(link, true, window, cx),
+                        if this.home {
+                            this.invite = Some(link);
+                            cx.notify();
+                        } else if ours {
+                            this.wait_at(link, true, window, cx);
                         }
                     }
                 })
@@ -65,6 +65,11 @@ impl Stage {
             }
         })
         .detach();
+    }
+
+    /// At the link that stays the same, and not a new call's.
+    pub fn at_ours(&self) -> bool {
+        self.invite.as_ref().is_some_and(|link| link.same(&Link::mine(&host())))
     }
 
     /// Sees who is in the call already. Ours too: anyone with the link can be there before us.
@@ -89,7 +94,10 @@ impl Stage {
                 let level = gpui::PromptLevel::Info;
                 drop(window.prompt(level, "That isn't a whole call link", detail, &["OK"], cx));
             } else {
-                self.trouble = Some("that isn't a whole call link. copy it again.");
+                self.trouble = Some(match text.contains("://") {
+                    true => "that isn't a whole call link. copy it again.",
+                    false => "copy the link first, then click this.",
+                });
                 cx.notify();
             }
             return;
@@ -101,7 +109,7 @@ impl Stage {
         }
         let link = ours.unwrap_or(link);
         if !self.in_call() {
-            let fresh = link.same(&Link::mine(&host()));
+            let fresh = link.secret.is_some();
             return self.wait_at(link, fresh, window, cx);
         }
         let answer = window.prompt(
@@ -113,7 +121,11 @@ impl Stage {
         );
         cx.spawn_in(window, async move |this, cx| {
             if answer.await == Ok(0) {
-                this.update_in(cx, |this, window, cx| this.wait_at(link, false, window, cx)).ok();
+                this.update_in(cx, |this, window, cx| {
+                    let fresh = link.secret.is_some();
+                    this.wait_at(link, fresh, window, cx)
+                })
+                .ok();
             }
         })
         .detach();

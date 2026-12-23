@@ -1,4 +1,4 @@
-//! The calls of others we were in lately, to get back to without looking for the link.
+//! The calls we were in lately, to get back to without looking for the link.
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::{Context, FontWeight, IntoElement, div, prelude::*, px};
@@ -97,9 +97,10 @@ fn ago(time: Duration) -> String {
 }
 
 impl Stage {
-    /// Someone is in the call with us, so it's one to get back to. Our own has a link that lasts.
+    /// Someone is in the call with us, so it's one to get back to. The link that is always ours
+    /// has its own place.
     pub fn keep_recent(&mut self, name: &str) {
-        if let Some(link) = self.invite.as_ref().filter(|link| link.secret.is_none())
+        if let Some(link) = self.invite.as_ref().filter(|_| !self.at_ours())
             && !name.is_empty()
         {
             add(&mut self.recent, link.web(), name, !self.met, now());
@@ -129,22 +130,26 @@ impl Stage {
         };
         self.choice(("recent", i))
             .debug_selector(move || format!("recent {i}"))
-            .pr(px(4.))
+            .group("recent")
+            .relative()
+            .pr(px(8.))
+            .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight(600.)).child(names(&call.who)))
+            .child(div().flex_none().text_color(color).group_hover("recent", |words| words.opacity(0.)).child(words))
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().truncate().font_weight(FontWeight(theme.loud)).child(names(&call.who)))
-                    .child(div().truncate().text_color(color).child(words)),
+                self.close_button(("forget", i), "forget")
+                    .debug_selector(move || format!("forget {i}"))
+                    .absolute()
+                    .right(px(2.))
+                    .py(px(5.))
+                    .opacity(0.)
+                    .group_hover("recent", |close| close.opacity(1.))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.recent.remove(i);
+                        save(&this.recent);
+                        cx.notify();
+                    })),
             )
-            .child(self.close_button(("forget", i), "forget").debug_selector(move || format!("forget {i}")).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.recent.remove(i);
-                    save(&this.recent);
-                    cx.notify();
-                },
-            )))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.visit(&link, window, cx);
             }))
