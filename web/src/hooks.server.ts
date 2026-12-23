@@ -9,6 +9,11 @@ const tooMany = limiter(30, 60_000);
 // Apart, so that people looking who is there don't keep others from joining.
 const tooCurious = limiter(120, 60_000);
 
+/** What a search or a pasted link says we are: the front page, and a call. */
+const FRONT =
+	'a mac app for video calls that opens in a blink and is a thirteenth the size of zoom. your friends join from a link, with nothing to install.';
+const CALL = 'a video call. open the link to join.';
+
 export const handle: Handle = async ({ event, resolve }) => {
 	const path = event.url.pathname;
 	const full = path.startsWith('/api/room/') ? tooCurious : tooMany;
@@ -18,7 +23,8 @@ export const handle: Handle = async ({ event, resolve }) => {
 		// The font too, or the page is drawn once without it.
 		preload: ({ type, path }) => type !== 'font' || path.includes('aerogel-sans'),
 		// Previews want the whole address of their picture.
-		transformPageChunk: ({ html }) => html.replaceAll('%origin%', event.url.origin)
+		transformPageChunk: ({ html }) =>
+			html.replaceAll('%origin%', event.url.origin).replaceAll('%about%', event.route.id === '/' ? FRONT : CALL)
 	});
 	response.headers.set('referrer-policy', 'no-referrer');
 	// Only known when it runs, and vite.config.ts is read when it's built.
