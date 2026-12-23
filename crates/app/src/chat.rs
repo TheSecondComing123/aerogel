@@ -20,6 +20,8 @@ struct Message {
     /// Who wrote it. None for our own.
     from: Option<String>,
     name: SharedString,
+    /// Whose color it has, as `Theme::person` counts.
+    tint: usize,
     text: SharedString,
     math: Option<Typeset>,
     /// It didn't get out.
@@ -78,21 +80,21 @@ impl Chat {
         (self.open, self.pulled, self.slide) = (false, None, Fade::still(0.));
     }
 
-    /// `from` is their id and name.
-    pub fn add(&mut self, from: Option<(String, SharedString)>, text: String, lost: bool, theme: &Theme, cx: &mut App) {
+    /// `from` is their id, name and tint.
+    pub fn add(&mut self, from: Option<(String, SharedString, usize)>, text: String, lost: bool, theme: &Theme, cx: &mut App) {
         let ours = from.is_none();
         // One line, as in the browser.
         let text = text.replace('\n', " ");
         // Whoever reads back stays where they are.
         let below = self.scroll.max_offset().y + self.scroll.offset().y;
-        let (from, name) = from.map_or((None, "you".into()), |(id, name)| (Some(id), name));
+        let (from, name, tint) = from.map_or((None, "you".into(), 0), |(id, name, tint)| (Some(id), name, tint));
         if self.messages.len() == KEPT {
             if let Some(math) = self.messages.remove(0).math {
                 math.drop(cx);
             }
         }
         let math = address(&text).is_none().then(|| math::typeset(&text, &theme.chat(), cx)).flatten();
-        self.messages.push(Message { from, name, text: text.into(), math, lost });
+        self.messages.push(Message { from, name, tint, text: text.into(), math, lost });
         self.unread += usize::from(!self.open);
         if ours || below < px(8.) {
             self.scroll.scroll_to_bottom();
@@ -291,7 +293,7 @@ impl Stage {
                 .flex_col()
                 .map(|line| if ours { line.items_end() } else { line.items_start() })
                 .when(!again && !ours, |line| {
-                    line.child(div().max_w_full().mb(px(4.)).truncate().font_weight(FontWeight(600.)).child(name))
+                    line.child(div().max_w_full().mb(px(4.)).truncate().text_color(theme.person(message.tint)).font_weight(FontWeight(600.)).child(name))
                 })
                 .child(bubble)
                 .when(message.lost, |line| line.child(div().text_color(theme.leave).child("didn't send")))

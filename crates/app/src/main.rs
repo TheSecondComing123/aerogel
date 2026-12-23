@@ -710,7 +710,7 @@ impl Stage {
                 let from = id.map(|id| {
                     let tile = self.tiles.iter().find(|tile| tile.id == id);
                     let name = tile.map_or("someone".into(), |tile| SharedString::from(tile.name.clone()));
-                    (id, name)
+                    (id, name, tile.map_or(0, |tile| tile.tint))
                 });
                 self.chat.add(from, text, false, &self.theme, cx);
                 self.stir(cx);
@@ -1379,8 +1379,9 @@ impl Stage {
         let rest = if large && letters > theme.name { theme.light } else { theme.weight };
         let weight = rest + (theme.loud - rest) * loudness;
         let talking = voice >= TALKING;
+        let color = theme.person(tile.tint);
         let ink = match (talking, large) {
-            (true, true) => theme.accent,
+            (true, true) => color,
             (true, false) => theme.dark,
             (false, _) => theme.ink,
         };
@@ -1404,7 +1405,7 @@ impl Stage {
                     .left(left)
                     .bottom(bounds.size.height - seen.bottom() + px(8.))
                     .max_w(seen.right() - left - px(8.))
-                    .bg(if talking { theme.accent } else { theme.label }),
+                    .bg(if talking { color } else { theme.label }),
             })
             .text_color(ink)
             .font_weight(FontWeight(weight))

@@ -16,6 +16,7 @@ ink = "#eef6ee"
 quiet = "#adc8b6"
 leave = "#f7a288"
 accent = "#c3e07f"
+others = ["#8fd6c9", "#f2cf8a", "#f3b4c6"]
 label = "#1d3529e6"
 tints = ["#1d3529"]"##,
     ),
@@ -26,6 +27,7 @@ ink = "#fdf0e8"
 quiet = "#dcb9aa"
 leave = "#ff9f8f"
 accent = "#ffc76e"
+others = ["#f7a9c4", "#a8d8f0", "#c9e08a"]
 label = "#3e1f1be6"
 tints = ["#3e1f1b"]"##,
     ),
@@ -37,6 +39,7 @@ ink = "#cdd6f4"
 quiet = "#a6adc8"
 leave = "#f38ba8"
 accent = "#a6e3a1"
+others = ["#fab387", "#89b4fa", "#f9e2af", "#94e2d5", "#f5c2e7"]
 label = "#313244e6"
 tints = ["#313244"]"##,
     ),
@@ -87,8 +90,10 @@ pub struct Theme {
     pub quiet: Rgba,
     /// Leaving, and what of ours others should know about: a mic that is off, a shared screen.
     pub leave: Rgba,
-    /// The name of whoever is talking.
+    /// What to look at: who is there, a link, the cursor. And us, as `others` are the others.
     pub accent: Rgba,
+    /// In the order they join. Someone's name has it while they talk, and their block with the camera off.
+    pub others: Vec<Rgba>,
     /// Words on a button or name filled with one of the light colors.
     pub dark: Rgba,
     pub window: Background,
@@ -99,7 +104,7 @@ pub struct Theme {
     pub weight: f32,
     /// Weight of the large words: titles, and names without a video.
     pub light: f32,
-    /// Weight of a name at its owner's loudest. It moves there as they talk. Open buttons have it too.
+    /// Weight of a name at its owner's loudest. It moves there as they talk.
     pub loud: f32,
     pub text: f32,
     /// Size of the names on tiles.
@@ -140,6 +145,7 @@ impl Default for Theme {
             quiet: rgb(0xa9c0d0),
             leave: rgb(0xf59b86),
             accent: rgb(0x8cc4f0),
+            others: vec![rgb(0x9fdcc0), rgb(0xf2cf8a), rgb(0xf3b4c6)],
             dark: rgb(0x11181f),
             window: Background::Opaque,
             veil: 0.64,
@@ -187,6 +193,12 @@ impl Theme {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(style.theme()),
             Err(e) => Err(format!("{}: {e}", path.display())),
         }
+    }
+
+    /// The color of someone in a call. We are 0.
+    pub fn person(&self, i: usize) -> Rgba {
+        let colors = [self.accent].into_iter().chain(self.others.iter().copied());
+        colors.cycle().nth(i % (self.others.len() + 1)).unwrap()
     }
 
     /// Size of a screen's title.
@@ -265,6 +277,11 @@ mod tests {
             ] {
                 let is = contrast(color, on);
                 assert!(is >= least, "{name}: {what} is {is}");
+            }
+            for i in 0..=theme.others.len() {
+                let color = theme.person(i);
+                let (name_on, block_on) = (contrast(theme.dark, color), contrast(color, theme.tints[0]));
+                assert!(name_on >= 7. && block_on >= 4.5, "{name}: person {i} is {name_on} and {block_on}");
             }
         }
     }
