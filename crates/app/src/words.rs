@@ -301,7 +301,7 @@ impl Stage {
         // A word or two said under someone else is not for the picture.
         let short = phrase.text.split_whitespace().count() <= 2;
         let under = short && self.tiles.iter().any(|tile| tile.id != id && !tile.mic_off && tile.voice >= TALKING);
-        self.words.add(&who.clone(), phrase.clone(), self.film && !phrase.late && !under, now);
+        self.words.add(&who.clone(), phrase.clone(), !phrase.late && !under, now);
     }
 
     /// Its words, to wrap where they are put. Those the Mac was unsure of are faded.
@@ -369,7 +369,12 @@ impl Stage {
                         .child(self.wrap().child(name).children(lines.iter().flat_map(|line| self.phrase(&line.phrase, *strength))))
                 }
                 Some(_) => continue,
-                None if !self.filming() => continue,
+                // In a grid their name is at the bottom, and so is what they say.
+                None if !self.filming() => plate
+                    .left(at.left() + px(8.))
+                    .bottom(self.room.0.height - at.bottom() + px(8. + theme.name * 1.3 + 5. + 6.))
+                    .max_w((at.size.width - px(16.)).min(px(440.)))
+                    .children(text(*strength)),
                 None if !tile.small => plate
                     .left(at.left() + px(8.))
                     .top(at.top() + px(8. + theme.name * 1.3 + 5. + 6.))
@@ -390,7 +395,7 @@ impl Stage {
 
     /// Opens what was said in the last two minutes. Only there once words have come, or go out.
     pub fn missed_button(&self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        if !(self.film && (self.words.any() || self.scribing)) {
+        if !self.words.any() && !self.scribing {
             return None;
         }
         let look = if self.missing { Look::Open } else { Look::Plain };
