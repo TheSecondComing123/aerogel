@@ -990,6 +990,16 @@ fn settings_change_what_they_say(cx: &mut TestAppContext) {
         assert_eq!((stage.mic, stage.camera), (Device::Off, Device::Off), "before a call it goes for that one too");
         assert!(stage.theme.base == kept.style.theme().base && stage.theme.text == 15.);
     });
+    // None is cut off, also with the large text it has now.
+    stage.update(cx, |stage, cx| {
+        stage.able = words::Able::Yes;
+        cx.notify();
+    });
+    for id in ["start unseen says", "clear says", "fold says", "film says", "words says", "chime says", "waits says"] {
+        place(id, cx);
+        let at = cx.debug_bounds(id).unwrap();
+        assert!(at.right() <= px(520. - 24.), "{id} {at:?}");
+    }
     // In a call it is about the next one.
     stage.update(cx, |stage, _| stage.state = call::State::Connected);
     click("start muted", cx);

@@ -8,7 +8,7 @@ use crate::theme::{PALETTES, Style, Theme};
 use crate::words::Able;
 use crate::{Device, Stage, hidden, icon, recent};
 
-const WIDTH: Pixels = px(480.);
+const WIDTH: Pixels = px(520.);
 /// Of the names of its parts.
 const NAMES: Pixels = px(104.);
 const SIZES: [(&str, Option<f32>); 3] = [("small", Some(12.)), ("normal", None), ("large", Some(15.))];
@@ -105,7 +105,7 @@ impl Stage {
             .border_1()
             .border_color(if on { theme.accent } else { Rgba { a: 0.5, ..theme.ink } })
             .when(on, |mark| mark.bg(theme.accent).child(icon(icon::CHECK, theme.text - 1., theme.dark)));
-        self.choice(id).debug_selector(|| id.into()).ml(px(-8.)).child(mark).child(words).on_click(cx.listener(
+        self.choice(id).debug_selector(|| id.into()).ml(px(-8.)).child(mark).child(div().debug_selector(|| format!("{id} says")).min_w_0().child(words)).on_click(cx.listener(
             move |this, _, _, cx| {
                 set(this, !on, cx);
                 this.keep();
@@ -196,7 +196,7 @@ impl Stage {
 
     /// Sending what we say as text, or why not.
     fn words_row(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let quiet = |words: &'static str| div().py(px(5.)).text_color(self.theme.quiet).child(words);
+        let quiet = |words: &'static str| div().min_w_0().py(px(5.)).text_color(self.theme.quiet).child(words);
         match self.able {
             Able::No => quiet("this mac can't write down what you say. that takes macos 26 on apple silicon.").into_any_element(),
             Able::Fetch | Able::Fetching | Able::Failed => {
@@ -207,13 +207,13 @@ impl Stage {
                         cx.notify();
                     }))
                 });
-                div().py(px(3.)).flex().items_center().gap(px(8.)).child(fetch).child(match self.able {
+                div().py(px(3.)).flex().items_center().gap(px(8.)).child(fetch.flex_none()).child(match self.able {
                     Able::Failed => quiet("that didn't work. check your internet and try again.").text_color(self.theme.leave),
                     _ => quiet("to send what you say as text. one download, and it stays on this mac."),
                 }).into_any_element()
             }
             _ => self
-                .check("words", self.writing, "send what i say as text. written down on this mac", |this, on, cx| this.set_writing(on, cx), cx)
+                .check("words", self.writing, "send what i say as text, made on this mac", |this, on, cx| this.set_writing(on, cx), cx)
                 .into_any_element(),
         }
     }
@@ -302,7 +302,7 @@ impl Stage {
                     side()
                         .gap(px(6.))
                         .child(div().flex().gap(px(8.)).child(renew).child(clear))
-                        .child(self.check("waits", self.waits, "show who waits at my link while i'm in another app", |this, on, cx| {
+                        .child(self.check("waits", self.waits, "show who's at my link over other apps", |this, on, cx| {
                             this.waits = on;
                             this.before(cx);
                         }, cx)),
