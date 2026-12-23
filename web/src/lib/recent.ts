@@ -34,7 +34,11 @@ export function forget(room: string) {
 	return others;
 }
 
-export function names([one, two, ...more]: string[]) {
+/** A name written from right to left would turn the words around it too. */
+const apart = (name: string) => (/[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff]/.test(name) ? `\u2068${name}\u2069` : name);
+
+export function names(who: string[]) {
+	const [one, two, ...more] = who.map(apart);
 	if (!two) return one;
 	if (!more.length) return `${one} and ${two}`;
 	return `${one}, ${two} and ${more.length} other${more.length === 1 ? '' : 's'}`;

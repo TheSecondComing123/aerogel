@@ -71,7 +71,10 @@ fn add(calls: &mut Vec<Recent>, link: String, name: &str, first: bool, when: u64
 
 /// The site says the same, web/src/lib/recent.ts.
 pub fn names(who: &[String]) -> String {
-    match who {
+    // A name written from right to left would turn the words around it too.
+    let turns = |c| matches!(c, '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{feff}');
+    let apart = |name: &String| if name.contains(turns) { format!("\u{2068}{name}\u{2069}") } else { name.clone() };
+    match &who.iter().map(apart).collect::<Vec<_>>()[..] {
         [] => String::new(),
         [one] => one.clone(),
         [one, two] => format!("{one} and {two}"),
@@ -193,6 +196,7 @@ mod tests {
     fn says_who_and_when() {
         let who = |n| names(&["Ana", "Ben", "Eve", "Kai"].map(String::from)[..n]);
         assert_eq!([1, 2, 3, 4].map(who), ["Ana", "Ana and Ben", "Ana, Ben and 1 other", "Ana, Ben and 2 others"]);
+        assert_eq!(names(&["דנה", "Ben"].map(String::from)), "\u{2068}דנה\u{2069} and Ben");
         for (seconds, want) in [
             (59, "just now"),
             (60, "1 minute ago"),

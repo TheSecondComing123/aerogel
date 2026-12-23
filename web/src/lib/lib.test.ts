@@ -114,6 +114,7 @@ test('draws dots, curves, boxes and arrows', () => {
 test('says who was in a call and when', () => {
 	const who = ['Ana', 'Ben', 'Eve', 'Kai'];
 	assert.deepEqual([1, 2, 3, 4].map((n) => names(who.slice(0, n))), ['Ana', 'Ana and Ben', 'Ana, Ben and 1 other', 'Ana, Ben and 2 others']);
+	assert.equal(names(['דנה', 'Ben']), '\u2068דנה\u2069 and Ben');
 	const cases = { 59: 'just now', 60: '1 minute ago', 3599: '59 minutes ago', 7200: '2 hours ago', 86400: '1 day ago', 259200: '3 days ago' };
 	for (const [seconds, want] of Object.entries(cases)) assert.equal(ago(Number(seconds) * 1000), want);
 });
