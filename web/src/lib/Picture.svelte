@@ -102,7 +102,6 @@
 		}
 	}
 
-	:is(.left, .cut, .empty) .small .block,
 	.empty .big .block {
 		transform: translateY(620px);
 		transition-timing-function: cubic-bezier(0.5, 0, 0.75, 0.4);
@@ -127,7 +126,7 @@
 		transform: translate(9%, 13%) rotate(7deg);
 	}
 
-	.removed .small {
+	:is(.left, .removed, .empty) .small {
 		transform: translate(12%, 0);
 		opacity: 0;
 	}
@@ -142,9 +141,9 @@
 
 	/* Reaching for rejoin puts you back. */
 	@media (hover: hover) {
-		:global(.front:has(.rejoin:hover)) .small,
-		:global(.front:has(.rejoin:hover)) .small .block {
+		:global(.front:has(.rejoin:hover)) .small {
 			transform: none;
+			opacity: 1;
 			transition-timing-function: var(--spring);
 		}
 	}

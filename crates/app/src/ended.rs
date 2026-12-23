@@ -20,20 +20,19 @@ pub fn tile(room: Size<Pixels>, theme: &Theme) -> Bounds<Pixels> {
 pub const WORDS: f32 = 330.;
 pub const GAP: f32 = 72.;
 
-/// A call between two blocks of aerogel, and what became of ours, if it's over. The site draws the same,
-/// web/src/lib/Picture.svelte. Before a call it has no eyes: `eyes` go on top.
+/// A call between two blocks of aerogel, and what became of ours, if it's over: gone, unless we
+/// were cut off. The site draws the same, web/src/lib/Picture.svelte. Before a call it has no eyes: `eyes` go on top.
 pub fn picture(reason: Option<&Reason>, theme: &Theme) -> Div {
-    let left = matches!(reason, Some(Reason::HungUp));
     let (big, small) = (hex(theme.accent), hex(theme.tints[0]));
     let still = if reason.is_some() { EYES } else { "" };
     let turn = match reason {
-        None | Some(Reason::HungUp) => "",
+        None => "",
         _ => r#"transform="rotate(7 536 343) translate(18 14)""#,
     };
     let (ours, gap) = match reason {
-        Some(Reason::Removed) => (String::new(), String::new()),
+        Some(Reason::Removed | Reason::HungUp) => (String::new(), String::new()),
         _ => {
-            let block = if left { "" } else { &figure(theme.accent, still) };
+            let block = figure(theme.accent, still);
             let ours = format!(
                 r##"<g {turn} clip-path="url(#small)"><rect x="378" y="220" width="316" height="246" fill="{small}"/><svg x="378" y="220" width="316" height="246" viewBox="-40 340 930 704">{block}</svg></g>"##
             );
@@ -51,19 +50,6 @@ pub fn picture(reason: Option<&Reason>, theme: &Theme) -> Div {
         .w(px(width))
         .h(px(height))
         .child(img(Arc::new(Image::from_bytes(ImageFormat::SVG, svg.into_bytes()))).size_full())
-        .when(left, |picture| {
-            picture.child(
-                div()
-                    .absolute()
-                    .left(px(width * 0.51 + 5.))
-                    .bottom(px(height * 0.086 + 5.))
-                    .px(px(5.))
-                    .rounded(px(3.))
-                    .bg(theme.label)
-                    .text_size(px(theme.text - 2.))
-                    .child("you"),
-            )
-        })
 }
 
 const HAT: &str = r##"<g fill="#121820"><ellipse cx="515" cy="528" rx="215" ry="58"/><path d="M369 253 382 519A133 36 0 0 0 648 519L661 253Z" fill="#f08a72"/><path d="M369 253 379 464A136 36 0 0 0 651 464L661 253Z"/><ellipse cx="515" cy="253" rx="146" ry="36" fill="#2b3846"/></g>"##;
