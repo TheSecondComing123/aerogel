@@ -16,3 +16,5 @@ livekit = { version = "=0.14.0", features = ["rustls-tls-native-roots"] }
 
 [profile.release]
 strip = true
+lto = "thin"
+codegen-units = 1
