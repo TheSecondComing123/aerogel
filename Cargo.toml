@@ -8,10 +8,10 @@ license = "GPL-3.0-or-later"
 repository = "https://github.com/TheSecondComing123/aerogel"
 
 [workspace.dependencies]
-# A local gpui at ae35287 plus two changes (branch aerogel): adding a variable font no longer
+# gpui at ae35287 plus two changes (branch aerogel): adding a variable font no longer
 # loads all its named weights, which stalled SF for 440 ms, and video can be drawn mirrored.
-gpui = { path = "../gpui/crates/gpui" }
-gpui_platform = { path = "../gpui/crates/gpui_platform", features = ["font-kit", "runtime_shaders"] }
+gpui = { git = "https://github.com/TheSecondComing123/gpui", rev = "549ef0a7a5b5c8d69104d19eac886e2eb4a30c67" }
+gpui_platform = { git = "https://github.com/TheSecondComing123/gpui", rev = "549ef0a7a5b5c8d69104d19eac886e2eb4a30c67", features = ["font-kit", "runtime_shaders"] }
 livekit = { version = "=0.14.0", features = ["rustls-tls-native-roots"] }
 
 [profile.release]

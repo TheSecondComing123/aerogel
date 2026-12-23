@@ -52,7 +52,7 @@ docker run --rm -p 7880:7880 -p 7881:7881 -p 7882:7882/udp -v "$PWD/dev/livekit.
 cd web && cp .env.example .env && pnpm install && pnpm dev
 ```
 
-The app needs a [GPUI](https://github.com/zed-industries/gpui) with two small changes, on branch `aerogel` in a folder named `gpui` next to this one. That copy isn't published yet.
+The app is built on [GPUI](https://github.com/zed-industries/gpui) with [two small changes](https://github.com/TheSecondComing123/gpui/tree/aerogel), which cargo gets by itself.
 
 ```bash
 cargo run -p aerogel
