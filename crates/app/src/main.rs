@@ -156,6 +156,8 @@ struct Stage {
     chime: greet::Chime,
     /// What we are told while nobody is here.
     alone: Fade,
+    /// What is around our picture before a call.
+    around: Fade,
     /// We closed it. It comes back once someone has been here since.
     alone_closed: bool,
     bars: Fade,
@@ -369,6 +371,7 @@ impl Stage {
             settings: None,
             chime: None,
             alone: Fade::still(0.),
+            around: Fade::still(1.),
             alone_closed: false,
             bars: Fade::still(1.),
             stirred: Instant::now(),
@@ -1183,6 +1186,17 @@ impl Render for Stage {
         }
         if self.state == call::State::Waiting {
             if self.home && self.follow(window.mouse_position(), cx.reduce_motion()) {
+                window.request_animation_frame();
+            }
+            if !self.home && self.me.motion.is_some() {
+                let mirror = layout::mirror(size(window.viewport_size().width, window.viewport_size().height - px(self.theme.header)));
+                self.me.motion.iter_mut().for_each(|motion| motion.go(mirror));
+                match self.advance(cx.reduce_motion()) {
+                    true => window.request_animation_frame(),
+                    false => self.me.motion = None,
+                }
+            }
+            if !self.around.settled(now) {
                 window.request_animation_frame();
             }
             return match self.home {

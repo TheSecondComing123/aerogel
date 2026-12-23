@@ -75,7 +75,7 @@ impl Stage {
             )
             .child(div().mt(px(6.)).flex().gap(px(8.)).child(self.link_box(cx).flex_1().min_w_0()).child(open));
         let words = div()
-            .w(px(330.))
+            .w(px(ended::WORDS))
             .flex_none()
             .flex()
             .flex_col()
@@ -96,7 +96,7 @@ impl Stage {
             .flex()
             .items_center()
             .justify_center()
-            .gap(px(72.))
+            .gap(px(ended::GAP))
             .pb(px(theme.header))
             .on_mouse_down(gpui::MouseButton::Left, crate::stay)
             .child(words)

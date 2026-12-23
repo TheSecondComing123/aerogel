@@ -6,6 +6,20 @@ use gpui::{Bounds, Div, Image, ImageFormat, Pixels, Point, Rgba, canvas, div, fi
 
 use crate::Theme;
 
+/// The size of the picture, and of the larger tile in its corner.
+const WHOLE: Size<Pixels> = size(px(296.), px(204.));
+const TILE: Size<Pixels> = size(px(237.), px(160.));
+
+/// Where that tile is on the first screen, which has `room` under its header.
+pub fn tile(room: Size<Pixels>, theme: &Theme) -> Bounds<Pixels> {
+    let left = (room.width + px(WORDS + GAP) - WHOLE.width) / 2.;
+    Bounds::new(point(left, (room.height - px(theme.header) - WHOLE.height) / 2.), TILE)
+}
+
+/// How wide the words beside the picture are on the first screen, and how far apart the two are.
+pub const WORDS: f32 = 330.;
+pub const GAP: f32 = 72.;
+
 /// A call between two blocks of aerogel, and what became of ours, if it's over. The site draws the same,
 /// web/src/lib/Picture.svelte. Before a call it has no eyes: `eyes` go on top.
 pub fn picture(reason: Option<&Reason>, theme: &Theme) -> Div {
@@ -30,7 +44,7 @@ pub fn picture(reason: Option<&Reason>, theme: &Theme) -> Div {
     let svg = format!(
         r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 740 510"><clipPath id="big"><rect width="592" height="400" rx="10"/></clipPath><clipPath id="small"><rect x="378" y="220" width="316" height="246" rx="10"/></clipPath><mask id="gap" maskUnits="userSpaceOnUse" width="740" height="510"><rect width="740" height="510" fill="#fff"/>{gap}</mask><g mask="url(#gap)"><g clip-path="url(#big)"><rect width="592" height="400" fill="{big}"/><svg width="592" height="400" viewBox="70 190 1214 820">{theirs}<g fill="#121820"><ellipse cx="515" cy="528" rx="215" ry="58"/><path d="M369 253 382 519A133 36 0 0 0 648 519L661 253Z" fill="#f08a72"/><path d="M369 253 379 464A136 36 0 0 0 651 464L661 253Z"/><ellipse cx="515" cy="253" rx="146" ry="36" fill="#2b3846"/></g></svg></g></g>{ours}</svg>"##
     );
-    let (width, height) = (296., 204.);
+    let (width, height) = (WHOLE.width.as_f32(), WHOLE.height.as_f32());
     div()
         .relative()
         .flex_none()

@@ -1,10 +1,12 @@
 //! The screen before a call: how we look, which devices, and under what name.
+use std::time::{Duration, Instant};
+
 use gpui::{Context, FontWeight, IntoElement, PromptButton, Rgba, Window, div, prelude::*, px, size};
 
 use crate::field::{self, field};
 use crate::link::Link;
-use crate::motion::Motion;
-use crate::{Device, Look, Stage, host, icon, layout};
+use crate::motion::{Fade, Motion};
+use crate::{Device, Look, Stage, ended, host, icon, layout};
 
 /// As many letters as the site takes.
 pub const LONGEST_NAME: usize = 40;
@@ -13,7 +15,7 @@ impl Stage {
     /// Gets ready for `link`, whatever we were doing. `fresh` if it's a call of our own.
     pub fn wait_at(&mut self, link: Link, fresh: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.home || self.state != call::State::Waiting {
-            self.home = false;
+            let from_home = std::mem::take(&mut self.home);
             if self.muted {
                 self.mic = Device::Off;
             }
@@ -22,6 +24,13 @@ impl Stage {
             }
             self.clear(cx);
             self.start(None, cx);
+            if from_home && !cx.reduce_motion() {
+                // The picture there becomes ours.
+                let window = window.viewport_size();
+                self.me.motion = Some(Motion::at(ended::tile(size(window.width, window.height - px(self.theme.header)), &self.theme)));
+                self.around = Fade::still(0.);
+                self.around.go(1., Duration::from_millis(240), Instant::now());
+            }
         }
         #[cfg(feature = "shot")]
         eprintln!("invite {}", link.web());
@@ -160,7 +169,7 @@ impl Stage {
         self.call.enter(entry);
         // Not when the call says so: a second press must not find us still waiting.
         self.state = call::State::Connecting;
-        self.joined = std::time::Instant::now();
+        self.joined = Instant::now();
         self.follow_slow_join(cx);
         // Our picture grows from here to its place in the call.
         let theme = &self.theme;
@@ -195,6 +204,7 @@ impl Stage {
         let theme = &self.theme;
         let viewport = window.viewport_size();
         let mirror = layout::mirror(size(viewport.width, viewport.height - px(theme.header)));
+        let around = self.around.at(Instant::now());
         let first = self.fresh && self.crowd.is_none_or(|crowd| crowd.here == 0);
         let nameless = self.nameless && self.name.read(cx).text().trim().is_empty();
         let link = |id: &'static str, word: &'static str| {
@@ -282,6 +292,7 @@ impl Stage {
             .child(
                 div()
                     .absolute()
+                    .opacity(around)
                     .left(mirror.left())
                     .top(mirror.top() - layout::TITLE)
                     .w(mirror.size.width)
@@ -297,8 +308,8 @@ impl Stage {
                     )
                     .child(div().text_color(theme.quiet).children(self.behind())),
             )
-            .child(self.draw(&self.me, mirror, true))
-            .child(below)
+            .child(self.draw(&self.me, self.me.motion.map_or(mirror, |motion| motion.bounds()), true))
+            .child(below.opacity(around))
     }
 }
 
