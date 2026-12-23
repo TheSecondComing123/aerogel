@@ -58,8 +58,8 @@ export class Book {
 	aim = $state.raw<[number, number]>();
 	/** A phone held upright. */
 	tall = $state(false);
-	/** Nothing moves by itself. */
-	calm = false;
+	/** Nothing moves by itself. Known from the start: what is on a page mounts before `open`. */
+	readonly calm = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 	theme = $state<Theme>('dusk');
 
 	/** Starts watching, once every page is there. Returns how to stop. */
@@ -67,7 +67,6 @@ export class Book {
 		const { pages } = this;
 		const stop = new AbortController();
 		const quiet = { passive: true, signal: stop.signal };
-		this.calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 		const phone = matchMedia('(max-width: 760px)');
 		const fit = () => (this.tall = phone.matches);
 		fit();

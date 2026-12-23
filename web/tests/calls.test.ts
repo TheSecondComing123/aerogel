@@ -800,6 +800,12 @@ test('the front page turns a page at a time, and a call starts from its menu', a
 	await page.waitForURL((url) => url.pathname === '/');
 	await context.close();
 
+	const calm = await (await browser.newContext({ reducedMotion: 'reduce' })).newPage();
+	await calm.goto(SITE);
+	await calm.locator('.land.js').waitFor();
+	assert.equal(await calm.locator('.shots .play').getAttribute('aria-label'), 'play', 'nothing plays by itself for who asked for less motion');
+	await calm.context().close();
+
 	const plain = await (await browser.newContext({ javaScriptEnabled: false })).newPage();
 	await plain.goto(SITE);
 	await plain.locator('main a', { hasText: 'start a call' }).first().click();
