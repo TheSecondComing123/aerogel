@@ -27,7 +27,7 @@ struct Layer {
 }
 
 struct Net {
-    waves: Vec<f32>,
+    fft: Fft,
     /// Each looks at three moments in a row.
     layers: [Layer; 4],
     input: Layer,
@@ -46,11 +46,58 @@ static NET: LazyLock<Net> = LazyLock::new(|| {
     let mut both = layer(MEMORY * 2, MEMORY * 4);
     let memory = Layer { weights: both.weights.split_off(MEMORY * MEMORY * 4), bias: layer(0, MEMORY * 4).bias };
     let answer = layer(MEMORY, 1);
-    let turn = |pitch: usize, t: usize| TAU * (pitch * t % WINDOW) as f32 / WINDOW as f32;
-    let fade = |t: usize| 0.5 - 0.5 * turn(1, t).cos();
-    let waves = [f32::cos, f32::sin].into_iter().flat_map(|wave| (0..PITCHES * WINDOW).map(move |i| wave(turn(i / WINDOW, i % WINDOW)) * fade(i % WINDOW)));
-    Net { waves: waves.collect(), layers, input: both, memory, answer }
+    Net { fft: Fft::new(), layers, input: both, memory, answer }
 });
+
+/// Real-valued, Hann-windowed 256-point Fourier transform. The original direct DFT computed
+/// every pitch separately, including for each silent microphone: 66,048 multiply-adds per
+/// window. A radix-2 FFT instead needs 1,024 butterflies.
+struct Fft {
+    fade: [f32; WINDOW],
+    roots: [(f32, f32); WINDOW / 2],
+    reverse: [usize; WINDOW],
+}
+
+impl Fft {
+    fn new() -> Self {
+        let turn = |t: usize| TAU * t as f32 / WINDOW as f32;
+        Self {
+            fade: from_fn(|t| 0.5 - 0.5 * turn(t).cos()),
+            roots: from_fn(|t| {
+                let (sin, cos) = (-turn(t)).sin_cos();
+                (cos, sin)
+            }),
+            reverse: from_fn(|i: usize| i.reverse_bits() >> (usize::BITS - WINDOW.ilog2())),
+        }
+    }
+
+    fn pitches(&self, sound: &[f32]) -> Vec<f32> {
+        let mut real: [f32; WINDOW] = from_fn(|i| {
+            let r = self.reverse[i];
+            sound[r] * self.fade[r]
+        });
+        let mut imag = [0.; WINDOW];
+        let mut width = 2;
+        while width <= WINDOW {
+            let half = width / 2;
+            for start in (0..WINDOW).step_by(width) {
+                for i in 0..half {
+                    let (c, s) = self.roots[i * WINDOW / width];
+                    let a = start + i;
+                    let b = a + half;
+                    let r = c * real[b] - s * imag[b];
+                    let j = s * real[b] + c * imag[b];
+                    real[b] = real[a] - r;
+                    imag[b] = imag[a] - j;
+                    real[a] += r;
+                    imag[a] += j;
+                }
+            }
+            width *= 2;
+        }
+        (0..PITCHES).map(|i| real[i].hypot(imag[i])).collect()
+    }
+}
 
 fn dot(a: &[f32], b: &[f32]) -> f32 {
     // Eight sums at once, or the compiler has to add in order.
@@ -118,12 +165,7 @@ impl Speech {
         let mut sound = self.heard[..BEFORE + CHUNK].to_vec();
         // The end is mirrored, so the last window is full.
         sound.extend((0..BEFORE).map(|i| self.heard[BEFORE + CHUNK - 2 - i]));
-        let (cos, sin) = net.waves.split_at(PITCHES * WINDOW);
-        let loud = |window: &[f32]| {
-            let pitches = cos.chunks_exact(WINDOW).zip(sin.chunks_exact(WINDOW));
-            pitches.map(|(cos, sin)| dot(cos, window).hypot(dot(sin, window))).collect()
-        };
-        let mut moments: Vec<Vec<f32>> = sound.windows(WINDOW).step_by(WINDOW / 2).map(loud).collect();
+        let mut moments: Vec<Vec<f32>> = sound.windows(WINDOW).step_by(WINDOW / 2).map(|window| net.fft.pitches(window)).collect();
         for (layer, step) in net.layers.iter().zip([1, 2, 2, 1]) {
             moments = layer.slide(&moments, step);
         }
@@ -140,6 +182,30 @@ impl Speech {
 mod tests {
     use super::*;
     use crate::vowel::vowel;
+
+    #[test]
+    fn fft_matches_direct_dft() {
+        let fft = Fft::new();
+        let signals: [[f32; WINDOW]; 4] = [
+            [0.; WINDOW],
+            from_fn(|i| if i == 73 { 0.75 } else { 0. }),
+            from_fn(|i| (TAU * 11.3 * i as f32 / WINDOW as f32).cos()),
+            from_fn(|i| ((i * 1471 % 1637) as f32 / 1637.) * 2. - 1.),
+        ];
+        for sound in signals {
+            let spectrum = fft.pitches(&sound);
+            for (pitch, got) in spectrum.into_iter().enumerate() {
+                let (r, j) = sound.iter().enumerate().fold((0f32, 0f32), |(r, j), (i, x)| {
+                    let angle = TAU * (pitch * i % WINDOW) as f32 / WINDOW as f32;
+                    let (sin, cos) = angle.sin_cos();
+                    let x = x * fft.fade[i];
+                    (r + x * cos, j + x * sin)
+                });
+                let expected = r.hypot(j);
+                assert!((got - expected).abs() < 0.0001, "pitch {pitch}: {got}, not {expected}");
+            }
+        }
+    }
 
     fn voice() -> Vec<i16> {
         vowel(RATE).iter().map(|x| (x * 0.4 * 32767.).round_ties_even() as i16).collect()
