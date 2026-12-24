@@ -51,7 +51,6 @@
 		/* How wide one block is. The pile is four of them high, and needs that much room. */
 		--b: min(7vw, 11.5svh);
 		padding-bottom: calc(var(--b) * 4.3);
-		background: var(--paper);
 	}
 
 	.head {

@@ -16,10 +16,28 @@
 	/** Someone who has been here has calls to get back to. Only this browser knows. */
 	let back = $state(false);
 	let done = $state('');
+	let opened = $state(false);
+	let details: HTMLDetailsElement;
+	let summary: HTMLElement;
 
 	onMount(() => {
 		ours = mine();
 		back = !!ours || recent().length > 0;
+		const outside = (e: PointerEvent) => {
+			if (opened && !details.contains(e.target as Node)) opened = false;
+		};
+		const escape = (e: KeyboardEvent) => {
+			if (opened && e.key === 'Escape') {
+				opened = false;
+				summary.focus();
+			}
+		};
+		document.addEventListener('pointerdown', outside);
+		document.addEventListener('keydown', escape);
+		return () => {
+			document.removeEventListener('pointerdown', outside);
+			document.removeEventListener('keydown', escape);
+		};
 	});
 
 	async function change() {
@@ -29,11 +47,11 @@
 	}
 </script>
 
-<nav class={{ night: all.night }}>
+<nav aria-label="main" class={{ night: all.night }} style:--nav-bg="var(--{all.surface})">
 	<a class="name" href="#top">aerogel</a>
-	{#each PARTS as part (part)}<a class="to" href="#{part}" aria-current={all.at === part ? 'true' : undefined}>{part}</a>{/each}
-	<details>
-		<summary class="quiet"><Icon svg={chain} /><span>{back ? 'your calls' : 'have a link?'}</span></summary>
+	{#each PARTS as part (part)}<a class="to" data-label={part} href="#{part}" aria-current={all.at === part ? 'true' : undefined}>{part}</a>{/each}
+	<details bind:this={details} bind:open={opened}>
+		<summary bind:this={summary} class="quiet"><Icon svg={chain} /><span>{back ? 'your calls' : 'have a link?'}</span></summary>
 		<div class="calls">
 			<Paste label="paste the link someone sent you" />
 			{#if ours}
@@ -63,7 +81,7 @@
 		gap: clamp(16px, 1.9vw, 28px);
 		height: 72px;
 		padding: 0 var(--x);
-		transition: color 0.3s;
+		background: var(--nav-bg, var(--you));
 	}
 
 	.night {
@@ -84,7 +102,14 @@
 		font-size: 16px;
 		font-weight: 450;
 		text-decoration: none;
-		transition: font-weight 0.3s var(--ease);
+	}
+
+	.to::after {
+		content: attr(data-label);
+		display: block;
+		height: 0;
+		visibility: hidden;
+		font-weight: 800;
 	}
 
 	.to:hover {
@@ -94,10 +119,13 @@
 
 	.to[aria-current] {
 		font-weight: 800;
+		text-decoration: underline;
+		text-underline-offset: 6px;
 	}
 
 	nav > .btn {
 		padding: 10px 16px;
+		min-height: 44px;
 		font-size: 16px;
 	}
 
@@ -109,6 +137,9 @@
 		list-style: none;
 		white-space: nowrap;
 		cursor: pointer;
+		min-height: 44px;
+		min-width: 44px;
+		justify-content: center;
 	}
 
 	summary::-webkit-details-marker {
@@ -167,7 +198,7 @@
 		aspect-ratio: 1;
 	}
 
-	@media (max-width: 760px) {
+	@media (max-width: 850px) {
 		nav {
 			gap: 18px;
 		}
@@ -189,6 +220,12 @@
 	}
 
 	/* The smallest phones have room for the icon only. Still read out. */
+	@media (max-width: 399px) {
+		nav {
+			gap: 8px;
+		}
+	}
+
 	@media (max-width: 359px) {
 		summary span {
 			position: absolute;

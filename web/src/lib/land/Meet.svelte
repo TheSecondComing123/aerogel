@@ -23,14 +23,19 @@
 		t = -1.8;
 		going = true;
 	});
+	$effect(() => {
+		if (all.calm) going = false;
+	});
 	// Plays only while this page can be seen, and not before it has come up.
 	$effect(() => {
 		if (!going || !page.live || !page.on) return;
 		let last = performance.now();
 		let frame = requestAnimationFrame(function tick(now) {
-			t += Math.min(0.1, (now - last) / 1000);
-			last = now;
-			if (t >= END) t = -1;
+			if (now - last >= 30) {
+				t += Math.min(0.1, (now - last) / 1000);
+				last = now;
+				if (t >= END) t = -1;
+			}
 			frame = requestAnimationFrame(tick);
 		});
 		return () => cancelAnimationFrame(frame);
@@ -42,7 +47,7 @@
 <!-- The sentence says what is in it. -->
 <div class="fit" aria-hidden="true"><Stage t={Math.max(0, t)} {grid} /></div>
 <div class="shots">
-	<button class="play" aria-label={going ? 'pause' : 'play'} onclick={() => (going = !going)}><Icon svg={going ? pause : play} /></button>
+	<button class="play" aria-label={going ? 'pause the demo' : 'play the demo'} onclick={() => (going = !going)}><Icon svg={going ? pause : play} /></button>
 	{#each SHOTS.filter((shot) => shot.name) as { at, name } (at)}
 		<button
 			data-bold={name}
@@ -50,7 +55,6 @@
 			onclick={() => {
 				t = at;
 				grid = false;
-				going = true;
 			}}>{name}</button
 		>
 	{/each}
@@ -62,7 +66,6 @@
 		display: flex;
 		flex-direction: column;
 		padding-bottom: 24px;
-		background: var(--dark);
 		color: var(--ink);
 	}
 
@@ -108,7 +111,8 @@
 	}
 
 	.shots button {
-		padding: 5px 0;
+		padding: 10px 0;
+		min-height: 44px;
 		background: none;
 		font-size: clamp(17px, 1.4vw, 20px);
 		font-weight: 400;

@@ -24,7 +24,6 @@
 		display: flex;
 		flex-direction: column;
 		padding: max(96px, var(--x)) 0 0;
-		background: var(--base);
 		color: var(--ink);
 	}
 

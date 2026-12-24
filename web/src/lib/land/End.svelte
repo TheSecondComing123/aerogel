@@ -38,7 +38,6 @@
 		/* Room for the tallest of them, hat and all, and for the sky. */
 		padding-bottom: max(var(--u) * 1.37 + 16px, var(--g) + 22svh);
 		flex-direction: column;
-		background: var(--base);
 		color: var(--ink);
 	}
 

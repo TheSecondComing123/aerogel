@@ -9,6 +9,7 @@
 	const loud = $derived(page.held || (!all.calm && page.live && beat % 2 === 1));
 
 	$effect(() => {
+		if (!page.live || all.calm) return;
 		const tick = setInterval(() => beat++, 2600);
 		return () => clearInterval(tick);
 	});
@@ -40,7 +41,6 @@
 		--tall: min(56svh, 36vw);
 		/* Room for her name. */
 		padding-bottom: 19.5vw;
-		background: var(--ana);
 		user-select: none;
 		-webkit-user-select: none;
 	}
