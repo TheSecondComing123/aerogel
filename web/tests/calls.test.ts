@@ -885,7 +885,8 @@ test('a camera, microphone and speaker can be picked, before the call and in it'
 				const video = document.querySelector<HTMLVideoElement>(selector);
 				if (!video?.videoWidth) return false;
 				const before = Number(video.dataset.at ?? video.currentTime);
-				const frames = video.getVideoPlaybackQuality().totalVideoFrames;
+				const quality = video.getVideoPlaybackQuality();
+				const frames = quality.totalVideoFrames - quality.droppedVideoFrames;
 				const seen = Number(video.dataset.frames ?? frames);
 				video.dataset.at = String(before);
 				video.dataset.frames = String(seen);
