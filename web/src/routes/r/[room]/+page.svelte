@@ -21,6 +21,7 @@
 	import Devices from '#lib/Devices.svelte';
 	import Invite from '#lib/Invite.svelte';
 	import Paste from '#lib/Paste.svelte';
+	import Signs from '#lib/Signs.svelte';
 	import Start from '#lib/Start.svelte';
 	import Tile from '#lib/Tile.svelte';
 	import Tools from '#lib/Tools.svelte';
@@ -259,6 +260,8 @@
 							voice={person.voice}
 							tint={person.tint}
 							host={person.host}
+							sign={person.sign}
+							rank={person.rank}
 							eyes={eyes[i]}
 							remove={call.hosting ? () => call.remove(person) : undefined}
 							locks={!call.shut}
@@ -273,6 +276,8 @@
 							talking={call.talking}
 							voice={call.voice}
 							host={call.hosting}
+							sign={call.signed.sign}
+							rank={call.signed.rank}
 							eyes={eyes[i]}
 						/>
 					{/if}
@@ -317,6 +322,8 @@
 					{call.sharing ? 'stop sharing' : 'share'}
 				</button>
 			{/if}
+			<span class="hidden" role="status">{call.raised}</span>
+			<Signs {call} />
 			<button class={{ on: chatting }} aria-expanded={chatting} onclick={() => (chatting = !chatting)}>
 				<!-- In place of the icon, so nothing beside it moves. -->
 				{#if unread > 0}<span class="count">{unread > 9 ? '9+' : unread}</span>{:else}<Icon svg={chat} />{/if}

@@ -6,6 +6,7 @@ import { visited } from './recent.ts';
 import { COLORS, type Cut, Desk, DRAW, hear, isShape, type Look, type Mark, type Pen, type Point, type Said, type Tool, TOOLS } from './draw.ts';
 import joined from './assets/join.m4a';
 import { address, mine, secretOf } from './link.ts';
+import { rank, read as readSign, type React, SIGN, type Sign, write as writeSign } from './sign.ts';
 import type { Scene } from './Picture.svelte';
 import { pieces, type Piece } from './math.ts';
 import E2EEWorker from 'livekit-client/e2ee-worker?worker';
@@ -35,6 +36,13 @@ export type Person = {
 	open: boolean;
 	/** Their screen. */
 	screen?: Track;
+} & Signed;
+
+/** What someone shows in front of their name. */
+type Signed = {
+	sign?: 'hand' | React;
+	/** Whose turn it is, once more than one hand is up. */
+	rank?: number;
 };
 
 export type Message = {
@@ -85,6 +93,12 @@ const CHAT = 'chat';
 export const LONGEST = 500;
 /** More than anyone scrolls back, and a limit on what someone can fill our memory with. */
 const KEPT = 500;
+
+/** How long a reaction shows, and how soon after it the same person can show the next. */
+const REACTS_FOR = 4000;
+const REACTS_EVERY = 1000;
+/** Whoever has talked for this long had their turn, and their hand goes down. */
+const TURN = 3000;
 
 export type Stage =
 	| { at: 'door'; problem?: string }
@@ -228,6 +242,20 @@ export class Call {
 	#ready = Promise.resolve();
 	#locked = new SvelteSet<string>();
 	#checking = new Set<string>();
+	/** When our hand went up. */
+	hand = $state<number>();
+	/** What we show in front of our own name. */
+	signed = $state.raw<Signed>({});
+	/** Who raised a hand last. */
+	raised = $state('');
+	/** The others' hands and everyone's reactions, and since when. */
+	#hands = new Map<string, number>();
+	#reacts = new Map<string, { react: React; at: number }>();
+	/** When we last told someone that our hand is up. */
+	#told = new Map<string, number>();
+	/** How long we have talked with our hand up, and since when we do. */
+	#talked = 0;
+	#floor?: { since: number; timer: ReturnType<typeof setTimeout> };
 	#speakers = document.createElement('div');
 
 	constructor(
@@ -605,6 +633,69 @@ export class Call {
 		}
 	}
 
+	toggleHand() {
+		if (this.hand) this.#lower();
+		else {
+			this.hand = Date.now();
+			this.#sign({ up: this.hand });
+			this.#look(this.#room!);
+		}
+	}
+
+	#lower() {
+		this.hand = undefined;
+		this.#talked = 0;
+		this.#sign('down');
+		this.#look(this.#room!);
+	}
+
+	react(react: React) {
+		if (this.#show(this.#room!, this.#room!.localParticipant.identity, react)) this.#sign(react);
+	}
+
+	#sign(sign: Sign, to?: string) {
+		const only = to ? { destinationIdentities: [to] } : {};
+		this.#room!.localParticipant.sendText(writeSign(sign), { topic: SIGN, ...only }).catch(console.error);
+	}
+
+	/** Shows a reaction, unless they had one just now. */
+	#show(room: Room, id: string, react: React) {
+		if (Date.now() - (this.#reacts.get(id)?.at ?? 0) < REACTS_EVERY) return false;
+		this.#reacts.set(id, { react, at: Date.now() });
+		this.#look(room);
+		setTimeout(() => room === this.#room && this.stage.at === 'call' && this.#look(room), REACTS_FOR);
+		return true;
+	}
+
+	#see(room: Room, id: string, sign: Sign) {
+		if (sign === 'ask') {
+			if (!this.hand || Date.now() - (this.#told.get(id) ?? 0) < AGAIN) return;
+			this.#told.set(id, Date.now());
+			this.#sign({ up: this.hand }, id);
+		} else if (typeof sign === 'object') {
+			if (!this.#hands.has(id)) this.raised = `${room.remoteParticipants.get(id)!.name || 'someone'} raised a hand`;
+			// A clock that is ahead pushes nobody back.
+			this.#hands.set(id, Math.min(sign.up, Date.now()));
+			this.#look(room);
+		} else if (sign === 'down') {
+			this.#hands.delete(id);
+			this.raised = '';
+			this.#look(room);
+		} else this.#show(room, id, sign);
+	}
+
+	/** Our hand goes down once we had our turn. */
+	#watchTurn() {
+		const on = this.talking && !!this.hand;
+		if (on === !!this.#floor) return;
+		if (on) this.#floor = { since: Date.now(), timer: setTimeout(() => this.#lower(), TURN - this.#talked) };
+		else {
+			clearTimeout(this.#floor!.timer);
+			if (this.hand) this.#talked += Date.now() - this.#floor!.since;
+			this.#floor = undefined;
+		}
+	}
+
 	#add(message: Message) {
 		this.written++;
 		const link = address(message.text);
@@ -714,17 +805,43 @@ export class Call {
 				this.strokes = this.strokes.filter((stroke) => stroke.by === room.localParticipant.identity);
 				this.#again();
 				this.#desk?.ask();
+				this.#hands.clear();
+				if (this.hand) this.#sign({ up: this.hand });
+				this.#sign('ask');
 			})
 			.on(kit.RoomEvent.Disconnected, (reason) => this.#over(reason));
 
-		room.registerTextStreamHandler(CHAT, async (reader, { identity }) => {
-			// Unencrypted (0) it could be from anyone. Three bytes is the most a letter's code takes.
-			if (!reader.info.encryptionType || !(reader.info.size! <= 3 * LONGEST))
-				// Or the SDK would keep everything they go on to send.
-				return void reader[Symbol.asyncIterator]().return();
-			const text = await reader.readAll().catch(() => '');
-			if (!text.trim() || text.length > LONGEST) return;
-			this.#add({ id: identity, name: room.remoteParticipants.get(identity)?.name || 'someone', tint: this.#tint(identity), text });
+		/** Someone, once we know them: what they say first can be here before the news that they are. */
+		const met = (id: string) =>
+			new Promise<Participant | undefined>((done) => {
+				const known = () => room.remoteParticipants.get(id);
+				if (known()) return done(known());
+				const look = () => known() && stop();
+				const stop = () => {
+					clearTimeout(timer);
+					room.off(kit.RoomEvent.ParticipantConnected, look);
+					done(known());
+				};
+				const timer = setTimeout(stop, 5000);
+				room.on(kit.RoomEvent.ParticipantConnected, look);
+			});
+		/** Takes short texts from people who are here, `most` letters at a time. */
+		const listen = (topic: string, most: number, take: (text: string, from: Participant) => void) =>
+			room.registerTextStreamHandler(topic, async (reader, { identity }) => {
+				// Unencrypted (0) it could be from anyone. Three bytes is the most a letter's code takes.
+				if (!reader.info.encryptionType || !(reader.info.size! <= 3 * most))
+					// Or the SDK would keep everything they go on to send.
+					return void reader[Symbol.asyncIterator]().return();
+				const text = await reader.readAll().catch(() => '');
+				const from = await met(identity);
+				if (from && text.length <= most) take(text, from);
+			});
+		listen(CHAT, LONGEST, (text, { identity: id, name }) => {
+			if (text.trim()) this.#add({ id, name: name || 'someone', tint: this.#tint(id), text });
+		});
+		listen(SIGN, 32, (text, { identity }) => {
+			const sign = readSign(text);
+			if (sign) this.#see(room, identity, sign);
 		});
 
 		room.registerTextStreamHandler(DRAW, (reader, { identity }) =>
@@ -738,6 +855,7 @@ export class Call {
 		this.stage = { at: 'call', back: true };
 		this.#rules(room);
 		look();
+		this.#sign('ask');
 	}
 
 	#rules(room: Room) {
@@ -797,6 +915,17 @@ export class Call {
 		this.#take(room);
 		this.#lookAtUs();
 		this.#tidy(room);
+		const us = room.localParticipant.identity;
+		const hands = new Map([...this.#hands].filter(([id]) => room.remoteParticipants.has(id)));
+		this.#hands = new Map(hands);
+		if (this.hand) hands.set(us, this.hand);
+		const ranks = rank(hands);
+		const signed = (id: string): Signed => {
+			const { react, at } = this.#reacts.get(id) ?? { at: 0 };
+			if (Date.now() - at < REACTS_FOR) return { sign: react };
+			return hands.has(id) ? { sign: 'hand', rank: hands.size > 1 ? ranks.get(id) : undefined } : {};
+		};
+		this.signed = signed(us);
 		const person = (p: Participant): Person => {
 			const camera = p.getTrackPublication(kit.Track.Source.Camera);
 			const screen = p.getTrackPublication(kit.Track.Source.ScreenShare);
@@ -811,17 +940,20 @@ export class Call {
 				voice: loudness(p),
 				tint: this.#tint(p.identity),
 				host: 'host' in p.attributes,
-				open: [...p.trackPublications.values()].some((track) => !track.isEncrypted)
+				open: [...p.trackPublications.values()].some((track) => !track.isEncrypted),
+				...signed(p.identity)
 			};
 		};
 		const here = [...room.remoteParticipants.values()]
 			.sort((a, b) => (a.joinedAt?.getTime() ?? 0) - (b.joinedAt?.getTime() ?? 0))
 			.map(person);
 		const talking = here.filter((person) => person.talking).map((person) => person.id);
-		for (const id of talking) this.#heard.set(id, Date.now());
+		// Whoever wants to talk gets a place too, and keeps it.
+		const first = [...talking, ...this.#hands.keys()];
+		for (const id of first) this.#heard.set(id, Date.now());
 		const order = [...new Set([...this.#order, ...here.map((person) => person.id)])];
 		const found = new Map(here.map((person) => [person.id, person]));
-		this.#order = forward(order.filter((id) => found.has(id)), talking, this.#heard, this.places);
+		this.#order = forward(order.filter((id) => found.has(id)), first, this.#heard, this.places);
 		this.others = this.#order.map((id) => found.get(id)!);
 		if (this.others.length) {
 			const known = this.#who.size;
@@ -837,6 +969,7 @@ export class Call {
 		this.voice = loudness(room.localParticipant);
 		const now = this.talking ? [...talking, 'us'] : talking;
 		if (!now.includes(this.talker!)) this.talker = now[0] ?? this.talker;
+		this.#watchTurn();
 	}
 
 	#over(reason?: DisconnectReason) {
@@ -907,6 +1040,12 @@ export class Call {
 		this.keep = false;
 		this.#shared.clear();
 		this.#answered.clear();
+		clearTimeout(this.#floor?.timer);
+		this.#floor = this.hand = undefined;
+		this.#talked = 0;
+		this.signed = {};
+		this.raised = '';
+		for (const map of [this.#hands, this.#reacts, this.#told]) map.clear();
 		this.others = [];
 		this.met = false;
 		this.aloneClosed = false;

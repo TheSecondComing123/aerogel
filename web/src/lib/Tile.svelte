@@ -1,5 +1,9 @@
 <script lang="ts">
 	import more from '@phosphor-icons/core/assets/bold/dots-three-bold.svg?raw';
+	import hand from '@phosphor-icons/core/assets/fill/hand-fill.svg?raw';
+	import heart from '@phosphor-icons/core/assets/fill/heart-fill.svg?raw';
+	import laugh from '@phosphor-icons/core/assets/fill/smiley-fill.svg?raw';
+	import yes from '@phosphor-icons/core/assets/fill/thumbs-up-fill.svg?raw';
 	import share from '@phosphor-icons/core/assets/duotone/monitor-arrow-up-duotone.svg?raw';
 	import micOff from '@phosphor-icons/core/assets/fill/microphone-slash-fill.svg?raw';
 	import type { Track } from 'livekit-client';
@@ -8,6 +12,9 @@
 	import { color } from './color.ts';
 	import Icon from './Icon.svelte';
 	import { NARROWEST } from './layout.ts';
+	import type { React } from './sign.ts';
+
+	const SIGNS = { hand: [hand, 'hand up'], yes: [yes, 'says yes'], heart: [heart, 'loves it'], laugh: [laugh, 'laughs'] } as const;
 
 	type Props = {
 		/** None for a shared screen. */
@@ -36,8 +43,12 @@
 		under?: Snippet;
 		/** Whose screen it is. */
 		sharer?: string;
+		/** What they show in front of their name. */
+		sign?: 'hand' | React;
+		/** Whose turn it is. */
+		rank?: number;
 	};
-	let { name, video, off = false, mirrored = false, muted = false, talking = false, tint = 0, host = false, eyes, voice = 1, remove, locks = false, over, under, sharer }: Props = $props();
+	let { name, video, off = false, mirrored = false, muted = false, talking = false, tint = 0, host = false, eyes, voice = 1, remove, locks = false, over, under, sharer, sign, rank }: Props = $props();
 
 	let picture = $state({ w: 0, h: 0 });
 	let tile = $state({ w: 0, h: 0 });
@@ -84,6 +95,10 @@
 </script>
 
 {#snippet label()}
+	{#if sign}
+		{#key sign}<span class="sign"><Icon svg={SIGNS[sign][0]} /><span class="hidden">{SIGNS[sign][1]}</span></span>{/key}
+		{#if rank}<span class="rank">{rank}</span>{/if}
+	{/if}
 	{#if muted}<Icon svg={micOff} /><span class="hidden">muted</span>{/if}
 	<span class="text">{name}</span>
 {/snippet}
@@ -120,7 +135,7 @@
 	{/if}
 	{#if name && off && !track}<Block hat={host} {...eyes} />{/if}
 	{#if name && remove}
-		<button class={['name', { talking }]} aria-haspopup="true" onclick={byName}>{@render label()}<Icon svg={more} /></button>
+		<button class={['name', { talking: talking || sign }]} aria-haspopup="true" onclick={byName}>{@render label()}<Icon svg={more} /></button>
 		<div class="menu" popover bind:this={menu}>
 			<button class="leave" onclick={() => { menu?.hidePopover(); remove(); }}>
 				<span class="text">remove {name}</span>
@@ -129,7 +144,7 @@
 			</button>
 		</div>
 	{:else if name}
-		<span class={['name', { talking }]}>{@render label()}</span>
+		<span class={['name', { talking: talking || sign }]}>{@render label()}</span>
 	{/if}
 </div>
 
@@ -174,6 +189,29 @@
 		display: flex;
 		justify-content: center;
 		padding: 8px;
+	}
+
+	.sign {
+		display: inline-flex;
+	}
+
+	/* It says where to look. */
+	@media (prefers-reduced-motion: no-preference) {
+		.sign {
+			transition:
+				opacity 240ms cubic-bezier(0.23, 1, 0.32, 1),
+				translate 240ms cubic-bezier(0.23, 1, 0.32, 1);
+
+			@starting-style {
+				opacity: 0;
+				translate: 0 6px;
+			}
+		}
+	}
+
+	.rank {
+		font-size: 0.8em;
+		font-weight: 650;
 	}
 
 	.name {

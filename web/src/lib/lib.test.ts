@@ -7,6 +7,7 @@ import { beside, forward, people, withShare } from './layout.ts';
 import { address, keyIn } from './link.ts';
 import { pieces } from './math.ts';
 import { ago, names } from './recent.ts';
+import { rank, read as readSign, write as writeSign } from './sign.ts';
 
 test('one other person fills the stage with us in the corner', () => {
 	assert.deepEqual(people(1, 960, 520, 1), [
@@ -130,6 +131,17 @@ test('the call on the front page is of whoever talks', () => {
 	assert.ok(everyone.length === 3 && everyone.every((p) => p.w >= 400), 'never thin strips');
 	assert.ok(scene(25, 1000, 625).shared && scene(25, 1000, 625).people.every((p) => p.small));
 	assert.equal(new Set(Object.values(wide(12, true))).size, 1, 'or a grid again, when asked');
+});
+
+// The same cases as in crates/call/src/sign.rs.
+test('hands and reactions over the wire', () => {
+	assert.deepEqual(readSign('up 1798035005000'), { up: 1798035005000 });
+	assert.deepEqual(readSign('up 0'), { up: 0 });
+	for (const sign of ['down', 'ask', 'yes', 'heart', 'laugh'] as const) assert.equal(readSign(writeSign(sign)), sign);
+	assert.equal(writeSign({ up: 5 }), 'up 5');
+	for (const bad of ['', 'up', 'up ', 'up -1', 'up 1.5', 'up 1234567890123456', ' up 1', 'up 1 ', 'up 1\n', 'UP 1', 'hand', 'yes ', 'down\n', '👍'])
+		assert.equal(readSign(bad), undefined, bad);
+	assert.deepEqual([...rank(new Map([['ben', 7], ['cay', 3], ['ana', 7]]))], [['cay', 1], ['ana', 2], ['ben', 3]]);
 });
 
 // The same cases as in crates/app/src/calendar.rs.

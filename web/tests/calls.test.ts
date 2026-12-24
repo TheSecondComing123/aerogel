@@ -923,6 +923,46 @@ test('a camera, microphone and speaker can be picked, before the call and in it'
 	}
 });
 
+test('a hand is seen by all, also by who comes later, and keeps its place in line', async () => {
+	const url = link();
+	const [ana, ben] = await Promise.all([join(url, 'Ana'), join(url, 'Ben')]);
+	await Promise.all([ana, ben].map((page) => page.locator('.place .name').nth(1).waitFor()));
+	const tag = (page: Page, name: string) => page.locator('.place .name', { hasText: name });
+	const spot = async () => (await ana.locator('.bar .end').boundingBox())!.x;
+	const before = await spot();
+	await ana.locator('.signs button', { hasText: 'hand' }).click();
+	assert.equal(await spot(), before, 'the bar holds still');
+	await tag(ben, 'Ana').getByText('hand up').waitFor();
+	assert.equal(await ben.locator('.rank').count(), 0);
+	await ben.locator('.bar [role=status]', { hasText: 'Ana raised a hand' }).waitFor({ state: 'attached' });
+	const cay = await join(url, 'Cay');
+	await tag(cay, 'Ana').getByText('hand up').waitFor();
+	await ben.locator('.signs button', { hasText: 'hand' }).click();
+	for (const page of [ana, ben, cay]) {
+		await tag(page, page === ana ? 'you' : 'Ana').locator('.rank', { hasText: '1' }).waitFor();
+		await tag(page, page === ben ? 'you' : 'Ben').locator('.rank', { hasText: '2' }).waitFor();
+	}
+	if (process.env.SHOTS) await cay.screenshot({ path: `${process.env.SHOTS}/hands.png` });
+	await ana.locator('.signs button', { hasText: 'hand' }).click();
+	await Promise.all([ben, cay].map((page) => tag(page, 'Ana').getByText('hand up').waitFor({ state: 'detached' })));
+	await click(ben, 'leave');
+	await tag(cay, 'Ben').waitFor({ state: 'detached' });
+
+	await ana.getByLabel('react').click();
+	if (process.env.SHOTS) await ana.screenshot({ path: `${process.env.SHOTS}/react.png` });
+	await ana.getByLabel('love it').click();
+	await tag(cay, 'Ana').getByText('loves it').waitFor();
+	if (process.env.SHOTS) await cay.screenshot({ path: `${process.env.SHOTS}/heart.png` });
+	await tag(cay, 'Ana').getByText('loves it').waitFor({ state: 'detached' });
+	for (const width of [375, 360, 720]) {
+		await ana.setViewportSize({ width, height: 640 });
+		const rows = await ana.locator('.buttons button:visible').evaluateAll((all) => new Set(all.map((b) => Math.round(b.getBoundingClientRect().top + b.clientHeight / 2))).size);
+		assert.ok(rows <= 2, `${rows} rows of buttons at ${width}`);
+		if (process.env.SHOTS) await ana.screenshot({ path: `${process.env.SHOTS}/hand-${width}.png` });
+	}
+	await Promise.all([ana, ben, cay].map((page) => page.context().close()));
+});
+
 test('a call goes into a calendar with its whole link', async () => {
 	const url = link();
 	const ana = await join(url, 'Ana');
