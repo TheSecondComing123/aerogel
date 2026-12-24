@@ -157,11 +157,11 @@ fn status(owner: &Prototype, last: Option<&LastMetrics>) {
     if let Some(s) = last {
         let counters = &s.stats;
         let active = owner.session.as_ref().is_some_and(|session| session.id == s.id);
-        println!("status generation={} session_exists={} dims={}x{} complete={} idle={} native={} adapter_forwarded={} busy={} replaced={} invalid={} rejected={} terminal={} cached_copies={} copy_failed={} replay_attempt={} replay_forwarded={}",
+        println!("status generation={} session_exists={} dims={}x{} complete={} idle={} native={} adapter_forwarded={} busy={} replaced={} invalid={} rejected={} terminal={} uncertainty_drop={} cached_copies={} copy_failed={} replay_attempt={} replay_forwarded={}",
             s.id, active, s.width, s.height, counters.complete.load(Relaxed),
             counters.idle.load(Relaxed), counters.native.load(Relaxed), counters.forwarded.load(Relaxed),
             counters.busy.load(Relaxed), counters.replaced.load(Relaxed), counters.invalid.load(Relaxed),
-            counters.rejected.load(Relaxed), counters.terminal.load(Relaxed), counters.copied.load(Relaxed),
+            counters.rejected.load(Relaxed), counters.terminal.load(Relaxed), counters.uncertainty_drop.load(Relaxed), counters.copied.load(Relaxed),
             counters.copy_failed.load(Relaxed), counters.replay_attempt.load(Relaxed), counters.replay_forwarded.load(Relaxed));
         println!("disposition generation={} screen_callbacks={} invalid_sample={} started={} complete_unready={} missing_image={} other_status={} handoff_accepted={} worker_taken={}",
             s.id, counters.screen_callbacks.load(Relaxed), counters.invalid_sample.load(Relaxed), counters.started.load(Relaxed),
@@ -175,9 +175,10 @@ fn status(owner: &Prototype, last: Option<&LastMetrics>) {
 /// explicitly choose --dev-sck. It joins no room until typed "join", and
 /// opens picker only after typed "pick"; capture only after typed "start".
 pub fn run_developer_harness() -> Result<(),String> {
+    let settings = dev_options::parse_args(std::env::args_os().skip(1))?;
     let main = MainThreadMarker::new().ok_or("developer harness requires the Mac main thread")?;
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().map_err(|e|e.to_string())?;
-    let (worker, mut notices) = HarnessWorker::spawn(runtime.handle());
+    let (worker, mut notices) = HarnessWorker::spawn(runtime.handle(), settings);
     let (mut owner, mut events) = Prototype::new(main,runtime.handle().clone(),Mode::Motion);
     let app = NSApplication::sharedApplication(main);
     if !app.setActivationPolicy(NSApplicationActivationPolicy::Accessory) {
@@ -194,6 +195,7 @@ pub fn run_developer_harness() -> Result<(),String> {
     });
 
     println!("AEROGEL SCK DEV: Motion (aspect-fit 1080p60), encrypted loopback room only.");
+    println!("Encoder preference: {}, sender FEC: {} (requests, not verified until measured).", settings.encoder.label(), settings.fec.label());
     println!("No capture or connection yet. Commands: join, pick, start, status, stop, quit.");
     println!("Provide AEROGEL_URL, AEROGEL_TOKEN, AEROGEL_KEY for explicit local Join. No keys are printed.");
     println!("Pick/start at most once per run. Stop and restart explicitly for another selection.");

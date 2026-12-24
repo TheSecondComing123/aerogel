@@ -4,8 +4,9 @@ Standalone opt-in test candidate, **not** the normal Aerogel app, install,
 remote deployment, or default backend. GPUI Share remains DesktopCapturer.
 The probe uses the same call crate, typed SCK output/generation controller,
 native buffer handoff and real encrypted LiveKit publication lease. It
-supports one selection per process, Motion profile only, no silent
-fallback, capture at launch or background restore.
+supports one selection per process, Motion profile only, no hidden capture
+backend fallback, capture at launch or background restore. The SDK may
+choose a compatible encoder instead of a requested preference; measure it.
 
 A Mac user runs the probe, chooses a source in Apple's normal system
 consent UI, then explicitly types Start. The picker only offers a
@@ -81,6 +82,14 @@ printf 'http://127.0.0.1:5173/r/%s#%s' "$LAB_ROOM" "$AEROGEL_KEY" | pbcopy
 cargo run --locked --release -p call --features sck-proof --example sck-developer -- --dev-sck
 ```
 
+The invocation above remains Auto encoder and Disabled sender FEC.
+The explicitly optional `--encoder=...` and `--fec=...` flags are
+described in [ENCODER-TELEMETRY.md](ENCODER-TELEMETRY.md) and
+[REPAIR-EXPERIMENT.md](REPAIR-EXPERIMENT.md). Change one preference per
+fresh matched lab trial; neither is a global SDK or normal app setting.
+Do not use an FEC-enabled server configuration for the encoder-only
+comparison. The physical test and privacy gates remain identical.
+
 Viewer uses key fragment locally, not sent to the web server. Use private
 browser window and clear ephemeral clipboard after pasting. Turn mic/camera
 **off** in web lobby, enter lab display name and Join. No production.
@@ -103,8 +112,11 @@ Terminal commands:
    otherwise; practical pass ≥55 decoded/presented FPS sustained motion,
    not source counters or brief peak.
 5. **stop** revokes gate, mutes/unpublishes track, stops SCStream; no
-   second selection in process. Verify remote tile/track removed, no new
-   unique capture after revoke (already-transmitted packets may arrive).
+   second selection in process. Verify remote tile/track removed, no
+   newly admitted capture after revoke. One SDK call already admitted at
+   its final gate check may still enter or return after asynchronous revoke;
+   previously submitted packets may arrive. Synchronous drain confirms
+   return, not removal of packets already in transit.
 6. **quit** revokes before room close, waits native stop and worker terminal
    close. A 15s timeout in the responsive event loop is **test failure**, never
    success. It is not a hard kill: a wedged synchronous SDK handoff or
@@ -151,6 +163,22 @@ sustained motion-rate measurement if it also includes static content.
 
 ## Separate static/E2EE cases (not a motion pass)
 
+### Native-wrapper lifetime regression
+Pinned `webrtc-sys` 0.4.1 has an upstream-confirmed autorelease defect:
+[LiveKit PR 1763](https://github.com/livekit/rust-sdks/pull/1763) fixes the
+temporary `RTCCVPixelBuffer` returned by `get_cv_pixel_buffer` retaining its
+image until the Rust worker exits. Source archive SHA256
+`4e73ad7421bc6a3da3173936701d51a14aebad1b2ebd54d52e226a5b67744400`
+matches Cargo.lock; `src/objc_video_frame_buffer.mm` creates no pool around
+the getter. The bridge consumes one caller CV reference into a native
+frame wrapper whose own reference survives a temporary autorelease pool.
+The harness drains a pool per worker handoff (both fresh and replay),
+not at thread shutdown. A synthetic test counts actual CoreVideo destruction
+across 64 sequential native owners on a separate Rust thread, checks native
+dimensions after pool drain, then checks destruction after final owner drop.
+No capture permissions or network required. Actual memory/energy improvement
+still requires physical measurement; no dependency upgrades.
+
 The opt-in harness now connects the static refresh policy to the native
 publisher worker. Fresh frames retain the native path. After fresh handoff,
 the worker attempts a separate immutable 420v buffer copy only while that
@@ -159,7 +187,11 @@ one rejected at mailbox admission or with invalid payload) invalidates old
 cache at the next worker observation, so a late subscriber or Idle cannot
 cause replay of the prior sequence. The one-slot mailbox is independent of
 the SDK handoff barrier to retain the latest Complete while SDK submission
-is busy. Stop, terminal callbacks, and track revocation close that barrier;
+is busy. Invalid/unready or unknown samples also advance a separate
+uncertainty floor so earlier queued originals cannot be newly admitted;
+`uncertainty_drop` counts such dropped worker frames. Valid newer Complete
+does not set this floor, and a newer valid sample can resume motion.
+Stop, terminal callbacks, and track revocation close that barrier;
 already-submitted frames may still arrive remotely. The worker releases its
 copy on exit and synchronous drop drains it.
 

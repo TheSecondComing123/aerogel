@@ -36,6 +36,7 @@ pub(super) struct Signals {
     id: u64,
     seq: AtomicU64,
     idle_seq: AtomicU64,
+    uncertain_through: AtomicU64,
     cue: Mutex<TrackCue>,
 }
 
@@ -47,7 +48,7 @@ struct TrackCue {
 
 impl Signals {
     pub(super) fn new(id: u64) -> Self {
-        Self { id, seq: AtomicU64::new(0), idle_seq: AtomicU64::new(0), cue: Mutex::new(TrackCue::default()) }
+        Self { id, seq: AtomicU64::new(0), idle_seq: AtomicU64::new(0), uncertain_through: AtomicU64::new(0), cue: Mutex::new(TrackCue::default()) }
     }
 
     pub(super) fn complete(&self, id: u64) -> Option<u64> {
@@ -61,6 +62,17 @@ impl Signals {
 
     pub(super) fn current(&self, id: u64, seq: u64) -> bool {
         id == self.id && seq != 0 && self.seq.load(Ordering::Acquire) == seq
+    }
+
+    /// Quarantine earlier queued originals after a malformed or unknown
+    /// observation. Unlike the exact replay watermark, this does NOT move
+    /// on valid Complete callbacks: motion may legitimately outrun the worker.
+    pub(super) fn quarantine(&self, id: u64, seq: u64) {
+        if id == self.id { self.uncertain_through.fetch_max(seq, Ordering::AcqRel); }
+    }
+
+    pub(super) fn may_submit(&self, id: u64, seq: u64) -> bool {
+        id == self.id && seq != 0 && seq > self.uncertain_through.load(Ordering::Acquire)
     }
 
     /// Only the explicit, currently authorized SDK grant may post this.
@@ -220,6 +232,25 @@ impl<T> Refresh<T> {
 mod tests {
     use super::*;
     fn sec(n: u64) -> Duration { Duration::from_secs(n) }
+
+    #[test]
+    fn uncertainty_blocks_earlier_queued_originals_but_not_normal_newer_motion() {
+        let signals = Signals::new(7);
+        let first = signals.complete(7).unwrap();
+        let ambiguous = signals.complete(7).unwrap();
+        assert!(signals.may_submit(7,first)); // valid motion may coalesce
+        assert!(!signals.current(7,first)); // stricter cache/replay watermark
+        signals.quarantine(7,ambiguous);
+        assert!(!signals.may_submit(7,first));
+        assert!(!signals.may_submit(7,ambiguous));
+        let next = signals.complete(7).unwrap();
+        let latest = signals.complete(7).unwrap();
+        assert!(signals.may_submit(7,next) && signals.may_submit(7,latest));
+        signals.quarantine(7,next);
+        signals.quarantine(7,first); // late invalid observation cannot lower floor
+        signals.quarantine(99,latest);
+        assert!(!signals.may_submit(7,next) && signals.may_submit(7,latest));
+    }
 
     #[test]
     fn status_never_treats_started_or_invalid_complete_as_frame() {

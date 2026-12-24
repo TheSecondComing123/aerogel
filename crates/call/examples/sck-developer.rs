@@ -1,9 +1,7 @@
 //! Explicit developer-only physical Mac probe. Do not launch from hosted CI.
 #[cfg(feature = "sck-proof")]
 fn main() -> Result<(), String> {
-    if std::env::args().skip(1).collect::<Vec<_>>() != ["--dev-sck"] {
-        return Err("Explicit use only: sck-developer --dev-sck".into());
-    }
+    // Harness validates the explicit flag and encoder preference before any OS initialization.
     call::run_developer_harness()
 }
 

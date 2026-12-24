@@ -14,6 +14,10 @@ mod developer;
 mod metrics;
 #[path = "sck_encoder.rs"]
 mod encoder;
+#[path = "sck_fec.rs"]
+mod fec;
+#[path = "sck_dev_options.rs"]
+mod dev_options;
 pub use developer::run_developer_harness;
 
 use std::sync::Arc;
@@ -28,7 +32,7 @@ use livekit::prelude::TrackSource;
 use livekit::webrtc::video_frame::{VideoBuffer, VideoFrame, VideoRotation, native::NativeBuffer};
 use livekit::webrtc::video_source::{VideoResolution, native::NativeVideoSource};
 use objc2::{AllocAnyThread, DefinedClass, MainThreadMarker, define_class, msg_send};
-use objc2::rc::Retained;
+use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2_core_foundation::CFRetained;
 use objc2_core_media::{CMSampleBuffer, CMTime};
@@ -48,6 +52,13 @@ use crate::sck_refresh::{Refresh, Signals, copy::OwnedNv12};
 use latest::{Latest, Offer};
 use control::{Control, Action, Mode};
 
+/// webrtc-sys 0.4.1 returns an autoreleased RTCCVPixelBuffer wrapper from
+/// get_cv_pixel_buffer (upstream fix: livekit/rust-sdks#1763). The worker
+/// is a Rust thread, so drain a pool for each handoff, including replay.
+fn frame_pool<R>(f: impl FnOnce() -> R) -> R {
+    autoreleasepool(|_| f())
+}
+
 #[derive(Default)]
 struct Stats {
     native: AtomicU64,
@@ -59,6 +70,7 @@ struct Stats {
     replaced: AtomicU64,
     busy: AtomicU64,
     rejected: AtomicU64,
+    uncertainty_drop: AtomicU64,
     copied: AtomicU64,
     copy_failed: AtomicU64,
     replay_attempt: AtomicU64,
@@ -109,7 +121,7 @@ impl Ingress {
             let mut source: Option<NativeVideoSource> = None;
             let mut sent_source = false;
             let mut refresh = Refresh::new(generation);
-            while gate.submit_next_or_tick(Duration::from_millis(100), |next| {
+            while gate.submit_next_or_tick(Duration::from_millis(100), |next| frame_pool(|| {
                 if !gate.active() { return; }
                 cues.sync(&mut refresh);
                 if let Some((id, Captured { picture: Picture(image), seq, received })) = next {
@@ -127,6 +139,10 @@ impl Ingress {
                     }
                     let s = source.get_or_insert_with(|| NativeVideoSource::new(VideoResolution {width,height}, true));
                     if !gate.active() { return; }
+                    if !cues.may_submit(id,seq) {
+                        counters.uncertainty_drop.fetch_add(1,Relaxed);
+                        return;
+                    }
                     counters.native.fetch_add(1, Relaxed);
                     let before = Instant::now();
                     counters.timings.before_sdk(before, received);
@@ -173,7 +189,7 @@ impl Ingress {
                         forwarded
                     });
                 }
-            }) {}
+            })) {}
             refresh.revoke(generation);
         });
         (Self { frames, signals, worker: Some(worker), stats, width, height }, rx)
@@ -230,11 +246,21 @@ impl Callback {
         self.signals.complete(self.generation)
     }
 
+    fn quarantine(&self) {
+        if let Some(seq) = self.mark_complete() {
+            self.signals.quarantine(self.generation,seq);
+        }
+    }
+
     fn receive_complete(&self, seq: u64, image: CFRetained<CVPixelBuffer>, received: Instant) -> bool {
         let valid = CVPixelBufferGetPixelFormatType(&image) == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
             && CVPixelBufferGetWidth(&image) == self.width as usize
             && CVPixelBufferGetHeight(&image) == self.height as usize;
-        if !valid { self.stats.invalid.fetch_add(1, Relaxed); return false; }
+        if !valid {
+            self.stats.invalid.fetch_add(1, Relaxed);
+            self.signals.quarantine(self.generation,seq);
+            return false;
+        }
         match self.frames.offer_detailed(self.generation, Captured { picture: Picture(image), seq, received }) {
             Offer::Accepted { replaced } => {
                 self.stats.accepted.fetch_add(1, Relaxed);
@@ -282,9 +308,9 @@ define_class!(
             stats.screen_callbacks.fetch_add(1, Relaxed);
             if !unsafe { sample.is_valid() } {
                 stats.invalid_sample.fetch_add(1, Relaxed);
-                // Unknown potential content change: quarantine existing static
-                // copy without fabricating a Complete observation.
-                let _ = self.ivars().mark_complete();
+                // Unknown potential change: quarantine earlier originals
+                // and cached replay, never fabricate valid Complete or terminal.
+                self.ivars().quarantine();
                 return;
             }
             match status(sample) {
@@ -303,10 +329,12 @@ define_class!(
                             } else {
                                 stats.missing_image.fetch_add(1, Relaxed);
                                 stats.invalid.fetch_add(1, Relaxed);
+                                self.ivars().signals.quarantine(self.ivars().generation,seq);
                             }
                         } else {
                             stats.complete_unready.fetch_add(1, Relaxed);
                             stats.invalid.fetch_add(1, Relaxed);
+                            self.ivars().signals.quarantine(self.ivars().generation,seq);
                         }
                     } else {
                         stats.rejected.fetch_add(1, Relaxed);
@@ -318,11 +346,11 @@ define_class!(
                 }
                 Some(SCFrameStatus::Started) => {
                     stats.started.fetch_add(1, Relaxed);
-                    let _ = self.ivars().mark_complete(); // diagnostic, not a usable frame
+                    self.ivars().quarantine(); // diagnostic, not a usable frame
                 }
                 _ => {
                     stats.other_status.fetch_add(1, Relaxed);
-                    let _ = self.ivars().mark_complete(); // unknown/missing status cannot certify cached content
+                    self.ivars().quarantine(); // unknown/missing status cannot certify earlier pixels
                 }
             }
         }
@@ -367,11 +395,13 @@ fn prepare(selected: &SCContentFilter, ingress: &Ingress, generation: u64, fps: 
     }
 }
 
-fn publish_options(mode: Mode) -> TrackPublishOptions {
+fn publish_options(mode: Mode, settings: dev_options::RunOptions) -> TrackPublishOptions {
     let (_, _, fps, bitrate) = mode.settings();
     TrackPublishOptions {
         source: TrackSource::Screenshare,
         video_codec: VideoCodec::H264,
+        video_encoder: settings.encoder.backend(),
+        fec: settings.fec.publish_fec(),
         simulcast: false,
         video_encoding: Some(VideoEncoding { max_bitrate: bitrate, max_framerate: fps as f64 }),
         degradation_preference: Some(match mode {
@@ -410,8 +440,6 @@ impl Prototype {
         let (events, rx) = mpsc::unbounded_channel();
         (Self { _main_thread: main, control: Control::new(), mode, runtime, events, session: None }, rx)
     }
-
-    fn publish_options(&self) -> TrackPublishOptions { publish_options(self.mode) }
 
     /// Owner presents the normal system picker only after this explicit action.
     fn request(&mut self) -> Option<u64> { self.control.request() }
@@ -567,20 +595,84 @@ mod tests {
     }
 
     #[test]
+    fn frame_pool_drains_autoreleased_wrapper_without_releasing_native_owner() {
+        use std::ffi::c_void;
+        use std::sync::atomic::Ordering::SeqCst;
+        use objc2_core_video::{CVPixelBufferCreateWithBytes, kCVPixelFormatType_32BGRA};
+
+        struct Backing {
+            bytes: [u8; 16 * 8 * 4],
+            released: Arc<AtomicU64>,
+        }
+        unsafe extern "C-unwind" fn release(refcon: *mut c_void, _: *const c_void) {
+            let backing = unsafe { Box::from_raw(refcon.cast::<Backing>()) };
+            backing.released.fetch_add(1, SeqCst);
+        }
+
+        // A real Rust worker, no enclosing AppKit autorelease pool. Count
+        // CoreVideo owner destruction rather than relying on retain-count guesses.
+        std::thread::spawn(|| {
+            let released = Arc::new(AtomicU64::new(0));
+            for i in 0..64 {
+                let mut backing = Box::new(Backing { bytes: [0; 16 * 8 * 4], released: released.clone() });
+                let bytes = NonNull::from(&mut backing.bytes[0]).cast();
+                let refcon = Box::into_raw(backing).cast();
+                let mut out = std::ptr::null_mut();
+                let native = frame_pool(|| {
+                    assert_eq!(unsafe {
+                        CVPixelBufferCreateWithBytes(None,16,8,kCVPixelFormatType_32BGRA,bytes,16*4,
+                            Some(release),refcon,None,NonNull::from(&mut out))
+                    }, kCVReturnSuccess);
+                    let native = unsafe { NativeBuffer::from_cv_pixel_buffer(out.cast()) };
+                    assert_eq!(native.get_cv_pixel_buffer(),out.cast());
+                    native
+                });
+                assert_eq!(released.load(SeqCst),i, "native owner must survive pool drain");
+                assert_eq!((native.width(),native.height()),(16,8));
+                drop(native);
+                assert_eq!(released.load(SeqCst),i+1, "pixel buffer outlived last native owner");
+            }
+        }).join().unwrap();
+    }
+
+    #[test]
     fn profile_encoding_matches_capture_policy() {
         for (mode, fps, bitrate, degradation) in [
             (Mode::Motion,60,8_000_000,DegradationPreference::MaintainFramerate),
             (Mode::Clarity,30,5_000_000,DegradationPreference::MaintainResolution),
         ] {
             let (_,_,capture_fps,_) = mode.settings();
-            let options = publish_options(mode);
-            assert_eq!(capture_fps, fps);
-            assert!(matches!(capture_fps,30|60));
-            let encoding = options.video_encoding.unwrap();
-            assert_eq!(encoding.max_framerate, fps as f64);
-            assert_eq!(encoding.max_bitrate, bitrate);
-            assert_eq!(options.degradation_preference,Some(degradation));
-            assert!(!options.simulcast);
+            use encoder::Preference;
+            use livekit::options::VideoEncoderBackend;
+            for (preference, backend) in [
+                (Preference::Auto, VideoEncoderBackend::Auto),
+                (Preference::VideoToolbox, VideoEncoderBackend::VideoToolbox),
+                (Preference::Software, VideoEncoderBackend::Software),
+            ] {
+                use fec::Preference as Fec;
+                use livekit::options::{FecProtection, FecProtectionLevel};
+                for (fec, protection) in [
+                    (Fec::Disabled, FecProtection::DISABLED),
+                    (Fec::Adaptive, FecProtection::adaptive()),
+                    (Fec::FixedLow, FecProtection::fixed(FecProtectionLevel::Low)),
+                    (Fec::FixedMedium, FecProtection::fixed(FecProtectionLevel::Medium)),
+                    (Fec::FixedHigh, FecProtection::fixed(FecProtectionLevel::High)),
+                    (Fec::MinimumLow, FecProtection::minimum(FecProtectionLevel::Low)),
+                ] {
+                    let options = publish_options(mode, dev_options::RunOptions { encoder:preference, fec });
+                    assert_eq!(capture_fps, fps);
+                    assert!(matches!(capture_fps,30|60));
+                    let encoding = options.video_encoding.unwrap();
+                    assert_eq!(encoding.max_framerate, fps as f64);
+                    assert_eq!(encoding.max_bitrate, bitrate);
+                    assert_eq!(options.degradation_preference,Some(degradation));
+                    assert!(!options.simulcast);
+                    assert_eq!(options.video_codec, VideoCodec::H264);
+                    assert_eq!(options.video_encoder, backend);
+                    assert_eq!(options.source, TrackSource::Screenshare);
+                    assert_eq!(options.fec, protection);
+                }
+            }
         }
     }
 

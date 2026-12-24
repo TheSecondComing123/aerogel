@@ -143,7 +143,7 @@ mod tests {
         drop(source); // independent cache remains readable after original release
         let ptr = CFRetained::into_raw(replay).as_ptr().cast();
         let native = unsafe { NativeBuffer::from_cv_pixel_buffer(ptr) };
-        assert_eq!(native.get_cv_pixel_buffer(),ptr);
+        assert!(objc2::rc::autoreleasepool(|_| native.get_cv_pixel_buffer() == ptr));
         drop(native);
         assert_eq!(bytes(&cached.retain_for_replay()),(200,90));
     }

@@ -9,7 +9,7 @@ use livekit::prelude::{LocalTrack, LocalVideoTrack, Room, RoomEvent, RoomOptions
 use livekit::webrtc::{video_source::RtcVideoSource, video_source::native::NativeVideoSource};
 use tokio::sync::mpsc;
 
-use super::{control::Mode, encoder, latest::Latest, lease::{Action, Book}, publish_options};
+use super::{control::Mode, dev_options::RunOptions, encoder, latest::Latest, lease::{Action, Book}, publish_options};
 use super::Captured;
 
 fn encrypted(room: &Room) -> bool {
@@ -55,12 +55,13 @@ pub(super) struct Host {
     gates: HashMap<String, Gate>,
     tx: mpsc::UnboundedSender<Completion>,
     encoder_probe: Option<encoder::Probe>,
+    settings: RunOptions,
 }
 
 impl Host {
-    pub(super) fn new(room: Arc<Room>, runtime: tokio::runtime::Handle) -> (Self, mpsc::UnboundedReceiver<Completion>) {
+    pub(super) fn new(room: Arc<Room>, runtime: tokio::runtime::Handle, settings: RunOptions) -> (Self, mpsc::UnboundedReceiver<Completion>) {
         let (tx, rx) = mpsc::unbounded_channel();
-        (Self { room, runtime, book: Book::default(), tracks: HashMap::new(), gates: HashMap::new(), tx, encoder_probe: None }, rx)
+        (Self { room, runtime, book: Book::default(), tracks: HashMap::new(), gates: HashMap::new(), tx, encoder_probe: None, settings }, rx)
     }
 
     /// Owner alone calls this after explicit selection, native start success and first frame.
@@ -75,8 +76,9 @@ impl Host {
         self.tracks.insert(id.clone(), track.clone());
         self.gates.insert(id.clone(), gate);
         let (room, tx, id_copy) = (self.room.clone(), self.tx.clone(), id.clone());
+        let settings = self.settings;
         self.runtime.spawn(async move {
-            let publication = room.local_participant().publish_track(LocalTrack::Video(track.clone()), publish_options(mode)).await;
+            let publication = room.local_participant().publish_track(LocalTrack::Video(track.clone()), publish_options(mode, settings)).await;
             // Do not unmute here, including on success: owner must grant this exact lease.
             mute(&track);
             let success = publication.as_ref().is_ok_and(|p|
@@ -114,7 +116,7 @@ impl Host {
             return None;
         }
         let gate = Arc::downgrade(&gate);
-        self.encoder_probe = Some(encoder::start(&self.runtime, track, generation,
+        self.encoder_probe = Some(encoder::start(&self.runtime, track, generation, self.settings.encoder, self.settings.fec,
             move || gate.upgrade().is_some_and(|gate| gate.active())));
         Some((generation, id.into()))
     }
@@ -282,10 +284,10 @@ struct Connected {
 }
 
 impl HarnessWorker {
-    pub(super) fn spawn(runtime: &tokio::runtime::Handle) -> (Self, mpsc::UnboundedReceiver<WorkerNotice>) {
+    pub(super) fn spawn(runtime: &tokio::runtime::Handle, settings: RunOptions) -> (Self, mpsc::UnboundedReceiver<WorkerNotice>) {
         let (commands, rx) = mpsc::unbounded_channel();
         let (tx, notices) = mpsc::unbounded_channel();
-        runtime.spawn(worker(rx, tx));
+        runtime.spawn(worker(rx, tx, settings));
         (Self(commands), notices)
     }
 
@@ -300,7 +302,7 @@ fn allowed_join(url: &str, token: &str, key: &str) -> bool {
 
 /// Same encrypted room settings as the existing app. No platform audio, camera,
 /// auto-subscriptions, or join on construction. The harness is loopback-only.
-async fn connect(url: String, token: String, key: String) -> Result<Connected, ()> {
+async fn connect(url: String, token: String, key: String, settings: RunOptions) -> Result<Connected, ()> {
     if !allowed_join(&url, &token, &key) { return Err(()); }
     let mut options = RoomOptions::default();
     options.dynacast = true;
@@ -312,7 +314,7 @@ async fn connect(url: String, token: String, key: String) -> Result<Connected, (
     });
     let (room, events) = Room::connect(&url, &token, options).await.map_err(|_| ())?;
     if !encrypted(&room) { let _ = room.close().await; return Err(()); }
-    let (host, completions) = Host::new(Arc::new(room), tokio::runtime::Handle::current());
+    let (host, completions) = Host::new(Arc::new(room), tokio::runtime::Handle::current(), settings);
     Ok(Connected { host, completions, events, events_open: true })
 }
 
@@ -336,7 +338,7 @@ fn report(notices: Vec<Notice>, out: &mpsc::UnboundedSender<WorkerNotice>, endin
     closed
 }
 
-async fn worker(mut commands: mpsc::UnboundedReceiver<WorkerCommand>, out: mpsc::UnboundedSender<WorkerNotice>) {
+async fn worker(mut commands: mpsc::UnboundedReceiver<WorkerCommand>, out: mpsc::UnboundedSender<WorkerNotice>, settings: RunOptions) {
     let (joins, mut joined) = mpsc::unbounded_channel();
     let mut joining = false;
     let mut ending = false;
@@ -371,7 +373,7 @@ async fn worker(mut commands: mpsc::UnboundedReceiver<WorkerCommand>, out: mpsc:
                     // Do not drop a pending connection future on Leave. Dispose of a late room.
                     let joins = joins.clone();
                     tokio::spawn(async move {
-                        if let Err(err) = joins.send(connect(url, token, key).await) {
+                        if let Err(err) = joins.send(connect(url, token, key, settings).await) {
                             if let Ok(mut room) = err.0 { room.host.leave(); }
                         }
                     });
@@ -472,7 +474,7 @@ mod harness_tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn worker_never_connects_until_join_and_rejects_remote_join() {
-        let (worker, mut notices) = HarnessWorker::spawn(&tokio::runtime::Handle::current());
+        let (worker, mut notices) = HarnessWorker::spawn(&tokio::runtime::Handle::current(), RunOptions::default());
         assert!(notices.try_recv().is_err());
         assert!(worker.send(WorkerCommand::Join {url:"wss://example.com:7880".into(),token:"test".into(),key:"authorized-dev-key".into()}));
         assert!(matches!(notices.recv().await, Some(WorkerNotice::JoinFailed)));

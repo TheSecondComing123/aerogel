@@ -110,3 +110,18 @@ The browser test uses synthetic canvas pixels. Peer mode attempts two in-page
 peer connections with no ICE servers; direct mode tests actual browser
 video presentation and marker recognition without RTC. Neither runs Apple
 ScreenCaptureKit, LiveKit publication nor a real Mac call.
+
+
+## Packet repair fields
+
+The optional inbound sample now includes deltas for received packets,
+NACK/PLI/FIR feedback, keyframes, retransmitted packets/bytes, FEC
+packets/bytes received and FEC packets discarded; jitter-buffer target
+milliseconds per emitted frame are also reported if available. These
+fields are scoped to the exact inbound media report. A missing or reset
+field is unknown, not zero. Positive FEC traffic is not proof a missing
+packet was recovered or the frame presented. The current browser need not
+negotiate FEC. See REPAIR-EXPERIMENT.md for the separate publisher/SFU
+experiment and capacity/RTT confounds. For a video frozen until the test
+ends, freeze counters may never record the complete freeze; calibrated
+marker advancement and observation intervals must capture that case.

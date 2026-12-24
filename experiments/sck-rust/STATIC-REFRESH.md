@@ -17,7 +17,9 @@ Started as a separate diagnostic status (not sufficient to admit frame).
 Complete still requires valid, data-ready CMSampleBuffer, image reference,
 expected video-range NV12 format, exact dimensions/planes. Blank,
 Suspended and Stopped terminalize; invalid samples or unknown status
-invalidate the cache without inventing a Complete observation. A real static
+advance an uncertainty watermark to quarantine the previous queued originals
+and cached replay, without inventing a Complete observation or asserting
+terminal. A newer valid Complete resumes ordinary motion. A real static
 window must be tested for whether Complete follows Started. Never fabricate
 a missing image or accept a Started buffer blindly.
 
@@ -30,6 +32,11 @@ a missing image or accept a Started buffer blindly.
   callback publishes newest sequence atomically so it never waits
   for a slow handoff/copy. Worker checks latest sequence on copy installation
   and again under the publication generation gate immediately before replay.
+  A separate monotonic uncertainty floor applies only to invalid/unready
+  samples and unknown status (including Started, which is diagnostic).
+  Ordinary valid Complete callbacks may arrive faster than the worker:
+  they never set that floor, so originals can still flow while replay
+  requires exact latest equality.
 - A validated fresh native SDK submission permits source-readiness even if
   independent cache copying fails or a newer callback arrives during copying.
   Replay still requires an independently owned copy of the newest sequence.
@@ -65,7 +72,11 @@ a missing image or accept a Started buffer blindly.
 - Revoke atomically closes the handoff gate. The worker clears the owned
   cache on exit and Ingress drop drains/joins synchronously. An already
   in-flight SDK call may finish; do not claim hard bounded teardown if it
-  wedges. No new handoffs after gate revocation. Reject delayed copy completion,
+  wedges. The final gate and watermark check is the handoff admission
+  point. A call already admitted may enter or return from the SDK after an
+  asynchronous revoke; no new admission after the revoke is observed.
+  Synchronous drain confirms the admitted call returned, not that packets
+  already handed to SDK vanished. Reject delayed copy completion,
   ack and subscriber event of revoked generation even if same SID. New
   selection creates a new cache; no replay from previous content. Already
   sent pixels may still arrive: mute/disable/unpublish/track tombstone

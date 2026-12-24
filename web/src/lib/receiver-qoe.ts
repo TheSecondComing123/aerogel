@@ -4,7 +4,10 @@ const MOD = 1 << 20;
 const COUNTERS = [
 	'framesReceived', 'framesDecoded', 'framesDropped', 'bytesReceived',
 	'packetsLost', 'freezeCount', 'totalFreezesDuration', 'totalDecodeTime',
-	'jitterBufferDelay', 'jitterBufferEmittedCount'
+	'jitterBufferDelay', 'jitterBufferEmittedCount', 'jitterBufferTargetDelay',
+	'packetsReceived', 'nackCount', 'pliCount', 'firCount', 'keyFramesDecoded',
+	'retransmittedPacketsReceived', 'retransmittedBytesReceived',
+	'fecPacketsReceived', 'fecPacketsDiscarded', 'fecBytesReceived'
 ] as const;
 type Counter = typeof COUNTERS[number];
 type Rtp = {
@@ -120,8 +123,18 @@ export function rtpDelta(before?: Rtp, after?: Rtp) {
 		receivedFps: rate('framesReceived', 1000), decodedFps: rate('framesDecoded', 1000),
 		kbps: rate('bytesReceived', 8), dropped: delta('framesDropped'), lostPackets: delta('packetsLost'),
 		freezes: delta('freezeCount'), freezeSeconds: delta('totalFreezesDuration'),
+		// Repair traffic and feedback are observations, not recovered frames.
+		// Omitted or reset counters stay undefined (unsupported is not zero).
+		packetsReceived: delta('packetsReceived'), nackCount: delta('nackCount'),
+		pliCount: delta('pliCount'), firCount: delta('firCount'),
+		keyFramesDecoded: delta('keyFramesDecoded'),
+		retransmittedPacketsReceived: delta('retransmittedPacketsReceived'),
+		retransmittedBytesReceived: delta('retransmittedBytesReceived'),
+		fecPacketsReceived: delta('fecPacketsReceived'),
+		fecPacketsDiscarded: delta('fecPacketsDiscarded'), fecBytesReceived: delta('fecBytesReceived'),
 		decodeMsPerFrame: weightedMs('totalDecodeTime', 'framesDecoded'),
-		jitterBufferMsPerFrame: weightedMs('jitterBufferDelay', 'jitterBufferEmittedCount')
+		jitterBufferMsPerFrame: weightedMs('jitterBufferDelay', 'jitterBufferEmittedCount'),
+		jitterBufferTargetMsPerFrame: weightedMs('jitterBufferTargetDelay', 'jitterBufferEmittedCount')
 	};
 }
 

@@ -1,5 +1,42 @@
-//! Developer-probe sender telemetry. Does not change encoder selection or
-//! expose participant/network identifiers, pixels, tokens or raw stats.
+//! Developer-only per-sender encoder preference and measured telemetry.
+//! No runtime switching, global encoder settings, or raw stats/pixel logging.
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Preference {
+    #[default]
+    Auto,
+    VideoToolbox,
+    Software,
+}
+
+impl Preference {
+    pub(super) fn parse(value: &str) -> Option<Self> {
+        match value {
+            "auto" => Some(Self::Auto),
+            "videotoolbox" => Some(Self::VideoToolbox),
+            "software" => Some(Self::Software),
+            _ => None,
+        }
+    }
+
+    pub(super) const fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::VideoToolbox => "videotoolbox",
+            Self::Software => "software",
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn backend(self) -> livekit::options::VideoEncoderBackend {
+        use livekit::options::VideoEncoderBackend;
+        match self {
+            Self::Auto => VideoEncoderBackend::Auto,
+            Self::VideoToolbox => VideoEncoderBackend::VideoToolbox,
+            Self::Software => VideoEncoderBackend::Software,
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 struct Counters {
@@ -54,6 +91,7 @@ fn h264_profile(fmtp: &str) -> Option<&str> {
 #[cfg(target_os = "macos")]
 mod native {
     use super::*;
+    use super::super::fec;
     use livekit::prelude::LocalVideoTrack;
     use livekit::webrtc::{rtp_sender::VideoEncoderBackend, stats::{RtcStats, QualityLimitationReason}};
     use std::time::{Duration, Instant};
@@ -79,12 +117,14 @@ mod native {
         runtime: &tokio::runtime::Handle,
         track: LocalVideoTrack,
         generation: u64,
+        preference: Preference,
+        repair: fec::Preference,
         active: impl Fn() -> bool + Send + 'static,
     ) -> Probe {
         Probe(runtime.spawn(async move {
             if !active() { return; }
-            eprintln!("encoder generation={generation} requested=H264 backend=Auto available={:?}",
-                VideoEncoderBackend::list_available().into_iter().collect::<Vec<_>>());
+            eprintln!("encoder generation={generation} requested=H264 requested_backend={} requested_fec={} available={:?}",
+                preference.label(), repair.label(), VideoEncoderBackend::list_available().into_iter().collect::<Vec<_>>());
             let mut previous: Option<Sample> = None;
             loop {
                 tokio::time::sleep(Duration::from_secs(2)).await;
@@ -95,12 +135,12 @@ mod native {
                     Ok(Ok(report)) => report,
                     Ok(Err(_)) => {
                         previous = None;
-                        eprintln!("encoder generation={generation} status=unavailable");
+                        eprintln!("encoder generation={generation} requested_backend={} requested_fec={} status=unavailable", preference.label(), repair.label());
                         continue;
                     }
                     // Do not accumulate native requests if the SDK stops responding.
                     Err(_) => {
-                        eprintln!("encoder generation={generation} status=timeout; telemetry stopped");
+                        eprintln!("encoder generation={generation} requested_backend={} requested_fec={} status=timeout; telemetry stopped", preference.label(), repair.label());
                         return;
                     }
                 };
@@ -126,14 +166,14 @@ mod native {
                 });
                 let Some((out, format, profile)) = primary.next() else {
                     previous = None;
-                    eprintln!("encoder generation={generation} status=no_primary_video_stats");
+                    eprintln!("encoder generation={generation} requested_backend={} requested_fec={} status=no_primary_video_stats", preference.label(), repair.label());
                     continue;
                 };
                 if primary.next().is_some() {
                     // Harness is configured single encoding; never sum multiple
                     // representations into a misleading FPS or bitrate number.
                     previous = None;
-                    eprintln!("encoder generation={generation} status=ambiguous_primary_stream");
+                    eprintln!("encoder generation={generation} requested_backend={} requested_fec={} status=ambiguous_primary_stream", preference.label(), repair.label());
                     continue;
                 }
                 let o = &out.outbound;
@@ -160,12 +200,13 @@ mod native {
                 };
                 // Only allowlisted codec and profile values; no raw fmtp or session IDs.
                 // Debug formatting escapes encoder implementation control characters.
-                eprintln!("encoder generation={generation} codec={} profile={} implementation={:?} power_efficient={} dimensions={}x{} sdk_reported_fps={:.2} target_bps={:.0} frames_encoded={} frames_sent={} rtp_bytes={} keyframes={} limitation={} resolution_changes={} rates={:?}",
-                    format.unwrap_or("unknown"), profile.unwrap_or("unreported"),
+                eprintln!("encoder generation={generation} requested_backend={} requested_fec={} codec={} profile={} implementation={:?} power_efficient={} dimensions={}x{} sdk_reported_fps={:.2} target_bps={:.0} frames_encoded={} frames_sent={} rtp_bytes={} keyframes={} limitation={} resolution_changes={} rates={:?}",
+                    preference.label(), repair.label(), format.unwrap_or("unknown"), profile.unwrap_or("unreported"),
                     if o.encoder_implementation.is_empty() { "unreported" } else { &o.encoder_implementation },
                     power, o.frame_width, o.frame_height, o.frames_per_second, o.target_bitrate,
                     o.frames_encoded, o.frames_sent, out.sent.bytes_sent, o.key_frames_encoded,
                     limitation, o.quality_limitation_resolution_changes, measured);
+                fec::report_repair(generation, repair, &report, out);
                 previous = Some(sample);
             }
         }))

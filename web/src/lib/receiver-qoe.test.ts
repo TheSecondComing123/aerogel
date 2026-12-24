@@ -69,3 +69,31 @@ test('new report, RTC clock reset, counters reset and missing stats never invent
 	assert.equal(rtpDelta(first, first)?.decodedFps, undefined);
 	assert.equal(rtpDelta(first)?.decodedFps, undefined);
 });
+
+
+test('repair counters are per exact stream and missing or reset fields are unknown', () => {
+	const first = report(), last = report('private-track', 1500, 155, 105000);
+	const a = first.get('private-track'), b = last.get('private-track');
+	Object.assign(a, { packetsReceived: 200, nackCount: 8, pliCount: 2, firCount: 0,
+		keyFramesDecoded: 4, fecPacketsReceived: 10, fecPacketsDiscarded: 1, fecBytesReceived: 12000,
+		retransmittedPacketsReceived: 5, retransmittedBytesReceived: 6000,
+		jitterBufferTargetDelay: 1, jitterBufferEmittedCount: 100 });
+	Object.assign(b, { packetsReceived: 300, nackCount: 12, pliCount: 1, firCount: 0,
+		keyFramesDecoded: 5, fecPacketsReceived: 14, fecPacketsDiscarded: 2, fecBytesReceived: 16800,
+		retransmittedPacketsReceived: 7, retransmittedBytesReceived: 8400,
+		jitterBufferTargetDelay: 2.5, jitterBufferEmittedCount: 150 });
+	const delta = rtpDelta(inbound(first), inbound(last));
+	assert.equal(delta?.packetsReceived, 100);
+	assert.equal(delta?.nackCount, 4);
+	assert.equal(delta?.pliCount, undefined); // reset, not negative or zero
+	assert.equal(delta?.firCount, 0); // present, unchanged
+	assert.equal(delta?.keyFramesDecoded, 1);
+	assert.equal(delta?.fecPacketsReceived, 4);
+	assert.equal(delta?.fecPacketsDiscarded, 1);
+	assert.equal(delta?.fecBytesReceived, 4800);
+	assert.equal(delta?.retransmittedPacketsReceived, 2);
+	assert.equal(delta?.retransmittedBytesReceived, 2400);
+	assert.equal(delta?.jitterBufferTargetMsPerFrame, 30);
+	assert.equal(rtpDelta(inbound(report()), inbound(last))?.fecPacketsReceived, undefined);
+	assert(!JSON.stringify(delta).includes('private'));
+});
