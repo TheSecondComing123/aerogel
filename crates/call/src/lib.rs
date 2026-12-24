@@ -3,6 +3,7 @@ mod ask;
 pub use ask::Crowd;
 mod camera;
 mod draw;
+mod ear;
 #[cfg(feature = "fake-camera")]
 mod fake_camera;
 #[cfg(feature = "fake-camera")]
@@ -52,6 +53,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::AbortHandle;
 
 pub use camera::{Picture, show_effects};
+pub use ear::uid;
 pub use draw::{COLORS, Cut, Look, Mark, Tool};
 pub use place::area as shared_area;
 use state::Input;
@@ -100,7 +102,7 @@ pub enum Event {
     Muted { id: String, mic: bool, camera: bool },
     /// How loud someone is talking, from 0 (silent) to `VOICE_STEPS`. Sent when it changes.
     Voice { id: String, step: u8 },
-    /// The same for our own microphone.
+    /// The same for our own microphone, before a call too.
     OwnVoice { step: u8 },
     /// Whether others see our screen. False also when nothing was picked to share, and true once
     /// more when something else was.
@@ -343,10 +345,22 @@ struct Devices {
     speaker: Option<String>,
     camera: Option<String>,
     orders: std::sync::mpsc::Sender<CameraOrder>,
+    /// Which microphone to listen to before the call, if any: its id.
+    ear: std::sync::mpsc::Sender<Option<String>>,
+    heard: Option<String>,
     tx: mpsc::UnboundedSender<Event>,
 }
 
 impl Devices {
+    fn hear(&mut self, on: bool) {
+        let id = || find(&self.mics(), self.mic.as_deref()).unwrap_or("default").to_string();
+        let heard = on.then(id);
+        if heard != self.heard {
+            self.heard = heard.clone();
+            self.ear.send(heard).ok();
+        }
+    }
+
     fn handle(&mut self, command: DeviceCommand) {
         match command {
             DeviceCommand::List => {
@@ -628,6 +642,8 @@ async fn run(
         speaker: join.speaker_device.take(),
         camera: join.camera_device.take(),
         orders: camera_orders,
+        ear: hear_before(tx.clone()),
+        heard: None,
         tx: tx.clone(),
     };
     devices.apply_mic();
@@ -636,7 +652,7 @@ async fn run(
     let web = reqwest::Client::new();
     // Asked for now, so both prompts come before the call and not in it. Opening the mic before
     // this is decided blocks libwebrtc's worker thread in CoreAudio, stalling received video too.
-    let (allow, access) = tokio::sync::oneshot::channel();
+    let (allow, mut access) = watch::channel(None);
     if audio.is_some() {
         let answer = camera::request_access(unsafe { AVMediaTypeAudio }.unwrap());
         let tx = tx.clone();
@@ -645,17 +661,24 @@ async fn run(
             if !granted {
                 tx.send(Event::MicUnavailable).ok();
             }
-            allow.send(granted).ok();
+            allow.send(Some(granted)).ok();
         });
+    } else if cfg!(feature = "fake-camera") && std::env::var_os("AEROGEL_FAKE_MIC").is_some() {
+        allow.send(Some(true)).ok();
     }
     let entry = loop {
         if let Some(entry) = join.entry.take() {
             break entry;
         }
-        if !early(commands.recv().await, &mut join, &mut devices, &web) {
-            return Ok(Reason::HungUp);
+        devices.hear(join.mic && *access.borrow() == Some(true));
+        tokio::select! {
+            command = commands.recv() => if !early(command, &mut join, &mut devices, &web) {
+                return Ok(Reason::HungUp);
+            },
+            Ok(()) = access.changed() => {}
         }
     };
+    devices.hear(false);
     let started = Instant::now();
     let mut options = RoomOptions::default();
     options.dynacast = true;
@@ -743,13 +766,11 @@ async fn run(
     });
 
     let mic = audio.map(|audio| {
-        publish_mic(&room, audio.rtc_source(), access, join.mic, &tx)
+        publish_mic(&room, audio.rtc_source(), access.clone(), join.mic, &tx)
     });
     #[cfg(feature = "fake-camera")]
     let mic = mic.or_else(|| {
         std::env::var_os("AEROGEL_FAKE_MIC")?;
-        let (allow, access) = tokio::sync::oneshot::channel();
-        allow.send(true).ok();
         Some(publish_mic(&room, fake_mic::start(), access, join.mic, &tx))
     });
 
@@ -1101,7 +1122,7 @@ fn publish_share(
 fn publish_mic(
     room: &std::sync::Arc<Room>,
     source: RtcAudioSource,
-    access: tokio::sync::oneshot::Receiver<bool>,
+    mut access: watch::Receiver<Option<bool>>,
     on: bool,
     tx: &mpsc::UnboundedSender<Event>,
 ) -> LocalAudioTrack {
@@ -1113,7 +1134,7 @@ fn publish_mic(
     let mic_track = mic.clone();
     let tx = tx.clone();
     tokio::spawn(async move {
-        if !access.await.unwrap_or(false) {
+        if !access.wait_for(Option::is_some).await.is_ok_and(|granted| *granted == Some(true)) {
             eprintln!("microphone access denied, not publishing audio");
             return;
         }
@@ -1355,6 +1376,45 @@ async fn listen(id: String, track: RtcAudioTrack, tx: mpsc::UnboundedSender<Even
             tx.send(Event::Voice { id: id.clone(), step }).ok();
         }
     }
+}
+
+/// Says how loud our microphone is before there is a call. On its own thread: opening one takes a
+/// while.
+fn hear_before(tx: mpsc::UnboundedSender<Event>) -> std::sync::mpsc::Sender<Option<String>> {
+    let (orders, order) = std::sync::mpsc::channel::<Option<String>>();
+    std::thread::spawn(move || {
+        let mut ear = None;
+        loop {
+            let id = match order.recv_timeout(Duration::from_secs(1)) {
+                Ok(id) => id,
+                // Unplugged: the system's takes over.
+                Err(RecvTimeoutError::Timeout) if ear.as_ref().is_some_and(ear::Ear::gone) => Some("default".into()),
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => return,
+            };
+            ear = None;
+            tx.send(Event::OwnVoice { step: 0 }).ok();
+            let Some(id) = id else { continue };
+            let (tx, mut voice) = (tx.clone(), Voice::default());
+            #[allow(unused_mut)]
+            let mut hear = move |samples: &[i16]| {
+                if let Some(step) = voice.hear(rms(samples), Duration::from_secs_f32(samples.len() as f32 / ear::RATE as f32)) {
+                    tx.send(Event::OwnVoice { step }).ok();
+                }
+            };
+            #[cfg(feature = "fake-camera")]
+            if std::env::var_os("AEROGEL_FAKE_MIC").is_some() {
+                // As loud as it gets, and it stays there.
+                vowel::vowel(ear::RATE).chunks(480).for_each(|x| hear(&x.iter().map(|x| (x * 0.6 * 32767.) as i16).collect::<Vec<_>>()));
+                continue;
+            }
+            match ear::start(ear::uid(&id).as_deref(), hear) {
+                Ok(started) => ear = Some(started),
+                Err(e) => eprintln!("ear: {e}"),
+            }
+        }
+    });
+    orders
 }
 
 /// Follows how loud our own microphone is, from the numbers libwebrtc keeps on what it sends.
