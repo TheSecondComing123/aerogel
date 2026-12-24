@@ -1,6 +1,6 @@
 import type { AudioCaptureOptions, DisconnectReason, LocalAudioTrack, LocalTrack, LocalVideoTrack, Participant, Room, Track } from 'livekit-client';
 import { SvelteSet } from 'svelte/reactivity';
-import { crowd, readDoor, waits } from './door.ts';
+import { crowd, readDoor, shows, waits } from './door.ts';
 import { forward, SHOWN } from './layout.ts';
 import { visited } from './recent.ts';
 import { COLORS, type Cut, Desk, DRAW, hear, isShape, type Look, type Mark, type Pen, type Point, type Said, type Tool, TOOLS } from './draw.ts';
@@ -16,6 +16,9 @@ import { CHAT, WORDS, readText } from './wire.ts';
 import { still } from './still.ts';
 export { LONGEST } from './wire.ts';
 import E2EEWorker from 'livekit-client/e2ee-worker?worker';
+
+/** As the server counts what a track is of. */
+const SCREEN_SHARE = 3;
 
 /** As the weight of their name shows it. Someone who talks quietly is at 0.05 or so. */
 const loudness = (p: Participant) => Math.min(1, 0.5 + 4 * p.audioLevel);
@@ -208,6 +211,11 @@ export class Call {
 	/** Who shares theirs. Only one is shown; two people can start at the same moment. */
 	readonly sharer = $derived(this.others.find((person) => person.screen));
 	readonly canShare = !!navigator.mediaDevices?.getDisplayMedia;
+	/** Who may, besides whoever started the call: anyone, nobody else (`hosts`), or one person. */
+	show = $state('anyone');
+	mayShare = $state(true);
+	/** When a share of ours ended without us asking. */
+	#unshared = 0;
 	/** What people wrote. It is still here when we come back. */
 	messages = $state.raw<Message[]>([]);
 	/** How many there were, with those we no longer keep. */
@@ -223,6 +231,8 @@ export class Call {
 	#knocking?: AbortController;
 	/** Someone else has been in this call. */
 	met = $state(false);
+	/** The panel with the link is open. */
+	inviting = $state(false);
 	/** We closed what says that nobody is here. It comes back once someone has been here since. */
 	aloneClosed = $state(false);
 	/** Who is in it, before we are. */
@@ -318,6 +328,16 @@ export class Call {
 	/** Takes someone out, and locks the call so they can't walk back in. */
 	remove(person: Person) {
 		return this.#ask({ remove: person.id }, `couldn't remove ${person.name}`);
+	}
+
+	/** Ends what someone shows. They can start again if they may. */
+	stopShare(person: Person) {
+		return this.#ask({ stop: person.id }, `couldn't stop ${person.name}'s sharing`);
+	}
+
+	/** Says who may show their screen, see `show`. */
+	letShare(who: string) {
+		return this.#ask({ show: who }, "couldn't change who can share");
 	}
 
 	/** Makes people wait until we let them in, or not. */
@@ -567,7 +587,7 @@ export class Call {
 
 	async toggleShare() {
 		const room = this.#room;
-		if (!room || this.shareChanging || (!this.sharing && this.#screenSid)) return;
+		if (!room || this.shareChanging || (!this.sharing && (this.#screenSid || !this.mayShare))) return;
 		this.shareChanging = true;
 		try {
 			await room.localParticipant.setScreenShareEnabled(!this.sharing, captureScreen, publishScreen);
@@ -944,6 +964,15 @@ export class Call {
 				if (who) this.#check(room, who);
 			})
 			.on(kit.RoomEvent.AudioPlaybackStatusChanged, () => (this.silent = !room.canPlaybackAudio))
+			.on(kit.RoomEvent.LocalTrackUnpublished, ({ source }) => {
+				if (source === kit.Track.Source.ScreenShare && !this.shareChanging) this.#unshared = Date.now();
+			})
+			// The host stops a share by taking away what allows it. The two come in any order.
+			.on(kit.RoomEvent.ParticipantPermissionsChanged, (before, who) => {
+				const could = (sources: number[] = []) => sources.includes(SCREEN_SHARE);
+				if (who !== room.localParticipant || !could(before?.canPublishSources) || could(who.permissions?.canPublishSources)) return;
+				if (this.sharing || Date.now() - this.#unshared < 1000) this.failed = 'the host stopped your sharing.';
+			})
 			.on(kit.RoomEvent.RoomMetadataChanged, () => this.#rules(room))
 			.on(kit.RoomEvent.ConnectionQualityChanged, (quality, who) => {
 				if (who === room.localParticipant) this.weak = quality === kit.ConnectionQuality.Poor;
@@ -1038,6 +1067,8 @@ export class Call {
 		const door = readDoor(room.metadata);
 		this.shut = door.locked;
 		this.waits = waits(this.id, door);
+		this.show = door.show ?? 'anyone';
+		this.mayShare = shows(door, room.localParticipant.identity, this.hosting);
 		if (!this.hosting || (door.knocks === this.#knocks && this.waits)) return;
 		this.#knocks = door.knocks;
 		if (this.waits) this.#queue();

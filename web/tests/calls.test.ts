@@ -729,6 +729,40 @@ test('whoever starts a call in the browser can lock it and remove people', async
 	await Promise.all([ana, ben, eve].map((page) => page.context().close()));
 });
 
+test('the host stops a share and says who can', async () => {
+	const secret = randomBytes(16).toString('hex');
+	const room = createHash('sha256').update(secret).digest('hex').slice(0, 20);
+	const ana = await open(link(room));
+	await ana.evaluate((kept) => localStorage.setItem('hosted', JSON.stringify([kept])), [room, secret]);
+	await ana.reload();
+	await ana.fill('#name', 'Ana');
+	await ana.keyboard.press('Enter');
+	await ana.locator('.bar').waitFor();
+	const ben = await join(link(room), 'Ben');
+	const button = ben.locator('.bar button', { hasText: 'share' });
+	await share(ben);
+	await click(ana, 'invite');
+	const panel = ana.locator('.menu:popover-open');
+	await panel.locator('summary').click();
+	await panel.locator('button', { hasText: "stop Ben's sharing" }).waitFor();
+	if (process.env.SHOTS) await ana.screenshot({ path: `${process.env.SHOTS}/show.png` });
+	await panel.locator('button', { hasText: "stop Ben's sharing" }).click();
+	await ben.getByText('the host stopped your sharing.').waitFor();
+	await button.and(ben.getByText('share', { exact: true })).waitFor();
+	assert.ok(await button.isEnabled(), 'he can start again');
+	await panel.locator('button', { hasText: "stop Ben's sharing" }).waitFor({ state: 'detached' });
+
+	await share(ben);
+	await panel.getByLabel('only you', { exact: true }).click();
+	await ben.locator('.bar button:disabled', { hasText: 'share' }).waitFor();
+	await panel.locator('button', { hasText: "stop Ben's sharing" }).waitFor({ state: 'detached' });
+	await panel.getByLabel('you and Ben').click();
+	await ben.locator('.bar button:enabled', { hasText: 'share' }).waitFor();
+	await panel.locator('summary', { hasText: 'only you and Ben can share' }).waitFor();
+	await share(ben);
+	await Promise.all([ana, ben].map((page) => page.context().close()));
+});
+
 test('people wait at the door until the host lets them in', async () => {
 	const secret = randomBytes(16).toString('hex');
 	const room = `w${createHash('sha256').update(secret).digest('hex').slice(0, 20)}`;

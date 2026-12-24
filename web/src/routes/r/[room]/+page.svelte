@@ -279,6 +279,7 @@
 							rank={person.rank}
 							eyes={eyes[i]}
 							remove={call.hosting ? () => call.remove(person) : undefined}
+							unshare={call.hosting && person.screen ? () => call.stopShare(person) : undefined}
 							locks={!call.shut}
 						/>
 					{:else}
@@ -301,7 +302,7 @@
 			{#if !call.shown}
 				<div class={['said', { higher: seats.length === 2 && size.w < 900 }]}><Words {call} most={2} /></div>
 			{/if}
-			{#if call.stage.back && !call.others.length && !call.aloneClosed}
+			{#if call.stage.back && !call.others.length && !call.aloneClosed && !call.inviting && !call.waiting.length}
 				<div class={['alone', { higher: call.shown }]}>
 					<div>
 						<h1>{call.met ? 'everyone left' : "you're the only one here"}</h1>
@@ -341,7 +342,7 @@
 				</button>
 			{/if}
 			{#if call.canShare}
-				<button class={{ off: call.sharing }} disabled={call.shareChanging || (call.remoteSharing && !call.sharing)} onclick={() => call.toggleShare()}>
+				<button class={{ off: call.sharing }} disabled={call.shareChanging || (!call.sharing && (call.remoteSharing || !call.mayShare))} title={call.mayShare ? undefined : 'the host picks who can share'} onclick={() => call.toggleShare()}>
 					<Icon svg={share} />
 					{call.sharing ? 'stop sharing' : 'share'}
 				</button>

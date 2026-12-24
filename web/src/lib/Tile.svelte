@@ -35,6 +35,8 @@
 		voice?: number;
 		/** Takes them out of the call. Only whoever started it can. */
 		remove?: () => void;
+		/** Ends what they show. */
+		unshare?: () => void;
 		/** Which locks the call too. */
 		locks?: boolean;
 		/** Lies over the picture, without the bars beside it. */
@@ -50,7 +52,7 @@
 		/** Whose turn it is. */
 		rank?: number;
 	};
-	let { name, video, off = false, mirrored = false, muted = false, talking = false, tint = 0, host = false, eyes, voice = 1, remove, locks = false, over, under, sharer, words, sign, rank }: Props = $props();
+	let { name, video, off = false, mirrored = false, muted = false, talking = false, tint = 0, host = false, eyes, voice = 1, remove, unshare, locks = false, over, under, sharer, words, sign, rank }: Props = $props();
 
 	let picture = $state({ w: 0, h: 0 });
 	let tile = $state({ w: 0, h: 0 });
@@ -146,6 +148,9 @@
 	{#if name && remove}
 		<button class={['name', { talking: talking || sign }]} aria-haspopup="true" onclick={byName}>{@render label()}<Icon svg={more} /></button>
 		<div class="menu" popover bind:this={menu}>
+			{#if unshare}
+				<button onclick={() => { menu?.hidePopover(); unshare(); }}><span class="text">stop {name}'s sharing</span></button>
+			{/if}
 			<button class="leave" onclick={() => { menu?.hidePopover(); remove(); }}>
 				<span class="text">remove {name}</span>
 				<!-- Or they'd walk back in with the link they still have. -->
