@@ -43,7 +43,8 @@ jobs:
           git -C "$RUNNER_TEMP/livekit-src" checkout --detach FETCH_HEAD
           test "$(git -C "$RUNNER_TEMP/livekit-src" rev-parse HEAD)" = 8a74bad9688b94282ffb8f511a1f6645738886d1
           cd "$RUNNER_TEMP/livekit-src"
-          GOTOOLCHAIN=local CGO_ENABLED=0 go build -mod=readonly -o "$RUNNER_TEMP/livekit-server" ./cmd/server
+          xcrun --find clang
+          GOTOOLCHAIN=local CGO_ENABLED=1 go build -mod=readonly -o "$RUNNER_TEMP/livekit-server" ./cmd/server
       - name: Build synthetic native publisher
         run: cargo build --locked --release -p call --example native-share-bench --features fake-camera
       - name: Benchmark native screen delivery

@@ -19,7 +19,7 @@ With Rust 1.100.0 (repository toolchain), Node 24, pnpm 12.30.1, Go 1.26.9 and C
 ```sh
 git clone https://github.com/livekit/livekit.git /tmp/livekit-v1.14.1
 git -C /tmp/livekit-v1.14.1 checkout --detach 8a74bad9688b94282ffb8f511a1f6645738886d1
-(cd /tmp/livekit-v1.14.1 && GOTOOLCHAIN=local CGO_ENABLED=0 go build -mod=readonly -o /tmp/livekit-server ./cmd/server)
+(cd /tmp/livekit-v1.14.1 && GOTOOLCHAIN=local CGO_ENABLED=1 go build -mod=readonly -o /tmp/livekit-server ./cmd/server)
 cargo build --locked --release -p call --example native-share-bench --features fake-camera
 pnpm -C web install --frozen-lockfile
 cp web/.env.example web/.env
@@ -43,3 +43,5 @@ export NATIVE_SHARE_BIN="$PWD/target/release/examples/native-share-bench"
 - Stop must remove the publication and detach its video; each restart must create a new screen publication. Leave must terminate the native call cleanly.
 
 Treat any missing SDK/platform capability or decode failure as a diagnostic failure, never as zero latency or a measured speedup. Hosted VM CPU/GPU, local SFU and one Chrome receiver are separate from Alan's M5, a real ScreenCaptureKit source, constrained networks, and multiple viewers. No absolute performance target or hardware-encode claim. To compare revisions, hold runner image/architecture and codec/device behavior constant, use release builds and retain all raw results. A later Mac/actual capture run is still required.
+
+Hosted Darwin note: cgo must be enabled because the pinned go-osstat Darwin implementation exposes CPU Stats/Get only with cgo; the hosted Xcode clang is used without any upstream patch.
