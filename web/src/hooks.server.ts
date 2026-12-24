@@ -5,9 +5,9 @@ import type { Handle, ServerInit } from '@sveltejs/kit/hooks';
 import { recoverGuards } from '#lib/guard.ts';
 import { limiter, network } from '#lib/limit.ts';
 
-// A school can share one address, so not too few.
-const tooMany = limiter(30, 60_000);
-// Apart, so that people looking who is there don't keep others from joining.
+// A school can share one address, so not too few. Whoever waits to be let in asks thrice a minute.
+const tooMany = limiter(60, 60_000);
+// Apart, so that people looking who is there, or a busy host, don't keep others from joining.
 const tooCurious = limiter(120, 60_000);
 
 /** What a search or a pasted link says we are: the front page, and a call. */
@@ -22,7 +22,7 @@ export const init: ServerInit = () => {
 export const handle: Handle = async ({ event, resolve }) => {
 	const path = event.url.pathname;
 	const front = event.route.id === '/';
-	const full = path.startsWith('/api/room/') ? tooCurious : tooMany;
+	const full = path.startsWith('/api/token') ? tooMany : tooCurious;
 	if (!dev && path.startsWith('/api/') && full(network(event.getClientAddress())))
 		error(429, 'too many tries. wait a minute.');
 	const response = await resolve(event, {
