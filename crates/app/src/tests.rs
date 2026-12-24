@@ -956,6 +956,45 @@ fn home_keeps_the_way_back_to_calls(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_space_is_made_timed_and_started_from_home(cx: &mut TestAppContext) {
+    use call::{Event, State};
+    let (stage, cx) = door(cx);
+    stage.update(cx, |stage, _| {
+        stage.home = true;
+        stage.spaces.clear();
+    });
+    click("new space", cx);
+    cx.simulate_input("piano");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(stage.read_with(cx, |stage, _| stage.space), Some(0));
+    click("space calendar", cx);
+    click("weekly", cx);
+    click("pick length", cx);
+    click("pick length 2", cx);
+    click("open calendar", cx);
+    let words = |cx: &mut VisualTestContext| stage.read_with(cx, |stage, _| stage.spaces[0].when.as_ref().unwrap().words());
+    assert!(words(cx).starts_with("every ") && words(cx).ends_with(", for 45 minutes"), "{}", words(cx));
+    assert!(cx.opened_url().unwrap().ends_with(".ics"));
+    click("start", cx);
+    let link = stage.read_with(cx, |stage, _| stage.spaces[0].link());
+    assert!(stage.read_with(cx, |stage, _| !stage.home && stage.space.is_none() && stage.invite.as_ref() == Some(&link)));
+    happens(Event::State(State::Connected), &stage, cx);
+    stage.update(cx, |stage, _| stage.recent.clear());
+    happens(Event::ParticipantJoined { id: "ana".into(), name: "Ana".into(), host: false }, &stage, cx);
+    happens(Event::State(State::Ended(call::Reason::HungUp)), &stage, cx);
+    assert!(stage.read_with(cx, |stage, _| stage.recent.is_empty()), "it has its own place");
+    let kept = space::load();
+    assert_eq!(kept, stage.read_with(cx, |stage, _| stage.spaces.clone()));
+    // An event's link opens it with us as its host.
+    let sent = link.web();
+    stage.update_in(cx, |stage, window, cx| {
+        stage.invite = None;
+        stage.visit(&sent, window, cx);
+    });
+    assert_eq!(stage.read_with(cx, |stage, _| stage.invite.clone()), Some(link));
+}
+
+#[gpui::test]
 fn home_fits_in_the_smallest_window(cx: &mut TestAppContext) {
     let (stage, cx) = door(cx);
     cx.simulate_resize(size(px(720.), px(480.)));
@@ -964,8 +1003,10 @@ fn home_fits_in_the_smallest_window(cx: &mut TestAppContext) {
             stage.home = true;
             stage.theme = theme::Style { text, ..Default::default() }.theme();
             stage.recent = (0..recent::CALLS).map(|_| recent::Recent::of(&Link::fresh("localhost:1"))).collect();
+            // Many of them scroll.
+            stage.spaces = (0..6).map(|_| space::Space::new("piano", "localhost:1")).collect();
         });
-        for id in ["new call", "paste", "link", "yours", "recent 4", "settings"] {
+        for id in ["new call", "paste", "link", "yours", "new space", "start space 0", "settings"] {
             place(id, cx);
             let at = cx.debug_bounds(id).unwrap();
             assert!(at.left() >= px(0.) && at.top() >= px(0.) && at.right() <= px(720.) && at.bottom() <= px(480.), "{id} {at:?}");

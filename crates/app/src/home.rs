@@ -17,6 +17,7 @@ impl Stage {
         }
         self.invite = Some(Link::mine(&host()));
         self.fresh = true;
+        (self.space, self.naming, self.form) = (None, None, None);
         self.trouble = None;
         self.crowd = None;
         self.look();
@@ -30,7 +31,7 @@ impl Stage {
             let stage = cx.entity();
             cx.defer(move |cx| settings::open(stage, cx));
         }));
-        let home = (self.live() && !self.in_call()).then(|| {
+        let home = (self.live() && !self.in_call() || self.space.is_some()).then(|| {
             let home = self.button("home", icon::HOME, "home", Look::Plain);
             let home = home.on_click(cx.listener(|this, _, window, cx| this.go_home(window, cx)));
             div().absolute().left(px(76.)).child(home).into_any_element()
@@ -54,7 +55,7 @@ impl Stage {
         moving
     }
 
-    pub fn home(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub fn home(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = &self.theme;
         let there = self.crowd.map_or(0, |crowd| crowd.here);
         let start = self.big_button("new call", Some(icon::CAMERA), "new call", true).on_click(cx.listener(|this, _, window, cx| {
@@ -77,6 +78,7 @@ impl Stage {
         let words = div()
             .w(px(ended::WORDS))
             .flex_none()
+            .max_h_full()
             .flex()
             .flex_col()
             .child(
@@ -89,7 +91,18 @@ impl Stage {
             .child(div().mt(px(20.)).flex().gap(px(8.)).text_size(px(theme.text + 2.)).child(start).child(paste))
             .children(self.trouble.map(|trouble| div().mt(px(8.)).text_color(theme.leave).child(trouble)))
             .child(ours.mt(px(28.)))
-            .child(div().mt(px(20.)).child(self.recents(cx)));
+            .child(
+                div()
+                    .id("lists")
+                    .mt(px(20.))
+                    // Room for the rows, which reach out to the left.
+                    .ml(px(-8.))
+                    .pl(px(8.))
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(self.space_list(window, cx))
+                    .child(div().mt(px(16.)).child(self.recents(cx))),
+            );
         div()
             .flex_1()
             .min_h_0()

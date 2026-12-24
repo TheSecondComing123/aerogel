@@ -6,6 +6,7 @@ use gpui::{Context, FontWeight, IntoElement, PromptButton, Rgba, Window, div, pr
 use crate::field::{self, field};
 use crate::link::Link;
 use crate::motion::{Fade, Motion};
+use crate::space::Space;
 use crate::{Device, Look, Stage, ended, host, icon, layout};
 
 /// As many letters as the site takes.
@@ -16,6 +17,7 @@ impl Stage {
     pub fn wait_at(&mut self, link: Link, fresh: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.home || self.state != call::State::Waiting {
             let from_home = std::mem::take(&mut self.home);
+            (self.space, self.naming, self.form) = (None, None, None);
             if self.muted {
                 self.mic = Device::Off;
             }
@@ -86,6 +88,7 @@ impl Stage {
         if let Some(link) = self.invite.as_ref().filter(|_| self.state == call::State::Waiting) {
             self.call.look(link.site(), link.room.clone());
             self.look_at_recents();
+            self.look_at_spaces();
         }
     }
 
@@ -117,8 +120,8 @@ impl Stage {
             return;
         };
         // Our own, pasted back, must not cost us being its host.
-        let ours = self.invite.clone().filter(|ours| ours.same(&link));
-        if self.live() && ours.is_some() {
+        let ours = self.invite.iter().cloned().chain(self.spaces.iter().map(Space::link)).find(|ours| ours.same(&link));
+        if self.live() && self.invite.as_ref().is_some_and(|invite| invite.same(&link)) {
             return;
         }
         let link = ours.unwrap_or(link);
@@ -309,7 +312,12 @@ impl Stage {
                             .text_size(px(theme.title()))
                             .line_height(px(40.))
                             .font_weight(FontWeight(theme.light))
-                            .child(if first { "start a call" } else { "join the call" }),
+                            .truncate()
+                            .child(match (self.at_space(), first) {
+                                (Some(i), _) => self.spaces[i].name.clone(),
+                                (None, true) => "start a call".into(),
+                                (None, false) => "join the call".into(),
+                            }),
                     )
                     .child(div().text_color(theme.quiet).children(self.behind())),
             )

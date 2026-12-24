@@ -43,6 +43,7 @@ mod picker;
 mod recent;
 mod settings;
 mod sign;
+mod space;
 mod strip;
 #[cfg(test)]
 mod tests;
@@ -66,6 +67,8 @@ mod icon {
     pub const CAMERA_OFF: &[u8] = include_bytes!("../icons/video-camera-slash-duotone.svg");
     pub const BACKGROUND: &[u8] = include_bytes!("../icons/user-focus-duotone.svg");
     pub const CARET: &[u8] = include_bytes!("../icons/caret-up.svg");
+    pub const DOWN: &[u8] = include_bytes!("../icons/caret-down.svg");
+    pub const PLUS: &[u8] = include_bytes!("../icons/plus.svg");
     pub const CHECK: &[u8] = include_bytes!("../icons/check.svg");
     pub const CLOSE: &[u8] = include_bytes!("../icons/x.svg");
     pub const COPY: &[u8] = include_bytes!("../icons/copy-duotone.svg");
@@ -160,6 +163,12 @@ struct Stage {
     still: bool,
     /// The calls of others we were in, newest first, and who is in them now, by room.
     recent: Vec<recent::Recent>,
+    spaces: Vec<space::Space>,
+    /// Whose page is open, on the first screen.
+    space: Option<usize>,
+    /// A new one's name.
+    naming: Option<Entity<field::Field>>,
+    form: Option<calendar::Form>,
     there: std::collections::HashMap<String, call::Crowd>,
     /// Who was right-clicked and where, to offer to remove them.
     asked: Option<(String, Point<Pixels>)>,
@@ -443,6 +452,10 @@ impl Stage {
             told: Default::default(),
             still: false,
             recent: recent::load(),
+            spaces: space::load(),
+            space: None,
+            naming: None,
+            form: None,
             there: std::collections::HashMap::new(),
             picker: None,
             asked: None,
@@ -721,6 +734,7 @@ impl Stage {
                     }
                     call::State::Ended(_) => {
                         self.lasted = self.connected.map(|at| at.elapsed());
+                        self.space_over();
                         self.close(cx);
                     }
                     call::State::Waiting | call::State::Connecting => {}
@@ -1423,9 +1437,10 @@ impl Render for Stage {
             if !self.around.settled(now) {
                 window.request_animation_frame();
             }
-            return match self.home {
-                true => root.child(self.home(cx)),
-                false => root.child(self.door(window, cx)),
+            return match (self.home, self.space) {
+                (true, Some(i)) => root.child(self.space_page(i, window, cx)),
+                (true, None) => root.child(self.home(window, cx)),
+                (false, _) => root.child(self.door(window, cx)),
             };
         }
         let viewport = window.viewport_size();

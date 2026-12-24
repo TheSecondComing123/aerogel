@@ -36,10 +36,15 @@ impl Link {
         Self::mine_in(&kept, host).unwrap_or_else(|| Self::renew(host))
     }
 
+    /// The one these make, as kept.
+    pub fn of(host: &str, secret: &str, key: &str) -> Self {
+        Self { host: host.into(), room: room_of(secret), key: key.into(), secret: Some(secret.into()) }
+    }
+
     fn mine_in(kept: &str, host: &str) -> Option<Self> {
         let (line, key) = kept.split_once('\n')?;
         let (its, secret) = line.split_once(' ')?;
-        let link = Self { host: host.into(), room: room_of(secret), key: key.into(), secret: Some(secret.into()) };
+        let link = Self::of(host, secret, key);
         // Half a file is no link.
         (its == host && Self::read(&link.web()).is_some()).then_some(link)
     }
@@ -157,7 +162,7 @@ fn room_of(secret: &str) -> String {
 }
 
 /// `alphabet` has to have a power of two letters, or some would come up more than others.
-fn random(alphabet: &[u8], length: usize) -> String {
+pub fn random(alphabet: &[u8], length: usize) -> String {
     assert!(alphabet.len().is_power_of_two());
     let mut bytes = vec![0; length];
     getrandom::fill(&mut bytes).expect("macOS always has random numbers");

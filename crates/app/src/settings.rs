@@ -157,27 +157,31 @@ impl Stage {
             }))
     }
 
+    /// One of a few next to each other.
+    pub fn segment(&self, name: &'static str, used: bool) -> Stateful<gpui::Div> {
+        let theme = &self.theme;
+        div()
+            .id(name)
+            .debug_selector(|| name.into())
+            .px(px(9.))
+            .py(px(3.))
+            .rounded(px(5.))
+            .cursor_pointer()
+            .map(|size| match used {
+                true => size.bg(theme.ink).text_color(theme.dark).font_weight(FontWeight(650.)),
+                false => size.hover(|size| size.bg(Rgba { a: 0.08, ..theme.ink })).active(|size| size.bg(Rgba { a: 0.16, ..theme.ink })),
+            })
+            .child(name)
+    }
+
     fn sizes(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = &self.theme;
         div().flex().items_center().gap(px(4.)).child(div().mr(px(6.)).text_color(theme.quiet).child("text size")).children(SIZES.map(|(name, text)| {
-            let used = self.style.text == text;
-            div()
-                .id(name)
-                .debug_selector(|| name.into())
-                .px(px(9.))
-                .py(px(3.))
-                .rounded(px(5.))
-                .cursor_pointer()
-                .map(|size| match used {
-                    true => size.bg(theme.ink).text_color(theme.dark).font_weight(FontWeight(650.)),
-                    false => size.hover(|size| size.bg(Rgba { a: 0.08, ..theme.ink })).active(|size| size.bg(Rgba { a: 0.16, ..theme.ink })),
-                })
-                .child(name)
-                .on_click(cx.listener(move |this, _, _, cx| this.pick_style(|style| style.text = text, cx)))
+            self.segment(name, self.style.text == text).on_click(cx.listener(move |this, _, _, cx| this.pick_style(|style| style.text = text, cx)))
         }))
     }
 
-    fn act(&self, id: &'static str, words: &'static str, usable: bool) -> Stateful<gpui::Div> {
+    pub fn act(&self, id: &'static str, words: &'static str, usable: bool) -> Stateful<gpui::Div> {
         let theme = &self.theme;
         div()
             .id(id)

@@ -22,7 +22,7 @@ gpui_platform.workspace = true
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["NSAccessibility", "NSAnimation", "NSApplication", "NSResponder", "NSScreen", "NSSound", "NSView", "NSWindow", "NSWorkspace"] }
 objc2-core-foundation = { version = "=0.3.2", default-features = false }
 objc2-core-video = { version = "=0.3.2", default-features = false }
-objc2-foundation = { version = "=0.3.2", default-features = false, features = ["NSData"] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["NSData", "NSDate", "NSString", "NSTimeZone"] }
 sha2 = "0.10"
 serde = { version = "1", features = ["derive"] }
 toml = "1"

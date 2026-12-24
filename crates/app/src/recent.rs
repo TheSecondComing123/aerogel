@@ -103,9 +103,10 @@ impl Stage {
     /// Someone is in the call with us, so it's one to get back to. The link that is always ours
     /// has its own place.
     pub fn keep_recent(&mut self, name: &str) {
-        if let Some(link) = self.invite.as_ref().filter(|_| !self.at_ours())
-            && !name.is_empty()
-        {
+        if name.is_empty() || self.met_at_space(name) {
+            return;
+        }
+        if let Some(link) = self.invite.as_ref().filter(|_| !self.at_ours()) {
             add(&mut self.recent, link.web(), name, !self.met, now());
             save(&self.recent);
         }
