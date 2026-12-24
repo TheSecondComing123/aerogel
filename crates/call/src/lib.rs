@@ -10,6 +10,7 @@ mod fake_mic;
 mod patience;
 mod place;
 mod share;
+mod share_policy;
 mod sign;
 mod sleep;
 mod speech;
