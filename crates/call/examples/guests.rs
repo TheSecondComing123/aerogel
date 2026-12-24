@@ -3,7 +3,8 @@
 // listens with AEROGEL_NO_AUDIO=1 or it is audible. --talk=4000 makes it 4 s.
 // With --words each also sends what it "said" as text when its turn ends, as a Mac that writes it down would.
 // --key=<key> encrypts everything, for calls with a browser in them.
-// Usage: cargo run -p call --release --example guests -- <count> [width height] [room] [prefix] [--talk[=ms]] [--words] [--key=<key>] [--hand] [--yes[=ms]]
+// Usage: cargo run -p call --release --example guests -- <count> [width height] [room] [prefix] [--talk[=ms]] [--words] [--key=<key>] [--hand] [--draw] [--yes[=ms]]
+// With --draw they draw something that stays on every screen that is shared.
 // With --yes they all let themselves be recorded, or take it back after that many ms.
 // Identities are <prefix>-<i>, guest by default; a second process needs another prefix.
 // Width 0 joins with no camera and prints when others publish, mute or unmute a track.
@@ -49,6 +50,7 @@ async fn main() {
     let words = flags.iter().any(|flag| flag == "--words");
     let key = flags.iter().find_map(|flag| flag.strip_prefix("--key=")).map(str::to_string);
     let hand = flags.iter().any(|flag| flag == "--hand");
+    let draw = flags.iter().any(|flag| flag == "--draw");
     let yes = flags.iter().find_map(|flag| flag.strip_prefix("--yes")).map(|ms| ms.strip_prefix('=').map(|ms| ms.parse().unwrap()));
     let turn = talk.map(|ms| ms.strip_prefix('=').map_or(1000, |ms| ms.parse().unwrap()));
     let count: usize = args.first().map_or(1, |n| n.parse().unwrap());
@@ -70,6 +72,7 @@ async fn main() {
             turn.map(|turn| (count, turn, words)),
             key.clone(),
             hand,
+            draw,
             yes,
         )));
     }
@@ -92,6 +95,7 @@ async fn guest(
     talkers: Option<(usize, usize, bool)>,
     key: Option<String>,
     hand: bool,
+    draw: bool,
     yes: Option<Option<u64>>,
 ) {
     let token = AccessToken::with_api_key("devkey", "secret")
@@ -126,6 +130,24 @@ async fn guest(
             loop {
                 us.send_text(&up, livekit::data_stream::api::SendTextOptions::new_with_topic("sign")).await.ok();
                 tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+        });
+    }
+    if draw {
+        let us = room.local_participant();
+        let mut events = room.subscribe();
+        tokio::spawn(async move {
+            while let Some(event) = events.recv().await {
+                let RoomEvent::TrackPublished { participant, publication } = event else { continue };
+                if publication.source() != TrackSource::Screenshare {
+                    continue;
+                }
+                tokio::time::sleep(Duration::from_secs(4)).await;
+                let y = 3000 + 2500 * seed;
+                let (tool, points) = [("arrow", format!("2000,{y} 6000,{}", y + 900)), ("pen", format!("2000,{y} 3000,{} 4000,{y} 5000,{} 6000,{y}", y + 900, y + 900))][seed % 2].clone();
+                let what = [("on", participant.identity().to_string()), ("line", "1".into()), ("tool", tool.into()), ("color", seed.to_string()), ("thick", "1".into()), ("keep", "1".into())];
+                let options = livekit::data_stream::api::SendTextOptions::new_with_topic("draw").with_attributes(what.map(|(name, value)| (name.to_string(), value)).into());
+                us.send_text(&points, options).await.ok();
             }
         });
     }

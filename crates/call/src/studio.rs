@@ -7,10 +7,10 @@ use std::time::{Duration, UNIX_EPOCH};
 use livekit::data_stream::api::{SendTextOptions, StreamReader, TextStreamReader};
 use livekit::e2ee::EncryptionType;
 use livekit::prelude::*;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 use crate::consent::{self, Consent, Keep, Rec, Word};
-use crate::record::{Recorder, Source};
+use crate::record::{Recorder, Source, Still};
 use crate::{Event, Place, View, wire};
 
 pub struct Studio {
@@ -86,6 +86,19 @@ impl Studio {
     pub fn answer(&mut self, yes: bool) {
         let word = self.consent.answer(yes);
         self.say(word);
+    }
+
+    /// Of the screen that `on` shares, or we do.
+    pub fn still(&self, on: Option<String>, to: oneshot::Sender<Still>) {
+        let who = match on {
+            Some(id) => self.room.remote_participants().remove(&id.into()).map(Participant::Remote),
+            None => Some(Participant::Local(self.room.local_participant())),
+        };
+        let tracks = who.map(|who| who.track_publications()).unwrap_or_default();
+        let shared = tracks.into_iter().find(|(_, track)| track.source() == TrackSource::Screenshare);
+        if let Some((recorder, (id, _))) = self.recorder.as_ref().zip(shared) {
+            recorder.still(id.to_string(), to);
+        }
     }
 
     pub fn receive(&self, mut reader: TextStreamReader, from: String, sealed: bool) {

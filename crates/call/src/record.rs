@@ -13,10 +13,12 @@ use livekit::webrtc::audio_stream::native::{NativeAudioStream, NativeAudioStream
 use livekit::webrtc::audio_track::RtcAudioTrack;
 use livekit::webrtc::native::apm::AudioProcessingModule;
 use livekit::webrtc::video_frame::native::NativeBuffer;
+use livekit::webrtc::native::yuv_helper::i420_to_abgr;
 use livekit::webrtc::video_frame::{BoxVideoFrame, I420Buffer};
 use livekit::webrtc::video_stream::native::NativeVideoStream;
 use livekit::webrtc::video_track::RtcVideoTrack;
 use objc2_core_video::{CVPixelBuffer, CVPixelBufferGetPixelFormatType, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange};
+use tokio::sync::oneshot;
 
 use crate::ear::{self, RATE};
 use crate::film::{Film, HEIGHT, WIDTH};
@@ -33,8 +35,16 @@ pub enum Source {
     Sound(RtcAudioTrack),
 }
 
+/// One picture, as red, green, blue and 255 for each of its points.
+pub struct Still {
+    pub width: u32,
+    pub height: u32,
+    pub data: Vec<u8>,
+}
+
 enum Order {
     Open(bool),
+    Still(String, oneshot::Sender<Still>),
     /// Each by its id, in the order they are laid out.
     Sources(Vec<(String, Source)>),
     /// Listens to our microphone, or to the system's without its name.
@@ -88,6 +98,11 @@ impl Recorder {
             self.sources = ids;
             self.order(Order::Sources(sources));
         }
+    }
+
+    /// The last picture taken in of a source. Nothing comes while it is shut.
+    pub fn still(&self, id: String, to: oneshot::Sender<Still>) {
+        self.order(Order::Still(id, to));
     }
 
     pub fn mic(&mut self, mic: Option<Option<String>>) {
@@ -156,6 +171,12 @@ fn run(mut film: Film, orders: Receiver<Order>, ms: &AtomicU64) -> Result<(), St
                 Ok(Order::Open(now)) => {
                     fresh |= now != open;
                     open = now;
+                }
+                Ok(Order::Still(id, to)) => {
+                    let view = views.iter().find(|(known, _)| open && *known == id);
+                    if let Some(frame) = view.and_then(|(_, view)| view.last.as_ref()) {
+                        to.send(still(frame)).ok();
+                    }
                 }
                 Ok(Order::Mic(wanted)) => {
                     ours = Line::default();
@@ -338,14 +359,7 @@ fn put(picture: &mut I420Buffer, view: &mut View, spot: Spot, fill: bool) {
     let even = |size: f32| (size.round() as u32).next_multiple_of(2);
     let (w, h) = (even(w * by), even(h * by));
     if view.fitted.as_ref().is_none_or(|(at, _)| *at != spot) {
-        let mut fitted = frame.to_i420().scale(w as i32, h as i32);
-        if frame.as_native().is_some_and(full_range) {
-            // Black is 16 and white 235 in the film, not 0 and 255.
-            let (y, u, v) = fitted.data_mut();
-            y.iter_mut().for_each(|y| *y = (16 + *y as u16 * 219 / 255) as u8);
-            [u, v].into_iter().flatten().for_each(|c| *c = (16 + *c as u16 * 224 / 255) as u8);
-        }
-        view.fitted = Some((spot, fitted));
+        view.fitted = Some((spot, scaled(view.last.as_ref().unwrap(), w, h)));
     }
     let fitted = &view.fitted.as_ref().unwrap().1;
     // Half of what is over on each side, in the spot or in the picture.
@@ -367,6 +381,27 @@ fn put(picture: &mut I420Buffer, view: &mut View, spot: Spot, fill: bool) {
             to[to_start..][..length].copy_from_slice(&from[from_start..][..length]);
         }
     }
+}
+
+/// `frame` in this size, where black is 16 and white 235, not 0 and 255.
+fn scaled(frame: &BoxVideoFrame, w: u32, h: u32) -> I420Buffer {
+    let mut scaled = frame.buffer.to_i420().scale(w as i32, h as i32);
+    if frame.buffer.as_native().is_some_and(full_range) {
+        let (y, u, v) = scaled.data_mut();
+        y.iter_mut().for_each(|y| *y = (16 + *y as u16 * 219 / 255) as u8);
+        [u, v].into_iter().flatten().for_each(|c| *c = (16 + *c as u16 * 224 / 255) as u8);
+    }
+    scaled
+}
+
+fn still(frame: &BoxVideoFrame) -> Still {
+    let (width, height) = (frame.buffer.width(), frame.buffer.height());
+    let mut data = vec![0; (width * height * 4) as usize];
+    let picture = scaled(frame, width, height);
+    let ((y, u, v), (y_stride, u_stride, v_stride)) = (picture.data(), picture.strides());
+    // Named from the last byte to the first.
+    i420_to_abgr(y, y_stride, u, u_stride, v, v_stride, &mut data, width * 4, width as i32, height as i32);
+    Still { width, height, data }
 }
 
 /// As cameras and what decodes video on a Mac have it.

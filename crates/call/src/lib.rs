@@ -66,6 +66,7 @@ pub use ear::uid;
 pub use consent::{At, Keep, Rec};
 pub use draw::{COLORS, Cut, Look, Mark, Tool};
 pub use place::area as shared_area;
+pub use record::Still;
 use state::Input;
 pub use sign::{React, Sign};
 pub use state::{Reason, State};
@@ -275,6 +276,13 @@ impl Call {
         self.commands.send(Command::StopRecording).ok();
     }
 
+    /// How the screen that `on` shares, or we do, was last recorded. None if it isn't.
+    pub fn still(&self, on: Option<String>) -> impl Future<Output = Option<Still>> + use<> {
+        let (to, still) = tokio::sync::oneshot::channel();
+        self.commands.send(Command::Still(on, to)).ok();
+        async { still.await.ok() }
+    }
+
     /// Whether we may be recorded. Can be taken back.
     pub fn answer(&self, yes: bool) {
         self.commands.send(Command::Answer(yes)).ok();
@@ -397,6 +405,7 @@ enum Command {
     PauseShare(bool),
     Record(Keep, Place),
     StopRecording,
+    Still(Option<String>, tokio::sync::oneshot::Sender<Still>),
     Answer(bool),
     Lock(bool),
     Hold(bool),
@@ -1052,6 +1061,10 @@ async fn run(
                     studio.stop();
                     continue;
                 }
+                Some(Command::Still(on, to)) => {
+                    studio.still(on, to);
+                    continue;
+                }
                 Some(Command::Answer(yes)) => {
                     studio.answer(yes);
                     continue;
@@ -1334,7 +1347,7 @@ fn early(command: Option<Command>, join: &mut Join, devices: &mut Devices, web: 
             join.camera = on;
         }
         Some(Command::Device(command)) => devices.handle(command),
-        Some(Command::Draw(..) | Command::Lift | Command::Cut(..) | Command::Ask | Command::Again(..) | Command::Watch(..) | Command::WatchShares(_) | Command::Share(..) | Command::ShareSound(_) | Command::ShareOther | Command::PauseShare(_) | Command::Record(..) | Command::StopRecording | Command::Answer(_) | Command::Lock(_) | Command::Hold(_) | Command::LetShare(_) | Command::StopShare(_) | Command::Admit(_) | Command::Deny(_) | Command::Remove(_) | Command::Say(_) | Command::Tell(_) | Command::Sign(..)) => {}
+        Some(Command::Draw(..) | Command::Lift | Command::Cut(..) | Command::Ask | Command::Again(..) | Command::Watch(..) | Command::WatchShares(_) | Command::Share(..) | Command::ShareSound(_) | Command::ShareOther | Command::PauseShare(_) | Command::Record(..) | Command::StopRecording | Command::Still(..) | Command::Answer(_) | Command::Lock(_) | Command::Hold(_) | Command::LetShare(_) | Command::StopShare(_) | Command::Admit(_) | Command::Deny(_) | Command::Remove(_) | Command::Say(_) | Command::Tell(_) | Command::Sign(..)) => {}
         Some(Command::Leave) | None => return false,
     }
     true
