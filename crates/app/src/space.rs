@@ -236,17 +236,7 @@ impl Stage {
         let here = self.there.get(&link.room).is_some_and(|crowd| crowd.here > 0);
         let word = if here { "join" } else { "start" };
         let start = match soon {
-            true => div()
-                .id("start space")
-                .px(px(11.))
-                .py(px(6.))
-                .rounded(px(5.))
-                .bg(theme.ink)
-                .text_color(theme.dark)
-                .font_weight(FontWeight(650.))
-                .cursor_pointer()
-                .hover(|start| start.opacity(0.88)).active(|start| start.opacity(0.76))
-                .child(word),
+            true => self.main_act("start space", word),
             false => self.act("start space", word, true),
         };
         // As wide either way, and in both weights.

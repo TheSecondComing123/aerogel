@@ -198,6 +198,23 @@ impl Stage {
             .child(words)
     }
 
+    /// The one of them most people want.
+    pub fn main_act(&self, id: &'static str, words: &'static str) -> Stateful<gpui::Div> {
+        let theme = &self.theme;
+        div()
+            .id(id)
+            .debug_selector(|| id.into())
+            .px(px(11.))
+            .py(px(6.))
+            .rounded(px(5.))
+            .bg(theme.ink)
+            .text_color(theme.dark)
+            .font_weight(FontWeight(650.))
+            .cursor_pointer()
+            .hover(|button| button.opacity(0.88)).active(|button| button.opacity(0.76))
+            .child(words)
+    }
+
     /// Sending what we say as text, or why not.
     fn words_row(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let quiet = |words: &'static str| div().min_w_0().py(px(5.)).text_color(self.theme.quiet).child(words);

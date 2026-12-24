@@ -63,6 +63,7 @@ impl Stage {
         let line = Rgba { a: 0.14, ..theme.ink };
         let who = match (self.shut, self.holds) {
             (true, _) => "the call is locked, so nobody new can join.",
+            (_, true) if self.hosting() => "people with the link wait until you let them in.",
             (_, true) => "people with the link wait until the host lets them in.",
             _ => "anyone with the link can join, from a browser too.",
         };
@@ -121,11 +122,11 @@ impl Stage {
                 .items_center()
                 .gap(px(4.))
                 .child(div().flex_1().min_w_0().truncate().child(name.clone()))
-                .child(self.act("deny", "no", false).debug_selector(move || format!("deny {i}")).on_click(cx.listener(move |this, _, _, _| {
+                .child(self.act("deny", "no", true).debug_selector(move || format!("deny {i}")).on_click(cx.listener(move |this, _, _, _| {
                     this.failed = None;
                     this.call.deny(no.clone());
                 })))
-                .child(self.act("admit", "let in", true).debug_selector(move || format!("admit {i}")).on_click(cx.listener(move |this, _, _, _| {
+                .child(self.main_act("admit", "let in").debug_selector(move || format!("admit {i}")).on_click(cx.listener(move |this, _, _, _| {
                     this.failed = None;
                     this.call.admit(yes.clone());
                 })))
@@ -136,9 +137,9 @@ impl Stage {
         };
         div()
             .child(div().text_size(px(theme.text + 2.)).font_weight(FontWeight(600.)).child(title))
-            .child(div().id("queue").mt(px(6.)).mr(px(-8.)).max_h(px(160.)).overflow_y_scroll().flex().flex_col().gap(px(2.)).children(people))
+            .child(div().id("queue").mt(px(6.)).max_h(px(160.)).overflow_y_scroll().flex().flex_col().gap(px(2.)).children(people))
             .when(self.queue.len() > 1, |all| {
-                all.child(div().mt(px(6.)).ml(px(-8.)).flex().child(self.act("admit all", "let everyone in", true).debug_selector(|| "admit all".into()).on_click(cx.listener(|this, _, _, _| {
+                all.child(div().mt(px(8.)).flex().child(self.act("admit all", "let everyone in", true).debug_selector(|| "admit all".into()).on_click(cx.listener(|this, _, _, _| {
                     this.failed = None;
                     this.call.admit("all".into());
                 }))))
