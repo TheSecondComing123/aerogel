@@ -1,8 +1,8 @@
 //! While another app is in front, the window makes way for a few small pictures in a corner.
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui::{
-    App, Bounds, Context, DisplayId, Div, Entity, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Rgba, Size, Stateful,
+    App, Bounds, Context, DisplayId, Div, Entity, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Rgba, SharedString, Size, Stateful,
     Task,
     Window, WindowBounds, WindowHandle, WindowKind, WindowOptions, div, point, prelude::*, px, size,
 };
@@ -11,42 +11,16 @@ use objc2::{MainThreadMarker, msg_send};
 use objc2_app_kit::{NSApplication, NSView, NSWindow};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-use crate::{Device, Stage, hidden, icon};
+use crate::{bubble_policy::{self, Mode, Person}, Device, Stage, hidden, icon};
 
-/// More would be another window in the way.
-const MOST: usize = 4;
-const BUBBLE: Size<Pixels> = size(px(160.), px(90.));
-/// The line under them, with our microphone.
-const LINE: Pixels = px(24.);
-/// From the edges of the screen, at first.
-const INSET: Pixels = px(16.);
+/// The line under them, with the two privacy controls.
+const LINE: Pixels = px(36.);
 
 /// Passing another app on the way to a third shouldn't make anything flicker.
 const SETTLED: Duration = Duration::from_millis(150);
 
-/// Who gets a bubble. A newcomer takes the place of whoever spoke longest ago, and nobody else
-/// moves. `people` are ids and when they last spoke.
-fn who(mut now: Vec<String>, people: &[(String, Option<Instant>)]) -> Vec<String> {
-    let spoke = |id: &String| people.iter().find(|(other, _)| other == id).and_then(|(_, at)| *at);
-    now.retain(|id| people.iter().any(|(other, _)| other == id));
-    let mut waiting: Vec<_> = people.iter().filter(|(id, _)| !now.contains(id)).collect();
-    // Stable, so that those who never spoke stay in the order they came.
-    waiting.sort_by_key(|(_, at)| std::cmp::Reverse(*at));
-    for (id, at) in waiting {
-        if now.len() < MOST {
-            now.push(id.clone());
-            continue;
-        }
-        let quietest = now.iter_mut().min_by_key(|id| spoke(id)).unwrap();
-        if *at > spoke(quietest) {
-            *quietest = id.clone();
-        }
-    }
-    now
-}
-
 pub struct Bubbles {
-    stage: Entity<Stage>,
+    pub(super) stage: Entity<Stage>,
 }
 
 impl Stage {
@@ -76,13 +50,16 @@ impl Stage {
             return;
         }
         self.folded = fold;
+        // Until a newly opened popup tells us it is visible, its tracks can stay off.
+        self.bubbles_covered = fold;
+        self.pressed = None;
         self.picker = None;
         self.inviting = false;
         self.reacting = false;
         self.asked = None;
         self.grab = None;
         self.watch();
-        self.call.watch_shares(!fold);
+        self.call.watch_shares(!fold && !self.covered);
         cx.notify();
         let stage = cx.entity();
         // Drawing the new window needs the stage, which is busy until this returns.
@@ -95,13 +72,17 @@ impl Stage {
     }
 
     pub fn choose_bubbles(&mut self) {
-        let people: Vec<_> = self.tiles.iter().map(|tile| (tile.id.clone(), tile.spoke)).collect();
-        self.bubbled = who(std::mem::take(&mut self.bubbled), &people);
+        self.bubble_pin.take_if(|id| !self.tiles.iter().any(|tile| tile.id == *id));
+        let people: Vec<_> = self.tiles.iter().map(|tile| Person {
+            id: &tile.id, spoke: tile.spoke, hand: tile.hand,
+            pinned: self.bubble_pin.as_ref() == Some(&tile.id),
+        }).collect();
+        self.bubbled = bubble_policy::who(std::mem::take(&mut self.bubbled), &people, self.bubble_mode);
     }
 
     /// What the line under the bubbles says beside our microphone, if anything.
     fn line(&self) -> Option<String> {
-        let more = self.tiles.len().saturating_sub(MOST);
+        let more = self.tiles.len().saturating_sub(self.bubble_mode.count());
         if self.state == call::State::Reconnecting {
             Some("reconnecting".into())
         } else if let hands @ [first, ..] = &self.hands()[..] {
@@ -113,44 +94,128 @@ impl Stage {
         }
     }
 
-    /// Our microphone, to turn it off or on without going back to the call.
-    fn small_mic(&self, stage: &Entity<Self>) -> Stateful<Div> {
+    /// Quiet, direct controls: changing a device must not activate the main window.
+    fn small_control(&self, stage: &Entity<Self>, id: &'static str, svg: &[u8], word: &'static str, on: bool) -> Stateful<Div> {
         let theme = &self.theme;
-        let on = self.mic == Device::On;
-        let (word, color) = match self.mic {
-            Device::On => ("mute", theme.ink),
-            Device::Off => ("you're muted", theme.leave),
-            Device::Unavailable => ("no mic", theme.leave),
-        };
+        let color = if on { theme.ink } else { theme.leave };
         let stage = stage.clone();
         div()
-            .id("small mic")
-            .debug_selector(|| "small mic".into())
+            .id(id)
+            .debug_selector(|| id.into())
             .flex_none()
-            .h_full()
-            .px(px(8.))
+            .size(px(28.))
             .flex()
             .items_center()
-            .gap(px(5.))
-            .text_color(color)
-            .hover(|mic| mic.bg(Rgba { a: 0.08, ..theme.ink })).active(|mic| mic.bg(Rgba { a: 0.16, ..theme.ink }))
-            .child(icon(if on { icon::MIC } else { icon::MIC_OFF_SMALL }, theme.text + if on { 3. } else { 0. }, color))
-            // Beside something else it has to do with its picture.
-            .when(self.line().is_none() || self.mic == Device::Off, |mic| mic.child(word))
-            // Only the rest moves the bubbles, or leads back.
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .justify_center()
+            .rounded(px(4.))
+            .hover(|button| button.bg(Rgba { a: 0.08, ..theme.ink }))
+            .active(|button| button.bg(Rgba { a: 0.16, ..theme.ink }))
+            .child(icon(svg, theme.text + 3., color))
+            .tooltip(crate::tools::tip(word, theme))
+            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                stage.update(cx, |stage, _| stage.pressed = None);
+                cx.stop_propagation();
+            })
+    }
+
+    fn small_mic(&self, stage: &Entity<Self>) -> Stateful<Div> {
+        let on = self.mic == Device::On;
+        let word = match self.mic {
+            Device::On => "mute",
+            Device::Off => "unmute",
+            Device::Unavailable => "no mic",
+        };
+        let stage = stage.clone();
+        self.small_control(&stage, "small mic", if on { icon::MIC } else { icon::MIC_OFF }, word, on)
             .on_click(move |_, _, cx| {
                 stage.update(cx, |stage, cx| {
                     stage.toggle_mic();
                     cx.notify();
-                })
+                });
             })
     }
 
-    fn stack(&self) -> Size<Pixels> {
+    fn small_camera(&self, stage: &Entity<Self>) -> Stateful<Div> {
+        let on = self.camera == Device::On;
+        let word = match self.camera {
+            Device::On => "stop camera",
+            Device::Off => "start camera",
+            Device::Unavailable => "no camera",
+        };
+        let stage = stage.clone();
+        self.small_control(&stage, "small camera", if on { icon::CAMERA } else { icon::CAMERA_OFF }, word, on)
+            .on_click(move |_, _, cx| {
+                stage.update(cx, |stage, cx| {
+                    stage.toggle_camera();
+                    cx.notify();
+                });
+            })
+    }
+
+    fn bubble_modes(&self, stage: &Entity<Self>) -> Div {
+        let theme = &self.theme;
+        [
+            (Mode::Compact, "bubbles compact", "1", "one speaker"),
+            (Mode::Comfortable, "bubbles comfortable", "2", "two larger pictures"),
+            (Mode::Expanded, "bubbles expanded", "4", "four pictures"),
+        ].into_iter().fold(div().flex().items_center().gap(px(2.)), |row, (mode, id, label, tip)| {
+            let current = self.bubble_mode == mode;
+            let down = stage.clone();
+            let stage = stage.clone();
+            row.child(div()
+                .id(id).debug_selector(|| id.into())
+                .size(px(24.)).line_height(px(24.))
+                .flex_none().flex().items_center().justify_center()
+                .rounded(px(4.))
+                .text_color(if current { theme.dark } else { theme.quiet })
+                .when(current, |button| button.bg(theme.ink))
+                .when(!current, |button| button.hover(|button| button.bg(Rgba { a: 0.08, ..theme.ink })))
+                .child(label).tooltip(crate::tools::tip(tip, theme))
+                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                    down.update(cx, |stage, _| stage.pressed = None);
+                    cx.stop_propagation();
+                })
+                .on_click(move |_, _, cx| stage.update(cx, |stage, cx| {
+                    stage.bubble_mode = mode;
+                    stage.watch();
+                    cx.notify();
+                })))
+        })
+    }
+
+    fn bubble_pin(&self, tile: &crate::Tile, stage: &Entity<Self>) -> Stateful<Div> {
+        let theme = &self.theme;
+        let pinned = self.bubble_pin.as_ref() == Some(&tile.id);
+        let down = stage.clone();
+        let stage = stage.clone();
+        let id = tile.id.clone();
+        let name = SharedString::from(format!("pin bubble {id}"));
+        div().id(name.clone()).debug_selector(|| name.to_string())
+            .absolute().top(px(5.)).right(px(5.))
+            .size(px(28.)).flex().items_center().justify_center()
+            .rounded(px(5.)).bg(if pinned { theme.ink } else { theme.label })
+            .hover(|pin| pin.opacity(0.85))
+            .child(icon(icon::PIN, theme.text + 4., if pinned { theme.dark } else { theme.ink }))
+            .tooltip(crate::tools::tip(if pinned { "unpin person" } else { "keep this person in bubbles" }, theme))
+            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                down.update(cx, |stage, _| stage.pressed = None);
+                cx.stop_propagation();
+            })
+            .on_click(move |_, _, cx| stage.update(cx, |stage, cx| {
+                stage.bubble_pin = (stage.bubble_pin.as_ref() != Some(&id)).then(|| id.clone());
+                stage.watch();
+                cx.notify();
+            }))
+    }
+
+    fn stack(&self, room: Option<Bounds<Pixels>>) -> (Size<Pixels>, Size<Pixels>) {
         let gap = px(self.theme.gap);
-        let n = self.bubbled().count().max(1) as f32;
-        size(BUBBLE.width, BUBBLE.height * n + gap * (n - 1.) + LINE)
+        let count = self.bubbled().count().max(1);
+        let room = room.map(|room| (room.size.width.into(), room.size.height.into()));
+        let width = px(bubble_policy::tile_width(self.bubble_mode, count, gap.into(), LINE.into(), room));
+        let bubble = size(width, width * (9. / 16.));
+        let n = count as f32;
+        (bubble, size(width, bubble.height * n + gap * (n - 1.) + LINE))
     }
 }
 
@@ -169,10 +234,21 @@ fn settle(stage: Entity<Stage>, cx: &mut App) {
         bubbles.update(cx, |_, window, _| window.remove_window()).ok();
     }
     let display = main.update(cx, |_, window, cx| {
-        show(window, !folded);
-        window.display(cx).map(|display| (display.id(), display.visible_bounds()))
+        let display = window.display(cx).or_else(|| cx.primary_display())
+            .map(|display| (display.id(), display.visible_bounds()));
+        show(window, !folded || display.is_none());
+        display
     });
-    let Ok(Some((display, room))) = display else { return };
+    let Ok(Some((display, room))) = display else {
+        if folded {
+            // No display for the popup: leave the main window available rather than hiding both.
+            stage.update(cx, |stage, cx| {
+                stage.folds = false;
+                stage.refold(cx);
+            });
+        }
+        return;
+    };
     let waiting = stage.read_with(cx, |stage, _| stage.bubbles.is_none() && stage.opening.is_none());
     if folded && waiting {
         let opened = open(&stage, display, room, cx);
@@ -201,13 +277,13 @@ fn open(
     cx: &mut App,
 ) -> Task<gpui::Result<WindowHandle<Bubbles>>> {
     let (size, corner, background) = stage.read_with(cx, |stage, _| {
-        (stage.stack(), stage.bubbles_at, stage.theme.appearance())
+        (stage.stack(Some(room)).1, stage.bubbles_at, stage.theme.appearance())
     });
     // By the bottom right, so that they stay put however many there are.
     // The place remembered may be off the edge of another screen.
-    let last = room.bottom_right() - point(INSET, INSET);
-    let corner = corner.map_or(last, |at| at.min(&last).max(&(room.origin + point(size.width, size.height))));
-    let bounds = Bounds::new(corner - point(size.width, size.height), size);
+    let inset = px(bubble_policy::INSET);
+    let last = room.bottom_right() - point(inset, inset);
+    let bounds = keep_in(room, size, corner.unwrap_or(last));
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_background: background,
@@ -224,20 +300,67 @@ fn open(
     cx.open_window(options, move |window, cx| {
         let native = ns_window(window);
         native.setAlphaValue(0.);
-        show(window, true);
         let handle = Window::window_handle(window);
-        stage.update(cx, |stage, _| stage.bubbles = Some(handle));
+        let current = stage.update(cx, |stage, _| {
+            if !stage.folded || stage.bubbles.is_some() {
+                return false;
+            }
+            stage.bubbles = Some(handle);
+            true
+        });
+        if current {
+            follow_visibility(&stage, window);
+            show(window, true);
+            stage.update(cx, |stage, _| {
+                stage.bubbles_covered = !window.is_visible();
+                stage.watch();
+            });
+        } else {
+            // App switched again while the asynchronous popup was opening.
+            cx.defer(move |cx| drop(handle.update(cx, |_, window, _| window.remove_window())));
+        }
         cx.new(|cx| {
             cx.observe(&stage, |_, _, cx| cx.notify()).detach();
-            cx.observe_window_bounds(window, |this: &mut Bubbles, window, cx| {
+            cx.observe_window_bounds(window, move |this: &mut Bubbles, window, cx| {
                 // Remembers where they were dragged.
                 let corner = window.bounds().bottom_right();
-                this.stage.update(cx, |stage, _| stage.bubbles_at = Some(corner));
+                this.stage.update(cx, |stage, _| {
+                    if stage.bubbles == Some(handle) {
+                        stage.bubbles_at = Some(corner);
+                    }
+                });
             })
             .detach();
             Bubbles { stage }
         })
     })
+}
+
+/// Subscribe to the popup's actual visibility, not the main window's.
+pub(super) fn follow_visibility(stage: &Entity<Stage>, window: &Window) {
+    let handle = window.window_handle();
+    let watching = stage.downgrade();
+    window.observe_window_visibility(move |visibility, _, cx| {
+        watching.update(cx, |stage, _| {
+            // An outgoing popup can still notify us as it closes.
+            if stage.folded && stage.bubbles == Some(handle) {
+                stage.bubbles_covered = !visibility.is_visible();
+                stage.watch();
+            }
+        }).ok();
+    }).detach();
+}
+
+/// Clamp the stack to the display's usable area when it gets taller.
+fn keep_in(room: Bounds<Pixels>, size: Size<Pixels>, corner: Point<Pixels>) -> Bounds<Pixels> {
+    let axis = |start: Pixels, end: Pixels, length: Pixels, at: Pixels| px(bubble_policy::keep_axis(
+        start.into(), end.into(), length.into(), at.into(),
+    ));
+    let at = point(
+        axis(room.left(), room.right(), size.width, corner.x),
+        axis(room.top(), room.bottom(), size.height, corner.y),
+    );
+    Bounds::new(at - point(size.width, size.height), size)
 }
 
 /// Fades a window in or out. Faded out it lets clicks through, but stays the app's window, so
@@ -261,15 +384,19 @@ impl Render for Bubbles {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let stage = self.stage.read(cx);
         let theme = &stage.theme;
-        let stack = stage.stack();
+        let room = window.display(cx).or_else(|| cx.primary_display()).map(|display| display.visible_bounds());
+        let (bubble, stack) = stage.stack(room);
         let now = window.bounds();
         let corner = now.bottom_right();
         if now.size != stack {
-            window.set_bounds(Bounds::new(corner - point(stack.width, stack.height), stack), None);
+            let bounds = room.map(|room| keep_in(room, stack, corner))
+                .unwrap_or_else(|| Bounds::new(corner - point(stack.width, stack.height), stack));
+            window.set_bounds(bounds, None);
         }
-        let step = BUBBLE.height + px(theme.gap);
+        let step = bubble.height + px(theme.gap);
         let tiles: Vec<_> = stage.bubbled().enumerate().map(|(i, tile)| {
-            stage.draw(tile, Bounds::new(point(px(0.), step * i as f32), BUBBLE), false)
+            stage.draw(tile, Bounds::new(point(px(0.), step * i as f32), bubble), false)
+                .child(stage.bubble_pin(tile, &self.stage))
         }).collect();
         let unread = stage.chat.unread;
         let line = div()
@@ -280,10 +407,15 @@ impl Render for Bubbles {
             .pr(px(8.))
             .flex()
             .items_center()
-            .gap(px(5.))
+            .pl(px(2.))
+            .gap(px(2.))
             .text_color(theme.quiet)
             .child(stage.small_mic(&self.stage))
-            .child(div().flex_1().min_w_0().truncate().children(stage.line()))
+            .child(stage.small_camera(&self.stage))
+            .child(stage.bubble_modes(&self.stage))
+            .child(div().id("bubble status").flex_1().min_w_0().truncate()
+                .child(stage.line().unwrap_or_else(|| "open call".into()))
+                .tooltip(crate::tools::tip("return to call", theme)))
             .when(unread > 0, |line| {
                 line.child(icon(icon::CHAT, theme.text + 3., theme.ink)).child(crate::chat::count(unread, theme))
             });
@@ -324,29 +456,4 @@ pub fn loose(root: Div, stage: &Entity<Stage>) -> Div {
             });
         }
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn newcomers_take_the_place_of_the_quietest() {
-        let start = Instant::now();
-        let at = |second| Some(start + Duration::from_secs(second));
-        let ids = |text: &str| text.split_terminator("").skip(1).map(String::from).collect::<Vec<_>>();
-        let people = |spoke: &[(&str, Option<Instant>)]| {
-            spoke.iter().map(|(id, at)| (id.to_string(), *at)).collect::<Vec<_>>()
-        };
-        let quiet = people(&[("a", None), ("b", None), ("c", None), ("d", None), ("e", None)]);
-        assert_eq!(who(Vec::new(), &quiet), ids("abcd"));
-        // e speaks, and b was quiet for longest.
-        let talking = people(&[("a", at(3)), ("b", at(1)), ("c", at(2)), ("d", at(4)), ("e", at(5))]);
-        assert_eq!(who(ids("abcd"), &talking), ids("aecd"));
-        // Nothing changes until someone without a bubble speaks.
-        assert_eq!(who(ids("aecd"), &talking), ids("aecd"));
-        // c left.
-        let fewer = people(&[("a", at(3)), ("b", at(1)), ("d", at(4)), ("e", at(5))]);
-        assert_eq!(who(ids("aecd"), &fewer), ids("aedb"));
-    }
 }

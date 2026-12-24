@@ -1220,3 +1220,74 @@ fn a_covered_window_takes_no_video(cx: &mut TestAppContext) {
     cx.simulate_visibility_change(gpui::WindowVisibility::Visible);
     assert_eq!(stage.read_with(cx, |stage, _| stage.tiles[0].view), call::View::Whole);
 }
+
+
+#[gpui::test]
+fn a_silent_guest_appears_in_bubbles_without_a_video_track(cx: &mut TestAppContext) {
+    let (stage, cx) = call(false, cx);
+    stage.update(cx, |stage, _| { stage.folded = true; stage.away = true; });
+    happens(call::Event::ParticipantJoined { id: "quiet".into(), name: "Quiet".into(), host: false }, &stage, cx);
+    assert!(stage.read_with(cx, |stage, _| stage.bubbled.iter().any(|id| id == "quiet")));
+}
+
+#[gpui::test]
+fn bubble_controls_do_not_restore_the_main_window(cx: &mut TestAppContext) {
+    let (stage, cx) = call(false, cx);
+    stage.update(cx, |stage, _| { stage.folded = true; stage.away = true; });
+    let (_, popup) = cx.add_window_view(|_, _| bubbles::Bubbles { stage: stage.clone() });
+    // The previous press may have ended outside the popup.
+    stage.update(popup, |stage, _| stage.pressed = Some(point(px(2.), px(2.))));
+    click("small camera", popup);
+    assert_eq!(stage.read_with(popup, |stage, _| stage.camera), Device::Off);
+    assert_eq!(stage.read_with(popup, |stage, _| stage.pressed), None);
+    click("small mic", popup);
+    assert_eq!(stage.read_with(popup, |stage, _| stage.mic), Device::Off);
+    assert_eq!(stage.read_with(popup, |stage, _| stage.pressed), None);
+    assert!(stage.read_with(popup, |stage, _| stage.folded));
+}
+
+#[gpui::test]
+fn an_occluded_bubble_takes_no_video(cx: &mut TestAppContext) {
+    let (stage, cx) = call(false, cx);
+    stage.update(cx, |stage, _| {
+        stage.folded = true;
+        stage.away = true;
+        stage.tiles[0].track = Some("camera".into());
+        stage.watch();
+    });
+    let (_, popup) = cx.add_window_view(|window, cx| {
+        stage.update(cx, |stage, _| stage.bubbles = Some(window.window_handle()));
+        bubbles::follow_visibility(&stage, window);
+        bubbles::Bubbles { stage: stage.clone() }
+    });
+    assert_eq!(stage.read_with(popup, |stage, _| stage.tiles[0].view), call::View::Small);
+    popup.simulate_visibility_change(gpui::WindowVisibility::Hidden);
+    assert_eq!(stage.read_with(popup, |stage, _| stage.tiles[0].view), call::View::Off);
+    popup.simulate_visibility_change(gpui::WindowVisibility::Visible);
+    assert_eq!(stage.read_with(popup, |stage, _| stage.tiles[0].view), call::View::Small);
+    stage.update(popup, |stage, _| stage.bubbles = None);
+    popup.simulate_visibility_change(gpui::WindowVisibility::Hidden);
+    assert_eq!(stage.read_with(popup, |stage, _| stage.tiles[0].view), call::View::Small,
+        "a closing popup must not change the current window's video");
+}
+
+#[gpui::test]
+fn a_pinned_bubble_survives_switching_to_one_picture(cx: &mut TestAppContext) {
+    let (stage, cx) = call(false, cx);
+    for id in ["ben", "cara", "dan"] {
+        happens(call::Event::ParticipantJoined { id: id.into(), name: id.into(), host: false }, &stage, cx);
+    }
+    stage.update(cx, |stage, _| { stage.folded = true; stage.away = true; });
+    let (_, popup) = cx.add_window_view(|_, _| bubbles::Bubbles { stage: stage.clone() });
+    click("bubbles expanded", popup);
+    assert_eq!(stage.read_with(popup, |stage, _| stage.bubbled.len()), 4);
+    click("pin bubble dan", popup);
+    click("bubbles compact", popup);
+    assert_eq!(stage.read_with(popup, |stage, _| stage.bubbled.clone()), vec!["dan".to_owned()]);
+    assert_eq!(stage.read_with(popup, |stage, _| stage.bubble_pin.clone()), Some("dan".to_owned()));
+    click("pin bubble dan", popup);
+    assert!(stage.read_with(popup, |stage, _| stage.bubble_pin.is_none()));
+    click("bubbles comfortable", popup);
+    assert_eq!(stage.read_with(popup, |stage, _| stage.bubbled.len()), 2);
+    assert!(stage.read_with(popup, |stage, _| stage.folded));
+}

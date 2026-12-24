@@ -19,6 +19,7 @@ use objc2_core_video::{
 mod alone;
 mod before;
 mod bubbles;
+mod bubble_policy;
 mod calendar;
 mod chat;
 mod director;
@@ -231,9 +232,13 @@ struct Stage {
     /// The window made way for bubbles.
     folded: bool,
     bubbles: Option<AnyWindowHandle>,
+    /// The floating window itself is out of sight.
+    bubbles_covered: bool,
     opening: Option<Task<()>>,
     /// Who has one, by id.
     bubbled: Vec<String>,
+    bubble_mode: bubble_policy::Mode,
+    bubble_pin: Option<String>,
     /// Where they were dragged: their bottom right.
     bubbles_at: Option<Point<Pixels>>,
     /// The bar over other apps while we share.
@@ -482,8 +487,11 @@ impl Stage {
             covered: false,
             folded: false,
             bubbles: None,
+            bubbles_covered: false,
             opening: None,
             bubbled: Vec::new(),
+            bubble_mode: Default::default(),
+            bubble_pin: None,
             bubbles_at: None,
             strip: None,
             strip_opening: None,
@@ -730,6 +738,8 @@ impl Stage {
                 }
                 self.met = true;
                 self.alone_closed = false;
+                // A silent guest without a camera track still needs a bubble.
+                self.choose_bubbles();
                 eprintln!("tiles {}", self.tiles.len());
             }
             call::Event::ParticipantLeft { id } => {
@@ -850,7 +860,12 @@ impl Stage {
             }
             call::Event::Unsaid(text) => self.chat.add(None, text, true, &self.theme, cx),
             call::Event::Told { id, phrase } => self.told(&id, phrase, Instant::now()),
-            call::Event::Signed { id, sign } => self.signed(id, sign, Instant::now()),
+            call::Event::Signed { id, sign } => {
+                self.signed(id, sign, Instant::now());
+                if sign == call::Sign::Down {
+                    self.watch();
+                }
+            }
             call::Event::VideoAdded { .. } => unreachable!("handled by the event loop"),
         }
         if self.shares.first().is_none_or(|share| share.frame.is_none()) {
@@ -910,6 +925,8 @@ impl Stage {
         self.alone_closed = false;
         self.chat.shut();
         self.tiles.clear();
+        self.bubbled.clear();
+        self.bubble_pin = None;
         self.shares.clear();
         self.sharing = false;
         self.drawn.clear();
@@ -950,7 +967,7 @@ impl Stage {
         for (i, tile) in self.tiles.iter_mut().enumerate() {
             let soon = tile.spoke.is_some_and(|spoke| spoke.elapsed() < film::SOON);
             let view = match self.folded {
-                true if self.bubbled.contains(&tile.id) => call::View::Small,
+                true if !self.bubbles_covered && self.bubbled.contains(&tile.id) => call::View::Small,
                 // The server then sends no video, so none is decrypted or decoded.
                 false if self.covered => call::View::Off,
                 false if i < shown && shot.as_ref().is_some_and(|shot| !soon && !shot.contains(&tile.id)) => call::View::Small,
