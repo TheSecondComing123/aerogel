@@ -32,6 +32,8 @@ pub struct Share {
     pub other: Sender<()>,
     /// Sent on or dropped, it ends the capture.
     pub stop: Sender<()>,
+    /// While set, others keep the last picture they got.
+    pub paused: Arc<AtomicBool>,
     stopped: Arc<AtomicBool>,
 }
 
@@ -51,11 +53,13 @@ pub fn start() -> Share {
     let runtime = tokio::runtime::Handle::current();
     let stop_flag = Arc::new(AtomicBool::new(false));
     let stop_capture = stop_flag.clone();
+    let paused = Arc::new(AtomicBool::new(false));
+    let pausing = paused.clone();
     // Own thread: the capturer can't move between threads, and each picture takes a while.
     std::thread::spawn(move || {
         // The source starts a task.
         let _guard = runtime.enter();
-        let screen = Arc::new(Mutex::new(Screen::new(tx, stop_capture.clone())));
+        let screen = Arc::new(Mutex::new(Screen::new(tx, stop_capture.clone(), pausing)));
         if stop_capture.load(Ordering::Acquire) || stopped.try_recv() != Err(TryRecvError::Empty) {
             screen.lock().unwrap().close();
             return;
@@ -103,7 +107,7 @@ pub fn start() -> Share {
         screen.lock().unwrap().close();
         eprintln!("share: over");
     });
-    Share { source, published: None, other, stop, stopped: stop_flag }
+    Share { source, published: None, other, stop, paused, stopped: stop_flag }
 }
 
 /// A screen or window, from when we ask which.
@@ -175,13 +179,14 @@ struct Screen {
     sent: Option<Instant>,
     sources: Sources,
     stopped: Arc<AtomicBool>,
+    paused: Arc<AtomicBool>,
 }
 
 impl Screen {
-    fn new(tx: mpsc::UnboundedSender<NativeVideoSource>, stopped: Arc<AtomicBool>) -> Self {
+    fn new(tx: mpsc::UnboundedSender<NativeVideoSource>, stopped: Arc<AtomicBool>, paused: Arc<AtomicBool>) -> Self {
         Self {
             tx: Some(tx), source: None, last: Vec::new(), layout: None, prepared: None,
-            changed: Instant::now(), sent: None, sources: Sources::new(), stopped,
+            changed: Instant::now(), sent: None, sources: Sources::new(), stopped, paused,
         }
     }
 
@@ -213,7 +218,10 @@ impl Screen {
             Admission::Stale => return,
         };
         let now = Instant::now();
-        if switched || self.layout != Some(layout) || picture.data != self.last {
+        // Nothing new goes out, not even something else that was picked. What did goes on being
+        // sent, for whoever joins.
+        let paused = self.prepared.is_some() && self.paused.load(Ordering::Acquire);
+        if !paused && (switched || self.layout != Some(layout) || picture.data != self.last) {
             self.last.clear();
             self.last.extend_from_slice(picture.data);
             self.layout = Some(layout);
@@ -317,7 +325,7 @@ mod capture_tests {
     #[tokio::test]
     async fn cached_frames_respect_layout_and_the_selected_source() {
         let (tx, mut rx) = mpsc::unbounded_channel();
-        let mut screen = Screen::new(tx, Arc::new(AtomicBool::new(false)));
+        let mut screen = Screen::new(tx, Arc::default(), Arc::default());
         let data = [0xff; 128];
         let first = || Picture { width: 4, height: 8, stride: 16, data: &data };
         screen.show(0, first());
@@ -347,6 +355,23 @@ mod capture_tests {
         assert!(matches!(rx.try_recv(), Err(mpsc::error::TryRecvError::Disconnected)));
     }
 
+    #[tokio::test]
+    async fn nothing_new_is_sent_while_paused() {
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let mut screen = Screen::new(tx, Arc::default(), Arc::default());
+        let show = |screen: &mut Screen, id, shade| {
+            screen.show(id, Picture { width: 4, height: 8, stride: 16, data: &[shade; 128] });
+            screen.prepared.as_ref().unwrap().buffer.data().0[0]
+        };
+        let before = show(&mut screen, 0, 0);
+        screen.paused.store(true, Ordering::Release);
+        assert_eq!(show(&mut screen, 0, 0xff), before);
+        screen.sources.ask(1);
+        assert_eq!(show(&mut screen, 1, 0xff), before, "nor what was picked instead");
+        screen.paused.store(false, Ordering::Release);
+        assert_ne!(show(&mut screen, 1, 0xff), before);
+    }
+
     #[test]
     fn dropping_share_signals_capture_even_while_the_publisher_has_a_sender() {
         let (_tx, source) = mpsc::unbounded_channel();
@@ -354,7 +379,7 @@ mod capture_tests {
         let publisher = stop.clone();
         let stopping = Arc::new(AtomicBool::new(false));
         let share = Share {
-            source, published: None, other: channel().0, stop, stopped: stopping.clone(),
+            source, published: None, other: channel().0, stop, paused: Arc::default(), stopped: stopping.clone(),
         };
         drop(share);
         assert!(stopping.load(Ordering::Acquire));

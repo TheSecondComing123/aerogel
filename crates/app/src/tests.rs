@@ -264,7 +264,11 @@ fn the_bar_over_other_apps_works_by_itself(cx: &mut TestAppContext) {
     click("mic", bar);
     assert!(!talking(&stage, bar));
     assert_eq!(stage.read_with(bar, |stage, _| stage.pressed), None, "a click on the bar itself brings the app back");
+    let paused = |bar: &mut VisualTestContext| stage.read_with(bar, |stage, _| stage.paused);
+    click("pause", bar);
+    assert!(paused(bar));
     click("change", bar);
+    assert!(paused(bar), "nobody sees the next one before we go on");
     assert!(stage.read_with(bar, |stage, _| stage.sharing), "goes on until something is picked");
     click("close bar", bar);
     assert!(stage.read_with(bar, |stage, _| stage.sharing && stage.strip_closed));
@@ -272,6 +276,7 @@ fn the_bar_over_other_apps_works_by_itself(cx: &mut TestAppContext) {
     assert!(!stage.read_with(bar, |stage, _| stage.sharing));
     stage.update(bar, |stage, cx| stage.apply(call::Event::Sharing(false), cx));
     assert!(!stage.read_with(bar, |stage, _| stage.strip_closed), "back the next time we share");
+    assert!(!paused(bar), "or it would start with nothing to see");
 }
 
 /// Ana shares her screen, a wide one. Returns where it is.

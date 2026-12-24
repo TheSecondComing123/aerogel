@@ -81,6 +81,8 @@ mod icon {
     pub const MORE: &[u8] = include_bytes!("../icons/dots-three-bold.svg");
     pub const CHAT: &[u8] = include_bytes!("../icons/chat-duotone.svg");
     pub const SHARE: &[u8] = include_bytes!("../icons/monitor-arrow-up-duotone.svg");
+    pub const PAUSE: &[u8] = include_bytes!("../icons/pause-duotone.svg");
+    pub const PLAY: &[u8] = include_bytes!("../icons/play-duotone.svg");
     pub const PEN: &[u8] = include_bytes!("../icons/pencil-simple-duotone.svg");
     pub const MARKER: &[u8] = include_bytes!("../icons/highlighter-duotone.svg");
     pub const ARROW: &[u8] = include_bytes!("../icons/arrow-up-right-duotone.svg");
@@ -214,6 +216,8 @@ struct Stage {
     shares: Vec<Tile>,
     /// We share ours, or are picking what.
     sharing: bool,
+    /// Others keep the last picture of it.
+    paused: bool,
     /// Our own tile.
     me: Tile,
     /// The tiles as last drawn.
@@ -474,6 +478,7 @@ impl Stage {
             tiles: Vec::new(),
             shares: Vec::new(),
             sharing: false,
+            paused: false,
             me: Tile {
                 name: "you".into(),
                 ..Default::default()
@@ -804,6 +809,7 @@ impl Stage {
                         self.clear_lines(None, cx)
                     }
                     false => {
+                        self.paused = false;
                         self.strip_closed = false;
                         self.wipe(cx);
                     }
@@ -929,6 +935,7 @@ impl Stage {
         self.bubble_pin = None;
         self.shares.clear();
         self.sharing = false;
+        self.paused = false;
         self.drawn.clear();
         self.leaving.clear();
         self.grab = None;
@@ -1349,7 +1356,7 @@ impl Render for Stage {
             .text_color(theme.quiet)
             .relative()
             .child(self.heading())
-            .when(self.sharing, |header| header.child(self.change_button(cx).ml(px(8.))))
+            .when(self.sharing, |header| header.child(self.pause_button(cx).ml(px(8.))).child(self.change_button(cx)))
             .children(self.aside_word(cx))
             .children(self.ways_out(cx));
         let root = div()
@@ -1742,7 +1749,7 @@ impl Stage {
                 .text_color(theme.ink)
                 .font_weight(FontWeight(600.))
                 .child(icon(icon::SHARE, theme.text + 3., theme.leave))
-                .child("you're sharing your screen");
+                .child(if self.paused { "paused. they still see the last picture" } else { "you're sharing your screen" });
         }
         if self.shut {
             return div().child("this call is locked");
@@ -1788,14 +1795,28 @@ impl Stage {
         // It starts once they have picked something.
         self.call.share(!self.sharing);
         self.sharing = false;
+        self.paused = false;
         self.strip(cx);
         cx.notify();
     }
 
     /// To share something else, with what we share now going on until it is picked.
     fn change_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        self.button("change", icon::RENEW, "change screen", Look::Plain)
+        self.button("change", icon::RENEW, "change window", Look::Plain)
             .on_click(cx.listener(|this, _, _, _| this.call.share_other()))
+    }
+
+    /// To look something up without everyone watching.
+    fn pause_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let (svg, word, look) = match self.paused {
+            true => (icon::PLAY, "go on", Look::Open),
+            false => (icon::PAUSE, "pause", Look::Plain),
+        };
+        self.button("pause", svg, word, look).on_click(cx.listener(|this, _, _, cx| {
+            this.paused = !this.paused;
+            this.call.pause_share(this.paused);
+            cx.notify();
+        }))
     }
 
     /// The microphone and camera buttons, each with its list.

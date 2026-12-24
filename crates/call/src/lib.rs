@@ -218,6 +218,11 @@ impl Call {
         self.commands.send(Command::Share(on)).ok();
     }
 
+    /// Leaves others with the last picture of our screen, until it goes on.
+    pub fn pause_share(&self, on: bool) {
+        self.commands.send(Command::PauseShare(on)).ok();
+    }
+
     /// Asks what to share instead of what we share now, which goes on until something is picked.
     pub fn share_other(&self) {
         self.commands.send(Command::ShareOther).ok();
@@ -311,6 +316,7 @@ enum Command {
     WatchShares(bool),
     Share(bool),
     ShareOther,
+    PauseShare(bool),
     Lock(bool),
     Remove(String),
     Say(String),
@@ -897,6 +903,12 @@ async fn run(
                     }
                     continue;
                 }
+                Some(Command::PauseShare(on)) => {
+                    if let Some(share) = &share {
+                        share.paused.store(on, Relaxed);
+                    }
+                    continue;
+                }
                 Some(Command::Lock(on)) => {
                     order(&host, Order::Lock(on), &tx);
                     continue;
@@ -1027,7 +1039,7 @@ fn early(command: Option<Command>, join: &mut Join, devices: &mut Devices, web: 
             join.camera = on;
         }
         Some(Command::Device(command)) => devices.handle(command),
-        Some(Command::Draw(..) | Command::Lift | Command::Cut(..) | Command::Ask | Command::Again(..) | Command::Watch(..) | Command::WatchShares(_) | Command::Share(_) | Command::ShareOther | Command::Lock(_) | Command::Remove(_) | Command::Say(_) | Command::Tell(_) | Command::Sign(..)) => {}
+        Some(Command::Draw(..) | Command::Lift | Command::Cut(..) | Command::Ask | Command::Again(..) | Command::Watch(..) | Command::WatchShares(_) | Command::Share(_) | Command::ShareOther | Command::PauseShare(_) | Command::Lock(_) | Command::Remove(_) | Command::Say(_) | Command::Tell(_) | Command::Sign(..)) => {}
         Some(Command::Leave) | None => return false,
     }
     true

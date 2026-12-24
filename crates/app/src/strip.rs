@@ -14,6 +14,7 @@ const HEIGHT: Pixels = px(44.);
 /// From the edge of the screen, at first.
 const INSET: Pixels = px(16.);
 const SHARING: &str = "you're sharing";
+const PAUSED: &str = "paused";
 
 pub struct Strip(pub Entity<Stage>);
 
@@ -90,7 +91,7 @@ async fn open(stage: Entity<Stage>, cx: &mut gpui::AsyncApp) -> gpui::Result<()>
 
 impl Render for Strip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (buttons, theme, hands) = self.0.update(cx, |stage, cx| {
+        let (buttons, theme, hands, paused) = self.0.update(cx, |stage, cx| {
             let buttons = div()
                 .flex()
                 .items_center()
@@ -101,13 +102,14 @@ impl Render for Strip {
                 .child(stage.mic_button(cx))
                 .child(div().w(stage.mic_slack(window)))
                 .child(stage.camera_button(cx))
+                .child(stage.pause_button(cx))
                 .child(stage.change_button(cx))
                 .child(stage.share_button(None, cx))
                 .child(stage.close_button("close bar", "close").debug_selector(|| "close bar".into()).on_click(cx.listener(|stage, _, _, cx| {
                     stage.strip_closed = true;
                     stage.strip(cx);
                 })));
-            (buttons, stage.theme.clone(), stage.hands().len())
+            (buttons, stage.theme.clone(), stage.hands().len(), stage.paused)
         });
         // As wide whatever it says, so the bar holds still.
         let wide = div().invisible().h_0().font_weight(FontWeight(600.)).child(SHARING);
@@ -122,6 +124,7 @@ impl Render for Strip {
             .gap(px(12.))
             .whitespace_nowrap()
             .child(match hands {
+                0 if paused => word.child(PAUSED),
                 0 => word.text_color(theme.quiet).child(SHARING),
                 1 => word.child("a hand is up"),
                 _ => word.child(format!("{hands} hands up")),
