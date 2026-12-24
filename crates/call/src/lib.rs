@@ -14,6 +14,8 @@ mod share_policy;
 #[cfg(feature = "sck-proof")]
 mod sck_ingress;
 #[cfg(feature = "sck-proof")]
+pub use sck_ingress::run_developer_harness;
+#[cfg(feature = "sck-proof")]
 mod sck_refresh;
 mod sign;
 mod sleep;

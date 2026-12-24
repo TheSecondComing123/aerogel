@@ -8,6 +8,9 @@ mod control;
 mod lease;
 #[path = "sck_livekit.rs"]
 mod livekit_host;
+#[path = "sck_developer.rs"]
+mod developer;
+pub use developer::run_developer_harness;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -176,7 +179,7 @@ define_class!(
                 Some(SCFrameStatus::Blank | SCFrameStatus::Suspended | SCFrameStatus::Stopped) => {
                     self.ivars().end();
                 }
-                Some(SCFrameStatus::Complete) => {
+                Some(SCFrameStatus::Complete) if unsafe { sample.data_is_ready() } => {
                     self.ivars().stats.complete.fetch_add(1, Relaxed);
                     if let Some(image) = unsafe { sample.image_buffer() } {
                         self.ivars().receive(image);

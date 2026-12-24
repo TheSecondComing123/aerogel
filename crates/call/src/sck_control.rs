@@ -155,6 +155,7 @@ impl Control {
     }
 
     pub(super) fn idle(&self) -> bool { self.state == State::Idle }
+    pub(super) fn live(&self, id: u64) -> bool { self.state == State::Live(id) }
 }
 
 #[cfg(test)]

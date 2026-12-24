@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   synthetic-ingress:
-    if: (github.head_ref == 'codex-sck-ingress-experiment' || github.head_ref == 'codex-sck-controller-experiment' || github.head_ref == 'codex-sck-session-transaction') && github.event.pull_request.head.repo.full_name == github.repository
+    if: (github.head_ref == 'codex-sck-ingress-experiment' || github.head_ref == 'codex-sck-controller-experiment' || github.head_ref == 'codex-sck-session-transaction' || github.head_ref == 'codex-sck-developer-harness') && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: macos-15
     timeout-minutes: 25
     steps:
@@ -29,7 +29,10 @@ jobs:
       - name: Compile and run synthetic retained-IOSurface ingress test
         run: cargo test --locked -p call --features sck-proof --lib sck_ingress -- --nocapture
       - name: Compile and run independent synthetic static refresh proof
-        if: github.head_ref == 'codex-sck-session-transaction'
+        if: github.head_ref == 'codex-sck-session-transaction' || github.head_ref == 'codex-sck-developer-harness'
         run: cargo test --locked -p call --features sck-proof --lib sck_refresh -- --nocapture
+      - name: Compile and link developer harness without launching
+        if: github.head_ref == 'codex-sck-developer-harness'
+        run: cargo build --locked -p call --features sck-proof --example sck-developer
       - name: Check default call crate still compiles without proof feature
         run: cargo check --locked -p call
