@@ -37,6 +37,10 @@
 		remove?: () => void;
 		/** Ends what they show. */
 		unshare?: () => void;
+		/** They are a co-host. */
+		helps?: boolean;
+		/** Makes them one, or takes it back. */
+		cohost?: () => void;
 		/** Which locks the call too. */
 		locks?: boolean;
 		/** Lies over the picture, without the bars beside it. */
@@ -52,7 +56,7 @@
 		/** Whose turn it is. */
 		rank?: number;
 	};
-	let { name, video, off = false, mirrored = false, muted = false, talking = false, tint = 0, host = false, eyes, voice = 1, remove, unshare, locks = false, over, under, sharer, words, sign, rank }: Props = $props();
+	let { name, video, off = false, mirrored = false, muted = false, talking = false, tint = 0, host = false, eyes, voice = 1, remove, unshare, helps = false, cohost, locks = false, over, under, sharer, words, sign, rank }: Props = $props();
 
 	let picture = $state({ w: 0, h: 0 });
 	let tile = $state({ w: 0, h: 0 });
@@ -151,6 +155,10 @@
 			{#if unshare}
 				<button onclick={() => { menu?.hidePopover(); unshare(); }}><span class="text">stop {name}'s sharing</span></button>
 			{/if}
+			<button onclick={() => { menu?.hidePopover(); cohost?.(); }}>
+				<span class="text">{helps ? `${name} is a co-host` : `make ${name} a co-host`}</span>
+				<span class="also">{helps ? 'take that back' : 'they can let people in, too'}</span>
+			</button>
 			<button class="leave" onclick={() => { menu?.hidePopover(); remove(); }}>
 				<span class="text">remove {name}</span>
 				<!-- Or they'd walk back in with the link they still have. -->

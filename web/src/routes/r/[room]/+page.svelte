@@ -122,6 +122,8 @@
 				? 'paused'
 				: call?.waiting.length
 					? `${call.waiting.length === 1 ? `${call.waiting[0].name} is` : `${call.waiting.length} people are`} waiting`
+				: call?.promoted
+					? "you're a co-host now"
 				: call?.weak
 					? 'your connection is weak'
 					: call?.sharing
@@ -134,7 +136,7 @@
 	);
 
 	/** Whether that is to be seen elsewhere too. */
-	const shown = $derived(!call?.failed && !call?.mismatch && !call?.sharePaused && !call?.waiting.length && !call?.weak && !!(call?.sharing || call?.sharer || call?.shut));
+	const shown = $derived(!call?.failed && !call?.mismatch && !call?.sharePaused && !call?.waiting.length && !call?.promoted && !call?.weak && !!(call?.sharing || call?.sharer || call?.shut));
 
 	const onMac = navigator.platform.startsWith('Mac') && navigator.maxTouchPoints === 0;
 	const inApp = $derived(`aerogel://${location.host}/r/${params.room}${hash}`);
@@ -285,6 +287,8 @@
 							remove={call.hosting ? () => call.remove(person) : undefined}
 							unshare={call.hosting && person.screen ? () => call.stopShare(person) : undefined}
 							locks={!call.shut}
+							helps={person.helps}
+							cohost={() => call.cohost(person)}
 						/>
 					{:else}
 						<Tile

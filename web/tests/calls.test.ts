@@ -875,6 +875,54 @@ test('people wait at the door until the host lets them in', async () => {
 	await Promise.all([ana, ben, eve, dan].map((page) => page.context().close()));
 });
 
+test('a co-host lets people in until that is taken back', async () => {
+	const secret = randomBytes(16).toString('hex');
+	const room = `w${createHash('sha256').update(secret).digest('hex').slice(0, 20)}`;
+	const shot = (page: Page, name: string) => process.env.SHOTS && page.screenshot({ path: `${process.env.SHOTS}/${name}.png` });
+	const enter = async (name: string) => {
+		const page = await open(link(room));
+		if (name === 'Ana') {
+			await page.evaluate((kept) => localStorage.setItem('hosted', JSON.stringify([kept])), [room, secret]);
+			await page.reload();
+		}
+		await page.fill('#name', name);
+		await page.keyboard.press('Enter');
+		return page;
+	};
+	const ana = await enter('Ana');
+	await ana.locator('.bar').waitFor();
+	const ben = await enter('Ben');
+	await click(ana, 'invite');
+	await ana.getByLabel('let Ben in', { exact: true }).click();
+	await ben.locator('.bar').waitFor();
+	await ana.keyboard.press('Escape');
+	const menu = async (words: string) => {
+		await ana.locator('button.name', { hasText: 'Ben' }).click();
+		const row = ana.locator('.menu button', { hasText: words });
+		await row.waitFor();
+		await shot(ana, `cohost-${words.slice(0, 3).trim()}`);
+		await row.click();
+	};
+	await menu('make Ben a co-host');
+	await ben.locator('.note', { hasText: "you're a co-host now" }).waitFor();
+	await shot(ben, 'cohost-told');
+	const eve = await enter('Eve');
+	await ben.locator('.note', { hasText: 'Eve is waiting' }).waitFor();
+	await click(ben, 'invite');
+	assert.equal(await ben.getByText('lock the call').count(), 0);
+	await shot(ben, 'cohost-panel');
+	await ben.getByLabel('let Eve in', { exact: true }).click();
+	await eve.locator('.bar').waitFor();
+	await ben.locator('.who').waitFor({ state: 'detached' });
+	assert.equal(await ben.locator('button.name').count(), 0, 'nor remove anyone');
+	await menu('Ben is a co-host');
+	await ben.getByText("you're a co-host.").waitFor({ state: 'detached' });
+	const dan = await enter('Dan');
+	await ana.locator('.note', { hasText: 'Dan is waiting' }).waitFor();
+	assert.equal(await ben.locator('.who').count(), 0);
+	await Promise.all([ana, ben, eve, dan].map((page) => page.context().close()));
+});
+
 test('whoever starts a call takes its lock with them', async () => {
 	const secret = randomBytes(16).toString('hex');
 	const url = link(createHash('sha256').update(secret).digest('hex').slice(0, 20));

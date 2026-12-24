@@ -25,6 +25,12 @@
 	}
 </script>
 
+{#snippet stop()}
+	{#if call.sharer}
+		<button type="button" class="leave" onclick={() => call.stopShare(call.sharer!)}><Icon svg={share} /><span class="fit">stop {call.sharer.name}'s sharing</span></button>
+	{/if}
+{/snippet}
+
 <button type="button" class={{ on: call.inviting || call.shut }} bind:this={button} popovertarget={id}>
 	{#if call.waiting.length}<span class="count">{call.waiting.length}</span>{:else}<Icon svg={call.shut ? lock : invite} />{/if}
 	<span class="longest" data-longest="locked">{call.shut ? 'locked' : 'invite'}</span>
@@ -44,7 +50,8 @@
 		</div>
 	{/if}
 	<h2>invite people</h2>
-	<p>{call.shut ? 'the call is locked, so nobody new can join.' : call.waits ? 'people with the link wait until the host lets them in.' : 'anyone with the link can join.'}</p>
+	<p>{call.shut ? 'the call is locked, so nobody new can join.' : call.waits ? `people with the link wait until ${call.leads ? 'you let' : 'the host lets'} them in.` : 'anyone with the link can join.'}</p>
+	{#if call.helps}<p class="helps">you're a co-host. you can also stop someone's sharing.</p>{/if}
 	<Link link={location.href} />
 	<div class="rows">
 		<button type="button" onclick={() => save(location.href)}>
@@ -60,13 +67,11 @@
 				<input type="checkbox" checked={call.waits} onchange={({ currentTarget }) => call.hold(currentTarget.checked)} />
 				people wait until you let them in
 			</label>
-			{#if call.sharer}
-				<button type="button" class="leave" onclick={() => call.stopShare(call.sharer!)}><Icon svg={share} /><span class="fit">stop {call.sharer.name}'s sharing</span></button>
-			{/if}
+			{@render stop()}
 			<details>
 				<summary>
 					<Icon svg={share} />
-					<span class="fit">{call.show === 'anyone' ? 'anyone' : shower ? `only you and ${shower}` : 'only you'} can share</span>
+					<span class="fit">{call.show === 'anyone' ? 'anyone' : shower ? `only you and ${shower}` : call.others.some((person) => person.helps) ? 'only you and co-hosts' : 'only you'} can share</span>
 					<span class="caret"><Icon svg={caret} /></span>
 				</summary>
 				{#each [['anyone', 'anyone'], ['hosts', 'only you'], ...call.others.map(({ id, name }) => [id, `you and ${name}`])] as [who, words] (who)}
@@ -76,11 +81,18 @@
 					</label>
 				{/each}
 			</details>
+		{:else if call.helps && !call.sharer?.host}
+			{@render stop()}
 		{/if}
 	</div>
 </div>
 
 <style>
+	.helps {
+		margin-top: 6px;
+		color: var(--ink);
+	}
+
 	.longest {
 		display: inline-grid;
 		text-align: left;

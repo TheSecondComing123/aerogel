@@ -42,6 +42,8 @@ export type Person = {
 	tint: number;
 	/** They started the call. */
 	host: boolean;
+	/** The host made them a co-host. */
+	helps: boolean;
 	/** Sends something unencrypted, which we don't take. */
 	open: boolean;
 	/** Their screen. */
@@ -229,7 +231,7 @@ export class Call {
 	shut = $state(false);
 	/** People have to be let in. */
 	waits = $state(false);
-	/** Who waits for that, if we started this call. */
+	/** Who waits for that, if we can let them in. */
 	waiting = $state.raw<{ id: string; name: string }[]>([]);
 	#knocks = 0;
 	/** Ends our own waiting. */
@@ -253,6 +255,11 @@ export class Call {
 	/** Everyone we met here, by name. */
 	#who = new Set<string>();
 	readonly hosting: boolean;
+	/** The host made us a co-host: we can let people in, share, and end what someone shows. */
+	helps = $state(false);
+	readonly leads = $derived.by(() => this.hosting || this.helps);
+	/** Set while the page says so. */
+	promoted = $state(false);
 	/** What we asked for and didn't get. */
 	failed = $state<string>();
 	/** Our own connection is what makes it bad. */
@@ -347,6 +354,11 @@ export class Call {
 		return this.#ask({ stop: person.id }, `couldn't stop ${person.name}'s sharing`);
 	}
 
+	/** Makes someone a co-host until they leave, or takes that back. */
+	cohost({ id, name, helps }: Person) {
+		return this.#ask({ cohost: id, on: !helps }, helps ? `couldn't take that back from ${name}` : `couldn't make ${name} a co-host`);
+	}
+
 	/** Says who may show their screen, see `show`. */
 	letShare(who: string) {
 		return this.#ask({ show: who }, "couldn't change who can share");
@@ -377,7 +389,7 @@ export class Call {
 		return fetch('/api/host', {
 			method: 'POST',
 			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({ host: this.#secret, room: this.id, ...what }),
+			body: JSON.stringify({ host: this.#secret, again: this.#secret ? undefined : this.#last, room: this.id, ...what }),
 			keepalive: true
 		});
 	}
@@ -984,6 +996,7 @@ export class Call {
 			kit.RoomEvent.ParticipantConnected,
 			kit.RoomEvent.ParticipantDisconnected,
 			kit.RoomEvent.ParticipantNameChanged,
+			kit.RoomEvent.ParticipantAttributesChanged,
 			kit.RoomEvent.TrackPublished,
 			kit.RoomEvent.TrackUnpublished,
 			kit.RoomEvent.LocalTrackPublished,
@@ -1026,6 +1039,9 @@ export class Call {
 				if (this.sharing || this.shareChanging || Date.now() - this.#unshared < 1000) this.failed = 'the host stopped your sharing.';
 			})
 			.on(kit.RoomEvent.RoomMetadataChanged, () => this.#rules(room))
+			.on(kit.RoomEvent.ParticipantAttributesChanged, (_, who) => {
+				if (who === room.localParticipant) this.#helps(room);
+			})
 			.on(kit.RoomEvent.ConnectionQualityChanged, (quality, who) => {
 				if (who === room.localParticipant) this.weak = quality === kit.ConnectionQuality.Poor;
 			})
@@ -1100,6 +1116,7 @@ export class Call {
 		if (this.#gone) return void room.disconnect();
 		this.#consent = new Consent(room.localParticipant.identity);
 		this.stage = { at: 'call', back: true };
+		this.#helps(room);
 		this.#rules(room);
 		look();
 		this.#sign('ask');
@@ -1125,13 +1142,23 @@ export class Call {
 		}
 	}
 
+	#helps(room: Room) {
+		const helps = room.localParticipant.attributes.cohost === 'yes';
+		if (helps === this.helps) return;
+		this.helps = this.promoted = helps;
+		if (helps) setTimeout(() => (this.promoted = false), 10_000);
+		else this.waiting = [];
+		this.#knocks = -1;
+		this.#rules(room);
+	}
+
 	#rules(room: Room) {
 		const door = readDoor(room.metadata);
 		this.shut = door.locked;
 		this.waits = waits(this.id, door);
 		this.show = door.show ?? 'anyone';
-		this.mayShare = shows(door, room.localParticipant.identity, this.hosting);
-		if (!this.hosting || (door.knocks === this.#knocks && this.waits)) return;
+		this.mayShare = shows(door, room.localParticipant.identity, this.leads);
+		if (!this.leads || (door.knocks === this.#knocks && this.waits)) return;
 		this.#knocks = door.knocks;
 		if (this.waits) this.#queue();
 		else this.waiting = [];
@@ -1218,6 +1245,7 @@ export class Call {
 				voice: loudness(p),
 				tint: this.#tint(p.identity),
 				host: 'host' in p.attributes,
+				helps: p.attributes.cohost === 'yes',
 				open: [...p.trackPublications.values()].some((track) => !track.isEncrypted),
 				...signed(p.identity)
 			};
