@@ -237,7 +237,7 @@ impl Stage {
         });
         let said = match (self.mic, self.audible) {
             (Device::On, true) => div().child("we can hear you"),
-            (Device::On, false) => div().text_color(theme.quiet).child("say something to check it"),
+            (Device::On, false) => div().text_color(theme.quiet).child("say something"),
             _ => div().text_color(theme.quiet).child("you're muted"),
         };
         let none = self.using.as_ref().is_some_and(|[mic, _]| mic.is_none());

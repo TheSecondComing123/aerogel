@@ -477,6 +477,20 @@ test('a pasted link has a preview that says nothing about the call', async () =>
 	assert.equal(picture.headers.get('content-type'), 'image/png');
 });
 
+test('the door hears us', async () => {
+	const page = await open(link());
+	// Chrome's own microphone beeps once a second.
+	await page.getByText('we can hear you').waitFor();
+	await page.locator('.meter .lit').first().waitFor();
+	if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/check.png` });
+	await page.setViewportSize({ width: 375, height: 700 });
+	if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/check-phone.png` });
+	assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 375);
+	await page.getByRole('button', { name: 'mute', exact: true }).click();
+	await page.getByText("you're muted").waitFor();
+	assert.equal(await page.locator('.meter').count(), 0);
+});
+
 test('the door says who is there', async () => {
 	const secret = randomBytes(16).toString('hex');
 	const url = link(createHash('sha256').update(secret).digest('hex').slice(0, 20));

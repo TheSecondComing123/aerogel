@@ -20,6 +20,7 @@
 	import { beside, people, SHOWN, withShare } from '#lib/layout.ts';
 	import { keyIn } from '#lib/link.ts';
 	import Copy from '#lib/Copy.svelte';
+	import Check from '#lib/Check.svelte';
 	import Devices from '#lib/Devices.svelte';
 	import Invite from '#lib/Invite.svelte';
 	import Paste from '#lib/Paste.svelte';
@@ -372,6 +373,7 @@
 			/>
 		</div>
 		<div class="switches">{@render switches(call)}</div>
+		<Check {call} />
 		{#if call.failed ?? call.missing}<p class="quiet" role="status">{call.failed ?? call.missing}</p>{/if}
 		<form onsubmit={join}>
 			<label for="name">your name</label>
