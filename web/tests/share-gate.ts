@@ -13,6 +13,7 @@ const MAX_INTERVAL_MS = 2500;
 const MIN_FRAMES = 3;
 export const HIGH: Dimensions = [2560, 1440];
 export const LOW: Dimensions = [1280, 720];
+export const BASE: Dimensions = [640, 360];
 
 function sameSize(size: number[] | undefined, [w, h]: Dimensions) {
 	return size?.[0] === w && size[1] === h;

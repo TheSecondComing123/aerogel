@@ -1,20 +1,36 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { RemoteParticipant, Track, type RemoteVideoTrack } from 'livekit-client';
-import { captureScreen, publishScreen, subscriptions } from './screen.ts';
+import { RemoteParticipant, Track, VideoPreset, type RemoteVideoTrack } from 'livekit-client';
+import { screenProfile, subscriptions } from './screen.ts';
 
 const screen = (trackSid: string, isEncrypted = true, isMuted = false) => ({
 	trackSid, isEncrypted, isMuted, source: 'screen_share'
 });
 
-test('screen shares retain native text quality but offer a second adaptive layer', () => {
-	assert.deepEqual(captureScreen, { contentHint: 'text', selfBrowserSurface: 'exclude',
+test('screen profile preserves text detail and offers a 200 kbps base', () => {
+	const { capture, publish } = screenProfile(VideoPreset);
+	assert.deepEqual(capture, { contentHint: 'text', selfBrowserSurface: 'exclude',
 		resolution: { width: 2560, height: 1440, frameRate: 15 } });
-	assert.equal(publishScreen.videoCodec, 'h264');
-	assert.equal(publishScreen.simulcast, true);
-	assert.equal(publishScreen.backupCodec, false);
-	assert.equal(publishScreen.degradationPreference, 'maintain-resolution');
-	assert.deepEqual(publishScreen.screenShareEncoding, { maxBitrate: 3_000_000, maxFramerate: 15 });
+	assert.equal(publish.videoCodec, 'h264');
+	assert.equal(publish.simulcast, true);
+	assert.equal(publish.backupCodec, false);
+	assert.equal(publish.degradationPreference, 'maintain-resolution');
+	assert.deepEqual(publish.screenShareEncoding, { maxBitrate: 3_000_000, maxFramerate: 15 });
+	assert.deepEqual(publish.screenShareSimulcastLayers?.map(layer => [layer.width, layer.height, layer.encoding.maxBitrate, layer.encoding.maxFramerate]), [
+		[640, 360, 200_000, 15], [1280, 720, 750_000, 15]
+	]);
+});
+
+test('experimental motion profile requests 1440p60 while retaining lower layers', () => {
+	const { capture, publish } = screenProfile(VideoPreset, true);
+	assert.deepEqual(capture.resolution, { width: 2560, height: 1440, frameRate: 60 });
+	assert.equal(capture.contentHint, 'motion');
+	assert.equal(publish.backupCodec, false);
+	assert.equal(publish.degradationPreference, 'maintain-framerate');
+	assert.deepEqual(publish.screenShareEncoding, { maxBitrate: 16_000_000, maxFramerate: 60 });
+	assert.deepEqual(publish.screenShareSimulcastLayers?.map(layer => [layer.width, layer.height, layer.encoding.maxBitrate, layer.encoding.maxFramerate]), [
+		[640, 360, 200_000, 15], [1280, 720, 1_500_000, 30]
+	]);
 });
 
 test('concurrent shares subscribe to exactly one eligible screen and keep it stable', () => {

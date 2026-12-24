@@ -1069,7 +1069,18 @@ fn publish_share(
         let us = room.local_participant();
         match us.publish_track(LocalTrack::Video(track.clone()), options).await {
             Ok(_) => {
+                #[cfg(feature = "fake-camera")]
+                let profile = if share::profile_enabled() {
+                    let track = track.clone();
+                    Some(tokio::spawn(async move { profile_share(track).await }))
+                } else {
+                    None
+                };
                 stopped.await.ok();
+                #[cfg(feature = "fake-camera")]
+                if let Some(profile) = profile {
+                    profile.abort();
+                }
                 // The track's own, which changes when the SDK sends everything again after a reconnect.
                 if let Err(e) = us.unpublish_track(&track.sid()).await {
                     eprintln!("unpublish screen: {e}");
@@ -1082,6 +1093,32 @@ fn publish_share(
         }
     });
     stop
+}
+
+/// Actual sender counters from the pinned SDK (not capture_frame calls).
+#[cfg(feature = "fake-camera")]
+async fn profile_share(track: LocalVideoTrack) {
+    for _ in 0..120 {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let Ok(stats) = track.get_stats().await else { continue };
+        let epoch = std::time::SystemTime::UNIX_EPOCH.elapsed().unwrap().as_millis();
+        for stat in stats {
+            match stat {
+                RtcStats::MediaSource(v) if v.source.kind == "video" => {
+                    eprintln!("share-profile media-source epoch_ms={} rtc_ts={} frames={} fps={} width={} height={}",
+                        epoch, v.rtc.timestamp, v.video.frames, v.video.frames_per_second, v.video.width, v.video.height);
+                }
+                RtcStats::OutboundRtp(v) => {
+                    let o = &v.outbound;
+                    eprintln!("share-profile sender epoch_ms={} rtc_ts={} frames_encoded={} frames_sent={} bytes_sent={} encode_seconds={} target_bps={} width={} height={} fps={} reason={:?} encoder={:?} power_efficient={}",
+                        epoch, v.rtc.timestamp, o.frames_encoded, o.frames_sent, v.sent.bytes_sent,
+                        o.total_encode_time, o.target_bitrate, o.frame_width, o.frame_height,
+                        o.frames_per_second, o.quality_limitation_reason, o.encoder_implementation, o.power_efficient_encoder);
+                }
+                _ => {}
+            }
+        }
+    }
 }
 
 /// Publishes the microphone once access is granted. The track is returned at once and can be

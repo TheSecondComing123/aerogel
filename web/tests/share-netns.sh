@@ -77,6 +77,21 @@ done
 # A failed stress run is still a real result; continue to the other workloads and return failure at the end.
 export EXPECT_SIMULCAST=1
 status=0
+seed=()
+mode=unseeded
+if [[ -n "${NETEM_SEED:-}" ]]; then
+  [[ "$NETEM_SEED" =~ ^[0-9]+$ ]]
+  # Test capability on our disposable veth before either control or shaped measurements.
+  if sudo -n tc qdisc replace dev "$MH" root netem rate 1000kbit delay 1ms loss 1% limit 50 seed "$NETEM_SEED" >"$OUT/netem-seed-probe.log" 2>&1 && \
+    sudo -n tc qdisc show dev "$MH" | tee -a "$OUT/netem-seed-probe.log" | grep -qE "(^| )seed $NETEM_SEED( |$)"; then
+    seed=(seed "$NETEM_SEED"); mode="seeded:$NETEM_SEED"
+  else
+    echo 'Pinned netem seed not supported or not observable; using explicitly logged unseeded configuration.' | tee -a "$OUT/netem-seed-probe.log" >&2
+    sudo -n tc qdisc replace dev "$MH" root netem rate 1000kbit delay 1ms loss 1% limit 50 >>"$OUT/netem-seed-probe.log" 2>&1
+  fi
+  sudo -n tc qdisc del dev "$MH" root
+fi
+printf '%s\n' "$mode" > "$OUT/netem-mode.txt"
 # Optional explicit cases: each fixes workload:cap_kbps:delay_ms:loss_percent before measurement.
 # Legacy SHARE_WORKLOADS/CAP_KBPS/DELAY_MS/LOSS_PERCENT are still supported.
 explicit=${SHARE_CASES:-}
@@ -105,14 +120,22 @@ for spec in $cases; do
   if [[ -n "$explicit" ]]; then tag="$workload-$CAP-$DELAY-$LOSS"; fi
   printf 'Case %s: cap=%s kbps delay=%s ms loss=%s%%\n' "$workload" "$CAP" "$DELAY" "$LOSS"
   ensure_slow "control-$tag"
-  SHARE_WORKLOAD="$workload" EXPECT_FULL_CONTROL=1 SECONDS=${CONTROL_SECONDS:-24} \
-    node tests/share-perf.ts >"$OUT/control-$tag.jsonl" 2>"$OUT/control-$tag.stderr" || status=1
+  evidence=''; if [[ "${STARTUP_EVIDENCE:-0}" == 1 ]]; then evidence="$OUT/frames/control-$tag"; fi
+  run_status=0
+  STARTUP_EVIDENCE_DIR="$evidence" SHARE_WORKLOAD="$workload" EXPECT_FULL_CONTROL=1 SECONDS=${CONTROL_SECONDS:-24} \
+    node tests/share-perf.ts >"$OUT/control-$tag.jsonl" 2>"$OUT/control-$tag.stderr" || run_status=$?
+  echo "$run_status" > "$OUT/control-$tag.exit"
+  if ((run_status)); then status=1; fi
   ensure_slow "shaped-$tag"
-  sudo -n tc qdisc replace dev "$MH" root netem rate "${CAP}kbit" delay "${DELAY}ms" loss "${LOSS}%" limit 50
+  sudo -n tc qdisc replace dev "$MH" root netem rate "${CAP}kbit" delay "${DELAY}ms" loss "${LOSS}%" limit 50 "${seed[@]}"
   sudo -n tc -s qdisc show dev "$MH" >"$OUT/tc-before-$tag.log"
-  SHARE_WORKLOAD="$workload" EXTERNAL_SHAPER=1 RECOVERY_HOOK="$TMP/recover" SLOW_KBPS="$CAP" SLOW_DELAY="$DELAY" SLOW_LOSS="$LOSS" \
+  evidence=''; if [[ "${STARTUP_EVIDENCE:-0}" == 1 ]]; then evidence="$OUT/frames/shaped-$tag"; fi
+  run_status=0
+  STARTUP_EVIDENCE_DIR="$evidence" SHARE_WORKLOAD="$workload" EXTERNAL_SHAPER=1 RECOVERY_HOOK="$TMP/recover" SLOW_KBPS="$CAP" SLOW_DELAY="$DELAY" SLOW_LOSS="$LOSS" \
     SECONDS=${SHAPED_SECONDS:-30} RECOVERY_SECONDS=${RECOVERY_SECONDS:-24} \
-    node tests/share-perf.ts >"$OUT/shaped-$tag.jsonl" 2>"$OUT/shaped-$tag.stderr" || status=1
+    node tests/share-perf.ts >"$OUT/shaped-$tag.jsonl" 2>"$OUT/shaped-$tag.stderr" || run_status=$?
+  echo "$run_status" > "$OUT/shaped-$tag.exit"
+  if ((run_status)); then status=1; fi
   sudo -n tc -s qdisc show dev "$MH" >"$OUT/tc-after-$tag.log"
   # If first picture/join failed before recovery, remove this workload's temporary cap before control.
   if sudo -n tc qdisc show dev "$MH" | grep -q '^qdisc netem '; then sudo -n tc qdisc del dev "$MH" root; fi

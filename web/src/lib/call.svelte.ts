@@ -5,7 +5,7 @@ import { forward, SHOWN } from './layout.ts';
 import { visited } from './recent.ts';
 import { COLORS, type Cut, Desk, DRAW, hear, isShape, type Look, type Mark, type Pen, type Point, type Said, type Tool, TOOLS } from './draw.ts';
 import { EVERY, Patience } from './patience.ts';
-import { captureScreen, publishScreen, subscriptions } from './screen.ts';
+import { screenProfile, subscriptions } from './screen.ts';
 import joined from './assets/join.m4a';
 import { address, mine, secretOf } from './link.ts';
 import { rank, read as readSign, type React, SIGN, type Sign, write as writeSign } from './sign.ts';
@@ -499,7 +499,8 @@ export class Call {
 		if (!room || this.shareChanging || (!this.sharing && this.#screenSid)) return;
 		this.shareChanging = true;
 		try {
-			await room.localParticipant.setScreenShareEnabled(!this.sharing, captureScreen, publishScreen);
+			const { capture, publish } = screenProfile(kit.VideoPreset);
+			await room.localParticipant.setScreenShareEnabled(!this.sharing, capture, publish);
 		} catch (e) {
 			// Closing the picker without choosing lands here too.
 			console.error(e);

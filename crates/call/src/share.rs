@@ -22,6 +22,18 @@ pub const FPS: f64 = 15.;
 /// Enough to read a big screen by, and what the encoder still does easily.
 const LONGEST: u32 = 2560;
 
+// Benchmark-only; never enable for a real screen.
+#[cfg(feature = "fake-camera")]
+pub(crate) fn profile_enabled() -> bool {
+    std::env::var_os("AEROGEL_FAKE_SHARE").is_some_and(|v| v == "scroll")
+        && std::env::var_os("AEROGEL_SHARE_PROFILE").is_some_and(|v| v == "1")
+}
+
+#[cfg(feature = "fake-camera")]
+fn epoch_ms() -> u128 {
+    std::time::SystemTime::UNIX_EPOCH.elapsed().unwrap().as_millis()
+}
+
 /// Runs until dropped.
 pub struct Share {
     /// The source, once it has a picture, and again once it shows something else. Closes when there is nothing more to share.
@@ -175,6 +187,10 @@ struct Screen {
     sent: Option<Instant>,
     sources: Sources,
     stopped: Arc<AtomicBool>,
+    #[cfg(feature = "fake-camera")]
+    profile: bool,
+    #[cfg(feature = "fake-camera")]
+    profile_samples: u32,
 }
 
 impl Screen {
@@ -182,6 +198,10 @@ impl Screen {
         Self {
             tx: Some(tx), source: None, last: Vec::new(), layout: None, prepared: None,
             changed: Instant::now(), sent: None, sources: Sources::new(), stopped,
+            #[cfg(feature = "fake-camera")]
+            profile: profile_enabled(),
+            #[cfg(feature = "fake-camera")]
+            profile_samples: 0,
         }
     }
 
@@ -213,13 +233,20 @@ impl Screen {
             Admission::Stale => return,
         };
         let now = Instant::now();
-        if switched || self.layout != Some(layout) || picture.data != self.last {
+        #[cfg(feature = "fake-camera")]
+        let profile = self.profile && self.profile_samples < 1200;
+        let same = !switched && self.layout == Some(layout) && picture.data == self.last;
+        #[cfg(feature = "fake-camera")]
+        let compared = profile.then(Instant::now);
+        if !same {
             self.last.clear();
             self.last.extend_from_slice(picture.data);
             self.layout = Some(layout);
             self.changed = now;
             self.prepared = None;
         }
+        #[cfg(feature = "fake-camera")]
+        let copied = profile.then(Instant::now);
         // A still screen gets a second to become sharp, then only a picture now and then, for
         // whoever joins later.
         let second = Duration::from_secs(1);
@@ -231,6 +258,8 @@ impl Screen {
         let (out_width, out_height) = layout.output(LONGEST);
         // Re-submit unchanged frames from the same immutable buffer. Never write to
         // a buffer once WebRTC could still be encoding it.
+        #[cfg(feature = "fake-camera")]
+        let mut converted = copied;
         let frame = self.prepared.get_or_insert_with(|| {
             let mut buffer = I420Buffer::new(width, height);
             let (stride_y, stride_u, stride_v) = buffer.strides();
@@ -238,11 +267,15 @@ impl Screen {
             argb_to_i420(
                 picture.data, picture.stride, y, stride_y, u, stride_u, v, stride_v, width as i32, height as i32,
             );
+            #[cfg(feature = "fake-camera")]
+            { converted = profile.then(Instant::now); }
             if (width, height) != (out_width, out_height) {
                 buffer = buffer.scale(out_width as i32, out_height as i32);
             }
             VideoFrame::new(VideoRotation::VideoRotation0, buffer)
         });
+        #[cfg(feature = "fake-camera")]
+        let scaled = profile.then(Instant::now);
         if self.stopped.load(Ordering::Acquire) {
             return;
         }
@@ -251,7 +284,24 @@ impl Screen {
         let source = self.source.get_or_insert_with(|| NativeVideoSource::new(
             VideoResolution { width: out_width, height: out_height }, true,
         ));
-        source.capture_frame(frame);
+        #[cfg(feature = "fake-camera")]
+        let submission = profile.then(Instant::now);
+        let _forwarded = source.capture_frame(frame);
+        #[cfg(feature = "fake-camera")]
+        if profile {
+            let submitted = Instant::now();
+            let (compared, copied, converted, scaled, submission) =
+                (compared.unwrap(), copied.unwrap(), converted.unwrap(), scaled.unwrap(), submission.unwrap());
+            self.profile_samples += 1;
+            eprintln!(
+                "share-profile frame epoch_ms={} source={} same={} compare_us={} copy_us={} alloc_convert_us={} scale_prepare_us={} source_setup_us={} submit_us={} forwarded={} show_us={}",
+                epoch_ms(), id, same,
+                (compared - now).as_micros(), (copied - compared).as_micros(),
+                (converted - copied).as_micros(), (scaled - converted).as_micros(),
+                (submission - scaled).as_micros(), (submitted - submission).as_micros(),
+                _forwarded, (submitted - now).as_micros(),
+            );
+        }
         self.sent = Some(now);
         if new {
             self.announce();
@@ -289,7 +339,11 @@ fn fake(mut show: impl FnMut(Result<Picture, CaptureError>) + Send + 'static) ->
     if std::env::var_os("AEROGEL_FAKE_SHARE").is_some_and(|how| how == "scroll") {
         let page = data.clone();
         let started = Instant::now();
+        let profile = profile_enabled();
+        let mut previous = None;
+        let mut samples = 0;
         return Box::new(move || {
+            let generated = (profile && samples < 1200).then(Instant::now);
             let line = started.elapsed().as_millis() as usize / 2 % HEIGHT * WIDTH * 4;
             let (top, rest) = page.split_at(line);
             data[..rest.len()].copy_from_slice(rest);
@@ -298,6 +352,13 @@ fn fake(mut show: impl FnMut(Result<Picture, CaptureError>) + Send + 'static) ->
             let bits = 1 | (now & 0xff_ffff) << 1;
             for bit in 0..26 {
                 fill(&mut data, bit * 72, 0, 72, 72, [if bits >> bit & 1 == 1 { 255 } else { 0 }; 3]);
+            }
+            if let Some(generated) = generated {
+                let filled = Instant::now();
+                let interval = previous.replace(generated).map_or(0, |p| (generated - p).as_micros());
+                samples += 1;
+                eprintln!("share-profile generation epoch_ms={} interval_us={} fill_us={}",
+                    epoch_ms(), interval, (filled - generated).as_micros());
             }
             show(Ok(Picture { width: WIDTH as u32, height: HEIGHT as u32, stride: WIDTH as u32 * 4, data: &data }));
         });

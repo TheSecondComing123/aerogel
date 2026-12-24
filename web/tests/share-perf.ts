@@ -9,22 +9,70 @@ import { randomBytes } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join as pathJoin } from 'node:path';
 import { chromium, type CDPSession, type Page } from 'playwright-core';
-import { concurrentRuns, HIGH, LOW, type Pair } from './share-gate.ts';
+import { concurrentRuns, HIGH, LOW, BASE, type Pair } from './share-gate.ts';
 
 type Presentation = { generation: number; trackId: string; counts: Record<string, number>; mediaTime: number };
+type Workload = 'scroll' | 'mixed' | 'stress' | 'coherent' | 'fullmotion';
+type FirstFrame = { at: number; size: [number, number]; mediaTime: number; image?: string; error?: string };
 type Probe = Window & {
+	firstFrames: Record<string, FirstFrame>;
+	checkpoints: Record<string, FirstFrame>;
+	benchmarkStart?: number;
 	peers: RTCPeerConnection[];
 	presentations: WeakMap<HTMLVideoElement, Presentation>;
 	nextPresentation: number;
-	share: { track: MediaStreamTrack; frames: number; timer: number };
+	share: { track: MediaStreamTrack; frames: number; timer: number; changedFraction?: number };
 };
 
-function install(workload: 'scroll' | 'mixed' | 'stress' | 'coherent' = 'scroll') {
+function install({ workload = 'scroll', fps = 15, evidence = false, quantify = false }: { workload?: Workload; fps?: number; evidence?: boolean; quantify?: boolean } = {}) {
 	const self = window as unknown as Probe;
 	self.peers = [];
 	self.presentations = new WeakMap();
 	self.nextPresentation = 0;
+	self.firstFrames = {};
+	self.checkpoints = {};
+	// Watch before sharing starts: videoWidth alone is not evidence of presentation.
+	const watched = new WeakSet<HTMLVideoElement>();
+	const observe = () => {
+		const video = document.querySelector<HTMLVideoElement>('.tile.screen video');
+		if (!video || watched.has(video)) return;
+		watched.add(video);
+		const capture = (first: FirstFrame) => {
+			if (!evidence) return;
+			try {
+				// Copy synchronously at this callback; PNG compression is asynchronous. Synthetic only.
+				const image = document.createElement('canvas');
+				image.width = first.size[0]; image.height = first.size[1];
+				image.getContext('2d')!.drawImage(video, 0, 0, image.width, image.height);
+				image.toBlob(blob => {
+					if (!blob) { first.error = 'PNG encoding failed'; return; }
+					const reader = new FileReader();
+					reader.onload = () => { first.image = String(reader.result); };
+					reader.onerror = () => { first.error = 'PNG reading failed'; };
+					reader.readAsDataURL(blob);
+				}, 'image/png');
+			} catch (error) { first.error = String(error); }
+		};
+		const frame: VideoFrameRequestCallback = (_now, metadata) => {
+			const key = `${metadata.width}x${metadata.height}`;
+			const observed: FirstFrame = { at: performance.timeOrigin + performance.now(), size: [metadata.width, metadata.height], mediaTime: metadata.mediaTime };
+			if (!self.firstFrames[key]) capture(self.firstFrames[key] = { ...observed });
+			if (evidence && self.benchmarkStart !== undefined) {
+				for (const checkpoint of [2000, 5000]) {
+					if (observed.at - self.benchmarkStart >= checkpoint && !self.checkpoints[checkpoint]) {
+						capture(self.checkpoints[checkpoint] = { ...observed });
+					}
+				}
+			}
+			if (video.isConnected) video.requestVideoFrameCallback(frame);
+		};
+		video.requestVideoFrameCallback(frame);
+	};
+	new MutationObserver(observe).observe(document, { childList: true, subtree: true });
+	observe();
 	const Peer = window.RTCPeerConnection;
 	window.RTCPeerConnection = class extends Peer {
 		constructor(config?: RTCConfiguration) {
@@ -38,15 +86,15 @@ function install(workload: 'scroll' | 'mixed' | 'stress' | 'coherent' = 'scroll'
 		const paint = canvas.getContext('2d')!;
 		const stream = canvas.captureStream(0);
 		const track = stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack;
-		const state = { track, frames: 0, timer: 0 };
+		const state: Probe['share'] = { track, frames: 0, timer: 0 };
 		self.share = state;
 		// Deliberately high-motion synthetic patch, to test congestion rather than compressibility.
 		// Scroll-only real-world text may use << 1Mbps and cannot prove a 1.5Mbps cap.
-		const noise = Object.assign(document.createElement('canvas'), { width: workload === 'mixed' ? 320 : 640, height: workload === 'mixed' ? 180 : 360 });
+		const noise = Object.assign(document.createElement('canvas'), { width: workload === 'fullmotion' ? 1280 : workload === 'mixed' ? 320 : 640, height: workload === 'fullmotion' ? 720 : workload === 'mixed' ? 180 : 360 });
 		const nc = noise.getContext('2d')!;
 		const pixels = nc.createImageData(noise.width, noise.height);
 		let seed = 0x51ec7;
-		if (workload === 'coherent') {
+		if (workload === 'coherent' || workload === 'fullmotion') {
 			// Fixed textured image, not fresh random noise per frame. Continuous camera motion
 			// creates residuals an inter-frame encoder can exploit; the lower layer loses fine detail.
 			for (let y = 0; y < noise.height; y++) {
@@ -62,44 +110,80 @@ function install(workload: 'scroll' | 'mixed' | 'stress' | 'coherent' = 'scroll'
 			}
 			nc.putImageData(pixels, 0, 0);
 		}
+		// Pre-scale once, then pan via an unscaled crop. Avoid fixture-side per-frame interpolation.
+		const scene = workload === 'fullmotion' ? Object.assign(document.createElement('canvas'), { width: 3072, height: 1800 }) : undefined;
+		if (scene) scene.getContext('2d')!.drawImage(noise, 0, 0, scene.width, scene.height);
+		let textureStep = -1;
+		let firstPixels: Uint8ClampedArray | undefined;
 		const frame = () => {
-			const y = state.frames * 6;
-			paint.fillStyle = '#f8fafc';
-			paint.fillRect(0, 0, canvas.width, canvas.height);
-			paint.font = '24px monospace';
-			paint.fillStyle = '#10243b';
-			for (let row = -1; row <= 51; row++) {
-				const line = row + Math.floor(y / 30);
-				paint.fillText(`${String(line).padStart(5, '0')}    function draw(frame) { return frame * 17 + 42; }    // screen sharing benchmark`, 40, row * 30 - y % 30);
-			}
-			paint.fillRect(40 + (state.frames * 20) % 2300, 1300, 90, 40);
-			if (workload === 'coherent') {
-				paint.save();
-				paint.beginPath(); paint.rect(0, 720, 2560, 720); paint.clip();
-				paint.translate(1280 + Math.sin(state.frames * 0.07) * 112, 1080 + Math.cos(state.frames * 0.043) * 48);
-				paint.rotate(Math.sin(state.frames * 0.036) * 0.19);
-				paint.imageSmoothingEnabled = true;
-				paint.drawImage(noise, -1700, -620, 3400, 1240);
-				paint.restore();
-			} else if (workload !== 'scroll') {
-				// Mixed: a quarter-screen texture updated at 5 fps, while text keeps scrolling at 15 fps.
-				if (workload === 'stress' || state.frames % 3 === 0) {
-					for (let i = 0; i < pixels.data.length; i += 4) {
-						seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
-						pixels.data[i] = seed & 255; pixels.data[i + 1] = seed >>> 8 & 255;
-						pixels.data[i + 2] = seed >>> 16 & 255; pixels.data[i + 3] = 255;
-					}
-					nc.putImageData(pixels, 0, 0);
+			// Keep 15fps scene-speed semantics even when requesting 60fps. Generated counters remain real.
+			const phase = state.frames * 15 / fps;
+			const y = phase * 6;
+			if (scene) {
+				// Whole-frame coherent motion: continuous triangle-wave translation without a wrap cut.
+				const x = Math.abs(Math.round(phase * 12) % 1024 - 512);
+				const offsetY = Math.round(180 + Math.sin(phase * 0.015) * 160);
+				paint.drawImage(scene, x, offsetY, canvas.width, canvas.height, 0, 0, canvas.width, canvas.height);
+			} else {
+				paint.fillStyle = '#f8fafc';
+				paint.fillRect(0, 0, canvas.width, canvas.height);
+				paint.font = '24px monospace';
+				paint.fillStyle = '#10243b';
+				for (let row = -1; row <= 51; row++) {
+					const line = row + Math.floor(y / 30);
+					paint.fillText(`${String(line).padStart(5, '0')}    function draw(frame) { return frame * 17 + 42; }    // screen sharing benchmark`, 40, row * 30 - y % 30);
 				}
-				paint.imageSmoothingEnabled = false;
-				if (workload === 'mixed') paint.drawImage(noise, 0, 720, 1280, 720);
-				else paint.drawImage(noise, 0, 720, 2560, 720);
+				paint.fillRect(40 + (phase * 20) % 2300, 1300, 90, 40);
+				if (workload === 'coherent') {
+					paint.save();
+					paint.beginPath(); paint.rect(0, 720, 2560, 720); paint.clip();
+					paint.translate(1280 + Math.sin(phase * 0.07) * 112, 1080 + Math.cos(phase * 0.043) * 48);
+					paint.rotate(Math.sin(phase * 0.036) * 0.19);
+					paint.imageSmoothingEnabled = true;
+					paint.drawImage(noise, -1700, -620, 3400, 1240);
+					paint.restore();
+				} else if (workload !== 'scroll') {
+					// Mixed: a quarter-screen texture updated at 5 fps, while text keeps scrolling at 15 fps.
+					const nextStep = Math.floor(phase / (workload === 'mixed' ? 3 : 1));
+					if (nextStep !== textureStep) {
+						textureStep = nextStep;
+						for (let i = 0; i < pixels.data.length; i += 4) {
+							seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
+							pixels.data[i] = seed & 255; pixels.data[i + 1] = seed >>> 8 & 255;
+							pixels.data[i + 2] = seed >>> 16 & 255; pixels.data[i + 3] = 255;
+						}
+						nc.putImageData(pixels, 0, 0);
+					}
+					paint.imageSmoothingEnabled = false;
+					if (workload === 'mixed') paint.drawImage(noise, 0, 720, 1280, 720);
+					else paint.drawImage(noise, 0, 720, 2560, 720);
+				}
+			}
+			if (evidence) {
+				// Known fixed lines for blinded human review. No pixel-count/OCR proxy for readability.
+				paint.fillStyle = '#f8fafc'; paint.fillRect(0, 0, 2560, 192);
+				paint.fillStyle = '#10243b'; paint.textBaseline = 'alphabetic';
+				paint.font = '64px monospace'; paint.fillText('amber 4297 violet', 40, 68);
+				paint.font = '40px monospace'; paint.fillText('const speed = 17; return frame + 42;', 40, 122);
+				paint.font = '24px monospace'; paint.fillText('function inspect(value) { return value === 73; }', 40, 168);
+			}
+			// Only in the local fixture probe (never in the real media benchmark).
+			if (quantify && scene && state.frames < 2) {
+				const pixels = paint.getImageData(0, 0, canvas.width, canvas.height).data;
+				if (firstPixels) {
+					let changed = 0;
+					for (let i = 0; i < pixels.length; i += 4) {
+						if (pixels[i] !== firstPixels[i] || pixels[i + 1] !== firstPixels[i + 1] || pixels[i + 2] !== firstPixels[i + 2]) changed++;
+					}
+					state.changedFraction = changed / (pixels.length / 4);
+					firstPixels = undefined;
+				} else firstPixels = pixels;
 			}
 			track.requestFrame();
 			state.frames++;
 		};
 		frame();
-		state.timer = window.setInterval(frame, 1000 / 15);
+		state.timer = window.setInterval(frame, 1000 / fps);
 		track.addEventListener('ended', () => window.clearInterval(state.timer));
 		return stream;
 	};
@@ -158,7 +242,7 @@ async function sample(page: Page, publisher: boolean) {
 		return {
 			presentation: rendered ? { generation: rendered.generation, counts: { ...rendered.counts }, mediaTime: rendered.mediaTime,
 				at: performance.timeOrigin + performance.now() } : undefined,
-			time: performance.now(), produced: publishing ? self.share.frames : undefined,
+			time: performance.now(), produced: publishing ? self.share.frames : undefined, changedFraction: publishing ? self.share.changedFraction : undefined,
 			picture: video ? [video.videoWidth, video.videoHeight] : undefined,
 			capture: publishing ? [track.getSettings().width, track.getSettings().height, track.getSettings().frameRate] : undefined,
 			encodings: publishing ? (end as RTCRtpSender).getParameters?.().encodings.map(({ rid, scaleResolutionDownBy, maxBitrate, maxFramerate, active }) => ({ rid, scaleResolutionDownBy, maxBitrate, maxFramerate, active })) : undefined,
@@ -178,7 +262,22 @@ const SLOW_LOSS = Number(process.env.SLOW_LOSS ?? 0);
 const SECONDS = Number(process.env.SECONDS ?? 20);
 const RECOVERY_SECONDS = Number(process.env.RECOVERY_SECONDS ?? 0);
 const EXPECT_FULL_CONTROL = process.env.EXPECT_FULL_CONTROL === '1';
-const WORKLOAD = (process.env.SHARE_WORKLOAD ?? 'scroll') as 'scroll' | 'mixed' | 'stress' | 'coherent';
+const WORKLOAD = (process.env.SHARE_WORKLOAD ?? 'scroll') as Workload;
+const PROFILE = process.env.SHARE_PROFILE ?? 'baseline';
+assert(['baseline', 'progressive'].includes(PROFILE), 'unknown share profile');
+const SHARE_FPS = Number(process.env.SHARE_FPS ?? 15);
+assert(Number.isInteger(SHARE_FPS) && SHARE_FPS >= 5 && SHARE_FPS <= 60);
+const EVIDENCE_DIR = process.env.STARTUP_EVIDENCE_DIR;
+const FIXTURE = { workload: WORKLOAD, fps: SHARE_FPS, evidence: !!EVIDENCE_DIR, quantify: process.argv.includes('--probe') };
+const scales = PROFILE === 'progressive' ? [1, 2, 4] : [1, 2];
+const weakSize = PROFILE === 'progressive' ? BASE : LOW;
+const ceilings = (env: string | undefined, defaults: number[]) => {
+	const values = env ? env.split(',').map(Number) : defaults;
+	assert(values.length === scales.length && values.every(v => Number.isFinite(v) && v > 0));
+	return values;
+};
+const expectedBitrates = ceilings(process.env.EXPECT_MAX_BITRATES, PROFILE === 'progressive' ? [3_000_000, 750_000, 200_000] : [3_000_000, 750_000]);
+const expectedFramerates = ceilings(process.env.EXPECT_MAX_FRAMERATES, scales.map(() => 15));
 const JOIN_TIMEOUT = Number(process.env.JOIN_TIMEOUT_MS ?? (SLOW_KBPS ? 90_000 : 30_000));
 assert(Number.isInteger(JOIN_TIMEOUT) && JOIN_TIMEOUT >= 15_000 && JOIN_TIMEOUT <= 180_000);
 const BENCHMARK_NETWORK = process.env.BENCHMARK_NETWORK === '1';
@@ -186,7 +285,7 @@ const EXTERNAL_SHAPER = process.env.EXTERNAL_SHAPER === '1';
 const SLOW_CDP = process.env.SLOW_CDP;
 assert(!EXTERNAL_SHAPER || (BENCHMARK_NETWORK && SLOW_CDP), 'external shaper requires the isolated test network');
 assert(!RECOVERY_SECONDS || !EXTERNAL_SHAPER || process.env.RECOVERY_HOOK, 'external recovery needs a local recovery hook');
-assert(['scroll', 'mixed', 'stress', 'coherent'].includes(WORKLOAD));
+assert(['scroll', 'mixed', 'stress', 'coherent', 'fullmotion'].includes(WORKLOAD));
 assert(Number.isInteger(RECOVERY_SECONDS) && (RECOVERY_SECONDS === 0 || RECOVERY_SECONDS >= 6));
 assert(!RECOVERY_SECONDS || SLOW_KBPS > 0, 'recovery needs a nonzero shaping cap');
 assert(!EXPECT_FULL_CONTROL || (!SLOW_KBPS && !SLOW_DELAY && !SLOW_LOSS), 'full control must be unshaped');
@@ -246,7 +345,7 @@ async function freshPage(slow = false) {
 	const page = await context.newPage();
 	// Set network conditions on this target before navigation or creating a peer.
 	if (slow && !EXTERNAL_SHAPER && (SLOW_KBPS || SLOW_DELAY || SLOW_LOSS)) await shape(page, true);
-	await page.addInitScript(install, WORKLOAD);
+	await page.addInitScript(install, FIXTURE);
 	return page;
 }
 
@@ -356,6 +455,49 @@ function mediaGate(target: number, high?: number, fast?: number, slow?: number) 
 		high > target * 1.1 && fast > target * 1.1 && slow <= target * 1.25;
 }
 
+async function startup(viewer: Page, i: number, start: number) {
+	const deadline = start + 15_000;
+	let decoded: { at: number; size: number[]; frames: number } | undefined;
+	let presented: Omit<FirstFrame, 'image' | 'error'> | undefined;
+	let last: Snapshot = null;
+	for (;;) {
+		last = await sample(viewer, false);
+		const inbound = last?.stats.find(s => s.type === 'inbound-rtp' && Number(s.framesDecoded) > 0);
+		if (!decoded && inbound) decoded = { at: Date.now(), size: [Number(inbound.frameWidth), Number(inbound.frameHeight)], frames: Number(inbound.framesDecoded) };
+		presented = await viewer.evaluate(() => {
+			const first = Object.values((window as unknown as Probe).firstFrames).sort((a, b) => a.at - b.at)[0];
+			return first ? { at: first.at, size: first.size, mediaTime: first.mediaTime } : undefined;
+		});
+		if ((decoded && presented) || Date.now() >= deadline) break;
+		await new Promise(resolve => setTimeout(resolve, 100));
+	}
+	const success = !!decoded && !!presented && decoded.at <= deadline && presented.at <= deadline;
+	console.log(JSON.stringify({ startup: true, viewer: i, success, decodePollMs: 100,
+		firstDecodedObservedAfterMs: decoded ? decoded.at - start : null, decodedSize: decoded?.size, decodedFramesAtObservation: decoded?.frames,
+		firstPictureObservedAfterMs: presented ? presented.at - start : null, presentedSize: presented?.size, firstPresentedMediaTime: presented?.mediaTime,
+		deadlineMs: 15000, last }));
+	return success;
+}
+
+async function evidence(viewers: Page[], start: number, phase: string) {
+	if (!EVIDENCE_DIR) return;
+	await mkdir(EVIDENCE_DIR, { recursive: true });
+	for (const [i, viewer] of viewers.entries()) {
+		// Wait briefly for PNG compression without delaying the timestamp observation.
+		await viewer.waitForFunction(() => [...Object.values((window as unknown as Probe).firstFrames), ...Object.values((window as unknown as Probe).checkpoints)].every(frame => frame.image || frame.error), undefined, { timeout: 1000 }).catch(() => {});
+		const frames = await viewer.evaluate(() => { const p = window as unknown as Probe; return { ...p.firstFrames, ...Object.fromEntries(Object.entries(p.checkpoints).map(([k, v]) => [`checkpoint-${k}ms`, v])) }; });
+		const metadata = [];
+		for (const [size, frame] of Object.entries(frames)) {
+			const file = `${phase}-viewer-${i}-${size}.png`;
+			const png = frame.image?.startsWith('data:image/png;base64,') ? Buffer.from(frame.image.slice('data:image/png;base64,'.length), 'base64') : undefined;
+			if (png) await writeFile(pathJoin(EVIDENCE_DIR, file), png);
+			metadata.push({ observation: size, presentedAfterMs: frame.at - start, size: frame.size, mediaTime: frame.mediaTime,
+				file: png ? file : null, error: frame.error ?? (!png ? 'image missing' : undefined) });
+		}
+		await writeFile(pathJoin(EVIDENCE_DIR, `${phase}-viewer-${i}.json`), JSON.stringify({ phase, viewer: i, frames: metadata }, null, 2));
+	}
+}
+
 type Triplet = [Snapshot, Snapshot, Snapshot];
 async function collect(publisher: Page, viewers: Page[], seconds: number, phase: string) {
 	const rows: Snapshot[][] = [];
@@ -378,8 +520,8 @@ async function collect(publisher: Page, viewers: Page[], seconds: number, phase:
 function viewGate(rows: Snapshot[][], slow: boolean, warmup: number) {
 	const triplets = rows.slice(warmup) as Triplet[];
 	const pairs = triplets.map(([, fast, slow]) => [fast, slow] as Pair);
-	const outcome = concurrentRuns(pairs, [HIGH, slow ? LOW : HIGH]);
-	console.log(JSON.stringify({ preflight: 'overlapping-presented-resolution', expected: slow ? [HIGH, LOW] : [HIGH, HIGH], warmup, ...outcome }));
+	const outcome = concurrentRuns(pairs, [HIGH, slow ? weakSize : HIGH]);
+	console.log(JSON.stringify({ preflight: 'overlapping-presented-resolution', expected: slow ? [HIGH, weakSize] : [HIGH, HIGH], warmup, ...outcome }));
 	assert(outcome.longest >= 3, 'inconclusive: expected concurrent layer resolutions did not decode AND visibly advance over three consecutive windows');
 	return { triplets, runs: outcome.runs.filter(r => r.intervals >= 3) };
 }
@@ -399,8 +541,9 @@ try {
 			publisher = await browser.newPage();
 			await publisher.route('**/*', (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }));
 			await publisher.goto(SITE);
-			await publisher.evaluate(install, WORKLOAD);
+			await publisher.evaluate(install, FIXTURE);
 			start = Date.now();
+			await publisher.evaluate(at => { (window as unknown as Probe).benchmarkStart = at; }, start);
 			await publisher.evaluate(async () => {
 				const self = window as unknown as Probe;
 				const stream = await navigator.mediaDevices.getDisplayMedia();
@@ -411,7 +554,7 @@ try {
 				video.srcObject = stream;
 				const sample = (type: string) => new Map([['video', {
 					id: 'video', type, kind: 'video', timestamp: performance.now(), codecId: 'codec',
-					framesEncoded: 14, framesDecoded: 13, targetBitrate: 2_000_000,
+					framesEncoded: 14, framesDecoded: 13, frameWidth: 2560, frameHeight: 1440, targetBitrate: 2_000_000,
 					privateAddress: 'must not appear'
 				}]]);
 				const mock = {
@@ -440,45 +583,54 @@ try {
 			}
 			viewers = [fast, slow];
 			start = Date.now();
+			await Promise.all(viewers.map(viewer => viewer.evaluate(at => { (window as unknown as Probe).benchmarkStart = at; }, start)));
 			await publisher.getByRole('button', { name: 'share', exact: true }).click();
 		}
-		console.log(JSON.stringify({ mode: probe ? 'capture-probe-fixture' : 'livekit', browser: browser.version(), seconds: SECONDS, workload: WORKLOAD, shaper: EXTERNAL_SHAPER ? 'external' : 'cdp',
+		console.log(JSON.stringify({ mode: probe ? 'capture-probe-fixture' : 'livekit', browser: browser.version(), seconds: SECONDS, workload: WORKLOAD, profile: PROFILE, requestedFps: SHARE_FPS, expectedBitrates, expectedFramerates, shaper: EXTERNAL_SHAPER ? 'external' : 'cdp',
 			slow: { kbps: SLOW_KBPS, delayMs: SLOW_DELAY, lossPercent: SLOW_LOSS } }));
-		// Samples start at the first decoded picture. The raw cumulative counters make it possible to
-		// calculate rates over real elapsed seconds, and expose resets during layer changes/reconnects.
-		const pictures = await Promise.allSettled(viewers.map(async (viewer, i) => {
-			await viewer.waitForFunction(() => (document.querySelector<HTMLVideoElement>('.tile.screen video')?.videoWidth ?? 0) > 0, undefined, { timeout: 15_000 });
-			console.log(JSON.stringify({ viewer: i, firstPictureObservedAfterMs: Date.now() - start }));
-		}));
-		const missing = pictures.find(result => result.status === 'rejected');
-		if (missing) {
-			console.log(JSON.stringify({ firstPictureFailed: pictures.map(result => result.status) }));
+		// Both counters must advance before the fixed first-picture deadline. Preserve timeout snapshots.
+		const pictures = await Promise.all(viewers.map((viewer, i) => startup(viewer, i, start)));
+		await evidence(viewers, start, 'startup');
+		const base = await sample(publisher, true);
+		let encodingError: unknown;
+		try {
+			assert(base && base.stats.some(stat => stat.type === 'outbound-rtp'), 'no screen sender stats');
+			if (probe) {
+				assert.deepEqual(base.capture?.slice(0, 2), [2560, 1440]);
+				assert.equal(base.stats[0]?.codec, 'video/H264');
+				assert(!JSON.stringify(base).includes('must not appear'));
+				assert(mediaGate(1500, 2500, 2400, 900));
+				assert(!mediaGate(1500, 1200, 1100, 800));
+				assert(!mediaGate(1500, 2500, 2400, 2200));
+				assert(!mediaGate(1500, undefined, 2400, 900));
+			} else {
+				assert(base.stats.some(stat => stat.type === 'outbound-rtp' && stat.codec === 'video/H264'), 'screen did not negotiate H.264');
+				if (process.env.EXPECT_SIMULCAST === '1' || PROFILE === 'progressive') {
+					const encodings = base.encodings?.slice().sort((a, b) => (a.scaleResolutionDownBy ?? 0) - (b.scaleResolutionDownBy ?? 0));
+					console.log(JSON.stringify({ negotiatedEncodings: encodings, expectedScales: scales, expectedBitrates, expectedFramerates }));
+					assert.deepEqual(encodings?.map(e => e.scaleResolutionDownBy), scales, 'unexpected number or scale of encodings');
+					assert.deepEqual(encodings?.map(e => e.maxBitrate), expectedBitrates, 'unexpected bitrate ceilings');
+					assert.deepEqual(encodings?.map(e => e.maxFramerate), expectedFramerates, 'unexpected frame rate ceilings');
+				}
+			}
+		} catch (error) {
+			encodingError = error;
+			console.log(JSON.stringify({ encodingFailure: String(error), sender: base }));
+		}
+		if (pictures.some(ok => !ok) || encodingError) {
+			console.log(JSON.stringify({ firstPictureFailed: pictures.map(ok => ok ? 'fulfilled' : 'rejected') }));
 			if (!probe && SLOW_KBPS && RECOVERY_SECONDS) {
 				await clearShape(viewers[1]);
 				console.log(JSON.stringify({ phase: 'recovery-no-first-picture', at: Date.now() }));
 				const recovery = await collect(publisher, viewers, RECOVERY_SECONDS, 'recovery');
+				await evidence(viewers, start, 'recovery');
 				viewGate(recovery.rows, false, 0);
 			}
-			throw missing.reason;
+			throw encodingError ?? new Error('first decoded/presented frame was not observed within 15 seconds');
 		}
-		const base = await sample(publisher, true);
-		assert(base && base.stats.some((stat) => stat.type === 'outbound-rtp'), 'no screen sender stats');
-		if (probe) {
-			assert.deepEqual(base?.capture?.slice(0, 2), [2560, 1440]);
-			assert.equal(base?.stats[0]?.codec, 'video/H264');
-			assert(!JSON.stringify(base).includes('must not appear'));
-			assert(mediaGate(1500, 2500, 2400, 900));
-			assert(!mediaGate(1500, 1200, 1100, 800));
-			assert(!mediaGate(1500, 2500, 2400, 2200));
-			assert(!mediaGate(1500, undefined, 2400, 900));
-		} else {
-			assert(base.stats.some((stat) => stat.type === 'outbound-rtp' && stat.codec === 'video/H264'), 'screen did not negotiate H.264');
-			if (process.env.EXPECT_SIMULCAST === '1') {
-				assert(base.encodings && base.encodings.length === 2, 'expected two screen encodings');
-				assert.deepEqual(base.encodings.map((encoding) => encoding.scaleResolutionDownBy).sort(), [1, 2]);
-			}
-		}
+		assert(base);
 		const { rows, decoded } = await collect(publisher, viewers, SECONDS, probe ? 'probe' : SLOW_KBPS ? 'shaped' : 'control');
+		await evidence(viewers, start, 'sample');
 		assert(await Promise.all(viewers.map(async (v) => (await sample(v, false))?.stats.some((stat) => stat.type === 'inbound-rtp'))).then((all) => all.every(Boolean)),
 			'no screen receiver stats');
 		if (probe) {
@@ -518,6 +670,7 @@ try {
 				await clearShape(viewers[1]);
 				console.log(JSON.stringify({ phase: 'recovery-start', at: Date.now() }));
 				const recovery = await collect(publisher, viewers, RECOVERY_SECONDS, 'recovery');
+				await evidence(viewers, start, 'recovery');
 				viewGate(recovery.rows, false, 0);
 			}
 			if (shapedError) throw shapedError;

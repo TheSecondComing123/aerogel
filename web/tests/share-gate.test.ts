@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { concurrentRuns, HIGH, LOW, type Dimensions, type Picture, type Pair } from './share-gate.ts';
+import { concurrentRuns, HIGH, LOW, BASE, type Dimensions, type Picture, type Pair } from './share-gate.ts';
 
 function frame(size: Dimensions, sec: number, config: { id?: string; generation?: number; frames?: number; presented?: number; at?: number; mediaTime?: number; mixed?: number } = {}): Picture {
 	const at = config.at ?? 10_000 + sec * 1000;
@@ -58,4 +58,11 @@ test('unshaped/recovery expects both full-size layers', () => {
 	const bothHigh: Pair[] = Array.from({ length: 4 }, (_, i) => [frame(HIGH, i), frame(HIGH, i)]);
 	assert.equal(concurrentRuns(bothHigh, [HIGH, HIGH]).longest, 3);
 	assert.equal(length(bothHigh), 0);
+});
+
+// Progressive does not silently accept mid-size delivery as sufficient at its severe cap.
+test('progressive requires simultaneous exact 360p/1440p delivery', () => {
+	const pairs: Pair[] = Array.from({ length: 4 }, (_, i) => [frame(HIGH, i), frame(BASE, i)]);
+	assert.equal(concurrentRuns(pairs, [HIGH, BASE]).longest, 3);
+	assert.equal(concurrentRuns(clean(), [HIGH, BASE]).longest, 0);
 });

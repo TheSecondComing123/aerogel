@@ -1,20 +1,25 @@
-import type { ScreenShareCaptureOptions, TrackPublishOptions } from 'livekit-client';
+import type { ScreenShareCaptureOptions, TrackPublishOptions, VideoPreset } from 'livekit-client';
 
-/** Keep the full text layer; LiveKit adds one half-resolution layer for limited viewers.
- * Its E2EE and Firefox/WebKit checks fall back to a single layer where needed. */
-export const captureScreen: ScreenShareCaptureOptions = {
-	contentHint: 'text',
-	selfBrowserSurface: 'exclude',
-	resolution: { width: 2560, height: 1440, frameRate: 15 }
-};
-
-export const publishScreen: TrackPublishOptions = {
-	videoCodec: 'h264',
-	simulcast: true,
-	backupCodec: false,
-	degradationPreference: 'maintain-resolution',
-	screenShareEncoding: { maxBitrate: 3_000_000, maxFramerate: 15 }
-};
+/** Progressive low/mid/full ladder. Motion is experimental; do not enable by default. */
+export function screenProfile(Preset: typeof VideoPreset, motion = false) {
+	const capture: ScreenShareCaptureOptions = {
+		contentHint: motion ? 'motion' : 'text',
+		selfBrowserSurface: 'exclude',
+		resolution: { width: 2560, height: 1440, frameRate: motion ? 60 : 15 }
+	};
+	const publish: TrackPublishOptions = {
+		videoCodec: 'h264',
+		simulcast: true,
+		backupCodec: false,
+		degradationPreference: motion ? 'maintain-framerate' : 'maintain-resolution',
+		screenShareEncoding: { maxBitrate: motion ? 16_000_000 : 3_000_000, maxFramerate: motion ? 60 : 15 },
+		screenShareSimulcastLayers: [
+			new Preset(640, 360, 200_000, 15),
+			new Preset(1280, 720, motion ? 1_500_000 : 750_000, motion ? 30 : 15)
+		]
+	};
+	return { capture, publish };
+}
 
 type Publication = {
 	trackSid: string;

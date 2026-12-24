@@ -97,6 +97,8 @@ async function snapshot(page: Page) {
 					id: row.id, codec: stats.get(row.codecId)?.mimeType,
 					timestamp: row.timestamp, bytes: row.bytesReceived, frames: row.framesDecoded,
 					packetsLost: row.packetsLost, framesDropped: row.framesDropped,
+					framesReceived: row.framesReceived, totalDecodeTime: row.totalDecodeTime,
+					jitterBufferDelay: row.jitterBufferDelay, jitterBufferEmittedCount: row.jitterBufferEmittedCount,
 					freezeCount: row.freezeCount, totalFreezesDuration: row.totalFreezesDuration,
 					decoderImplementation: row.decoderImplementation, powerEfficientDecoder: row.powerEfficientDecoder
 				}))
@@ -116,14 +118,20 @@ const nativeEnv = { ...process.env };
 delete nativeEnv.AEROGEL_FAKE_MIC;
 const child = spawn(NATIVE, [], {
 	env: { ...nativeEnv, AEROGEL_TOKEN: token, AEROGEL_URL: url, AEROGEL_KEY: key,
-		AEROGEL_FAKE_SHARE: 'scroll', AEROGEL_NO_CAMERA: '1', AEROGEL_NO_AUDIO: '1' },
+		AEROGEL_SHARE_PROFILE: '1', AEROGEL_FAKE_SHARE: 'scroll', AEROGEL_NO_CAMERA: '1', AEROGEL_NO_AUDIO: '1' },
 	stdio: ['pipe', 'pipe', 'pipe']
 });
 const events: string[] = [];
 let spawnFailure: Error | undefined;
 child.on('error', e => { spawnFailure = e; });
 child.stdin.on('error', e => { spawnFailure = e; });
-child.stderr.pipe(process.stderr);
+createInterface({ input: child.stderr }).on('line', line => {
+	if (line.startsWith('share-profile ')) {
+		console.log(JSON.stringify({ type: 'native-profile', line }));
+	} else {
+		console.error(line);
+	}
+});
 createInterface({ input: child.stdout }).on('line', line => {
 	events.push(line);
 	console.log(JSON.stringify({ type: 'native-event', line }));
@@ -211,6 +219,11 @@ try {
 		assert(after.presentation.frames > before.presentation.frames, 'decoded frames did not reach the compositor');
 		console.log(JSON.stringify({ type: 'steady', trial, duration, decodedFps: (b.frames - a.frames) / duration,
 			receivedKbps: (b.bytes - a.bytes) * 8 / duration / 1000,
+			receivedFrames: b.framesReceived != null && a.framesReceived != null ? b.framesReceived - a.framesReceived : undefined,
+			decodedFrames: b.frames - a.frames,
+			droppedFrames: b.framesDropped != null && a.framesDropped != null ? b.framesDropped - a.framesDropped : undefined,
+			decodeMsPerFrame: b.totalDecodeTime != null && a.totalDecodeTime != null ? (b.totalDecodeTime - a.totalDecodeTime) * 1000 / (b.frames - a.frames) : undefined,
+			wallStartMs: a.timestamp, wallEndMs: b.timestamp,
 			presentedFrames: after.presentation.frames - before.presentation.frames,
 			freezeSeconds: b.totalFreezesDuration != null && a.totalFreezesDuration != null ? b.totalFreezesDuration - a.totalFreezesDuration : undefined,
 			opticalAgeMs: after.presentation.ages.slice(before.presentation.ages.length),
