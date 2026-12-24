@@ -12,6 +12,7 @@ The world's fastest and lightest video call platform. Open it and you're in: no 
 - Blur or change what's behind you, with macOS's own effects (in the app, on Macs that have them)
 - Get back to the last few calls you were in, and see how many people are there now; the list stays on your device
 - Share a screen or a window, sharp enough to read, with a small bar over your other apps to mute, change it or stop, and draw on it together: pen, highlighter, arrows and boxes that fade by themselves, or stay until you clear them
+- Put a call in your calendar. The event holds the whole link, so whoever can see it can join
 - Chat that lasts as long as the call, with LaTeX
 - What people say as text, next to whoever said it. Each Mac writes down only its own microphone, without sending the sound anywhere, and only if you turn it on. The last two minutes can be read again; nothing is saved (in the app, on macOS 26 and Apple silicon)
 - When someone is waiting at your link, they show at the edge of your screen

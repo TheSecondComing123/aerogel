@@ -1071,3 +1071,18 @@ fn the_blocks_at_home_look_at_the_mouse(cx: &mut TestAppContext) {
     cx.update(|_, cx| cx.set_reduce_motion(true));
     assert_eq!(gaze(cx), None);
 }
+
+#[gpui::test]
+fn a_call_goes_into_a_calendar(cx: &mut TestAppContext) {
+    let (stage, cx) = call(false, cx);
+    let mut link = Link::fresh("localhost:1");
+    link.secret = None;
+    let whole = link.web();
+    stage.update(cx, |stage, _| stage.invite = Some(link));
+    click("invite", cx);
+    click("calendar", cx);
+    let opened = cx.opened_url().unwrap();
+    let file = opened.strip_prefix("file://").unwrap();
+    assert!(std::fs::read_to_string(file).unwrap().contains(&format!("\r\nLOCATION:{whole}\r\n")));
+    assert!(stage.read_with(cx, |stage, _| !stage.inviting && stage.in_call()));
+}

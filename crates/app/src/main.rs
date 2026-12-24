@@ -19,6 +19,7 @@ use objc2_core_video::{
 mod alone;
 mod before;
 mod bubbles;
+mod calendar;
 mod chat;
 mod director;
 mod door;
@@ -85,6 +86,7 @@ mod icon {
     pub const PIN: &[u8] = include_bytes!("../icons/push-pin-duotone.svg");
     pub const UNDO: &[u8] = include_bytes!("../icons/arrow-u-up-left-duotone.svg");
     pub const CLEAR: &[u8] = include_bytes!("../icons/trash-duotone.svg");
+    pub const CALENDAR: &[u8] = include_bytes!("../icons/calendar-plus-duotone.svg");
     pub const LEAVE: &[u8] = include_bytes!("../icons/phone-disconnect-duotone.svg");
 }
 

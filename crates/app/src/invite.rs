@@ -72,6 +72,10 @@ impl Stage {
             .pt(px(6.))
             .border_t_1()
             .border_color(line)
+            .child({
+                let words = div().child("add to calendar").child(div().text_color(theme.quiet).child("whoever can see the event can join"));
+                self.row("calendar", icon::CALENDAR, words).on_click(cx.listener(|this, _, _, cx| this.add_to_calendar(cx)))
+            })
             .when(self.hosting(), |rows| {
                 let (svg, word) = match self.shut {
                     true => (icon::UNLOCK, "let new people in"),
@@ -89,16 +93,15 @@ impl Stage {
                     this.renew(window, cx);
                 })))
             });
-        let any = self.hosting() || renews;
         self.panel()
             .w(px(300.))
             .px(px(14.))
             .pt(px(12.))
-            .pb(px(if any { 8. } else { 14. }))
+            .pb(px(8.))
             .child(div().text_size(px(theme.text + 2.)).font_weight(FontWeight(600.)).child("invite people"))
             .child(div().mt(px(2.)).text_color(theme.quiet).child(who))
             .child(link)
-            .when(any, |panel| panel.child(rows))
+            .child(rows)
     }
 
     /// Without its key: anyone who sees our screen could come in with that.
@@ -106,7 +109,7 @@ impl Stage {
         self.invite.as_ref().map_or_else(String::new, |link| format!("{}/r/{}…", link.host(), &link.room[..8.min(link.room.len())])).into()
     }
 
-    fn row(&self, id: &'static str, svg: &[u8], word: &'static str) -> Stateful<Div> {
+    fn row(&self, id: &'static str, svg: &[u8], words: impl IntoElement) -> Stateful<Div> {
         let theme = &self.theme;
         div()
             .id(id)
@@ -121,6 +124,6 @@ impl Stage {
             .cursor_pointer()
             .hover(|row| row.bg(Rgba { a: 0.08, ..theme.ink })).active(|row| row.bg(Rgba { a: 0.16, ..theme.ink }))
             .child(icon(svg, theme.text + 5., theme.ink))
-            .child(word)
+            .child(words)
     }
 }
