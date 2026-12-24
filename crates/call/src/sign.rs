@@ -47,17 +47,13 @@ pub fn read(text: &str) -> Option<Sign> {
 mod tests {
     use super::*;
 
-    /// The same cases as in web/src/lib/lib.test.ts.
     #[test]
     fn over_the_wire() {
-        assert_eq!(read("up 1798035005000"), Some(Sign::Up(1798035005000)));
-        assert_eq!(read("up 0"), Some(Sign::Up(0)));
-        for (_, sign) in WORDS {
-            assert_eq!(read(&write(sign)), Some(sign));
-        }
-        assert_eq!(write(Sign::Up(5)), "up 5");
-        for bad in ["", "up", "up ", "up -1", "up 1.5", "up 1234567890123456", " up 1", "up 1 ", "up 1\n", "UP 1", "hand", "yes ", "down\n", "👍"] {
-            assert_eq!(read(bad), None, "{bad:?}");
+        let cases: Vec<(String, Option<String>)> = serde_json::from_value(
+            serde_json::from_str::<serde_json::Value>(include_str!("../../../contracts/call.json")).unwrap()["signs"].clone(),
+        ).unwrap();
+        for (text, want) in cases {
+            assert_eq!(read(&text).map(write), want, "{text:?}");
         }
     }
 }

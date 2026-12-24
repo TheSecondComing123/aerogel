@@ -68,17 +68,18 @@ pub async fn wait(who: RemoteParticipant, track: RemoteAudioTrack) {
 mod tests {
     use super::*;
 
-    /// The same as in web/src/lib/lib.test.ts.
     #[test]
     fn sound_with_gaps_is_waited_for() {
-        let mut patience = Patience::default();
-        let start = Instant::now();
-        let mut next = |missing, all, trip, s| patience.next((missing, all), trip, start + Duration::from_secs(s));
-        assert_eq!(next(9000, 48000, 0.05, 0), None, "what was before we looked");
-        assert_eq!(next(9400, 96000, 0.05, 4), None, "a click is no gap");
-        assert_eq!(next(12000, 144000, 0.05, 8), Some(0.2));
-        assert_eq!(next(12000, 192000, 0.9, 12), Some(0.4), "but not forever");
-        assert_eq!(next(12000, 240000, 0.05, 128), None);
-        assert_eq!(next(12000, 240000, 0.05, 132), None, "nobody spoke");
+        let cases: Vec<Vec<(u64, u64, u64, u64, Option<u64>)>> = serde_json::from_value(
+            serde_json::from_str::<serde_json::Value>(include_str!("../../../contracts/call.json")).unwrap()["patience"].clone(),
+        ).unwrap();
+        for run in cases {
+            let mut patience = Patience::default();
+            let start = Instant::now();
+            for (missing, all, trip, ms, want) in run {
+                let got = patience.next((missing, all), trip as f64 / 1000., start + Duration::from_millis(ms));
+                assert_eq!(got.map(|delay| (delay * 1000.).round() as u64), want, "{missing} {all} {trip} {ms}");
+            }
+        }
     }
 }

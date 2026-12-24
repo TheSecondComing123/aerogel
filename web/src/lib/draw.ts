@@ -11,8 +11,12 @@ export const COLORS = ['#fe640b', '#1e66f5', '#40a02b', '#ea76cb', '#df8e1d', '#
 const EVERY = 33;
 /** A mouse held still says so this often, so that its line stays. */
 const STILL = 1000;
+/** Then whoever drew it is gone. */
+const GONE = 5000;
 /** The most points in one line, whoever sends it. */
 const MOST = 5000;
+/** At most two 9-digit coordinates, a comma and a separator per point. */
+const MAX_BYTES = 20 * MOST;
 /** Points are whole numbers from 0 to this, across and down the picture. */
 const SCALE = 10_000;
 
@@ -123,11 +127,25 @@ export async function hear(reader: TextStreamReader, by: string, take: (said: Sa
 	// Or the SDK would keep everything they go on to send.
 	if (!add) return void reader[Symbol.asyncIterator]().return();
 	let left = MOST;
-	for await (const text of reader) {
-		const points = read(text);
-		left -= Math.max(points.length, 1);
-		if (left < 0) return;
-		add(points);
+	let bytes = MAX_BYTES;
+	const encoder = new TextEncoder();
+	const stop = new AbortController();
+	let timer = setTimeout(() => stop.abort(), GONE);
+	try {
+		for await (const text of reader.withAbortSignal(stop.signal)) {
+			clearTimeout(timer);
+			timer = setTimeout(() => stop.abort(), GONE);
+			bytes -= Math.max(encoder.encode(text).length, 1);
+			if (bytes < 0) return;
+			const points = read(text);
+			left -= Math.max(points.length, 1);
+			if (left < 0) return;
+			add(points);
+		}
+	} catch (error) {
+		if (!stop.signal.aborted) throw error;
+	} finally {
+		clearTimeout(timer);
 	}
 }
 
@@ -145,15 +163,14 @@ export function describe({ on, line, look }: Mark): Record<string, string> {
 
 export function understand(said: Record<string, string>, by: string): Said | undefined {
 	const { ask, on, cut, line } = said;
-	const whole = /^\d{1,15}$/;
-	if (ask) return { ask: true };
+	if (ask !== undefined) return ask === '1' ? { ask: true } : undefined;
 	if (!on) return;
 	if (cut !== undefined) {
 		if (cut === 'mine' || (cut === 'all' && by === on)) return { on, cut };
-		return whole.test(cut) ? { on, cut: Number(cut) } : undefined;
+		return digits(cut, 15) ? { on, cut: Number(cut) } : undefined;
 	}
 	const tool = TOOLS.find((tool) => tool === said.tool);
-	if (!tool || !whole.test(line) || !/^\d$/.test(said.color) || !COLORS[Number(said.color)]) return;
+	if (!tool || !digits(line, 15) || !digits(said.color, 1) || !COLORS[Number(said.color)]) return;
 	const look = { tool, color: Number(said.color), thick: said.thick === '1', keep: said.keep === '1' };
 	return { on, line: Number(line), look };
 }
@@ -163,11 +180,16 @@ export function write(points: Point[]) {
 	return points.map(([x, y]) => `${whole(x)},${whole(y)} `).join('');
 }
 
+/** Only whole decimal numbers, with the same bounds as the app. */
+const digits = (text: string | undefined, most: number) =>
+	!!text && text.length <= most && !/[^0-9]/.test(text);
+
 export function read(text: string): Point[] {
-	return [...text.matchAll(/(?<!\S)(\d{1,9}),(\d{1,9})(?!\S)/g)].map(([, x, y]) => [
-		Math.min(Number(x) / SCALE, 1),
-		Math.min(Number(y) / SCALE, 1)
-	]);
+	return text.split(/[ \t\n\f\r]+/).flatMap((point): Point[] => {
+		const sides = point.split(',');
+		if (sides.length !== 2 || !sides.every((side) => digits(side, 9))) return [];
+		return [[Math.min(Number(sides[0]) / SCALE, 1), Math.min(Number(sides[1]) / SCALE, 1)]];
+	});
 }
 
 /** How wide a line is, in pixels. */

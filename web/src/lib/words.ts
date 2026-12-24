@@ -2,6 +2,8 @@
  * What people say, as text. Only Macs write it down, and send it; here it is just shown, and then
  * gone. The same rules as the app's crates/app/src/words.rs.
  */
+import { validText, WORDS } from './wire.ts';
+
 export type Phrase = {
 	text: string;
 	/** Which of its words the Mac wasn't sure of, counted from 0. */
@@ -16,19 +18,20 @@ export type Line = { id: string; phrase: Phrase; at: number };
 /** The most words in one. */
 const WORDY = 80;
 
-export const split = (text: string) => text.split(/\s+/).filter(Boolean);
+export const split = (text: string) => text.split(/\p{White_Space}+/u).filter(Boolean);
 
 export function read(text: string): Phrase | undefined {
+	if (!validText(WORDS, text)) return;
 	let said;
 	try {
 		said = JSON.parse(text);
 	} catch {
 		return;
 	}
-	if (typeof said?.text !== 'string') return;
+	if (typeof said?.text !== 'string' || /\p{Surrogate}/u.test(said.text)) return;
 	const words = split(said.text).length;
 	if (!words || words > WORDY) return;
-	const unsure = Array.isArray(said.unsure) ? said.unsure.filter((i: unknown) => Number.isInteger(i)) : [];
+	const unsure = Array.isArray(said.unsure) ? said.unsure.filter((i: unknown) => typeof i === 'number' && Number.isInteger(i) && i >= 0 && i < words) : [];
 	return { text: said.text, unsure, late: said.late === true };
 }
 

@@ -11,6 +11,8 @@ import { rank, read as readSign, type React, SIGN, type Sign, write as writeSign
 import type { Scene } from './Picture.svelte';
 import { pieces, type Piece } from './math.ts';
 import { add, end, type Line, read as readWords, split, sweep } from './words.ts';
+import { CHAT, WORDS, readText } from './wire.ts';
+export { LONGEST } from './wire.ts';
 import E2EEWorker from 'livekit-client/e2ee-worker?worker';
 
 /** As the weight of their name shows it. Someone who talks quietly is at 0.05 or so. */
@@ -89,11 +91,6 @@ const KEEPS = 30;
 /** How often someone can have us send everything again. */
 const AGAIN = 5000;
 
-/** What the chat's text streams are called, in the app too. */
-const CHAT = 'chat';
-const WORDS = 'words';
-/** The longest message, as in the app. */
-export const LONGEST = 500;
 /** More than anyone scrolls back, and a limit on what someone can fill our memory with. */
 const KEPT = 500;
 
@@ -846,21 +843,18 @@ export class Call {
 				const timer = setTimeout(stop, 5000);
 				room.on(kit.RoomEvent.ParticipantConnected, look);
 			});
-		/** Takes short texts from people who are here, `most` letters at a time. */
-		const listen = (topic: string, most: number, take: (text: string, from: Participant) => void) =>
+		/** Takes short texts from people who are still in this call. */
+		const listen = (topic: string, take: (text: string, from: Participant) => void) =>
 			room.registerTextStreamHandler(topic, async (reader, { identity }) => {
-				// Unencrypted (0) it could be from anyone. Three bytes is the most a letter's code takes.
-				if (!reader.info.encryptionType || !(reader.info.size! <= 3 * most))
-					// Or the SDK would keep everything they go on to send.
-					return void reader[Symbol.asyncIterator]().return();
-				const text = await reader.readAll().catch(() => '');
+				const text = await readText(reader, topic);
+				if (text === undefined || this.#room !== room || this.#gone) return;
 				const from = await met(identity);
-				if (from && text.length <= most) take(text, from);
+				if (from && this.#room === room && !this.#gone && room.remoteParticipants.get(identity) === from) take(text, from);
 			});
-		listen(CHAT, LONGEST, (text, { identity: id, name }) => {
-			if (text.trim()) this.#add({ id, name: name || 'someone', tint: this.#tint(id), text });
+		listen(CHAT, (text, { identity: id, name }) => {
+			this.#add({ id, name: name || 'someone', tint: this.#tint(id), text });
 		});
-		listen(WORDS, 3 * LONGEST, (text, { identity: id }) => {
+		listen(WORDS, (text, { identity: id }) => {
 			const phrase = readWords(text);
 			if (!phrase || phrase.late) return;
 			// A word or two said under someone else isn't worth reading.
@@ -868,13 +862,13 @@ export class Call {
 			this.said = add(this.said, { id, phrase, at: Date.now() });
 			this.#sweep();
 		});
-		listen(SIGN, 32, (text, { identity }) => {
+		listen(SIGN, (text, { identity }) => {
 			const sign = readSign(text);
 			if (sign) this.#see(room, identity, sign);
 		});
 
 		room.registerTextStreamHandler(DRAW, (reader, { identity }) =>
-			hear(reader, identity, (said) => this.#hear(identity, said)).catch(console.error)
+			hear(reader, identity, (said) => this.#room === room && !this.#gone ? this.#hear(identity, said) : undefined).catch(console.error)
 		);
 
 		if (this.#gone) return;

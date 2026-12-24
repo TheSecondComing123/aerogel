@@ -23,6 +23,8 @@ const STILL: Duration = Duration::from_secs(1);
 const GONE: Duration = Duration::from_secs(5);
 /// The most points in one line, whoever sends it.
 const MOST: usize = 5000;
+/// At most two 9-digit coordinates, a comma and a separator per point.
+const MAX_BYTES: usize = 20 * MOST;
 /// Points are whole numbers from 0 to this, across and down the picture.
 const SCALE: f32 = 10_000.;
 
@@ -214,28 +216,29 @@ async fn send(
 /// Something about drawing from someone else. Read at once, so that it stays in order.
 pub fn hear(reader: TextStreamReader, by: String, us: &str, tx: &mpsc::UnboundedSender<Event>) {
     let said = reader.info().attributes();
-    if said.contains_key("ask") {
-        tx.send(Event::Asked(by)).ok();
-        return;
-    }
-    let Some(on) = said.get("on") else { return };
-    let ours = Some(on.clone()).filter(|on| on != us);
-    if let Some(cut) = said.get("cut") {
-        if let Some(cut) = read_cut(cut, by == *on) {
-            tx.send(Event::Cut { by, on: ours, cut }).ok();
+    match understand(&said, &by) {
+        Some(Said::Ask) => drop(tx.send(Event::Asked(by))),
+        Some(Said::Cut(on, cut)) => {
+            let on = Some(on).filter(|on| on != us);
+            tx.send(Event::Cut { by, on, cut }).ok();
         }
-        return;
-    }
-    let Some((line, look)) = read_look(&said) else { return };
-    let mark = Mark { line, by: Some(by), on: ours, look, first: true, points: Vec::new() };
-    if tx.send(Event::Drawn(mark.clone())).is_ok() {
-        tokio::spawn(follow(reader, Mark { first: false, ..mark }, tx.clone()));
+        Some(Said::Line(on, line, look)) => {
+            let on = Some(on).filter(|on| on != us);
+            let mark = Mark { line, by: Some(by), on, look, first: true, points: Vec::new() };
+            if tx.send(Event::Drawn(mark.clone())).is_ok() {
+                tokio::spawn(follow(reader, Mark { first: false, ..mark }, tx.clone()));
+            }
+        }
+        None => {}
     }
 }
 
 async fn follow(mut reader: TextStreamReader, mark: Mark, tx: mpsc::UnboundedSender<Event>) {
     let mut left = MOST;
+    let mut bytes = MAX_BYTES;
     while let Ok(Some(Ok(text))) = timeout(GONE, reader.next()).await {
+        let Some(fewer) = bytes.checked_sub(text.len().max(1)) else { return };
+        bytes = fewer;
         let points = read(&text);
         let Some(fewer) = left.checked_sub(points.len().max(1)) else { return };
         left = fewer;
@@ -261,23 +264,44 @@ fn describe(mark: &Mark) -> HashMap<String, String> {
     ])
 }
 
+#[derive(Debug, PartialEq)]
+enum Said {
+    Ask,
+    Cut(String, Cut),
+    Line(String, u64, Look),
+}
+
+/// Interpret the attributes identically to the web client.
+fn understand(said: &HashMap<String, String>, by: &str) -> Option<Said> {
+    if let Some(ask) = said.get("ask") {
+        return (ask == "1").then_some(Said::Ask);
+    }
+    let on = said.get("on").filter(|on| !on.is_empty())?.clone();
+    if let Some(cut) = said.get("cut") {
+        let cut = read_cut(cut, by == on)?;
+        return Some(Said::Cut(on, cut));
+    }
+    let (line, look) = read_look(said)?;
+    Some(Said::Line(on, line, look))
+}
+
 fn read_look(said: &HashMap<String, String>) -> Option<(u64, Look)> {
     let flag = |key| said.get(key).is_some_and(|value| value == "1");
     let tool = said.get("tool")?;
     let look = Look {
         tool: Tool::ALL.into_iter().find(|known| known.name() == tool)?,
-        color: said.get("color")?.parse().ok().filter(|color| *color < COLORS)?,
+        color: digits(said.get("color")?, 1).map(|color| color as usize).filter(|color| *color < COLORS)?,
         thick: flag("thick"),
         keep: flag("keep"),
     };
-    Some((said.get("line")?.parse().ok()?, look))
+    Some((digits(said.get("line")?, 15)?, look))
 }
 
 fn read_cut(cut: &str, sharer: bool) -> Option<Cut> {
     match cut {
         "mine" => Some(Cut::Mine),
         "all" => sharer.then_some(Cut::All),
-        line => line.parse().ok().map(Cut::Line),
+        line => digits(line, 15).map(Cut::Line),
     }
 }
 
@@ -286,8 +310,14 @@ fn write(points: &[(f32, f32)]) -> String {
     points.iter().map(|(x, y)| format!("{},{} ", whole(*x), whole(*y))).collect()
 }
 
+/// Only whole decimal numbers, with the same bounds as the web client.
+fn digits(text: &str, most: usize) -> Option<u64> {
+    ((1..=most).contains(&text.len()) && text.bytes().all(|digit| digit.is_ascii_digit()))
+        .then(|| text.parse().unwrap())
+}
+
 fn read(text: &str) -> Vec<(f32, f32)> {
-    let part = |side: &str| side.parse::<u32>().ok().map(|side| (side as f32 / SCALE).min(1.));
+    let part = |side: &str| digits(side, 9).map(|side| (side as f32 / SCALE).min(1.));
     text.split_ascii_whitespace()
         .filter_map(|point| {
             let (x, y) = point.split_once(',')?;
@@ -302,29 +332,44 @@ mod tests {
 
     #[test]
     fn reads_what_it_writes() {
-        // web/src/lib/lib.test.ts checks the same.
         assert_eq!(write(&[(0., 1.), (0.25, 2.)]), "0,10000 2500,10000 ");
-        assert_eq!(read("0,10000 2500,99999 "), [(0., 1.), (0.25, 1.)]);
-        assert_eq!(read("1 a,2 -1,5 ,  7,NaN"), []);
+        let look = Look { tool: Tool::Arrow, color: 5, thick: true, keep: false };
+        let mark = Mark { line: 7, by: None, on: Some("ana".into()), look, first: false, points: Vec::new() };
+        assert_eq!(understand(&describe(&mark), "ben"), Some(Said::Line("ana".into(), 7, look)));
     }
 
     #[test]
-    fn takes_only_what_it_knows() {
-        let look = Look { tool: Tool::Arrow, color: 5, thick: true, keep: false };
-        let mark = Mark { line: 7, by: None, on: Some("ana".into()), look, first: false, points: Vec::new() };
-        let good = describe(&mark);
-        assert_eq!(read_look(&good), Some((7, look)));
-        for (key, value) in [("tool", "gun"), ("color", "6"), ("color", "-1"), ("line", "x")] {
-            let mut bad = good.clone();
-            bad.insert(key.into(), value.into());
-            assert_eq!(read_look(&bad), None, "{key} {value}");
-            bad.remove(key);
-            assert_eq!(read_look(&bad), None, "no {key}");
+    fn shared_wire_contract() {
+        use serde_json::{Value, json};
+        let cases: Value = serde_json::from_str(include_str!("../../../contracts/call.json")).unwrap();
+        for case in cases["drawPoints"].as_array().unwrap() {
+            let text = case[0].as_str().unwrap();
+            let points: Vec<_> = read(text).into_iter().map(|(x, y)| {
+                [(x * SCALE).round() as u32, (y * SCALE).round() as u32]
+            }).collect();
+            assert_eq!(json!(points), case[1], "{text:?}");
         }
-        assert_eq!(read_cut("12", false), Some(Cut::Line(12)));
-        assert_eq!(read_cut("mine", false), Some(Cut::Mine));
-        assert_eq!(read_cut("all", true), Some(Cut::All));
-        assert_eq!(read_cut("all", false), None);
-        assert_eq!(read_cut("", true), None);
+        for case in cases["drawMetadata"].as_array().unwrap() {
+            let attrs: HashMap<String, String> = serde_json::from_value(case[0].clone()).unwrap();
+            let by = case[1].as_str().unwrap();
+            let got = match understand(&attrs, by) {
+                None => Value::Null,
+                Some(Said::Ask) => json!({"ask": true}),
+                Some(Said::Cut(on, cut)) => {
+                    let cut = match cut {
+                        Cut::Line(line) => json!(line),
+                        Cut::Mine => json!("mine"),
+                        Cut::All => json!("all"),
+                    };
+                    json!({"on": on, "cut": cut})
+                }
+                Some(Said::Line(on, line, look)) => json!({
+                    "on": on, "line": line, "look": {
+                        "tool": look.tool.name(), "color": look.color, "thick": look.thick, "keep": look.keep,
+                    }
+                }),
+            };
+            assert_eq!(got, case[2], "{attrs:?}");
+        }
     }
 }
