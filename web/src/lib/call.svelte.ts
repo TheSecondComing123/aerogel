@@ -5,6 +5,7 @@ import { forward, SHOWN } from './layout.ts';
 import { visited } from './recent.ts';
 import { COLORS, type Cut, Desk, DRAW, hear, isShape, type Look, type Mark, type Pen, type Point, type Said, type Tool, TOOLS } from './draw.ts';
 import { EVERY, Patience } from './patience.ts';
+import { captureScreen, publishScreen, subscriptions } from './screen.ts';
 import joined from './assets/join.m4a';
 import { address, mine, secretOf } from './link.ts';
 import { rank, read as readSign, type React, SIGN, type Sign, write as writeSign } from './sign.ts';
@@ -185,6 +186,9 @@ export class Call {
 	readonly supported = 'RTCRtpScriptTransform' in window || 'createEncodedStreams' in RTCRtpSender.prototype;
 	/** We share our screen. */
 	sharing = $state(false);
+	shareChanging = $state(false);
+	#screenSid = $state<string>();
+	readonly remoteSharing = $derived(!!this.#screenSid);
 	/** Our screen, as we send it. */
 	screen = $state.raw<Track>();
 	/** What is drawn on shared screens. */
@@ -491,16 +495,16 @@ export class Call {
 	}
 
 	async toggleShare() {
+		const room = this.#room;
+		if (!room || this.shareChanging || (!this.sharing && this.#screenSid)) return;
+		this.shareChanging = true;
 		try {
-			await this.#room?.localParticipant.setScreenShareEnabled(
-				!this.sharing,
-				// Small text is lost in anything smaller or smoother.
-				{ contentHint: 'text', selfBrowserSurface: 'exclude', resolution: { width: 2560, height: 1440, frameRate: 15 } },
-				{ simulcast: false, screenShareEncoding: { maxBitrate: 3_000_000, maxFramerate: 15 } }
-			);
+			await room.localParticipant.setScreenShareEnabled(!this.sharing, captureScreen, publishScreen);
 		} catch (e) {
 			// Closing the picker without choosing lands here too.
 			console.error(e);
+		} finally {
+			if (this.#room === room) this.shareChanging = false;
 		}
 	}
 
@@ -937,9 +941,12 @@ export class Call {
 	 * could otherwise join in unencrypted and look like anyone else.
 	 */
 	#take(room: Room) {
-		for (const person of room.remoteParticipants.values())
-			for (const track of person.trackPublications.values())
-				if (track.isDesired !== track.isEncrypted) track.setSubscribed(track.isEncrypted);
+		const tracks = [...room.remoteParticipants.values()].flatMap((person) => [...person.trackPublications.values()]);
+		const plan = subscriptions(tracks, this.#screenSid, kit.Track.Source.ScreenShare);
+		this.#screenSid = plan.screen;
+		// Release the previous screen before subscribing to the next.
+		for (const track of tracks) if (track.isDesired && !plan.wants(track)) track.setSubscribed(false);
+		for (const track of tracks) if (!track.isDesired && plan.wants(track)) track.setSubscribed(true);
 	}
 
 	/** The lowest nobody here has, as in the app. */
@@ -971,7 +978,7 @@ export class Call {
 		this.signed = signed(us);
 		const person = (p: Participant): Person => {
 			const camera = p.getTrackPublication(kit.Track.Source.Camera);
-			const screen = p.getTrackPublication(kit.Track.Source.ScreenShare);
+			const screen = this.#screenSid ? p.trackPublications.get(this.#screenSid) : undefined;
 			return {
 				id: p.identity,
 				name: p.name || 'someone',
@@ -1079,6 +1086,8 @@ export class Call {
 		this.micOn = this.cameraOn = this.sharing = this.held = false;
 		this.lift();
 		this.screen = undefined;
+		this.#screenSid = undefined;
+		this.shareChanging = false;
 		this.strokes = [];
 		this.keep = false;
 		this.#shared.clear();
