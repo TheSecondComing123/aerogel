@@ -115,6 +115,17 @@ impl LocalTrackPublication {
         }
     }
 
+    /// Notify the server/room of a local state that has already been
+    /// reconciled. Unlike mute/unmute, this cannot mutate the track based on
+    /// a snapshot after the transition lock is released.
+    pub(crate) fn notify_mute_state(&self, muted: bool) {
+        if self.is_muted() != muted { return; } // a newer transition owns its own notification
+        let callbacks = if muted { &self.inner.events.muted } else { &self.inner.events.unmuted };
+        if let Some(notify) = callbacks.lock().as_ref() {
+            notify(TrackPublication::Local(self.clone()));
+        }
+    }
+
     pub fn sid(&self) -> TrackSid {
         self.inner.info.read().sid.clone()
     }

@@ -124,6 +124,10 @@ impl LocalAudioTrack {
         self.inner.rtc_track.set_enabled(false);
     }
 
+    pub(crate) fn reconcile_enabled(&self) -> bool {
+        super::reconcile_enabled(&self.inner)
+    }
+
     pub fn is_muted(&self) -> bool {
         self.inner.info.read().muted
     }
@@ -189,5 +193,32 @@ mod tests {
         let source = NativeAudioSource::new(AudioSourceOptions::default(), 48_000, 1, 100);
         let track = LocalAudioTrack::create_audio_track("audio", RtcAudioSource::Native(source));
         assert!(Arc::ptr_eq(&track._runtime, &LkRuntime::instance()));
+    }
+
+    #[test]
+    fn sender_restore_never_reenables_a_newly_muted_track() {
+        // Manual synthetic source: no platform device, published sender or room.
+        let source = NativeAudioSource::new(AudioSourceOptions::default(), 48_000, 1, 100);
+        let track = LocalAudioTrack::create_audio_track("audio", RtcAudioSource::Native(source));
+        let sampled_before_completion = track.is_muted();
+        assert!(!sampled_before_completion);
+
+        // Force the exact old race order: a publish observed unmuted,
+        // user muted before completion can restore the sender.
+        track.mute();
+        assert!(track.reconcile_enabled());
+        assert!(track.is_muted() && !track.is_enabled());
+
+        // A requested unmuted sender temporarily disabled during setup
+        // must still be restored normally.
+        track.unmute();
+        track.disable();
+        assert!(!track.reconcile_enabled());
+        assert!(!track.is_muted() && track.is_enabled());
+
+        track.mute();
+        track.enable(); // simulate previously stale restoration
+        track.mute();
+        assert!(track.is_muted() && !track.is_enabled());
     }
 }

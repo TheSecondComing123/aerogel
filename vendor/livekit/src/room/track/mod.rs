@@ -181,6 +181,9 @@ struct TrackInfo {
 pub(super) struct TrackInner {
     info: RwLock<TrackInfo>,
     rtc_track: MediaStreamTrack,
+    // Serialize local sender restoration with desired mute changes. Never
+    // hold the info or transition lock while invoking SDK event handlers.
+    mute_transition: Mutex<()>,
     events: Mutex<TrackEvents>,
 }
 
@@ -202,25 +205,27 @@ pub(super) fn new_inner(
             audio_features: Vec::new(),
         }),
         rtc_track,
+        mute_transition: Mutex::new(()),
         events: Default::default(),
     }
 }
 
 /// This is only called for local tracks
 pub(super) fn set_muted(inner: &Arc<TrackInner>, track: &Track, muted: bool) {
-    let info = inner.info.read();
-    if info.muted == muted {
+    let transition = inner.mute_transition.lock();
+    let was_muted = inner.info.read().muted;
+    if was_muted == muted {
+        // A repeated local mute must repair an inconsistent physical state
+        // (e.g. a sender enabled by an older SDK restore), not silently return.
+        // Preserve remote subscription enable/disable semantics.
+        if muted && !track.is_remote() && inner.rtc_track.enabled() {
+            inner.rtc_track.set_enabled(false);
+        }
         return;
     }
-    drop(info);
-
-    if muted {
-        inner.rtc_track.set_enabled(false);
-    } else {
-        inner.rtc_track.set_enabled(true);
-    }
-
+    inner.rtc_track.set_enabled(!muted);
     inner.info.write().muted = muted;
+    drop(transition);
 
     if muted {
         if let Some(on_mute) = inner.events.lock().muted.as_ref() {
@@ -229,6 +234,17 @@ pub(super) fn set_muted(inner: &Arc<TrackInner>, track: &Track, muted: bool) {
     } else if let Some(on_unmute) = inner.events.lock().unmuted.as_ref() {
         on_unmute(track.clone());
     }
+}
+
+/// Restore the sender after publication using the latest local mute intent.
+/// No value sampled earlier in AddTrack or an async publish may re-enable a
+/// newly muted sender. Returns the reconciled state for metadata notification
+/// only; the returned snapshot must not itself mutate the RTC track.
+pub(super) fn reconcile_enabled(inner: &Arc<TrackInner>) -> bool {
+    let _transition = inner.mute_transition.lock();
+    let muted = inner.info.read().muted;
+    inner.rtc_track.set_enabled(!muted);
+    muted
 }
 
 pub(super) fn update_info(inner: &Arc<TrackInner>, _track: &Track, new_info: proto::TrackInfo) {
