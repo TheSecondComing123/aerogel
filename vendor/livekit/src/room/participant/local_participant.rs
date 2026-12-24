@@ -80,6 +80,14 @@ pub(crate) fn prepare_publish(
         ..Default::default()
     };
 
+    // Nobody decodes both channels unless they are told there are two.
+    if let LocalTrack::Audio(audio) = track {
+        if audio.rtc_source().num_channels() == 2 {
+            req.stereo = true;
+            req.audio_features.push(proto::AudioTrackFeature::TfStereo as i32);
+        }
+    }
+
     if options.preconnect_buffer {
         req.audio_features.push(proto::AudioTrackFeature::TfPreconnectBuffer as i32);
     }
