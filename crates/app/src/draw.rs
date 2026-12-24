@@ -111,6 +111,11 @@ impl Drawing {
         self.ours(on).next().is_some()
     }
 
+    /// What stays on `on`'s screen, and may be kept.
+    pub fn taped(&self, on: &Option<String>) -> Vec<Line> {
+        self.lines.iter().filter(|line| line.look.keep && line.taped && line.on == *on).cloned().collect()
+    }
+
     /// Something stays on our screen.
     pub fn marked(&self) -> bool {
         self.lines.iter().any(|line| line.look.keep && line.on.is_none())
@@ -118,20 +123,27 @@ impl Drawing {
 }
 
 #[derive(Clone)]
-struct Line {
+pub struct Line {
     /// Unique among those of `by`.
     id: u64,
     /// Who drew it. None is us.
     by: Option<String>,
     /// Whose screen it is on. None is ours.
     on: Option<String>,
-    look: Look,
-    points: Vec<(f32, f32)>,
+    pub look: Look,
+    pub points: Vec<(f32, f32)>,
     /// When it last grew.
     at: Instant,
+    /// All of it came while we recorded.
+    taped: bool,
 }
 
 impl Line {
+    #[cfg(test)]
+    pub fn new(look: Look, points: Vec<(f32, f32)>) -> Self {
+        Self { id: 0, by: None, on: None, look, points, at: Instant::now(), taped: true }
+    }
+
     fn opacity(&self, now: Instant) -> f32 {
         if self.look.keep {
             return 1.;
@@ -140,7 +152,7 @@ impl Line {
         1. - (over.as_secs_f32() / FADES.as_secs_f32()).min(1.)
     }
 
-    fn width(&self) -> f32 {
+    pub fn width(&self) -> f32 {
         match (self.look.tool, self.look.thick) {
             (Tool::Marker, false) => 14.,
             (Tool::Marker, true) => 24.,
@@ -173,7 +185,14 @@ impl Line {
                         ..Default::default()
                     };
                     let mut path = PathBuilder::default().with_style(PathStyle::Stroke(options));
-                    trace(self.look.tool, &points, width, &mut path);
+                    for step in trace(self.look.tool, &points, width) {
+                        match step {
+                            Step::Move(to) => path.move_to(to),
+                            Step::Line(to) => path.line_to(to),
+                            Step::Curve(to, by) => path.curve_to(to, by),
+                            Step::Close => path.close(),
+                        }
+                    }
                     if let Ok(path) = path.build() {
                         window.paint_path(path, *color);
                     }
@@ -183,32 +202,34 @@ impl Line {
     }
 }
 
+#[derive(Clone, Copy)]
+pub enum Step {
+    Move(Point<Pixels>),
+    Line(Point<Pixels>),
+    /// To the first, bent towards the second.
+    Curve(Point<Pixels>, Point<Pixels>),
+    Close,
+}
+
 /// `points` are two at least.
-fn trace(tool: Tool, points: &[Point<Pixels>], width: f32, path: &mut PathBuilder) {
+pub fn trace(tool: Tool, points: &[Point<Pixels>], width: f32) -> Vec<Step> {
+    use Step::{Close, Curve, Line, Move};
     let (first, last) = (points[0], points[points.len() - 1]);
-    path.move_to(first);
+    let mut path = vec![Move(first)];
     match tool {
         Tool::Pen | Tool::Marker => {
-            for pair in points[1..].windows(2) {
-                path.curve_to(pair[0] + (pair[1] - pair[0]) * 0.5, pair[0]);
-            }
-            path.line_to(last);
+            path.extend(points[1..].windows(2).map(|pair| Curve(pair[0] + (pair[1] - pair[0]) * 0.5, pair[0])));
+            path.push(Line(last));
         }
         Tool::Arrow => {
-            path.line_to(last);
+            path.push(Line(last));
             if let Some([one, two]) = head(first, last, width) {
-                path.move_to(one);
-                path.line_to(last);
-                path.line_to(two);
+                path.extend([Move(one), Line(last), Line(two)]);
             }
         }
-        Tool::Box => {
-            path.line_to(point(last.x, first.y));
-            path.line_to(last);
-            path.line_to(point(first.x, last.y));
-            path.close();
-        }
+        Tool::Box => path.extend([Line(point(last.x, first.y)), Line(last), Line(point(first.x, last.y)), Close]),
     }
+    path
 }
 
 /// Where the two ends of an arrow's head are.
@@ -225,6 +246,8 @@ impl Stage {
     /// Someone's line got longer, or ours did.
     pub fn drawn(&mut self, mark: call::Mark, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
+        let taped = self.taping_into().is_some();
+        let page = mark.look.keep.then(|| mark.on.clone());
         let lines = &mut self.drawing.lines;
         let known = lines.iter().position(|line| line.id == mark.line && line.by == mark.by);
         if mark.first {
@@ -238,10 +261,11 @@ impl Stage {
             if lines.len() >= MOST {
                 lines.remove(lines.iter().position(|line| !line.look.keep).unwrap_or(0));
             }
-            lines.push(Line { id: mark.line, by: mark.by, on: mark.on, look: mark.look, points: mark.points, at: now });
+            lines.push(Line { id: mark.line, by: mark.by, on: mark.on, look: mark.look, points: mark.points, at: now, taped });
         } else if let Some(i) = known {
             let line = &mut lines[i];
             line.points.extend(mark.points);
+            line.taped &= taped;
             line.at = now;
             if line.look.tool.is_shape() && line.points.len() > 2 {
                 line.points.drain(1..line.points.len() - 1);
@@ -251,6 +275,9 @@ impl Stage {
             self.drawing.fading = Some(self.fade_lines(cx));
         }
         self.cover(cx);
+        if let Some(on) = page {
+            self.keep_page(&on, cx);
+        }
     }
 
     fn fade_lines(&self, cx: &mut Context<Self>) -> Task<()> {
@@ -278,6 +305,7 @@ impl Stage {
     /// Takes away what was drawn on our screen.
     pub fn wipe(&mut self, cx: &mut Context<Self>) {
         self.drawing.lines.retain(|line| line.on.is_some());
+        self.turn_page(&None);
         self.cover(cx);
     }
 
@@ -291,6 +319,11 @@ impl Stage {
                     Cut::All => false,
                 }
         });
+        match (cut, self.drawing.taped(&on).is_empty()) {
+            // It would show on the next page.
+            (Cut::Mine | Cut::All, true) => self.turn_page(&on),
+            _ => self.keep_page(&on, cx),
+        }
         self.cover(cx);
         cx.notify();
     }

@@ -1,6 +1,7 @@
 //! What people say, as text. Each Mac writes down only its own microphone (words.swift) and sends
 //! the phrases, so words can't land in the wrong mouth. They are shown with whoever said them, and
-//! the last two minutes can be read again. Nothing of it is ever in a file.
+//! the last two minutes can be read again. None of it is in a file, unless everyone said yes to a
+//! recording with the captions.
 use std::collections::VecDeque;
 use std::ffi::{CStr, CString, c_char};
 use std::sync::Mutex;
@@ -147,6 +148,12 @@ pub struct Words {
     past: VecDeque<Past>,
     /// Who talks: since when, and when last.
     runs: Vec<(String, Instant, Instant)>,
+}
+
+/// About how long it took to say, and how long ago that may have been.
+pub fn spoken(phrase: &Phrase) -> (Duration, Duration) {
+    let ago = if phrase.late { 20. } else { LATE as f32 };
+    (Duration::from_secs_f32(A_WORD * phrase.text.split_whitespace().count() as f32), Duration::from_secs_f32(ago))
 }
 
 fn long(phrase: &Phrase) -> Duration {
@@ -310,6 +317,7 @@ impl Stage {
                 let Some(phrase) = self.cutter.hear(&text, done, late, now) else { return };
                 if self.scribing {
                     self.call.tell(phrase.clone());
+                    self.tape_words(None, &phrase);
                     let me = self.me.clone();
                     self.words.add(&me, phrase, false, now);
                 }
@@ -324,7 +332,9 @@ impl Stage {
         // A word or two said under someone else is not for the picture.
         let short = phrase.text.split_whitespace().count() <= 2;
         let under = short && self.tiles.iter().any(|tile| tile.id != id && !tile.mic_off && tile.voice >= TALKING);
-        self.words.add(&who.clone(), phrase.clone(), !phrase.late && !under, now);
+        let who = who.clone();
+        self.tape_words(Some(&who.name), &phrase);
+        self.words.add(&who, phrase.clone(), !phrase.late && !under, now);
     }
 
     /// Its words, to wrap where they are put. Those the Mac was unsure of are faded.

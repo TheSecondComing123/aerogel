@@ -40,6 +40,7 @@ mod math;
 mod menu;
 mod motion;
 mod notes;
+mod page;
 mod picker;
 mod recent;
 mod record;
@@ -87,6 +88,9 @@ mod icon {
     pub const MORE: &[u8] = include_bytes!("../icons/dots-three-bold.svg");
     pub const CHAT: &[u8] = include_bytes!("../icons/chat-duotone.svg");
     pub const SHARE: &[u8] = include_bytes!("../icons/monitor-arrow-up-duotone.svg");
+    pub const FOLDER: &[u8] = include_bytes!("../icons/folder-open-duotone.svg");
+    pub const FILM: &[u8] = include_bytes!("../icons/file-video-duotone.svg");
+    pub const CAPTIONS: &[u8] = include_bytes!("../icons/closed-captioning-duotone.svg");
     pub const RECORD: &[u8] = include_bytes!("../icons/record-duotone.svg");
     pub const SPEAKER: &[u8] = include_bytes!("../icons/speaker-high-duotone.svg");
     pub const SPEAKER_OFF: &[u8] = include_bytes!("../icons/speaker-slash-duotone.svg");
@@ -251,6 +255,8 @@ struct Stage {
     asking_share: bool,
     share_loud: bool,
     tape: record::Tape,
+    /// A recording that was cut short, until we have been told.
+    cut: Option<std::path::PathBuf>,
     /// Our own tile.
     me: Tile,
     /// The tiles as last drawn.
@@ -407,7 +413,11 @@ impl Stage {
             this.notes.take().into_iter().for_each(notes::Notes::save);
             let call = this.call.clone();
             call.leave();
-            async move { call.ended().await }
+            let folder = this.tape.folder.take();
+            async move {
+                call.ended().await;
+                folder.inspect(folder::Folder::settle);
+            }
         })
         .detach();
 
@@ -526,6 +536,7 @@ impl Stage {
             asking_share: false,
             share_loud: false,
             tape: Default::default(),
+            cut: None,
             me: Tile {
                 name: "you".into(),
                 ..Default::default()
@@ -729,6 +740,8 @@ impl Stage {
         self.connected = None;
         self.company.clear();
         self.showed.clear();
+        self.tape.done.clear();
+        self.tape.exported = None;
         self.listen(events, cx);
         cx.notify();
     }
@@ -826,6 +839,7 @@ impl Stage {
                 if let Some(i) = self.shares.iter().position(|t| t.track.as_ref() == Some(&track)) {
                     let mut share = self.shares.remove(i);
                     self.drawing.forget_screen(&share.id);
+                    self.turn_page(&Some(share.id.clone()));
                     if let Some(motion) = &mut share.motion {
                         motion.leave();
                     }
@@ -883,7 +897,7 @@ impl Stage {
                 }
             }
             call::Event::Recording(rec) => self.taped(rec, cx),
-            call::Event::Recorded { ms, trouble } => eprintln!("recorded {ms} ms, {trouble:?}"),
+            call::Event::Recorded { ms, trouble } => self.recorded(ms, trouble),
             call::Event::ShareSound(on) => self.share_heard = on,
             call::Event::Show(who) => self.show = who,
             call::Event::Queue(queue) => {
@@ -931,6 +945,9 @@ impl Stage {
                     let name = tile.map_or("someone".into(), |tile| SharedString::from(tile.name.clone()));
                     (id, name, tile.map_or(0, |tile| tile.tint))
                 });
+                if let Some((folder, at, _)) = self.taping_into() {
+                    folder.message(from.as_ref().map(|(_, name, _)| name.as_ref()), &text, at);
+                }
                 self.chat.add(from, text, false, &self.theme, cx);
                 self.stir(cx);
             }
@@ -2177,25 +2194,32 @@ impl Stage {
                 Some("rejoin"),
             ),
         };
+        let kept = self.kept_box(cx);
+        let boxed = kept.is_some();
+        let low = window.viewport_size().height < px(theme.text * 43.);
         let words = div()
+            .id("what now")
             .max_w(px(330.))
+            .max_h_full()
+            .overflow_y_scroll()
             .text_size(px(theme.text + 2.))
             .flex()
             .flex_col()
             .child(div().text_size(px(theme.title())).line_height(px(theme.title() * 1.2)).font_weight(FontWeight(theme.light)).child(title))
             .child(div().mt(px(10.)).text_color(theme.quiet).child(detail))
-            .children(self.lasted.map(|_| self.after()))
+            .children(self.lasted.filter(|_| !(boxed && low)).map(|_| self.after()))
+            .children(kept)
             .child(
                 div()
-                    .mt(px(26.))
+                    .mt(px(if boxed { 18. } else { 26. }))
                     .flex()
                     .gap(px(8.))
                     .children(again.map(|word| {
-                        self.big_button("again", Some(icon::AGAIN), word, true)
+                        self.big_button("again", Some(icon::AGAIN), word, !boxed)
                             .on_click(cx.listener(|this, _, _, cx| this.rejoin(cx)))
                     }))
                     .child(
-                        self.big_button("home", Some(icon::HOME), "home", again.is_none())
+                        self.big_button("home", Some(icon::HOME), "home", again.is_none() && !boxed)
                             .on_click(cx.listener(|this, _, window, cx| this.go_home(window, cx))),
                     ),
             );
@@ -2644,6 +2668,7 @@ fn main() {
                         stage.set_writing(kept.words, cx);
                         stage.style = kept.style;
                         stage.tape.keep = call::Keep { chat: !kept.film_no_chat, words: kept.film_words, drawings: !kept.film_no_drawings };
+                        stage.cut = folder::cut_short();
                         stage.drawing = drawing;
                         if let Some(width) = kept.chat {
                             stage.chat.width = px(width);

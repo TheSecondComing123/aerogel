@@ -1,5 +1,6 @@
 //! Calls that come back: a link with a name and maybe a time, and what happened there. All of it
 //! is only on this Mac.
+use std::path::PathBuf;
 use std::time::UNIX_EPOCH;
 
 use gpui::{Context, Div, Entity, FontWeight, IntoElement, Point, PromptButton, PromptLevel, Rgba, Window, div, prelude::*, px};
@@ -42,6 +43,9 @@ struct Past {
     /// In ms since 1970, when it was over.
     at: u64,
     minutes: u64,
+    /// What was recorded of it.
+    #[serde(default)]
+    folder: Option<PathBuf>,
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -107,8 +111,8 @@ impl Space {
         }
     }
 
-    fn over(&mut self, at: u64, minutes: u64) {
-        self.past.insert(0, Past { at, minutes });
+    fn over(&mut self, at: u64, minutes: u64, folder: Option<PathBuf>) {
+        self.past.insert(0, Past { at, minutes, folder });
         self.past.truncate(PAST);
     }
 }
@@ -131,7 +135,8 @@ impl Stage {
     pub fn space_over(&mut self) {
         if let (Some(i), Some(time)) = (self.at_space(), self.lasted) {
             let now = UNIX_EPOCH.elapsed().unwrap().as_millis() as u64;
-            self.spaces[i].over(now, time.as_secs().div_ceil(60));
+            let folder = self.tape.done.last().map(|folder| folder.path.clone());
+            self.spaces[i].over(now, time.as_secs().div_ceil(60), folder);
             save(&self.spaces);
         }
     }
@@ -288,15 +293,16 @@ impl Stage {
         let start = self.big_button("start", Some(icon::CAMERA), if here { "join" } else { "start" }, true).on_click(
             cx.listener(move |this, _, window, cx| this.wait_at(link.clone(), true, window, cx)),
         );
-        let past = space.past.iter().map(|past| {
+        let past: Vec<_> = space.past.iter().map(|past| {
             let date = calendar::local(past.at).0;
             div()
                 .py(px(3.))
                 .flex()
-                .justify_between()
-                .child(calendar::date_words(date))
+                .gap(px(14.))
+                .child(div().flex_1().child(calendar::date_words(date)))
+                .children(past.folder.as_ref().and_then(|path| self.past_folder(path, cx)))
                 .child(div().text_color(theme.quiet).child(calendar::minutes_words(past.minutes)))
-        });
+        }).collect();
         let when = space.when.as_ref().map_or_else(|| "whenever you start it".into(), When::words);
         let page = div()
             .w(px(560.))
@@ -351,6 +357,8 @@ impl Stage {
             .child(
                 part("on this mac").child(
                     side()
+                        // The rows stand off each other, but not off the line.
+                        .when(!past.is_empty(), |side| side.mt(px(-3.)))
                         .children(past)
                         .when(space.past.is_empty(), |side| side.child("the calls you have here show up as a list."))
                         .child(
@@ -442,7 +450,7 @@ mod tests {
         space.waits = true;
         assert!(space.link().room.starts_with('w') && Link::read(&space.link().web()).is_some());
         for minutes in 0..12 {
-            space.over(1, minutes);
+            space.over(1, minutes, None);
         }
         assert_eq!((space.past.len(), space.past[0].minutes), (PAST, 11));
         let plain = Space::new("chess", "call.example.com");

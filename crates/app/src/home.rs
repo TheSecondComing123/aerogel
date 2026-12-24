@@ -90,6 +90,7 @@ impl Stage {
             )
             .child(div().mt(px(20.)).flex().gap(px(8.)).text_size(px(theme.text + 2.)).child(start).child(paste))
             .children(self.trouble.map(|trouble| div().mt(px(8.)).text_color(theme.leave).child(trouble)))
+            .children(self.cut_note(cx))
             .child(ours.mt(px(28.)))
             .child(
                 div()

@@ -15,7 +15,7 @@ The world's fastest and lightest video call platform. Open it and you're in: no 
 - Raise a hand, and everyone sees who was first; it goes down once you've had your turn. Or react: a thumb, a heart, a laugh
 - Put a call in your calendar. The event holds the whole link, so whoever can see it can join
 - Chat that lasts as long as the call, with LaTeX
-- What people say as text, next to whoever said it. Each Mac writes down only its own microphone, without sending the sound anywhere, and only if you turn it on. The last two minutes can be read again; nothing is saved (in the app, on macOS 26 and Apple silicon; guests in a browser can read along)
+- What people say as text, next to whoever said it. Each Mac writes down only its own microphone, without sending the sound anywhere, and only if you turn it on. The last two minutes can be read again; nothing is saved, unless everyone says yes to a recording that keeps it (in the app, on macOS 26 and Apple silicon; guests in a browser can read along)
 - When someone is waiting at your link, they show at the edge of your screen
 - Whoever starts a call can lock it and remove people
 - Four color themes to pick from, or bring your own: colors live in a config file, reloaded the moment you save

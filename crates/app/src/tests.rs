@@ -1569,6 +1569,33 @@ fn recording_asks_and_the_call_makes_room(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_recorded_call_ends_with_its_folder(cx: &mut TestAppContext) {
+    use call::{At, Event, Reason, State};
+    for recorded in [true, false] {
+        let mut cx = cx.clone();
+        let (stage, cx) = call(false, &mut cx);
+        happens(Event::Us("us".into()), &stage, cx);
+        if recorded {
+            stage.update(cx, |stage, _| stage.tape.folder = Some(crate::folder::Folder::new("Piano lessons", Default::default())));
+            happens(rec("us", At::On, &["us", "ana"]), &stage, cx);
+            happens(Event::Recorded { ms: 5000, trouble: None }, &stage, cx);
+        }
+        happens(Event::State(State::Ended(Reason::HungUp)), &stage, cx);
+        place("home", cx);
+        assert_eq!(place_of("kept", cx).is_some(), recorded);
+        if recorded {
+            cx.simulate_resize(size(px(720.), px(480.)));
+            stage.update(cx, |stage, _| stage.theme = theme::Style { text: Some(15.), ..Default::default() }.theme());
+            for button in ["open folder", "export", "delete", "again", "home"] {
+                place(button, cx);
+                let at = cx.debug_bounds(button).unwrap();
+                assert!(at.top() >= px(36.) && at.right() <= px(720.) && at.bottom() <= px(480.), "{button} {at:?}");
+            }
+        }
+    }
+}
+
+#[gpui::test]
 fn whoever_records_sees_who_it_waits_for(cx: &mut TestAppContext) {
     use call::{At, Event};
     let (stage, cx) = call(false, cx);

@@ -1,11 +1,12 @@
 //! Recording the call: asking everyone, being asked, and what says that it goes on. Who said yes
 //! and when it runs is up to `call`.
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use call::{At, Keep, Rec};
 use gpui::{Anchor, Context, Div, FontWeight, IntoElement, Pixels, Point, Rgba, Stateful, Task, Window, anchored, deferred, div, prelude::*, px, rgb};
 
-use crate::folder::{self, Folder};
+use crate::folder::Folder;
 use crate::motion::Fade;
 use crate::theme::Edge;
 use crate::{FADE_IN, Look, Stage, ended, icon, recent, tools};
@@ -34,7 +35,14 @@ pub struct Tape {
     clock: Option<Task<()>>,
     /// How much of the question shows.
     pub slide: Fade,
+    /// Where the one that is asked for or runs goes.
     pub folder: Option<Folder>,
+    /// Those of the last call that are over.
+    pub done: Vec<Folder>,
+    /// How saving a copy of one went.
+    pub exported: Option<&'static str>,
+    /// Saves what is drawn on a screen, once nobody draws for a moment.
+    pub pages: HashMap<Option<String>, Task<()>>,
 }
 
 impl Default for Tape {
@@ -50,6 +58,9 @@ impl Default for Tape {
             clock: None,
             slide: Fade::still(0.),
             folder: None,
+            done: Vec::new(),
+            exported: None,
+            pages: HashMap::new(),
         }
     }
 }
@@ -57,14 +68,18 @@ impl Default for Tape {
 impl Tape {
     /// The call is.
     pub fn over(&mut self) {
-        *self = Self { keep: self.keep, folder: self.folder.take(), ..Self::default() };
+        *self = Self { keep: self.keep, done: std::mem::take(&mut self.done), ..Self::default() };
     }
 
     /// How much is recorded.
     pub fn time(&self) -> Duration {
-        let Some(rec) = &self.rec else { return Duration::ZERO };
-        let more = if rec.at == At::On { self.since.elapsed() } else { Duration::ZERO };
-        Duration::from_millis(rec.ms) + more
+        let ms = self.rec.as_ref().map_or(0, |rec| rec.ms);
+        Duration::from_millis(ms) + self.running().unwrap_or_default()
+    }
+
+    /// How long it has gone on for without a pause.
+    fn running(&self) -> Option<Duration> {
+        self.rec.as_ref().filter(|rec| rec.at == At::On).map(|_| self.since.elapsed())
     }
 }
 
@@ -130,6 +145,8 @@ impl Stage {
             (Some(old), None) => {
                 self.tape.clock = None;
                 self.tape.open = false;
+                // It never became one.
+                self.tape.folder.take().inspect(Folder::settle);
                 if self.ours(old) && !self.tape.stopped && self.failed.is_none() {
                     self.failed = Some(match old.at {
                         At::Asking => "someone said no, so it isn't recorded",
@@ -178,11 +195,37 @@ impl Stage {
     fn start_recording(&mut self, cx: &mut Context<Self>) {
         self.tape.picking = false;
         self.failed = None;
-        let folder = Folder::new(self.at_space().map_or("call", |i| &self.spaces[i].name));
-        let (path, film) = (folder.path.clone(), folder.film());
+        let folder = Folder::new(self.at_space().map_or("call", |i| &self.spaces[i].name), self.tape.keep);
+        self.call.record(self.tape.keep, folder.place());
         self.tape.folder = Some(folder);
-        self.call.record(self.tape.keep, move || folder::make(&path).map(|_| film));
         cx.notify();
+    }
+
+    /// Our recording is over, and its file closed.
+    pub fn recorded(&mut self, ms: u64, trouble: Option<String>) {
+        if let Some(e) = &trouble {
+            eprintln!("record: {e}");
+            self.failed = Some("your mac couldn't write any more of the recording, so it stopped");
+        }
+        if let Some(mut folder) = self.tape.folder.take() {
+            folder.finish(ms, trouble.is_some());
+            self.tape.done.push(folder);
+        }
+    }
+
+    /// Where things go that are kept with the picture, if we record right now: how far it is, and
+    /// for how long it has gone on.
+    pub fn taping_into(&mut self) -> Option<(&mut Folder, Duration, Duration)> {
+        let rec = self.tape.rec.as_ref()?;
+        let (at, running) = (self.tape.time(), self.tape.running()?);
+        let folder = if self.ours(rec) { self.tape.folder.as_mut() } else { None };
+        Some((folder?, at, running))
+    }
+
+    pub fn tape_words(&mut self, who: Option<&str>, phrase: &call::Phrase) {
+        if let Some((folder, at, running)) = self.taping_into() {
+            folder.phrase(who, phrase, at, running);
+        }
     }
 
     fn stop_recording(&mut self, cx: &mut Context<Self>) {
@@ -246,6 +289,9 @@ impl Stage {
                     .child(div().text_color(theme.quiet).child("also keep"))
                     .child(self.check("keep chat", keep.chat, "the chat", |this, on, _, _| this.tape.keep.chat = on, cx))
                     .child(self.check("keep words", keep.words, "the captions", |this, on, _, _| this.tape.keep.words = on, cx))
+                    .when(keep.words, |panel| {
+                        panel.child(div().ml(px(26.)).mb(px(4.)).text_color(theme.quiet).child("of those who have their mac write down what they say."))
+                    })
                     .child(self.check("keep drawings", keep.drawings, "what people draw", |this, on, _, _| this.tape.keep.drawings = on, cx)),
             )
             .child(self.main_act("ask", "ask everyone").mt(px(10.)).text_center().on_click(cx.listener(|this, _, _, cx| this.start_recording(cx))));
