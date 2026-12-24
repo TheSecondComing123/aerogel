@@ -7,8 +7,8 @@
 	import Sunset from './Sunset.svelte';
 </script>
 
-<h1>the world's fastest and lightest video call platform.</h1>
-<p class="big">aerogel is for video calls with people you know. start one, send the link, and they're in.</p>
+<h1>video calls, without the weight.</h1>
+<p class="big">a little mac app for video calls. start one, send the link, and they're in. nothing for your guests to install.</p>
 <div class="acts">
 	<a class="btn" href="/new"><Icon svg={camera} />start a call</a>
 	<a class="btn line" href={DOWNLOAD}><Icon svg={down} />download for mac</a>
@@ -27,13 +27,13 @@
 		display: flex;
 		flex-direction: column;
 		padding-top: 72px;
-		background: var(--you);
 	}
 
 	h1 {
 		position: relative;
 		z-index: 2;
 		max-width: 9.2em;
+		text-wrap: balance;
 		margin-top: clamp(18px, 9svh, 82px);
 		font-size: clamp(38px, 5.2vw, 76px);
 		font-weight: 600;
@@ -44,7 +44,7 @@
 	.big {
 		position: relative;
 		z-index: 2;
-		max-width: 22em;
+		max-width: 24em;
 		margin-top: 1.4em;
 	}
 
@@ -70,6 +70,16 @@
 
 	.rise:active :global(svg) {
 		transform: scale(1.03, 0.97);
+	}
+
+	@media (max-height: 649px) and (min-width: 761px) {
+		:global(.pg.hero) {
+			--bh: min(87svh, 54vw);
+		}
+
+		h1 {
+			margin-top: 20px;
+		}
 	}
 
 	@media (max-width: 760px) {

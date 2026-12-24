@@ -9,12 +9,13 @@
 	const COLORS = ['you', 'priya', 'ben', 'ana'];
 	/** Whoever the link was sent to. */
 	let more = $state<{ id: number; s: number }[]>([]);
-	let sent = 0;
+	let sent = $state(0);
 	let cast: HTMLElement;
 
 	/** Every time it is sent, one more block. */
 	async function send() {
 		more.push({ id: sent++, s: +(0.5 + Math.random() * (all.tall ? 0.15 : 0.4)).toFixed(2) });
+		if (more.length > 6) more.shift();
 		await tick();
 		// The first to come make room for the last.
 		while (cast.scrollWidth > cast.clientWidth && more.length > 1) {
@@ -26,8 +27,9 @@
 
 <h2>they tap a link. they're in.</h2>
 <p class="big">ana starts a call and sends the link. ben and priya tap it, and the call opens right in their browser. no account, nothing to install. their cameras are off, so they show up as blocks.</p>
-<div class="copy"><Icon svg={chain} /><span>your call</span><button onclick={send}>send to a friend</button></div>
-<div class="cast" bind:this={cast}>
+<div class="copy"><Icon svg={chain} /><span>your call</span><button onclick={send}>send a demo link</button></div>
+<div class={['cast', { more: more.length > 0 }]} bind:this={cast}>
+	<span class="hidden" role="status">{sent ? `${sent} demo ${sent === 1 ? 'link' : 'links'} sent` : ''}</span>
 	<Person who="ana" hat follow say="call?" pop s={0.95} />
 	<Person who="ben" follow say="i'm in." pop wait s={0.66} />
 	<Person who="priya" follow say="me too." pop wait s={0.8} />
@@ -35,9 +37,6 @@
 </div>
 
 <style>
-	:global(.pg.link) {
-		background: var(--coral);
-	}
 
 	.copy {
 		display: flex;
@@ -79,7 +78,11 @@
 			gap: 0;
 		}
 
-		.cast > :global(* + *) {
+		.cast.more {
+			--u: 27vw;
+		}
+
+		.cast > :global(.who + .who) {
 			margin-left: -4vw;
 		}
 	}

@@ -33,7 +33,7 @@
 	// svelte-ignore state_referenced_locally (its line is in the script, and stays)
 	const line = say ? page.lines++ : -1;
 	const said = $derived(page.heard > line);
-	const talking = $derived(!!say && page.now === line);
+	const talking = $derived(!!say && page.live && page.now === line);
 	let el: HTMLElement;
 	/** Where it was made to look. */
 	let turned = $state.raw([0, 0]);
@@ -52,7 +52,7 @@
 		turned = [x / far, y / far];
 	});
 	$effect(() => {
-		if (!all.aim || !follow || !page.live || talking) return;
+		if (!follow || !page.live || talking || all.calm || !all.aim) return;
 		const box = el.querySelector('svg')!.getBoundingClientRect();
 		const k = box.width / 680;
 		const [x, y] = [all.aim[0] - box.x - 270 * k, all.aim[1] - box.y - 265 * k];

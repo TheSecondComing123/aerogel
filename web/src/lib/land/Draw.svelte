@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onDestroy } from 'svelte';
 	import Game from './Game.svelte';
 	import { book, leaf } from './pages.svelte.ts';
 	import Person from './Person.svelte';
@@ -10,28 +11,58 @@
 	/** The one being drawn. */
 	let line: Line | undefined;
 	let count = 0;
+	let pointer: number | undefined;
+	const fades = new Map<number, ReturnType<typeof setTimeout>>();
 	let canvas: HTMLElement;
 
 	/** Where on the shared screen the pointer is, which is cut to fit. */
 	function at(e: PointerEvent) {
 		const box = canvas.getBoundingClientRect();
 		const k = Math.max(box.width / 1600, box.height / 1000);
-		return `${(e.clientX - box.x - box.width / 2) / k + 800},${(e.clientY - box.y - box.height / 2) / k + 500} `;
+		return `${((e.clientX - box.x - box.width / 2) / k + 800).toFixed(1)},${((e.clientY - box.y - box.height / 2) / k + 500).toFixed(1)} `;
 	}
 
 	function down(e: PointerEvent) {
+		if (pointer !== undefined || e.button !== 0 || !e.isPrimary) return;
+		pointer = e.pointerId;
+		// A very long visit or gesture can't grow a path or the number of paths forever.
+		if (lines.length >= 12) forget(lines[0].id);
 		lines.push({ id: count++, points: at(e) + at(e), done: false });
 		line = lines.at(-1);
-		canvas.setPointerCapture(e.pointerId);
+		canvas.setPointerCapture(pointer);
 	}
 
-	function up() {
+	function move(e: PointerEvent) {
+		if (line && pointer === e.pointerId && line.points.length < 24_000) line.points += at(e);
+	}
+
+	function forget(id: number) {
+		clearTimeout(fades.get(id));
+		fades.delete(id);
+		lines = lines.filter((drawn) => drawn.id !== id);
+	}
+
+	function up(e: PointerEvent) {
+		if (pointer !== e.pointerId) return;
+		pointer = undefined;
 		const drawn = line;
 		line = undefined;
 		if (!drawn || all.calm) return;
 		drawn.done = true;
-		setTimeout(() => lines.splice(lines.indexOf(drawn), 1), 3600);
+		fades.set(drawn.id, setTimeout(() => forget(drawn.id), 3600));
 	}
+
+	function clear() {
+		for (const fade of fades.values()) clearTimeout(fade);
+		fades.clear();
+		lines = [];
+		line = undefined;
+		if (pointer !== undefined && canvas.hasPointerCapture(pointer)) canvas.releasePointerCapture(pointer);
+		pointer = undefined;
+	}
+	onDestroy(() => {
+		for (const fade of fades.values()) clearTimeout(fade);
+	});
 </script>
 
 <!-- A thick marker in the color of whoever holds it. Theirs draw themselves, ours follows the hand. -->
@@ -41,9 +72,10 @@
 	role="img"
 	aria-label="a shared screen with a game on it. ben and ana have drawn on it with markers, and so can you."
 	onpointerdown={down}
-	onpointermove={(e) => line && (line.points += at(e))}
+	onpointermove={move}
 	onpointerup={up}
 	onpointercancel={up}
+	onlostpointercapture={up}
 >
 	<Game cam={0.62} />
 	<svg class={['ink', { live: page.live }]} viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
@@ -63,6 +95,7 @@
 <div class="side">
 	<h2>just circle it.</h2>
 	<p class="big">when someone shows their screen, everyone can draw right on it. no more “up a bit, no, left.” the marks fade by themselves. go on, draw on this one.</p>
+	<button class="erase" disabled={!lines.length} onclick={clear}>clear your marks</button>
 	<div class="cast">
 		<Person who="ben" say="people quit here." look={[-1, -0.6]} pop s={0.7} i={0} right />
 		<Person who="ana" hat say="they jump too early." look={[-1, -0.4]} pop s={1.2} i={1} right />
@@ -75,7 +108,6 @@
 		grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
 		gap: 0 clamp(28px, 4vw, 64px);
 		padding-bottom: 0;
-		background: var(--priya);
 	}
 
 	.canvas {
@@ -86,7 +118,7 @@
 		margin: 0 0 var(--x) calc(var(--x) * -1);
 		border-radius: 0 5px 5px 0;
 		cursor: crosshair;
-		touch-action: pan-y;
+		touch-action: none;
 	}
 
 	.ink {
@@ -144,6 +176,15 @@
 		transition: opacity 0.5s 3s;
 	}
 
+	.erase {
+		align-self: flex-start;
+		min-height: 44px;
+		margin-top: 10px;
+		padding: 8px 0;
+		text-decoration: underline;
+		text-underline-offset: 4px;
+	}
+
 	.side {
 		display: flex;
 		flex-direction: column;
@@ -164,6 +205,10 @@
 		:global(.pg.draw) {
 			display: flex;
 			flex-direction: column;
+		}
+
+		.erase {
+			order: 1;
 		}
 
 		.canvas {

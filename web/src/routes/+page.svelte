@@ -27,17 +27,18 @@
 	});
 </script>
 
-<svelte:head><title>aerogel: the world's fastest and lightest video call platform</title></svelte:head>
+<svelte:head><title>aerogel: video calls, without the weight</title></svelte:head>
 
 <div class={['land', { js: book.ready }]} style={colors}>
+	<a class="skip" href="#main">skip to the page</a>
 	<Nav />
-	<main>
+	<main id="main" tabindex="-1">
 		<Page class="hero" at="top"><Hero /></Page>
-		<Page class="scene link" at="guests"><Guests /></Page>
-		<Page class="meet" at="meetings" night><Meet /></Page>
-		<Page class="scene name"><Name /></Page>
-		<Page class="draw" at="drawing"><Draw /></Page>
-		<Page class="pile-up" at="size"><Pile /></Page>
+		<Page class="scene link" at="guests" surface="coral"><Guests /></Page>
+		<Page class="meet" at="meetings" surface="dark" night><Meet /></Page>
+		<Page class="scene name" surface="ana"><Name /></Page>
+		<Page class="draw" at="drawing" surface="priya"><Draw /></Page>
+		<Page class="pile-up" at="size" surface="paper"><Pile /></Page>
 		<Page class="scene private" at="privacy">
 			<h2>nobody else can listen. not even us.</h2>
 			<p class="big">every call has to pass through a computer in the middle, called a server. ours can't see or hear your call. only the people in it can. and there's no account, so there's no profile of you.</p>
@@ -48,8 +49,8 @@
 				<Person who="ben" say="nope. it just passes the call along." look={[-0.9, 0.1]} pop s={0.8} i={2} right />
 			</div>
 		</Page>
-		<Page class="themes" at="themes" night><Themes /></Page>
-		<Page class="end" night><End /></Page>
+		<Page class="themes" at="themes" surface="base" night><Themes /></Page>
+		<Page class="end" surface="base" night><End /></Page>
 	</main>
 </div>
 
@@ -67,6 +68,21 @@
 			system-ui,
 			sans-serif;
 		-webkit-font-smoothing: antialiased;
+	}
+
+	.skip {
+		position: fixed;
+		z-index: 21;
+		top: 10px;
+		left: var(--x);
+		padding: 10px 16px;
+		background: var(--dark);
+		color: var(--ink);
+		transform: translateY(-150%);
+	}
+
+	.skip:focus {
+		transform: none;
 	}
 
 	.land :global(:focus-visible) {
@@ -200,9 +216,6 @@
 		padding-bottom: 0;
 	}
 
-	:global(.pg.private) {
-		background: var(--you);
-	}
 
 	:global(.pg.private) .cast {
 		--u: min(40svh, 24vw);
