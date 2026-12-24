@@ -2,6 +2,11 @@
 rtc:
   # Docker Desktop: advertise the host, not the container's internal IP.
   node_ip: 127.0.0.1
+  # The server picks the path to each caller, and by default holds off 1 s (0.5 s once it has the
+  # caller's address from signalling) in case a nearer one turns up. There is none from here to a
+  # home router, and the caller's first picture waited that long. A relayed path still waits 2 s.
+  prflx_acceptance_min_wait: 1ms
+  srflx_acceptance_min_wait: 1ms
 room:
   # H.264 only: it is the codec VideoToolbox decodes into CVPixelBuffer, the zero-copy path.
   enabled_codecs:

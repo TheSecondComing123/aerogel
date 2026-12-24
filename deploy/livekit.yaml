@@ -6,6 +6,9 @@ rtc:
   use_external_ip: true
   udp_port: 7882
   tcp_port: 7881
+  # As in dev/livekit.yaml: no second's wait before the path to a caller is settled.
+  prflx_acceptance_min_wait: 1ms
+  srflx_acceptance_min_wait: 1ms
 room:
   # Kept a minute after the last one leaves, and its lock with it.
   empty_timeout: 60
