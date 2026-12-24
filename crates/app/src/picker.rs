@@ -80,6 +80,7 @@ impl Stage {
             mic: join.mic_device,
             camera: join.camera_device,
             speaker: join.speaker_device,
+            original: join.original,
             stay: !self.folds,
             quiet: !self.chimes,
             chat: Some(self.chat.width.into()),
@@ -295,6 +296,7 @@ impl Stage {
                         section.child(div().px(px(8.)).pt(px(3.)).text_color(theme.quiet).child(name))
                     })
                     .child(self.section(*kind, choices, cx))
+                    .when(*kind == Kind::Mic, |section| section.child(self.sound(cx)))
             }))
             .when(effects, |list| {
                 let background = self
@@ -309,6 +311,38 @@ impl Stage {
                     }));
                 list.child(div().mt(px(4.)).pt(px(4.)).border_t_1().border_color(line).child(background))
             })
+    }
+
+    /// How others hear this microphone.
+    fn sound(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = &self.theme;
+        let ways = [
+            ("voice", "clears up noise and echo. best for talking."),
+            ("original sound", "nothing is changed, so a piano sounds like one. use headphones."),
+        ];
+        div()
+            .mt(px(4.))
+            .pt(px(4.))
+            .border_t_1()
+            .border_color(Rgba { a: 0.14, ..theme.ink })
+            .child(div().px(px(8.)).pt(px(3.)).text_color(theme.quiet).child("how you sound"))
+            .children(ways.into_iter().enumerate().map(|(i, (name, about))| {
+                let original = i == 1;
+                self.choice(name)
+                    .debug_selector(|| name.into())
+                    .items_start()
+                    .child(div().size(px(theme.text)).mt(px(3.)).when(self.join.original == original, |mark| {
+                        mark.child(icon(icon::CHECK, theme.text, theme.ink))
+                    }))
+                    .child(div().w(px(theme.text * 17.)).child(name).child(div().text_color(theme.quiet).child(about)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.join.original = original;
+                        this.call.set_original(original);
+                        this.picker = None;
+                        this.keep();
+                        cx.notify();
+                    }))
+            }))
     }
 
     pub fn choice(&self, id: impl Into<ElementId>) -> Stateful<Div> {

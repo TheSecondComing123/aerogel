@@ -2478,6 +2478,7 @@ fn main() {
         mic_device: kept.mic,
         speaker_device: kept.speaker,
         camera_device: kept.camera,
+        original: kept.original,
     };
     join.idle = join.entry.is_none();
     let theme = Theme::load(&Theme::path(), &kept.style).unwrap_or_else(|e| {

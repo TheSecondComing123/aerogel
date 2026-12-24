@@ -17,6 +17,7 @@ fn main() {
         mic_device: None,
         speaker_device: None,
         camera_device: None,
+        original: false,
     });
     if std::env::var_os("AEROGEL_LIST_DEVICES").is_some() {
         call.list_devices();

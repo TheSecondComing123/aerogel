@@ -29,18 +29,21 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
-use futures_util::StreamExt;
+use futures_util::{FutureExt, StreamExt};
 use livekit::data_stream::api::{SendTextOptions, StreamReader, TextStreamReader};
 use livekit::e2ee::key_provider::{KeyProvider, KeyProviderOptions};
 use livekit::e2ee::{E2eeOptions, EncryptionType};
 use livekit::webrtc::stats::RtcStats;
 
 use livekit::{PlatformAudio, PlayoutDeviceId, RecordingDeviceId};
+use livekit::options::audio::MUSIC_HIGH_QUALITY;
 use livekit::options::{TrackPublishOptions, VideoCodec, VideoEncoding};
 use livekit::prelude::*;
 use livekit::rtc_engine::EngineError;
 use livekit::webrtc::audio_stream::native::NativeAudioStream;
-use livekit::webrtc::audio_source::RtcAudioSource;
+use livekit::webrtc::audio_frame::AudioFrame;
+use livekit::webrtc::audio_source::native::NativeAudioSource;
+use livekit::webrtc::audio_source::{AudioSourceOptions, RtcAudioSource};
 use livekit::webrtc::audio_track::RtcAudioTrack;
 use livekit::webrtc::video_frame::BoxVideoFrame;
 use livekit::webrtc::video_source::native::NativeVideoSource;
@@ -191,6 +194,11 @@ impl Call {
         self.commands.send(Command::Mic(on)).ok();
     }
 
+    /// Sends the microphone as it is, for music, and not cleaned up for talking.
+    pub fn set_original(&self, on: bool) {
+        self.commands.send(Command::Original(on)).ok();
+    }
+
     /// Off also stops the camera itself, so its light goes out.
     pub fn set_camera(&self, on: bool) {
         self.commands.send(Command::Camera(on)).ok();
@@ -313,6 +321,7 @@ enum Command {
     Enter(Entry),
     Leave,
     Mic(bool),
+    Original(bool),
     Camera(bool),
     Device(DeviceCommand),
     Watch(String, View),
@@ -339,6 +348,19 @@ enum CameraOrder {
     Use(String),
 }
 
+/// What we listen to the microphone for ourselves.
+#[derive(Clone, Copy, PartialEq)]
+enum Ear {
+    Shut,
+    /// How loud it is.
+    Check,
+    /// To send it as it is.
+    Send,
+}
+
+/// And on which one, by its id.
+type Listen = (Ear, String);
+
 /// Which devices the call uses, each by `Choice::id` or `keep`. None is whatever fits best.
 struct Devices {
     audio: Option<PlatformAudio>,
@@ -346,16 +368,15 @@ struct Devices {
     speaker: Option<String>,
     camera: Option<String>,
     orders: std::sync::mpsc::Sender<CameraOrder>,
-    /// Which microphone to listen to before the call, if any: its id.
-    ear: std::sync::mpsc::Sender<Option<String>>,
-    heard: Option<String>,
+    ear: std::sync::mpsc::Sender<Listen>,
+    heard: Listen,
     tx: mpsc::UnboundedSender<Event>,
 }
 
 impl Devices {
-    fn hear(&mut self, on: bool) {
+    fn hear(&mut self, to: Ear) {
         let id = || find(&self.mics(), self.mic.as_deref()).unwrap_or("default").to_string();
-        let heard = on.then(id);
+        let heard = (to, if to == Ear::Shut { String::new() } else { id() });
         if heard != self.heard {
             self.heard = heard.clone();
             self.ear.send(heard).ok();
@@ -373,6 +394,7 @@ impl Devices {
             DeviceCommand::Mic(id) => {
                 self.mic = Some(id);
                 self.apply_mic();
+                self.hear(self.heard.0);
             }
             DeviceCommand::Speaker(id) => {
                 self.speaker = Some(id);
@@ -481,6 +503,8 @@ pub struct Join {
     /// Whether each starts on. The camera's light stays out until it does.
     pub mic: bool,
     pub camera: bool,
+    /// Sends the microphone as it is.
+    pub original: bool,
     /// A `Choice::id` or `keep`. None, or one that is gone, is whatever fits best.
     pub mic_device: Option<String>,
     pub speaker_device: Option<String>,
@@ -637,14 +661,16 @@ async fn run(
             "couldn't open your sound devices."
         })?),
     };
+    // Without a queue, which would only make it late.
+    let raw = NativeAudioSource::new(AudioSourceOptions::default(), ear::RATE, 1, 0);
     let mut devices = Devices {
         audio: audio.clone(),
         mic: join.mic_device.take(),
         speaker: join.speaker_device.take(),
         camera: join.camera_device.take(),
         orders: camera_orders,
-        ear: hear_before(tx.clone()),
-        heard: None,
+        ear: ears(raw.clone(), tx.clone()),
+        heard: (Ear::Shut, String::new()),
         tx: tx.clone(),
     };
     devices.apply_mic();
@@ -671,7 +697,8 @@ async fn run(
         if let Some(entry) = join.entry.take() {
             break entry;
         }
-        devices.hear(join.mic && *access.borrow() == Some(true));
+        let check = join.mic && *access.borrow() == Some(true);
+        devices.hear(if check { Ear::Check } else { Ear::Shut });
         tokio::select! {
             command = commands.recv() => if !early(command, &mut join, &mut devices, &web) {
                 return Ok(Reason::HungUp);
@@ -679,7 +706,7 @@ async fn run(
             Ok(()) = access.changed() => {}
         }
     };
-    devices.hear(false);
+    devices.hear(Ear::Shut);
     let started = Instant::now();
     let mut options = RoomOptions::default();
     options.dynacast = true;
@@ -766,14 +793,18 @@ async fn run(
         }
     });
 
-    let mic = audio.map(|audio| {
-        publish_mic(&room, audio.rtc_source(), access.clone(), join.mic, &tx)
-    });
-    #[cfg(feature = "fake-camera")]
-    let mic = mic.or_else(|| {
-        std::env::var_os("AEROGEL_FAKE_MIC")?;
-        Some(publish_mic(&room, fake_mic::start(), access, join.mic, &tx))
-    });
+    let mics = Mics { room: room.clone(), access, turn: Default::default(), tx: tx.clone() };
+    let source = |original| match &audio {
+        Some(_) if original => Some(RtcAudioSource::Native(raw.clone())),
+        Some(audio) => Some(audio.rtc_source()),
+        #[cfg(feature = "fake-camera")]
+        None if std::env::var_os("AEROGEL_FAKE_MIC").is_some() => Some(fake_mic::start()),
+        None => None,
+    };
+    if join.original {
+        devices.hear(Ear::Send);
+    }
+    let mut mic = source(join.original).map(|source| mics.publish(source, join.original, join.mic, None));
 
     // The SDK keeps trying for about 60 s; a call stuck that long is worse than an end.
     const GIVE_UP_AFTER: Duration = Duration::from_secs(30);
@@ -826,8 +857,16 @@ async fn run(
             command = commands.recv() => match command {
                 // Muting before the mic is published holds: it is then published muted.
                 Some(Command::Mic(on)) => {
-                    if let Some(mic) = &mic {
-                        if on { mic.unmute() } else { mic.mute() }
+                    if let Some(Mic { track, .. }) = &mic {
+                        if on { track.unmute() } else { track.mute() }
+                    }
+                    continue;
+                }
+                Some(Command::Original(on)) => {
+                    devices.hear(if on { Ear::Send } else { Ear::Shut });
+                    if let (Some(old), Some(source)) = (mic.take(), source(on)) {
+                        let talking = !old.track.is_muted();
+                        mic = Some(mics.publish(source, on, talking, Some(old)));
                     }
                     continue;
                 }
@@ -1056,6 +1095,7 @@ fn early(command: Option<Command>, join: &mut Join, devices: &mut Devices, web: 
             });
         }
         Some(Command::Mic(on)) => join.mic = on,
+        Some(Command::Original(on)) => join.original = on,
         Some(Command::Camera(on)) => {
             devices.orders.send(CameraOrder::On(on)).ok();
             join.camera = on;
@@ -1118,46 +1158,63 @@ fn publish_share(
     stop
 }
 
-/// Publishes the microphone once access is granted. The track is returned at once and can be
-/// muted before that.
-fn publish_mic(
-    room: &std::sync::Arc<Room>,
-    source: RtcAudioSource,
-    mut access: watch::Receiver<Option<bool>>,
-    on: bool,
-    tx: &mpsc::UnboundedSender<Event>,
-) -> LocalAudioTrack {
-    let room = room.clone();
-    let mic = LocalAudioTrack::create_audio_track("microphone", source);
-    if !on {
-        mic.mute();
+/// Our microphone in the call.
+struct Mic {
+    track: LocalAudioTrack,
+    task: AbortHandle,
+}
+
+#[derive(Clone)]
+struct Mics {
+    room: std::sync::Arc<Room>,
+    access: watch::Receiver<Option<bool>>,
+    /// One change at a time, or the first could come out last.
+    turn: std::sync::Arc<tokio::sync::Mutex<()>>,
+    tx: mpsc::UnboundedSender<Event>,
+}
+
+impl Mics {
+    /// Publishes a microphone once access is granted, and then takes the `old` one down. The track is
+    /// returned at once and can be muted before that.
+    fn publish(&self, source: RtcAudioSource, original: bool, on: bool, old: Option<Mic>) -> Mic {
+        let track = LocalAudioTrack::create_audio_track("microphone", source);
+        if !on {
+            track.mute();
+        }
+        let Self { room, mut access, turn, tx } = self.clone();
+        let mic = track.clone();
+        let task = tokio::spawn(async move {
+            if !access.wait_for(Option::is_some).await.is_ok_and(|granted| *granted == Some(true)) {
+                eprintln!("microphone access denied, not publishing audio");
+                return;
+            }
+            let turn = turn.lock().await;
+            let mut options = TrackPublishOptions { source: TrackSource::Microphone, ..Default::default() };
+            if original {
+                // The pauses in music are part of it.
+                options.dtx = false;
+                options.audio_encoding = Some(MUSIC_HIGH_QUALITY.encoding);
+            }
+            let us = room.local_participant();
+            if let Err(e) = us.publish_track(LocalTrack::Audio(mic.clone()), options).await {
+                eprintln!("publish microphone: {e}");
+                tx.send(Event::MicUnavailable).ok();
+                return;
+            }
+            if let Some(old) = old {
+                old.task.abort();
+                if let Err(e) = us.unpublish_track(&old.track.sid()).await {
+                    eprintln!("unpublish microphone: {e}");
+                }
+            }
+            drop(turn);
+            // Numbers only a test reads.
+            #[cfg(feature = "fake-camera")]
+            tokio::spawn(log_audio(room, mic.clone()));
+            hear_ourselves(mic, tx).await;
+        });
+        Mic { track, task: task.abort_handle() }
     }
-    let mic_track = mic.clone();
-    let tx = tx.clone();
-    tokio::spawn(async move {
-        if !access.wait_for(Option::is_some).await.is_ok_and(|granted| *granted == Some(true)) {
-            eprintln!("microphone access denied, not publishing audio");
-            return;
-        }
-        let options = TrackPublishOptions {
-            source: TrackSource::Microphone,
-            ..Default::default()
-        };
-        let published = room
-            .local_participant()
-            .publish_track(LocalTrack::Audio(mic_track.clone()), options)
-            .await;
-        if let Err(e) = published {
-            eprintln!("publish microphone: {e}");
-            tx.send(Event::MicUnavailable).ok();
-            return;
-        }
-        // Numbers only a test reads.
-        #[cfg(feature = "fake-camera")]
-        tokio::spawn(log_audio(room, mic_track.clone()));
-        hear_ourselves(mic_track, tx).await;
-    });
-    mic
 }
 
 /// Forwards media events and turns connection events into state machine input.
@@ -1379,28 +1436,43 @@ async fn listen(id: String, track: RtcAudioTrack, tx: mpsc::UnboundedSender<Even
     }
 }
 
-/// Says how loud our microphone is before there is a call. On its own thread: opening one takes a
-/// while.
-fn hear_before(tx: mpsc::UnboundedSender<Event>) -> std::sync::mpsc::Sender<Option<String>> {
-    let (orders, order) = std::sync::mpsc::channel::<Option<String>>();
+/// Listens to our microphone where libwebrtc doesn't, or not as it is. On its own thread: opening one
+/// takes a while.
+fn ears(source: NativeAudioSource, tx: mpsc::UnboundedSender<Event>) -> std::sync::mpsc::Sender<Listen> {
+    let (orders, order) = std::sync::mpsc::channel::<Listen>();
     std::thread::spawn(move || {
-        let mut ear = None;
+        let (mut to, mut open) = (Ear::Shut, None);
         loop {
-            let id = match order.recv_timeout(Duration::from_secs(1)) {
-                Ok(id) => id,
+            let (next, id) = match order.recv_timeout(Duration::from_secs(1)) {
+                Ok(order) => order,
                 // Unplugged: the system's takes over.
-                Err(RecvTimeoutError::Timeout) if ear.as_ref().is_some_and(ear::Ear::gone) => Some("default".into()),
+                Err(RecvTimeoutError::Timeout) if open.as_ref().is_some_and(ear::Ear::gone) => (to, "default".into()),
                 Err(RecvTimeoutError::Timeout) => continue,
                 Err(RecvTimeoutError::Disconnected) => return,
             };
-            ear = None;
-            tx.send(Event::OwnVoice { step: 0 }).ok();
-            let Some(id) = id else { continue };
-            let (tx, mut voice) = (tx.clone(), Voice::default());
+            drop(open.take());
+            if to == Ear::Check {
+                tx.send(Event::OwnVoice { step: 0 }).ok();
+            }
+            to = next;
             #[allow(unused_mut)]
-            let mut hear = move |samples: &[i16]| {
-                if let Some(step) = voice.hear(rms(samples), Duration::from_secs_f32(samples.len() as f32 / ear::RATE as f32)) {
-                    tx.send(Event::OwnVoice { step }).ok();
+            let mut hear: Box<dyn FnMut(&[i16]) + Send> = match to {
+                Ear::Shut => continue,
+                Ear::Check => {
+                    let (tx, mut voice) = (tx.clone(), Voice::default());
+                    Box::new(move |samples| {
+                        let length = Duration::from_secs_f32(samples.len() as f32 / ear::RATE as f32);
+                        if let Some(step) = voice.hear(rms(samples), length) {
+                            tx.send(Event::OwnVoice { step }).ok();
+                        }
+                    })
+                }
+                Ear::Send => {
+                    let (source, mut left) = (source.clone(), Vec::new());
+                    Box::new(move |samples| {
+                        left.extend_from_slice(samples);
+                        send_whole(&mut left, &source);
+                    })
                 }
             };
             #[cfg(feature = "fake-camera")]
@@ -1410,12 +1482,26 @@ fn hear_before(tx: mpsc::UnboundedSender<Event>) -> std::sync::mpsc::Sender<Opti
                 continue;
             }
             match ear::start(ear::uid(&id).as_deref(), hear) {
-                Ok(started) => ear = Some(started),
+                Ok(started) => open = Some(started),
                 Err(e) => eprintln!("ear: {e}"),
             }
         }
     });
     orders
+}
+
+/// Sends what fills whole frames of 10 ms, which is all libwebrtc takes, and leaves the rest.
+fn send_whole(samples: &mut Vec<i16>, source: &NativeAudioSource) {
+    const FRAME: usize = ear::RATE as usize / 100;
+    let whole = samples.len() / FRAME * FRAME;
+    for frame in samples[..whole].chunks(FRAME) {
+        let frame = AudioFrame { data: frame.into(), sample_rate: ear::RATE, num_channels: 1, samples_per_channel: FRAME as u32 };
+        // Done at once, as the source has no queue.
+        if let Some(Err(e)) = source.capture_frame(&frame).now_or_never() {
+            eprintln!("ear: {e}");
+        }
+    }
+    samples.drain(..whole);
 }
 
 /// Follows how loud our own microphone is, from the numbers libwebrtc keeps on what it sends.

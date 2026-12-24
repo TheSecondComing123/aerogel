@@ -26,6 +26,7 @@ fn door(cx: &mut TestAppContext) -> (Entity<Stage>, &mut VisualTestContext) {
         mic_device: None,
         speaker_device: None,
         camera_device: None,
+        original: false,
     };
     let (stage, cx) = cx.add_window_view(|window, cx| {
         let mut stage = Stage::new(join, Instant::now(), Theme::default(), cx);
@@ -947,6 +948,19 @@ fn the_door_checks_the_microphone_and_speaker(cx: &mut TestAppContext) {
     assert!(place_of("ring", cx).is_some() && place_of("allow mic", cx).is_none());
     happens(Event::MicUnavailable, &stage, cx);
     assert!(place_of("ring", cx).is_none() && place_of("allow mic", cx).is_some());
+}
+
+#[gpui::test]
+fn the_mic_menu_remembers_how_we_sound(cx: &mut TestAppContext) {
+    let (stage, cx) = call(false, cx);
+    for (id, original) in [("original sound", true), ("voice", false)] {
+        click("pick mic", cx);
+        happens(call::Event::Devices { mics: vec![], cameras: vec![], speakers: vec![] }, &stage, cx);
+        click(id, cx);
+        let kept = stage.read_with(cx, |stage, _| stage.kept());
+        assert_eq!(kept.original, original);
+        assert!(place_of(id, cx).is_none(), "closed again");
+    }
 }
 
 #[gpui::test]

@@ -8,6 +8,8 @@ pub struct Kept {
     pub mic: Option<String>,
     pub camera: Option<String>,
     pub speaker: Option<String>,
+    /// Send the microphone as it is.
+    pub original: bool,
     /// Don't fold the window into bubbles.
     pub stay: bool,
     /// No sound when someone comes in.
