@@ -57,7 +57,7 @@ async function share(page: Page) {
 		setInterval(() => {
 			paint.fillStyle = '#ccc';
 			paint.fillRect(0, 0, 1600, 500);
-			paint.fillStyle = '#333';
+			paint.fillStyle = document.body.dataset.shade ?? '#333';
 			paint.fillRect(800, 250, 800, 250);
 		}, 100);
 		navigator.mediaDevices.getDisplayMedia = async () => canvas.captureStream(5);
@@ -272,6 +272,38 @@ test('the buttons hold still', async () => {
 	await ana.locator('.note', { hasText: 'Ben is sharing' }).waitFor({ state: 'attached' });
 	assert.deepEqual(await places(), was);
 	await Promise.all([ana.context().close(), ben.context().close()]);
+});
+
+test('a paused share stays as it was', async () => {
+	const url = link();
+	const [ana, ben] = await Promise.all([join(url, 'Ana'), join(url, 'Ben')]);
+	await share(ben);
+	/** How light the lower right of the screen is, as Ana sees it. */
+	const shade = (page = ana) =>
+		page.locator('.over').evaluate((over) => {
+			const video = [...document.querySelectorAll('video')].find((video) => video.videoWidth > video.videoHeight * 3)!;
+			const paint = Object.assign(document.createElement('canvas'), { width: 100, height: 100 }).getContext('2d')!;
+			paint.drawImage(video, 0, 0, 100, 100);
+			return paint.getImageData(75, 75, 1, 1).data[0];
+		});
+	const shows = async (light: boolean, page = ana) => {
+		for (let i = 0; i < 100; i++) {
+			if (await shade(page).then((at) => at > 150 === light, () => false)) return;
+			await ana.waitForTimeout(100);
+		}
+		assert.fail(`never ${light ? 'light' : 'dark'}`);
+	};
+	await shows(false);
+	await click(ben, 'pause');
+	await ben.locator('.note', { hasText: 'paused' }).waitFor();
+	await ben.evaluate(() => (document.body.dataset.shade = '#fff'));
+	await ana.waitForTimeout(2000);
+	assert.ok((await shade()) < 100, 'the last picture stays');
+	const cleo = await join(url, 'Cleo');
+	await shows(false, cleo);
+	await click(ben, 'go on');
+	await Promise.all([shows(true), shows(true, cleo)]);
+	await Promise.all([ana, ben, cleo].map((page) => page.context().close()));
 });
 
 const tool = (page: Page, name: string) => page.getByRole('button', { name, exact: true });

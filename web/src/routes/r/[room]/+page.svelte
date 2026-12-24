@@ -4,6 +4,8 @@
 	import share from '@phosphor-icons/core/assets/duotone/monitor-arrow-up-duotone.svg?raw';
 	import mic from '@phosphor-icons/core/assets/duotone/microphone-duotone.svg?raw';
 	import micOff from '@phosphor-icons/core/assets/duotone/microphone-slash-duotone.svg?raw';
+	import pause from '@phosphor-icons/core/assets/duotone/pause-duotone.svg?raw';
+	import play from '@phosphor-icons/core/assets/duotone/play-duotone.svg?raw';
 	import leave from '@phosphor-icons/core/assets/duotone/phone-disconnect-duotone.svg?raw';
 	import camera from '@phosphor-icons/core/assets/duotone/video-camera-duotone.svg?raw';
 	import cameraOff from '@phosphor-icons/core/assets/duotone/video-camera-slash-duotone.svg?raw';
@@ -109,7 +111,9 @@
 		call?.failed ??
 			call?.mismatch ??
 			(call?.sharing
-				? "you're sharing"
+				? call.sharePaused
+					? 'paused. they still see the last picture'
+					: "you're sharing"
 				: call?.weak
 					? 'your connection is weak'
 					: call?.sharer
@@ -323,6 +327,12 @@
 				<button class="main" onclick={() => call.hear()}>turn on sound</button>
 			{/if}
 			{@render switches(call)}
+			{#if call.sharing}
+				<button class={{ on: call.sharePaused }} disabled={call.shareChanging} onclick={() => call.pauseShare()}>
+					<Icon svg={call.sharePaused ? play : pause} />
+					{call.sharePaused ? 'go on' : 'pause'}
+				</button>
+			{/if}
 			{#if call.canShare}
 				<button class={{ off: call.sharing }} disabled={call.shareChanging || (call.remoteSharing && !call.sharing)} onclick={() => call.toggleShare()}>
 					<Icon svg={share} />

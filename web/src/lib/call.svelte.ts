@@ -13,6 +13,7 @@ import type { Scene } from './Picture.svelte';
 import { pieces, type Piece } from './math.ts';
 import { add, end, type Line, read as readWords, split, sweep } from './words.ts';
 import { CHAT, WORDS, readText } from './wire.ts';
+import { still } from './still.ts';
 export { LONGEST } from './wire.ts';
 import E2EEWorker from 'livekit-client/e2ee-worker?worker';
 
@@ -187,6 +188,9 @@ export class Call {
 	/** We share our screen. */
 	sharing = $state(false);
 	shareChanging = $state(false);
+	/** Others keep the last picture of it. */
+	sharePaused = $state(false);
+	#still?: MediaStreamTrack;
 	#screenSid = $state<string>();
 	readonly remoteSharing = $derived(!!this.#screenSid);
 	/** Our screen, as we send it. */
@@ -506,6 +510,30 @@ export class Call {
 		} finally {
 			if (this.#room === room) this.shareChanging = false;
 		}
+	}
+
+	/** Leaves others with the last picture of our screen, until it goes on. */
+	async pauseShare() {
+		const track = this.#room?.localParticipant.getTrackPublication(kit.Track.Source.ScreenShare)?.track;
+		if (!track?.sender || this.shareChanging) return;
+		this.shareChanging = true;
+		try {
+			// Not pauseUpstream, which takes the screen away from everyone.
+			const picture = this.sharePaused ? undefined : await still(track.mediaStreamTrack);
+			await track.sender.replaceTrack(picture ?? track.mediaStreamTrack);
+			this.#goOn();
+			this.#still = picture;
+			this.sharePaused = !!picture;
+		} catch (e) {
+			console.error(e);
+		} finally {
+			this.shareChanging = false;
+		}
+	}
+
+	#goOn() {
+		this.#still?.stop();
+		this.sharePaused = false;
 	}
 
 	/** The screen on show, and whose it is. */
@@ -1014,6 +1042,7 @@ export class Call {
 			this.aloneClosed = false;
 		}
 		this.sharing = room.localParticipant.isScreenShareEnabled;
+		if (!this.sharing) this.#goOn();
 		this.screen = room.localParticipant.getTrackPublication(kit.Track.Source.ScreenShare)?.track;
 		this.talking = room.localParticipant.isSpeaking && this.micOn;
 		this.voice = loudness(room.localParticipant);
@@ -1088,6 +1117,7 @@ export class Call {
 		this.screen = undefined;
 		this.#screenSid = undefined;
 		this.shareChanging = false;
+		this.#goOn();
 		this.strokes = [];
 		this.keep = false;
 		this.#shared.clear();
