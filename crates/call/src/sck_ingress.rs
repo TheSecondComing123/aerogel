@@ -2,19 +2,24 @@
 #![allow(dead_code)]
 #[path = "sck_latest.rs"]
 mod latest;
+#[path = "sck_control.rs"]
+mod control;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::thread::JoinHandle;
 
+use block2::RcBlock;
 use dispatch2::{DispatchQueue, DispatchRetained};
+use livekit::options::{DegradationPreference, TrackPublishOptions, VideoCodec, VideoEncoding};
+use livekit::prelude::TrackSource;
 use livekit::webrtc::video_frame::{VideoBuffer, VideoFrame, VideoRotation, native::NativeBuffer};
 use livekit::webrtc::video_source::{VideoResolution, native::NativeVideoSource};
-use objc2::{AllocAnyThread, DefinedClass, define_class, msg_send};
+use objc2::{AllocAnyThread, DefinedClass, MainThreadMarker, define_class, msg_send};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2_core_foundation::CFRetained;
-use objc2_core_media::{CMSampleBuffer, CMTimeMake};
+use objc2_core_media::{CMSampleBuffer, CMTime};
 use objc2_core_video::{
     CVPixelBuffer, CVPixelBufferGetWidth, CVPixelBufferGetHeight, CVPixelBufferGetPixelFormatType,
     kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
@@ -27,12 +32,20 @@ use objc2_screen_capture_kit::{
 use tokio::sync::mpsc;
 
 use crate::camera::Picture;
-use latest::Latest;
+use latest::{Latest, Offer};
+use control::{Control, Action, Mode};
 
 #[derive(Default)]
 struct Stats {
     native: AtomicU64,
     forwarded: AtomicU64,
+    complete: AtomicU64,
+    idle: AtomicU64,
+    terminal: AtomicU64,
+    invalid: AtomicU64,
+    replaced: AtomicU64,
+    busy: AtomicU64,
+    rejected: AtomicU64,
 }
 
 /// One owner, one worker, no timers. Does not publish to a room or touch a device.
@@ -47,9 +60,12 @@ struct Ingress {
 impl Ingress {
     fn new(width: u32, height: u32) -> (Self, mpsc::UnboundedReceiver<NativeVideoSource>) {
         assert!(width > 0 && height > 0 && width % 2 == 0 && height % 2 == 0);
+        Self::with_runtime(width, height, tokio::runtime::Handle::current())
+    }
+
+    fn with_runtime(width: u32, height: u32, runtime: tokio::runtime::Handle) -> (Self, mpsc::UnboundedReceiver<NativeVideoSource>) {
         let frames = Arc::new(Latest::<Picture>::new());
         let stats = Arc::new(Stats::default());
-        let runtime = tokio::runtime::Handle::current();
         let (tx, rx) = mpsc::unbounded_channel();
         let (gate, counters) = (frames.clone(), stats.clone());
         let worker = std::thread::spawn(move || {
@@ -76,7 +92,12 @@ impl Ingress {
     }
 
     fn callback(&self, generation: u64) -> Retained<Output> {
-        let ivars = Callback { generation, frames: self.frames.clone(), width: self.width, height: self.height };
+        self.callback_events(generation, None)
+    }
+
+    fn callback_events(&self, generation: u64, events: Option<mpsc::UnboundedSender<NativeEvent>>) -> Retained<Output> {
+        let ivars = Callback { generation, frames: self.frames.clone(), stats: self.stats.clone(), events,
+            width: self.width, height: self.height };
         unsafe { msg_send![super(Output::alloc().set_ivars(ivars)), init] }
     }
 
@@ -94,18 +115,32 @@ impl Drop for Ingress {
 struct Callback {
     generation: u64,
     frames: Arc<Latest<Picture>>,
+    stats: Arc<Stats>,
+    events: Option<mpsc::UnboundedSender<NativeEvent>>,
     width: u32,
     height: u32,
 }
 
 impl Callback {
     fn receive(&self, image: CFRetained<CVPixelBuffer>) -> bool {
-        let valid = unsafe {
-            CVPixelBufferGetPixelFormatType(&image) == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
-                && CVPixelBufferGetWidth(&image) == self.width as usize
-                && CVPixelBufferGetHeight(&image) == self.height as usize
-        };
-        valid && self.frames.offer(self.generation, Picture(image))
+        let valid = CVPixelBufferGetPixelFormatType(&image) == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+            && CVPixelBufferGetWidth(&image) == self.width as usize
+            && CVPixelBufferGetHeight(&image) == self.height as usize;
+        if !valid { self.stats.invalid.fetch_add(1, Relaxed); return false; }
+        match self.frames.offer_detailed(self.generation, Picture(image)) {
+            Offer::Accepted { replaced } => {
+                if replaced { self.stats.replaced.fetch_add(1, Relaxed); }
+                true
+            }
+            Offer::Busy => { self.stats.busy.fetch_add(1, Relaxed); false }
+            Offer::Rejected => { self.stats.rejected.fetch_add(1, Relaxed); false }
+        }
+    }
+
+    fn end(&self) {
+        self.stats.terminal.fetch_add(1, Relaxed);
+        self.frames.request_stop();
+        if let Some(events) = &self.events { events.send(NativeEvent::Ended(self.generation)).ok(); }
     }
 }
 
@@ -135,13 +170,15 @@ define_class!(
             if kind != SCStreamOutputType::Screen || !unsafe { sample.is_valid() } { return; }
             match status(sample) {
                 Some(SCFrameStatus::Blank | SCFrameStatus::Suspended | SCFrameStatus::Stopped) => {
-                    self.ivars().frames.end(self.ivars().generation);
+                    self.ivars().end();
                 }
                 Some(SCFrameStatus::Complete) => {
+                    self.ivars().stats.complete.fetch_add(1, Relaxed);
                     if let Some(image) = unsafe { sample.image_buffer() } {
                         self.ivars().receive(image);
                     }
                 }
+                Some(SCFrameStatus::Idle) => { self.ivars().stats.idle.fetch_add(1, Relaxed); }
                 _ => {}
             }
         }
@@ -149,7 +186,7 @@ define_class!(
     unsafe impl SCStreamDelegate for Output {
         #[unsafe(method(stream:didStopWithError:))]
         fn ended(&self, _: &SCStream, _: &NSError) {
-            self.ivars().frames.end(self.ivars().generation);
+            self.ivars().end();
         }
     }
 );
@@ -162,18 +199,19 @@ struct Prepared {
     _queue: DispatchRetained<DispatchQueue>,
 }
 
-fn prepare(selected: &SCContentFilter, ingress: &Ingress, generation: u64, fps: i32) -> Result<Prepared, Retained<NSError>> {
-    assert!(fps == 15 || fps == 60);
+fn prepare(selected: &SCContentFilter, ingress: &Ingress, generation: u64, fps: i32,
+    events: Option<mpsc::UnboundedSender<NativeEvent>>) -> Result<Prepared, Retained<NSError>> {
+    assert!(matches!(fps, 30 | 60));
     unsafe {
         let config = SCStreamConfiguration::new();
         config.setWidth(ingress.width as usize);
         config.setHeight(ingress.height as usize);
-        config.setMinimumFrameInterval(CMTimeMake(1, fps));
+        config.setMinimumFrameInterval(CMTime::new(1, fps));
         config.setPixelFormat(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange);
         config.setQueueDepth(3);
         config.setShowsCursor(true);
         config.setCapturesAudio(false);
-        let output = ingress.callback(generation);
+        let output = ingress.callback_events(generation, events);
         let queue = DispatchQueue::new("dev.aerogel.sck.proof", None);
         let stream = SCStream::initWithFilter_configuration_delegate(
             SCStream::alloc(), selected, &config, Some(ProtocolObject::from_ref(&*output)),
@@ -182,6 +220,170 @@ fn prepare(selected: &SCContentFilter, ingress: &Ingress, generation: u64, fps: 
             ProtocolObject::from_ref(&*output), SCStreamOutputType::Screen, Some(&queue),
         )?;
         Ok(Prepared { stream, _output: output, _queue: queue })
+    }
+}
+
+fn publish_options(mode: Mode) -> TrackPublishOptions {
+    let (_, _, fps, bitrate) = mode.settings();
+    TrackPublishOptions {
+        source: TrackSource::Screenshare,
+        video_codec: VideoCodec::H264,
+        simulcast: false,
+        video_encoding: Some(VideoEncoding { max_bitrate: bitrate, max_framerate: fps as f64 }),
+        degradation_preference: Some(match mode {
+            Mode::Motion => DegradationPreference::MaintainFramerate,
+            Mode::Clarity => DegradationPreference::MaintainResolution,
+        }),
+        ..Default::default()
+    }
+}
+
+// Experimental main-thread session owner. The actual GPUI/call controller is
+// deliberately not connected. Host must deliver only the current system picker
+// result and must acknowledge actual publication/unpublication. No hidden start.
+#[derive(Debug)]
+enum NativeEvent { Started(u64, bool), Ended(u64), Stopped(u64, bool) }
+
+struct SelectedSession {
+    id: u64,
+    ingress: Ingress,
+    prepared: Prepared,
+    started: bool,
+    stopping: bool,
+}
+
+struct Prototype {
+    _main_thread: MainThreadMarker,
+    control: Control,
+    mode: Mode,
+    runtime: tokio::runtime::Handle,
+    events: mpsc::UnboundedSender<NativeEvent>,
+    session: Option<SelectedSession>,
+}
+
+impl Prototype {
+    fn new(main: MainThreadMarker, runtime: tokio::runtime::Handle, mode: Mode) -> (Self, mpsc::UnboundedReceiver<NativeEvent>) {
+        let (events, rx) = mpsc::unbounded_channel();
+        (Self { _main_thread: main, control: Control::new(), mode, runtime, events, session: None }, rx)
+    }
+
+    fn publish_options(&self) -> TrackPublishOptions { publish_options(self.mode) }
+
+    /// Owner presents the normal system picker only after this explicit action.
+    fn request(&mut self) -> Option<u64> { self.control.request() }
+
+    /// Only called from authorized, corresponding system picker selection.
+    /// Prepare attaches output but does not start. Cancellation remains possible.
+    fn selected(&mut self, id: u64, filter: &SCContentFilter) -> Result<mpsc::UnboundedReceiver<NativeVideoSource>, String> {
+        if !self.control.selected(id) { return Err("stale selection".into()); }
+        let (rect, pixel_scale) = unsafe { (filter.contentRect(), filter.pointPixelScale()) };
+        let Some((width,height)) = self.mode.fit(rect.size.width * pixel_scale as f64, rect.size.height * pixel_scale as f64) else {
+            self.control.cancelled(id);
+            return Err("invalid selected source geometry".into());
+        };
+        let (_, _, fps, _) = self.mode.settings();
+        let (ingress, rx) = Ingress::with_runtime(width, height, self.runtime.clone());
+        ingress.ask(id);
+        let prepared = match prepare(filter, &ingress, id, fps, Some(self.events.clone())) {
+            Ok(p) => p,
+            Err(e) => { self.control.cancelled(id); return Err(e.localizedDescription().to_string()); }
+        };
+        self.session = Some(SelectedSession { id, ingress, prepared, started: false, stopping: false });
+        Ok(rx)
+    }
+
+    fn cancel(&mut self, id: u64) {
+        if self.control.cancelled(id) { self.session.take(); }
+    }
+
+    /// Deliberately separate from selection. Stale/cancelled tokens cannot start.
+    fn start(&mut self, id: u64) -> bool {
+        let Some(session) = self.session.as_mut().filter(|s| s.id == id) else { return false };
+        if !self.control.start(id) { return false; }
+        session.started = true;
+        let events = self.events.clone();
+        let completion = RcBlock::new(move |error: *mut NSError| {
+            events.send(NativeEvent::Started(id, error.is_null())).ok();
+        });
+        unsafe { session.prepared.stream.startCaptureWithCompletionHandler(Some(&completion)); }
+        true
+    }
+
+    /// Host must check before starting asynchronous SDK publication. It must
+    /// pass the actual publish result even if Stop races with the publication.
+    /// Buffer the one received source until Started(id,true) is processed;
+    /// a first-frame callback can arrive before the start completion event.
+    fn source_ready(&mut self, id: u64) -> bool {
+        self.session.as_ref().is_some_and(|s| s.id == id && s.ingress.frames.active()) && self.control.source_ready(id)
+    }
+
+    fn stop(&mut self, id: u64) -> bool {
+        let actions = self.control.stop(id);
+        self.apply(id, actions)
+    }
+
+    /// Returns true iff the host must unpublish this generation's track.
+    fn published(&mut self, id: u64, success: bool) -> bool {
+        let actions = self.control.published(id, success);
+        self.apply(id, actions)
+    }
+
+    fn unpublished(&mut self, id: u64, success: bool) {
+        self.control.unpublished(id, success);
+        self.retire_if_idle();
+    }
+
+    fn on_native_event(&mut self, event: NativeEvent) -> bool {
+        match event {
+            NativeEvent::Ended(id) => self.stop(id),
+            NativeEvent::Started(id, success) => {
+                let actions = self.control.started(id, success);
+                self.apply(id, actions)
+            },
+            NativeEvent::Stopped(id, success) => {
+                self.control.capture_stopped(id, success);
+                self.retire_if_idle();
+                false
+            }
+        }
+    }
+
+    fn apply(&mut self, id: u64, actions: Vec<Action>) -> bool {
+        let mut unpublish = false;
+        if let Some(session) = self.session.as_mut().filter(|s| s.id == id) {
+            for action in actions {
+                match action {
+                    Action::Revoke => session.ingress.frames.request_stop(),
+                    Action::Unpublish => unpublish = true,
+                    Action::StopCapture => {
+                        if session.stopping { continue; }
+                        session.stopping = true;
+                        let events = self.events.clone();
+                        let completion = RcBlock::new(move |error: *mut NSError| {
+                            events.send(NativeEvent::Stopped(id, error.is_null())).ok();
+                        });
+                        unsafe { session.prepared.stream.stopCaptureWithCompletionHandler(Some(&completion)); }
+                    }
+                }
+            }
+        }
+        self.retire_if_idle();
+        unpublish
+    }
+
+    fn retire_if_idle(&mut self) {
+        if self.control.idle() { self.session.take(); }
+    }
+}
+
+impl Drop for SelectedSession {
+    fn drop(&mut self) {
+        self.ingress.frames.stop();
+        // Normal owner retains the SCStream/output/queue until stop completion.
+        // Best effort safety if the proof owner itself is dropped unexpectedly.
+        if self.started && !self.stopping {
+            unsafe { self.prepared.stream.stopCaptureWithCompletionHandler(None); }
+        }
     }
 }
 
@@ -217,6 +419,24 @@ mod tests {
             }
             assert_eq!(CVPixelBufferUnlockBaseAddress(&image, CVPixelBufferLockFlags::empty()), kCVReturnSuccess);
             image
+        }
+    }
+
+    #[test]
+    fn profile_encoding_matches_capture_policy() {
+        for (mode, fps, bitrate, degradation) in [
+            (Mode::Motion,60,8_000_000,DegradationPreference::MaintainFramerate),
+            (Mode::Clarity,30,5_000_000,DegradationPreference::MaintainResolution),
+        ] {
+            let (_,_,capture_fps,_) = mode.settings();
+            let options = publish_options(mode);
+            assert_eq!(capture_fps, fps);
+            assert!(matches!(capture_fps,30|60));
+            let encoding = options.video_encoding.unwrap();
+            assert_eq!(encoding.max_framerate, fps as f64);
+            assert_eq!(encoding.max_bitrate, bitrate);
+            assert_eq!(options.degradation_preference,Some(degradation));
+            assert!(!options.simulcast);
         }
     }
 

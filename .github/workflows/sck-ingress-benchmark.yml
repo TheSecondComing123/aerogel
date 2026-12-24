@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   synthetic-ingress:
-    if: github.head_ref == 'codex-sck-ingress-experiment' && github.event.pull_request.head.repo.full_name == github.repository
+    if: (github.head_ref == 'codex-sck-ingress-experiment' || github.head_ref == 'codex-sck-controller-experiment') && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: macos-15
     timeout-minutes: 25
     steps:

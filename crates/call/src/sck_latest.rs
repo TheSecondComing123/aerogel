@@ -1,6 +1,7 @@
 //! Isolated ScreenCaptureKit handoff proof. A one-frame mailbox, no polling.
 use crate::share_policy::{Admission, SourceStatus, Sources};
 use std::sync::{Condvar, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 struct State<T> {
     sources: Sources,
@@ -8,9 +9,13 @@ struct State<T> {
     closed: bool,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Offer { Accepted { replaced: bool }, Busy, Rejected }
+
 pub struct Latest<T> {
     inner: Mutex<State<T>>,
     wake: Condvar,
+    revoked: AtomicBool,
 }
 
 impl<T> Latest<T> {
@@ -18,6 +23,7 @@ impl<T> Latest<T> {
         Self {
             inner: Mutex::new(State { sources: Sources::new(), latest: None, closed: false }),
             wake: Condvar::new(),
+            revoked: AtomicBool::new(false),
         }
     }
 
@@ -33,13 +39,18 @@ impl<T> Latest<T> {
     /// Dropping this retained surface returns it to SCK instead of accumulating frames.
     /// true means a frame was admitted, not that WebRTC encoded or sent it.
     pub fn offer(&self, id: u64, frame: T) -> bool {
-        let Ok(mut s) = self.inner.try_lock() else { return false };
-        if s.closed || s.sources.frame(id) == Admission::Stale {
-            return false;
+        matches!(self.offer_detailed(id, frame), Offer::Accepted { .. })
+    }
+
+    pub fn offer_detailed(&self, id: u64, frame: T) -> Offer {
+        if self.revoked.load(Ordering::Acquire) { return Offer::Rejected; }
+        let Ok(mut s) = self.inner.try_lock() else { return Offer::Busy };
+        if self.revoked.load(Ordering::Acquire) || s.closed || s.sources.frame(id) == Admission::Stale {
+            return Offer::Rejected;
         }
-        s.latest = Some((id, frame));
+        let replaced = s.latest.replace((id, frame)).is_some();
         self.wake.notify_one();
-        true
+        Offer::Accepted { replaced }
     }
 
     /// Called exclusively by the publisher worker. Holding the gate until the
@@ -48,7 +59,7 @@ impl<T> Latest<T> {
     pub fn submit_next(&self, submit: impl FnOnce(u64, T)) -> bool {
         let mut s = self.inner.lock().unwrap();
         loop {
-            if s.closed { return false; }
+            if s.closed || self.revoked.load(Ordering::Acquire) { return false; }
             if let Some((id, frame)) = s.latest.take() {
                 if s.sources.status(id) == SourceStatus::Current {
                     submit(id, frame);
@@ -73,7 +84,18 @@ impl<T> Latest<T> {
         }
     }
 
+    /// Single-session native callback can revoke immediately without waiting
+    /// behind SDK submission. The owner must always follow with synchronous
+    /// stop to drain/release/wake (notify without mutex alone may miss waiter).
+    pub fn request_stop(&self) {
+        self.revoked.store(true, Ordering::Release);
+        self.wake.notify_all();
+    }
+
+    pub fn active(&self) -> bool { !self.revoked.load(Ordering::Acquire) }
+
     pub fn stop(&self) {
+        self.request_stop();
         let mut s = self.inner.lock().unwrap();
         s.sources.close();
         s.latest.take();
@@ -90,8 +112,8 @@ mod tests {
     #[test]
     fn coalesces_and_cancel_preserves_current() {
         let latest = Latest::new();
-        assert!(latest.offer(0, 1));
-        assert!(latest.offer(0, 2));
+        assert_eq!(latest.offer_detailed(0, 1), Offer::Accepted { replaced: false });
+        assert_eq!(latest.offer_detailed(0, 2), Offer::Accepted { replaced: true });
         latest.ask(1);
         latest.cancel(1);
         assert!(!latest.offer(1, 99));
@@ -142,7 +164,10 @@ mod tests {
             });
         });
         inside.recv().unwrap();
-        assert!(!latest.offer(0, 2)); // try_lock means callback does not block.
+        assert_eq!(latest.offer_detailed(0, 2), Offer::Busy); // try_lock means callback does not block.
+        latest.request_stop(); // revocation doesn't wait for SDK submission
+        assert!(!latest.active());
+        assert_eq!(latest.offer_detailed(0, 3), Offer::Rejected);
         let stop = latest.clone();
         let handle_stop = std::thread::spawn(move || stop.stop());
         done.send(()).unwrap();
