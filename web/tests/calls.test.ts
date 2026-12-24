@@ -862,7 +862,11 @@ async function playbackState(page: Page) {
 }
 
 test('a camera, microphone and speaker can be picked, before the call and in it', async () => {
-	const args = ['--mute-audio', '--use-fake-device-for-media-stream=device-count=3', '--use-fake-ui-for-media-stream'];
+	// Chromium's fake device 1 is a Y16 depth camera, unlike a normal color webcam.
+	// Its local preview moves but Chrome cannot H.264-encode its frames. Exercise
+	// three real color fixtures: I420 (0 and 3) and MJPEG (2), including recovery.
+	// https://chromium.googlesource.com/chromium/src/+/refs/tags/144.0.7553.0/media/capture/video/fake_video_capture_device_factory.cc
+	const args = ['--mute-audio', '--use-fake-device-for-media-stream=device-count=4', '--use-fake-ui-for-media-stream'];
 	const several = await chromium.launch({ channel: 'chrome', args });
 	let other: Page | undefined;
 	try {
@@ -899,9 +903,9 @@ test('a camera, microphone and speaker can be picked, before the call and in it'
 
 		await enter(page, 'Ana');
 		assert.match((await showing())[0], /device_0/);
-		await pick('camera', 'device_1');
-		await page.waitForFunction(() => /device_1/.test((document.querySelector('video') as any)?.srcObject?.getVideoTracks()[0].label));
-		await picked('camera', 'device_1');
+		await pick('camera', 'device_3');
+		await page.waitForFunction(() => /device_3/.test((document.querySelector('video') as any)?.srcObject?.getVideoTracks()[0].label));
+		await picked('camera', 'device_3');
 		await pick('microphone and speaker', 'Audio Input 2');
 		await picked('microphone and speaker', 'Audio Input 2');
 		if (process.env.SHOTS) {
@@ -919,11 +923,11 @@ test('a camera, microphone and speaker can be picked, before the call and in it'
 		await page.waitForFunction((id) => JSON.parse(localStorage.devices).audioinput === id, second);
 		// Still picked after a reload.
 		await enter(page, 'Ana');
-		assert.match((await showing())[0], /device_1/);
+		assert.match((await showing())[0], /device_3/);
 		await picked('microphone and speaker', 'Audio Input 2');
 		await page.keyboard.press('Enter');
 		await page.locator('.bar').waitFor();
-		// Ben only receives Ana's picture. Give him his own browser, not Ana's three fake
+		// Ben only receives Ana's picture. Give him his own browser, not Ana's four fake
 		// devices and saved preferences; Chrome may issue different device IDs per page.
 		const watcher = await browser.newContext({ viewport: { width: 1100, height: 700 }, permissions: ['camera', 'microphone'] });
 		await watcher.addInitScript(tracePeers);
@@ -987,9 +991,9 @@ test('a camera, microphone and speaker can be picked, before the call and in it'
 		// Taken by another program: ours comes back.
 		await page.evaluate(async () => {
 			const all = await navigator.mediaDevices.enumerateDevices();
-			Reflect.set(window, 'busy', all.find((d) => d.label.includes('device_1'))!.deviceId);
+			Reflect.set(window, 'busy', all.find((d) => d.label.includes('device_3'))!.deviceId);
 		});
-		await pick('camera', 'device_1');
+		await pick('camera', 'device_3');
 		await page.locator('.note', { hasText: "couldn't use that camera" }).waitFor();
 		await picked('camera', 'device_0');
 		await again();
