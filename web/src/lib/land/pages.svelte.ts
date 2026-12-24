@@ -84,6 +84,7 @@ export class Book {
 		phone.addEventListener('change', fit, quiet);
 		motion.addEventListener('change', () => {
 			this.calm = motion.matches;
+			clearTimeout(wait);
 			if (this.calm) {
 				this.aim = undefined;
 				pages.forEach((p) => p.finish());
@@ -92,7 +93,7 @@ export class Book {
 
 		// One layout pass after scrolling or resizing. Earlier sticky pages can intersect the
 		// viewport but still be covered by a later one; don't animate those or give the menu
-		// their color. Native scrolling, including anchors and keyboard, stays in charge.
+		// their color.
 		let pending = 0;
 		const measure = () => {
 			pending = 0;
@@ -134,6 +135,48 @@ export class Book {
 			else later();
 		}, quiet);
 
+		// A page holds still for a bit of scrolling. Past that, a turn that was started gets
+		// finished, the way it was going.
+		let was = scrollY;
+		let way = 1;
+		let home = 0;
+		let finger = false;
+		let wait: ReturnType<typeof setTimeout>;
+		const settle = () => {
+			const at = pages.map((p) => p.start.offsetTop);
+			const i = at.findLastIndex((top) => top <= scrollY + 1);
+			const end = (at[i + 1] ?? Infinity) - innerHeight;
+			if (scrollY > end + 0.5) scrollTo({ top: way > 0 ? at[i + 1] : end, behavior: 'smooth' });
+			else if (i !== home) {
+				home = i;
+				// Rest in the middle of the hold, so the page is as steady going back as going on.
+				if (end < Infinity && pages[i].el.offsetHeight <= innerHeight + 1) scrollTo({ top: (at[i] + end) / 2, behavior: 'instant' });
+			}
+		};
+		// A mouse wheel stops and starts between its clicks, so wait until nothing has moved for a
+		// moment. Snapping in CSS, or on `scrollend`, turns the page in the middle of a wheel's roll.
+		const rest = () => {
+			clearTimeout(wait);
+			if (!this.calm && !finger) wait = setTimeout(settle, 150);
+		};
+		const touch = (down: boolean) => () => {
+			finger = down;
+			rest();
+		};
+		addEventListener(
+			'scroll',
+			() => {
+				way = Math.sign(scrollY - was) || way;
+				was = scrollY;
+				rest();
+			},
+			quiet
+		);
+		addEventListener('wheel', rest, quiet);
+		addEventListener('touchstart', touch(true), quiet);
+		addEventListener('touchend', touch(false), quiet);
+		addEventListener('touchcancel', touch(false), quiet);
+
 		// Pointer-following blocks share one update per painted frame, never a touch event.
 		let point: [number, number] | undefined;
 		let moving = 0;
@@ -164,7 +207,9 @@ export class Book {
 			});
 			if (covered || top < 72) {
 				const p = pages[i];
-				scrollTo({ top: p.start.offsetTop + top - p.el.getBoundingClientRect().top - 96, behavior: 'instant' });
+				// No further than the page holds, or it would turn away again.
+				const end = (pages[i + 1]?.start.offsetTop ?? Infinity) - innerHeight;
+				scrollTo({ top: Math.min(end, p.start.offsetTop + top - p.el.getBoundingClientRect().top - 96), behavior: 'instant' });
 			}
 		}, quiet);
 
@@ -189,6 +234,7 @@ export class Book {
 			sizes.disconnect();
 			cancelAnimationFrame(pending);
 			cancelAnimationFrame(moving);
+			clearTimeout(wait);
 			clearTimeout(wink);
 			clearTimeout(shut);
 			eyes?.classList.remove('blink');
