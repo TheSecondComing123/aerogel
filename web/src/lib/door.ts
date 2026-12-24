@@ -4,7 +4,17 @@ export type Door = {
 	removed: string[];
 	/** Who was in the call when it was locked. Only they can come back while it is. */
 	inside: string[];
+	/** What the host said about waiting to be let in, which wins over the room's name. */
+	waits?: boolean;
+	/** Who was let in, or was there when waiting was turned on. */
+	admitted: string[];
+	/** Another number whenever the queue changes, so the host looks. */
+	knocks: number;
 };
+
+/** Whether people wait to be let in. A call can say so before it exists only by its name, and no
+ * other room starts with a w. */
+export const waits = (room: string, door: Door) => door.waits ?? room.startsWith('w');
 
 /** What someone about to join is told. */
 export function crowd({ here, full }: { here: number; full: boolean }) {
@@ -18,8 +28,15 @@ const list = (value: unknown) => (Array.isArray(value) ? value : []);
 export function readDoor(metadata?: string): Door {
 	try {
 		const door = JSON.parse(metadata || '{}');
-		return { locked: door.locked === true, removed: list(door.removed), inside: list(door.inside) };
+		return {
+			locked: door.locked === true,
+			removed: list(door.removed),
+			inside: list(door.inside),
+			...(typeof door.waits === 'boolean' && { waits: door.waits }),
+			admitted: list(door.admitted),
+			knocks: Number(door.knocks) || 0
+		};
 	} catch {
-		return { locked: false, removed: [], inside: [] };
+		return { locked: false, removed: [], inside: [], admitted: [], knocks: 0 };
 	}
 }

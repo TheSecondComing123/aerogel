@@ -1,10 +1,16 @@
 // The call server lets anyone in who has a token, and a token works for ten minutes, whatever
-// happened since. So a call that is locked, or that someone was removed from, is looked after here.
-import { readDoor } from './door.ts';
+// happened since. So a call that is locked, that someone was removed from, or where people wait to
+// be let in, is looked after here.
+import { type Door, readDoor, waits } from './door.ts';
 import { due, starter } from './entry.ts';
 import { doorOf, rooms } from './livekit.ts';
+import { turnOf } from './queue.ts';
 
 const EVERY = 1000;
+/** The first one in has a token before there is a call. */
+const ARRIVES = 30_000;
+
+export const needed = (room: string, door: Door) => door.locked || door.removed.length > 0 || waits(room, door);
 
 /** Changes still being made, by room. One at a time, or the later would undo the earlier. */
 const busy = new Map<string, Promise<unknown>>();
@@ -31,12 +37,15 @@ export async function guard(room: string) {
 		try {
 			on = await inTurn(room, async () => {
 				const door = await doorOf(room);
-				if (!door || !(door.locked || door.removed.length)) return false;
+				if (!door) return waits(room, readDoor()) && Date.now() - seen < ARRIVES;
+				if (!needed(room, door)) return false;
 				const here = await rooms.listParticipants(room);
 				if (here.some(starter)) seen = Date.now();
-				const { out, stuck } = due(door, here, Date.now() - seen);
+				const { out, stuck } = due(room, door, here, Date.now() - seen);
 				await Promise.all(out.map((id) => rooms.removeParticipant(room, id).catch((e) => console.error(e))));
-				if (stuck) await rooms.updateRoomMetadata(room, JSON.stringify({ ...door, locked: false }));
+				const knocks = turnOf(room);
+				if (stuck || (waits(room, door) && knocks !== door.knocks))
+					await rooms.updateRoomMetadata(room, JSON.stringify({ ...door, locked: door.locked && !stuck, knocks }));
 				return true;
 			});
 		} catch (e) {
@@ -55,8 +64,7 @@ export async function recoverGuards() {
 	for (;;) {
 		try {
 			for (const room of await rooms.listRooms()) {
-				const door = readDoor(room.metadata);
-				if (door.locked || door.removed.length) void guard(room.name);
+				if (needed(room.name, readDoor(room.metadata))) void guard(room.name);
 			}
 			return;
 		} catch (e) {

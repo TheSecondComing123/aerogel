@@ -1,5 +1,6 @@
 import { error, json } from '@sveltejs/kit';
-import { guard } from '#lib/guard.ts';
+import { readDoor, waits } from '#lib/door.ts';
+import { guard, needed } from '#lib/guard.ts';
 import { ROOM } from '#lib/link.ts';
 import { previewOf } from '#lib/livekit.ts';
 import type { RequestHandler } from './$types';
@@ -13,8 +14,11 @@ export const GET: RequestHandler = async ({ params }) => {
 	try {
 		const call = await previewOf(params.room);
 		// We may have started again since it was locked.
-		if (call?.door.locked || call?.door.removed.length) guard(params.room);
-		const told = { here: call?.here.length ?? 0, locked: !!call?.door.locked, full: !!call?.full };
+		const door = call?.door ?? readDoor();
+		if (needed(params.room, door)) void guard(params.room);
+		// Who waits learns nothing of who is inside.
+		if (waits(params.room, door)) return json({ here: 0, locked: door.locked, full: false, waits: true }, { headers: { 'cache-control': 'no-store' } });
+		const told = { here: call?.here.length ?? 0, locked: door.locked, full: !!call?.full };
 		return json(told, { headers: { 'cache-control': 'no-store' } });
 	} catch (e) {
 		console.error(e);

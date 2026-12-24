@@ -18,7 +18,8 @@ export async function callOf(room: string) {
 	// The count that comes with a room is some seconds old; a room can also end between RPCs.
 	try {
 		const here = (await rooms.listParticipants(room)).map((person) => person.identity);
-		return { door: readDoor(found.metadata), here, full: !!found.maxParticipants && here.length >= found.maxParticipants };
+		const most = found.maxParticipants;
+		return { door: readDoor(found.metadata), here, most, full: !!most && here.length >= most };
 	} catch (e) {
 		if (e instanceof ServerError && e.code === 'not_found') return;
 		throw e;

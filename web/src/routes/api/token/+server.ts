@@ -1,14 +1,21 @@
 import { LIVEKIT_API_KEY, LIVEKIT_API_SECRET, LIVEKIT_URL } from '$app/env/private';
 import { error, json } from '@sveltejs/kit';
 import { AccessToken, TokenVerifier, TrackSource } from 'livekit-server-sdk';
-import { guard } from '#lib/guard.ts';
+import { guard, needed } from '#lib/guard.ts';
 import { readDoor } from '#lib/door.ts';
-import { refusal, roomOf } from '#lib/entry.ts';
+import { hosts, refusal } from '#lib/entry.ts';
 import { ROOM } from '#lib/link.ts';
 import { callOf } from '#lib/livekit.ts';
+import { hear, knock } from '#lib/queue.ts';
 import type { RequestHandler } from './$types';
 
-/** `again` is the last token someone had for this call, and `host` the secret of who started it. */
+/** How long someone who waits hangs on before asking again. Proxies often cut a line at 30 s. */
+const PATIENCE = 25_000;
+
+/**
+ * `again` is the last token someone had for this call, and `host` the secret of who started it.
+ * `wait` says they know what to do with a ticket, and `ticket` is the one they have.
+ */
 export const POST: RequestHandler = async ({ request }) => {
 	const body = await request.json().catch(() => null);
 	const room = body?.room;
@@ -17,19 +24,32 @@ export const POST: RequestHandler = async ({ request }) => {
 	if (!name || name.length > 40) error(400, 'a name has 1 to 40 letters');
 
 	const before = typeof body.again === 'string' ? await identityIn(body.again, room) : undefined;
-	const host = typeof body.host === 'string' && roomOf(body.host) === room;
+	const host = hosts(body.host, room);
 	const call = await callOf(room).catch((e) => {
 		console.error(e);
 		error(503, 'the call server is down');
 	});
-	if (call?.door.locked || call?.door.removed.length) void guard(room);
-	const refused = refusal(call?.door ?? readDoor(), before, host);
-	if (refused) error(refused.status, refused.message);
+	const door = call?.door ?? readDoor();
+	if (needed(room, door)) void guard(room);
+	const refused = refusal(room, door, before, host);
+	let admitted: string | undefined;
+	if (refused?.status === 202) {
+		// An older app can't wait. Locked is the nearest it knows.
+		if (body.wait !== true) error(423, refused.message);
+		const heard = typeof body.ticket === 'string' ? await hear(room, body.ticket, PATIENCE) : undefined;
+		if (heard?.answer === 'no') error(410, 'the host said no');
+		if (heard?.answer === 'in') admitted = heard.id;
+		else {
+			const ticket = heard ? body.ticket : knock(room, name);
+			if (!ticket) error(409, 'too many people are waiting');
+			return json({ ticket }, { status: 202 });
+		}
+	} else if (refused) error(refused.status, refused.message);
 	// Someone coming back takes their own place.
-	if (call?.full && !(before && call.here.includes(before))) error(409, 'the call is full');
+	if (!admitted && call?.full && !(before && call.here.includes(before))) error(409, 'the call is full');
 
 	const token = new AccessToken(LIVEKIT_API_KEY, LIVEKIT_API_SECRET, {
-		identity: before ?? crypto.randomUUID(),
+		identity: admitted ?? before ?? crypto.randomUUID(),
 		name,
 		// For all to see, and nobody can say it of themselves.
 		attributes: host ? { host: 'yes' } : {},

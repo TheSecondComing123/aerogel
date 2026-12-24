@@ -38,7 +38,11 @@ test('room service is local, lock recovery works, and host changes avoid duplica
 	const broken = 'brokenroom';
 	const call = { name: room, metadata: '{}', maxParticipants: 12 };
 	const saved = { name: guarded, metadata: JSON.stringify({ locked: true, inside: ['owner', 'friend'], removed: ['blocked'] }), maxParticipants: 12 };
+	// Where people wait to be let in, and the host is there.
+	const lesson = `w${room}`;
+	const waits = { name: lesson, metadata: '{}', maxParticipants: 3 };
 	const people = new Map([
+		[lesson, [{ identity: 'owner', attributes: { host: 'yes' } }]],
 		[room, [{ identity: 'owner', attributes: { host: 'yes' } }]],
 		[guarded, [{ identity: 'owner', attributes: { host: 'yes' } }, { identity: 'friend', attributes: {} }, { identity: 'blocked', attributes: {} }, { identity: 'late', attributes: {} }]]
 	]);
@@ -58,7 +62,7 @@ test('room service is local, lock recovery works, and host changes avoid duplica
 				res.statusCode = status;
 				respond({ code, msg: 'test failure' });
 			};
-			const rooms = [call, saved, { name: vanished, metadata: '{}' }, { name: broken, metadata: '{}' }];
+			const rooms = [call, waits, saved, { name: vanished, metadata: '{}' }, { name: broken, metadata: '{}' }];
 			switch (method) {
 				case 'ListRooms':
 					return respond({ rooms: body.names?.length ? rooms.filter((r) => body.names.includes(r.name)) : rooms });
@@ -67,9 +71,10 @@ test('room service is local, lock recovery works, and host changes avoid duplica
 					if (body.room === broken) return rpcError(503, 'unavailable');
 					return respond({ participants: people.get(body.room) ?? [] });
 				case 'UpdateRoomMetadata':
-					assert.equal(body.room, room);
-					call.metadata = body.metadata;
-					return respond(call);
+					assert.ok([room, lesson].includes(body.room));
+					const changed = body.room === room ? call : waits;
+					changed.metadata = body.metadata;
+					return respond(changed);
 				case 'RemoveParticipant':
 					removed.push(body.identity);
 					people.set(body.room, (people.get(body.room) ?? []).filter((p) => p.identity !== body.identity));
@@ -129,6 +134,54 @@ test('room service is local, lock recovery works, and host changes avoid duplica
 		assert.equal(token.url, publicUrl, 'the internal address must never reach the browser');
 		const claims = await new TokenVerifier('devkey', 'secret').verify(token.token);
 		assert.equal(claims.video?.room, room);
+
+		// Waiting to be let in.
+		const verify = async (response: Response) =>
+			(await new TokenVerifier('devkey', 'secret').verify((await response.json()).token)).sub!;
+		const host = (body: object, its = secret) => post('/api/host', { host: its, room: lesson, ...body });
+		const queue = async () => (await (await host({ queue: true })).json()) as { id: string; name: string }[];
+		const knock = (name: string, ticket?: string) => post('/api/token', { room: lesson, name, wait: true, ticket });
+		assert.deepEqual(await (await fetch(site + '/api/room/' + lesson)).json(), { here: 0, locked: false, full: false, waits: true });
+		assert.equal((await post('/api/token', { room: lesson, name: 'Old app' })).status, 423);
+		const asked = await knock('Maya');
+		assert.equal(asked.status, 202);
+		const { ticket, ...rest } = await asked.json();
+		assert.deepEqual(rest, {}, 'only a ticket');
+		assert.equal((await host({ queue: true }, 'another secret')).status, 403);
+		assert.equal((await host({ admit: 'all' }, 'another secret')).status, 403);
+		const [maya] = await queue();
+		assert.equal(maya.name, 'Maya');
+		// The host's app hears that the queue changed.
+		await until(async () => JSON.parse(waits.metadata).knocks > 0);
+		const held = knock('Maya', ticket);
+		await wait(200);
+		assert.equal((await host({ admit: maya.id })).status, 204);
+		const letIn = await held;
+		assert.equal(letIn.status, 200);
+		const passed = letIn.clone();
+		assert.equal(await verify(letIn), maya.id);
+		assert.deepEqual(JSON.parse(waits.metadata).admitted, [maya.id]);
+		people.get(lesson)!.push({ identity: maya.id, attributes: {} } as never, { identity: 'uninvited', attributes: {} } as never);
+		await until(async () => removed.includes('uninvited'));
+		assert.equal(removed.includes(maya.id), false);
+		// Coming back, she needn't ask again.
+		const again = (await passed.json()).token;
+		assert.equal(await verify(await post('/api/token', { room: lesson, name: 'Maya', again })), maya.id);
+
+		const theo = (await (await knock('Theo')).json()).ticket;
+		assert.equal((await host({ deny: (await queue())[0].id })).status, 204);
+		assert.equal((await knock('Theo', theo)).status, 410);
+		assert.deepEqual(await queue(), []);
+		assert.equal((await host({ admit: 'all' })).status, 404);
+		await knock('Ben');
+		await knock('Cleo');
+		assert.equal((await host({ admit: 'all' })).status, 409, 'two more than fit');
+		assert.equal((await queue()).length, 2);
+		// Nobody has to wait any more.
+		assert.equal((await host({ waits: false })).status, 204);
+		assert.equal((await post('/api/token', { room: lesson, name: 'Dana' })).status, 200);
+		assert.deepEqual(await queue(), []);
+
 		assert.deepEqual(await (await fetch(site + '/api/room/' + vanished)).json(), { here: 0, locked: false, full: false });
 		assert.equal((await fetch(site + '/api/room/' + broken)).status, 503);
 	} catch (err) {

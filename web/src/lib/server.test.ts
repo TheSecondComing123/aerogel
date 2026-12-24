@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { crowd, readDoor } from './door.ts';
-import { due, refusal, roomOf } from './entry.ts';
+import { crowd, readDoor, waits } from './door.ts';
+import { due, hosts, refusal, roomOf } from './entry.ts';
 import { limiter, network } from './limit.ts';
 import { find, fresh, keyIn, ROOM } from './link.ts';
+import { answer, hear, knock, turnOf, waiting } from './queue.ts';
 
 test('a secret names one room, the same as in the app', () => {
 	assert.match(roomOf('secret'), ROOM);
@@ -12,31 +13,77 @@ test('a secret names one room, the same as in the app', () => {
 });
 
 test('a locked call takes back its own people and nobody new', () => {
-	const door = { locked: true, removed: ['mallory'], inside: ['maya', 'mallory'] };
-	assert.equal(refusal(door, undefined, false)?.status, 423);
-	assert.equal(refusal(door, 'maya', false), undefined);
+	const door = { ...readDoor(), locked: true, removed: ['mallory'], inside: ['maya', 'mallory'] };
+	assert.equal(refusal('call', door, undefined, false)?.status, 423);
+	assert.equal(refusal('call', door, 'maya', false), undefined);
 	// A token asked for before the lock and never used.
-	assert.equal(refusal(door, 'spare', false)?.status, 423);
-	assert.equal(refusal(door, 'mallory', false)?.status, 403);
-	assert.equal(refusal(door, undefined, true), undefined);
-	assert.equal(refusal(readDoor(''), undefined, false), undefined);
+	assert.equal(refusal('call', door, 'spare', false)?.status, 423);
+	assert.equal(refusal('call', door, 'mallory', false)?.status, 403);
+	assert.equal(refusal('call', door, undefined, true), undefined);
+	assert.equal(refusal('call', readDoor(''), undefined, false), undefined);
 });
 
 test('a locked call is rid of whoever has no place in it, and opens when nobody can open it', () => {
-	const door = { locked: true, removed: [] as string[], inside: ['maya', 'mallory'] };
+	const door = { ...readDoor(), locked: true, inside: ['maya', 'mallory'] };
 	const who = (identity: string, host = '') => ({ identity, attributes: { host } });
 	const here = [who('maya'), who('spare'), who('ana', 'yes')];
-	assert.deepEqual(due(door, here, 0), { out: ['spare'], stuck: false });
-	assert.equal(due(door, [who('maya')], 29_000).stuck, false, 'they may only load the page again');
-	assert.equal(due(door, [who('maya')], 30_000).stuck, true);
+	assert.deepEqual(due('call', door, here, 0), { out: ['spare'], stuck: false });
+	assert.equal(due('call', door, [who('maya')], 29_000).stuck, false, 'they may only load the page again');
+	assert.equal(due('call', door, [who('maya')], 30_000).stuck, true);
 	const removed = { ...door, removed: ['mallory'] };
-	assert.deepEqual(due(removed, [who('maya'), who('mallory')], 60_000), { out: ['mallory'], stuck: false });
-	assert.deepEqual(due({ ...removed, locked: false }, [who('mallory'), who('new')], 0).out, ['mallory']);
+	assert.deepEqual(due('call', removed, [who('maya'), who('mallory')], 60_000), { out: ['mallory'], stuck: false });
+	assert.deepEqual(due('call', { ...removed, locked: false }, [who('mallory'), who('new')], 0).out, ['mallory']);
+});
+
+test('a room named w waits, unless the host says otherwise', () => {
+	const door = readDoor();
+	assert.equal(waits('wabc', door), true);
+	assert.equal(waits('abc', door), false);
+	assert.equal(waits('wabc', { ...door, waits: false }), false);
+	assert.equal(waits('abc', { ...door, waits: true }), true);
+	assert.match(`w${roomOf('secret')}`, ROOM);
+});
+
+test('a secret hosts both its rooms and no other', () => {
+	const room = roomOf('secret');
+	assert.deepEqual([room, `w${room}`, `ww${room}`, roomOf('other')].map((room) => hosts('secret', room)), [true, true, false, false]);
+	assert.equal(hosts(undefined, room), false);
+});
+
+test('only those let in come back without asking', () => {
+	const door = { ...readDoor(), admitted: ['maya'] };
+	assert.equal(refusal('wcall', door, undefined, false)?.status, 202);
+	assert.equal(refusal('wcall', door, 'spare', false)?.status, 202);
+	assert.equal(refusal('wcall', door, 'maya', false), undefined);
+	assert.equal(refusal('wcall', door, undefined, true), undefined);
+	assert.equal(refusal('wcall', { ...door, locked: true }, undefined, false)?.status, 423);
+	assert.equal(refusal('wcall', { ...door, removed: ['maya'] }, 'maya', false)?.status, 403);
+});
+
+test('people wait in turn until they hear, and are forgotten once they left', async () => {
+	const now = Date.now();
+	const maya = knock('q', 'Maya', now)!;
+	const theo = knock('q', 'Theo', now)!;
+	const [first, second] = waiting('q', now);
+	assert.deepEqual([first.name, second.name], ['Maya', 'Theo']);
+	assert.ok(![maya, theo].some((ticket) => ticket === first.id), 'what the host sees lets nobody in');
+	assert.deepEqual(await hear('q', maya, 1), { id: first.id, answer: undefined });
+	const turn = turnOf('q');
+	const heard = hear('q', maya, 5000);
+	answer('q', first.id, 'in');
+	assert.deepEqual(await heard, { id: first.id, answer: 'in' });
+	assert.notEqual(turnOf('q'), turn);
+	assert.deepEqual(waiting('q').map(({ name }) => name), ['Theo']);
+	assert.equal(await hear('q', 'nonsense', 1), undefined);
+	assert.deepEqual(waiting('q', now + 60_000), []);
+	for (let i = 0; i < 20; i++) assert.ok(knock('full', 'x'));
+	assert.equal(knock('full', 'x'), undefined);
 });
 
 test('nonsense in the metadata is an open door', () => {
-	assert.deepEqual(readDoor('{'), { locked: false, removed: [], inside: [] });
-	assert.deepEqual(readDoor('{"locked":1,"removed":3}'), { locked: false, removed: [], inside: [] });
+	const open = { locked: false, removed: [], inside: [], admitted: [], knocks: 0 };
+	assert.deepEqual(readDoor('{'), open);
+	assert.deepEqual(readDoor('{"locked":1,"removed":3,"waits":"no","admitted":{},"knocks":"x"}'), open);
 });
 
 test('an IPv6 connection counts as one, whichever of its addresses it uses', () => {
