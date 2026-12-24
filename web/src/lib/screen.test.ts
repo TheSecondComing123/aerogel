@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { RemoteParticipant, Track, type RemoteVideoTrack } from 'livekit-client';
+import { captureScreen, publishScreen, subscriptions } from './screen.ts';
+
+const screen = (trackSid: string, isEncrypted = true, isMuted = false) => ({
+	trackSid, isEncrypted, isMuted, source: 'screen_share'
+});
+
+test('screen shares retain native text quality but offer a second adaptive layer', () => {
+	assert.deepEqual(captureScreen, { contentHint: 'text', selfBrowserSurface: 'exclude',
+		resolution: { width: 2560, height: 1440, frameRate: 15 } });
+	assert.equal(publishScreen.videoCodec, 'h264');
+	assert.equal(publishScreen.simulcast, true);
+	assert.equal(publishScreen.backupCodec, false);
+	assert.equal(publishScreen.degradationPreference, 'maintain-resolution');
+	assert.deepEqual(publishScreen.screenShareEncoding, { maxBitrate: 3_000_000, maxFramerate: 15 });
+});
+
+test('concurrent shares subscribe to exactly one eligible screen and keep it stable', () => {
+	const a = screen('A'), b = screen('B'), hidden = screen('C', true, true), open = screen('D', false);
+	const tracks = [hidden, open, a, b];
+	let plan = subscriptions(tracks, undefined, 'screen_share');
+	assert.equal(plan.screen, 'A');
+	assert.deepEqual(tracks.filter(plan.wants), [a]);
+
+	plan = subscriptions([b, open, a, hidden], plan.screen, 'screen_share');
+	assert.equal(plan.screen, 'A');
+	assert.deepEqual(tracks.filter(plan.wants), [a]);
+});
+
+test('a stopped, muted, or unencrypted current screen gives way without receiving both', () => {
+	const a = screen('A'), b = screen('B');
+	for (const tracks of [[b], [screen('A', true, true), b], [screen('A', false), b]]) {
+		const plan = subscriptions(tracks, a.trackSid, 'screen_share');
+		assert.equal(plan.screen, 'B');
+		assert.deepEqual(tracks.filter(plan.wants), [b]);
+	}
+	assert.equal(subscriptions([screen('A', false), screen('B', true, true)], 'A', 'screen_share').screen, undefined);
+});
+
+test('other encrypted media is unaffected even when muted, unencrypted media stays excluded', () => {
+	const a = screen('A');
+	const audio = { ...screen('audio', true, true), source: 'microphone' };
+	const camera = { ...screen('camera'), source: 'camera' };
+	const open = { ...screen('open', false), source: 'microphone' };
+	const tracks = [a, audio, camera, open];
+	assert.deepEqual(tracks.filter(subscriptions(tracks, undefined, 'screen_share').wants), [a, audio, camera]);
+});
+
+/** Focused pinned-SDK regression: construct actual remote SDK video tracks with fake
+ * browser media primitives, checking the source-specific adaptive settings. */
+test('screen uses physical pixels without changing camera or disabled adaptive defaults', () => {
+	const original = { pixelDensity: 1, pauseVideoInBackground: false };
+	for (const [source, input, expected] of [
+		[Track.Source.ScreenShare, original, { ...original, pixelDensity: 'screen' }],
+		[Track.Source.Camera, original, original],
+		[Track.Source.ScreenShare, undefined, undefined]
+	] as const) {
+		const publication = {
+			source, isMuted: false, track: undefined as RemoteVideoTrack | undefined,
+			setTrack(track: RemoteVideoTrack) { this.track = track; }
+		};
+		const participant = Object.assign(Object.create(RemoteParticipant.prototype), {
+			volumeMap: new Map(), getTrackPublicationBySid: () => publication
+		});
+		participant.addSubscribedMediaTrack(
+			{ kind: 'video', id: 'video', readyState: 'live', enabled: true },
+			'TR_test', { addEventListener() {} }, {}, input
+		);
+		assert(publication.track);
+		try {
+			const internal = publication.track as unknown as { adaptiveStreamSettings?: unknown };
+			assert.deepEqual(internal.adaptiveStreamSettings, expected);
+			assert.deepEqual(original, { pixelDensity: 1, pauseVideoInBackground: false });
+		} finally {
+			publication.track.stop();
+		}
+	}
+});

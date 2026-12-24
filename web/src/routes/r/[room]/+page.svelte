@@ -324,7 +324,7 @@
 			{/if}
 			{@render switches(call)}
 			{#if call.canShare}
-				<button class={{ off: call.sharing }} disabled={!!call.sharer && !call.sharing} onclick={() => call.toggleShare()}>
+				<button class={{ off: call.sharing }} disabled={call.shareChanging || (call.remoteSharing && !call.sharing)} onclick={() => call.toggleShare()}>
 					<Icon svg={share} />
 					{call.sharing ? 'stop sharing' : 'share'}
 				</button>

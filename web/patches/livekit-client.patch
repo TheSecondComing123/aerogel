@@ -31,3 +31,14 @@ index c3d05d7ecbc16937f4be4db27d2dac3a7c9b89a8..fd852005b3c36008f2fb3b87f6d4a75b
                encryptedValue: encryptedData.payload,
                iv: encryptedData.iv,
                keyIndex: encryptedData.keyIndex
+@@ -29633,6 +29648,10 @@ class RemoteParticipant extends Participant {
+     const isVideo = mediaTrack.kind === 'video';
+     let track;
+     if (isVideo) {
++      // Text benefits from actual display pixels; keep the SDK's cheaper camera tile defaults.
++      if (adaptiveStreamSettings && publication.source === Track.Source.ScreenShare) {
++        adaptiveStreamSettings = Object.assign({}, adaptiveStreamSettings, { pixelDensity: 'screen' });
++      }
+       track = new RemoteVideoTrack(mediaTrack, sid, receiver, adaptiveStreamSettings);
+     } else {
+       track = new RemoteAudioTrack(mediaTrack, sid, receiver, this.audioContext, this.audioOutput);
