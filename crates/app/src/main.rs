@@ -1185,6 +1185,7 @@ impl Stage {
             || self.chat.unread > 0
             || self.held_open
             || self.picker.is_some()
+            || !self.queue.is_empty()
             || self.inviting
             || self.asking_share
             || self.reacting

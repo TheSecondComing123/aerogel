@@ -284,6 +284,10 @@ fn the_header_has_room_for_who_waits(cx: &mut TestAppContext) {
             assert!(((pause.left() + change.right()) / 2. - px(width / 2.)).abs() < px(if width < 860. { 8. } else { 80. }), "in the middle");
         }
     }
+    stage.update(cx, |stage, _| {
+        stage.sharing = false;
+        assert!(stage.busy(), "or the bars fade with someone at the door");
+    });
 }
 
 #[gpui::test]
