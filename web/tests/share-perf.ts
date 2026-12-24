@@ -45,8 +45,10 @@ function install({ workload = 'scroll', fps = 15, evidence = false, quantify = f
 			try {
 				// Copy synchronously at this callback; PNG compression is asynchronous. Synthetic only.
 				const image = document.createElement('canvas');
-				image.width = first.size[0]; image.height = first.size[1];
-				image.getContext('2d')!.drawImage(video, 0, 0, image.width, image.height);
+				// The fixed text strip is the top 192/1440 of the original scene. Keep it at
+				// the actual decoded pixel scale; don't duplicate huge full-screen texture PNGs.
+				image.width = first.size[0]; image.height = Math.ceil(first.size[1] * 192 / 1440);
+				image.getContext('2d')!.drawImage(video, 0, 0, image.width, image.height, 0, 0, image.width, image.height);
 				image.toBlob(blob => {
 					if (!blob) { first.error = 'PNG encoding failed'; return; }
 					const reader = new FileReader();
@@ -492,7 +494,7 @@ async function evidence(viewers: Page[], start: number, phase: string) {
 			const png = frame.image?.startsWith('data:image/png;base64,') ? Buffer.from(frame.image.slice('data:image/png;base64,'.length), 'base64') : undefined;
 			if (png) await writeFile(pathJoin(EVIDENCE_DIR, file), png);
 			metadata.push({ observation: size, presentedAfterMs: frame.at - start, size: frame.size, mediaTime: frame.mediaTime,
-				file: png ? file : null, error: frame.error ?? (!png ? 'image missing' : undefined) });
+				evidenceCrop: [0, 0, frame.size[0], Math.ceil(frame.size[1] * 192 / 1440)], file: png ? file : null, error: frame.error ?? (!png ? 'image missing' : undefined) });
 		}
 		await writeFile(pathJoin(EVIDENCE_DIR, `${phase}-viewer-${i}.json`), JSON.stringify({ phase, viewer: i, frames: metadata }, null, 2));
 	}

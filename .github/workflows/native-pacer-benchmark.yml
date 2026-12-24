@@ -1,0 +1,31 @@
+name: native capture timer diagnosis
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  pacer:
+    if: github.head_ref == 'codex-progressive-experiment' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Test timer primitive and QoS without capture or networking
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/pacer-results"
+          sysctl -n machdep.cpu.brand_string | tee "$RUNNER_TEMP/pacer-results/cpu.txt"
+          clang -O2 -c scripts/bench/macos-pacer.c -o "$RUNNER_TEMP/pacer.o"
+          rustc --edition=2024 -O scripts/bench/macos-pacer.rs -C "link-arg=$RUNNER_TEMP/pacer.o" -o "$RUNNER_TEMP/pacer"
+          "$RUNNER_TEMP/pacer" | tee "$RUNNER_TEMP/pacer-results/pacer.jsonl"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: capture-pacer-benchmarks
+          path: ${{ runner.temp }}/pacer-results/
+          if-no-files-found: warn
+          retention-days: 7

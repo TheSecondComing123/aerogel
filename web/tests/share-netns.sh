@@ -122,7 +122,7 @@ for spec in $cases; do
   ensure_slow "control-$tag"
   evidence=''; if [[ "${STARTUP_EVIDENCE:-0}" == 1 ]]; then evidence="$OUT/frames/control-$tag"; fi
   run_status=0
-  STARTUP_EVIDENCE_DIR="$evidence" SHARE_WORKLOAD="$workload" EXPECT_FULL_CONTROL=1 SECONDS=${CONTROL_SECONDS:-24} \
+  STARTUP_EVIDENCE_DIR="$evidence" SHARE_WORKLOAD="$workload" EXPECT_FULL_CONTROL=1 RECOVERY_SECONDS=0 SECONDS=${CONTROL_SECONDS:-24} \
     node tests/share-perf.ts >"$OUT/control-$tag.jsonl" 2>"$OUT/control-$tag.stderr" || run_status=$?
   echo "$run_status" > "$OUT/control-$tag.exit"
   if ((run_status)); then status=1; fi
