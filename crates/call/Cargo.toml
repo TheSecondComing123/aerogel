@@ -33,5 +33,7 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"
 fake-camera = []
 
 [dev-dependencies]
+# CoreVideo synthetic ownership regression uses CVPixelBufferCreateWithBytes.
+objc2-core-video = { version = "=0.3.2", default-features = false, features = ["CVReturn"] }
 tokio = { version = "1", features = ["macros", "signal"] }
 livekit-api = { version = "=0.12.2", default-features = false, features = ["access-token"] }

@@ -1933,21 +1933,71 @@ pub fn pixel_buffer(
     frame: &BoxVideoFrame,
     stats: &FrameStats,
 ) -> Option<CFRetained<CVPixelBuffer>> {
-    let Some(native) = frame.buffer.as_native() else {
-        stats.needs_copy.fetch_add(1, Relaxed);
-        return None;
-    };
-    let Some(buffer) = NonNull::new(native.get_cv_pixel_buffer().cast()) else {
-        stats.needs_copy.fetch_add(1, Relaxed);
-        return None;
-    };
-    stats.native.fetch_add(1, Relaxed);
-    Some(unsafe { CFRetained::retain(buffer) })
+    // The picture comes in an autoreleased wrapper, which a thread without a pool of its own
+    // would keep until it ends (LiveKit issue 1763).
+    objc2::rc::autoreleasepool(|_| {
+        let Some(native) = frame.buffer.as_native() else {
+            stats.needs_copy.fetch_add(1, Relaxed);
+            return None;
+        };
+        let Some(buffer) = NonNull::new(native.get_cv_pixel_buffer().cast()) else {
+            stats.needs_copy.fetch_add(1, Relaxed);
+            return None;
+        };
+        let owned = unsafe { CFRetained::retain(buffer) };
+        stats.native.fetch_add(1, Relaxed);
+        Some(owned)
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn receiver_buffer_owner_outlives_frame_then_releases_without_thread_exit() {
+        use std::ffi::c_void;
+        use std::sync::Arc;
+        use std::sync::atomic::Ordering::SeqCst;
+        use livekit::webrtc::video_frame::{VideoBuffer, VideoFrame, VideoRotation, native::NativeBuffer};
+        use objc2_core_video::{CVPixelBufferCreateWithBytes, CVPixelBufferGetWidth,
+            CVPixelBufferGetHeight, kCVPixelFormatType_32BGRA, kCVReturnSuccess};
+
+        struct TestPixels {
+            bytes: [u8; 16*8*4],
+            release_count: Arc<AtomicU64>,
+        }
+        unsafe extern "C-unwind" fn released(context: *mut c_void, _: *const c_void) {
+            let pixels = unsafe { Box::from_raw(context.cast::<TestPixels>()) };
+            pixels.release_count.fetch_add(1, SeqCst);
+        }
+
+        std::thread::spawn(|| {
+            let release_count = Arc::new(AtomicU64::new(0));
+            let stats = FrameStats::default();
+            for expected in 1..=64 {
+                let mut pixels = Box::new(TestPixels { bytes: [0; 16*8*4], release_count: release_count.clone() });
+                let base = NonNull::from(&mut pixels.bytes[0]).cast();
+                let context = Box::into_raw(pixels).cast();
+                let mut ptr = std::ptr::null_mut();
+                assert_eq!(unsafe {
+                    CVPixelBufferCreateWithBytes(None,16,8,kCVPixelFormatType_32BGRA,base,16*4,
+                        Some(released),context,None,NonNull::from(&mut ptr))
+                }, kCVReturnSuccess);
+                let native = unsafe { NativeBuffer::from_cv_pixel_buffer(ptr.cast()) };
+                let frame = VideoFrame::new(VideoRotation::VideoRotation0, Box::new(native) as Box<dyn VideoBuffer>);
+                let owned = pixel_buffer(&frame, &stats).unwrap();
+                assert_eq!(CFRetained::as_ptr(&owned).as_ptr(), ptr);
+                drop(frame);
+                assert_eq!(release_count.load(SeqCst),expected-1);
+                assert_eq!((CVPixelBufferGetWidth(&owned),CVPixelBufferGetHeight(&owned)),(16,8));
+                drop(owned);
+                assert_eq!(release_count.load(SeqCst),expected, "temporary native wrapper retained a released frame");
+            }
+            assert_eq!(stats.native.load(Relaxed),64);
+            assert_eq!(stats.needs_copy.load(Relaxed),0);
+        }).join().unwrap();
+    }
 
     #[test]
     fn an_audio_device_is_found_by_id_then_name() {
