@@ -1209,3 +1209,14 @@ fn a_call_goes_into_a_calendar(cx: &mut TestAppContext) {
     assert!(std::fs::read_to_string(file).unwrap().contains(&format!("\r\nLOCATION:{whole}\r\n")));
     assert!(stage.read_with(cx, |stage, _| !stage.inviting && stage.in_call()));
 }
+
+/// A window nobody can see takes no video, and takes it again once it shows.
+#[gpui::test]
+fn a_covered_window_takes_no_video(cx: &mut TestAppContext) {
+    let (stage, cx) = call(false, cx);
+    stage.update(cx, |stage, _| stage.tiles[0].track = Some("camera".into()));
+    cx.simulate_visibility_change(gpui::WindowVisibility::Hidden);
+    assert_eq!(stage.read_with(cx, |stage, _| stage.tiles[0].view), call::View::Off);
+    cx.simulate_visibility_change(gpui::WindowVisibility::Visible);
+    assert_eq!(stage.read_with(cx, |stage, _| stage.tiles[0].view), call::View::Whole);
+}

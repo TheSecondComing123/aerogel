@@ -226,6 +226,8 @@ struct Stage {
     folds: bool,
     /// Another app is in front.
     away: bool,
+    /// No part of the window is on a screen: behind others, minimized or on another desktop.
+    covered: bool,
     /// The window made way for bubbles.
     folded: bool,
     bubbles: Option<AnyWindowHandle>,
@@ -477,6 +479,7 @@ impl Stage {
             window: None,
             folds: true,
             away: false,
+            covered: false,
             folded: false,
             bubbles: None,
             opening: None,
@@ -578,7 +581,7 @@ impl Stage {
                         this.shares.push(Tile { id, name, track, screen, ..Default::default() });
                         // Of the lines on it, only those to come would reach us.
                         this.call.ask();
-                        return this.call.watch_shares(!this.folded);
+                        return this.call.watch_shares(!this.folded && !this.covered);
                     }
                     tile.track = Some(track.clone());
                     tile.view = call::View::Whole;
@@ -948,6 +951,8 @@ impl Stage {
             let soon = tile.spoke.is_some_and(|spoke| spoke.elapsed() < film::SOON);
             let view = match self.folded {
                 true if self.bubbled.contains(&tile.id) => call::View::Small,
+                // The server then sends no video, so none is decrypted or decoded.
+                false if self.covered => call::View::Off,
                 false if i < shown && shot.as_ref().is_some_and(|shot| !soon && !shot.contains(&tile.id)) => call::View::Small,
                 false if i < shown => call::View::Whole,
                 _ => call::View::Off,
@@ -1204,6 +1209,18 @@ impl Stage {
             stage.follow_focus(window, cx);
         })
         .detach();
+        let stage = cx.weak_entity();
+        window
+            .observe_window_visibility(move |visibility, _, cx| {
+                stage
+                    .update(cx, |stage, _| {
+                        stage.covered = !visibility.is_visible();
+                        stage.watch();
+                        stage.call.watch_shares(!stage.folded && !stage.covered);
+                    })
+                    .ok();
+            })
+            .detach();
         cx.spawn_in(window, async move |stage, cx| {
             loop {
                 cx.background_executor().timer(LOOK).await;
