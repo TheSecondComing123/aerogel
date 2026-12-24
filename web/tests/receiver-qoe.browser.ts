@@ -19,7 +19,10 @@ try {
 		const { attachReceiverQoe, markerCrc } = await import(moduleUrl);
 		const canvas = Object.assign(document.createElement('canvas'), { width: 640, height: 360 });
 		const ctx = canvas.getContext('2d')!;
-		const stream = canvas.captureStream(30);
+		// Request each source frame explicitly. A one-shot canvas update can
+		// otherwise fall between the captureStream rate-limit ticks and be lost.
+		const stream = canvas.captureStream(0);
+		const canvasTrack = stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack;
 		const sender = direct ? undefined : new RTCPeerConnection({ iceServers: [] });
 		const receiver = direct ? undefined : new RTCPeerConnection({ iceServers: [] });
 		const video = document.querySelector('video')!;
@@ -36,6 +39,7 @@ try {
 			bars.forEach((bit, i) => { ctx.fillStyle = bit ? 'white' : 'black'; ctx.fillRect(15 + i * 14, 20, 14, 30); });
 			ctx.fillStyle = '#ffaa44';
 			ctx.fillRect(counter * 9 % 600, 180, 20, 20);
+			canvasTrack.requestFrame();
 		}
 		try {
 			draw();

@@ -94,6 +94,11 @@ mod bench {
             if let Some(remaining) = scheduled.checked_duration_since(Instant::now()) {
                 std::thread::sleep(remaining);
             }
+            // Completed callbacks can arrive while sleeping for the next frame.
+            // Reclaim their credits before admitting another frame at its deadline.
+            while let Some(au) = encoder.try_recv().map_err(|e| format!("{e:?}"))? {
+                record(au, &mut pending, &mut rows)?;
+            }
             let submit = Instant::now();
             let timestamp_us = 1 + i64::from(index) * 1_000_000 / i64::from(FPS);
             let force = index % GOP == 0;
@@ -106,9 +111,18 @@ mod bench {
                     forced_idr: force,
                 },
             );
-            encoder
-                .encode(&frame, timestamp_us, force)
-                .map_err(|e| format!("{e:?}"))?;
+            if let Err(error) = encoder.encode(&frame, timestamp_us, force) {
+                let stats = encoder.stats();
+                return Err(format!(
+                    "{error:?} at frame {index}: submitted={}, output={}, in_flight={}, dropped={}, errors={}, hardware={:?}",
+                    stats.submitted,
+                    stats.output,
+                    stats.in_flight,
+                    stats.dropped,
+                    stats.errors,
+                    encoder.is_hardware()
+                ));
+            }
             while let Some(au) = encoder.try_recv().map_err(|e| format!("{e:?}"))? {
                 record(au, &mut pending, &mut rows)?;
             }
