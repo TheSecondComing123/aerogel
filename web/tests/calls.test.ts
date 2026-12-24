@@ -715,7 +715,7 @@ test('a call starts from the front page, and another once it is over', async () 
 	await enter();
 	await click(page, 'leave');
 	await home();
-	await page.locator('h1', { hasText: 'video calls, without the weight' }).waitFor();
+	await page.locator('h1', { hasText: 'fastest and lightest' }).waitFor();
 
 	const paste = async (text: string) => {
 		await page.evaluate((text) => navigator.clipboard.writeText(text), text);
@@ -740,9 +740,9 @@ test('a call starts from the front page, and another once it is over', async () 
 	await context.close();
 });
 
-test('the front page scrolls freely, and a call starts from its menu', async () => {
+test('the front page turns a page at a time, and a call starts from its menu', async () => {
 	const words = await (await fetch(SITE)).text();
-	assert.match(words, /<h1[^>]*>video calls, without the weight\.<\/h1>/, 'readable before any script');
+	assert.match(words, /<h1[^>]*>the world's fastest and lightest video call platform\.<\/h1>/, 'readable before any script');
 	assert.ok(words.includes('releases/latest') && words.includes('og:description" content="a mac app'));
 
 	const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -761,28 +761,27 @@ test('the front page scrolls freely, and a call starts from its menu', async () 
 			return Math.abs(tops[i]) < 2 ? i : -1;
 		});
 	};
-	const y = () => page.evaluate(() => scrollY);
+	const roll = async (steps: number, by: number) => {
+		for (let i = 0; i < steps; i++) {
+			await page.mouse.wheel(0, by);
+			await page.waitForTimeout(12);
+		}
+		return at();
+	};
 	await page.mouse.move(700, 500);
-	await page.mouse.wheel(0, 100);
-	await page.waitForTimeout(600);
-	assert.equal(await y(), 100, 'one wheel notch stays where it was scrolled');
-	await page.mouse.wheel(0, 510);
-	await page.waitForTimeout(600);
-	assert.equal(await y(), 610, 'a partial turn stays partial instead of snapping');
+	assert.equal(await roll(1, 100), 0, 'one notch of a wheel is held');
+	assert.equal(await roll(25, 40), 1, 'a roll in many small steps turns one page');
+	assert.equal(await roll(60, 8), 2);
+	assert.equal(await roll(25, -40), 1, 'and back');
 	await page.keyboard.press('PageDown');
-	await page.waitForTimeout(700);
-	assert.ok(await y() > 610, 'a native PageDown moves forward');
-	const afterward = await y();
-	await page.keyboard.press('ArrowUp');
-	await page.waitForTimeout(500);
-	assert.ok(await y() < afterward, 'a native ArrowUp moves back');
-	const first = page.locator('.hero .btn').first();
-	await first.focus();
-	await page.waitForFunction(() => {
-		const button = document.querySelector('.hero .btn')!;
-		const box = button.getBoundingClientRect();
-		return button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
-	});
+	assert.equal(await at(), 2);
+	for (let i = 0; i < 4; i++) {
+		await page.keyboard.press('ArrowDown');
+		await page.waitForTimeout(700);
+	}
+	assert.equal(await at(), 3, 'one slow step after another gets somewhere');
+	await page.locator('.hero .btn').first().focus();
+	assert.equal(await at(), 0, 'what has the focus can be seen');
 	await page.locator('nav a', { hasText: 'guests' }).click();
 	assert.equal(await at(), 1);
 	assert.equal(await page.locator('nav [aria-current]').innerText(), 'guests');

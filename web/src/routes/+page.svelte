@@ -27,7 +27,7 @@
 	});
 </script>
 
-<svelte:head><title>aerogel: video calls, without the weight</title></svelte:head>
+<svelte:head><title>aerogel: the world's fastest and lightest video call platform</title></svelte:head>
 
 <div class={['land', { js: book.ready }]} style={colors}>
 	<a class="skip" href="#main">skip to the page</a>
