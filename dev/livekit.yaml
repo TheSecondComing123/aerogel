@@ -8,3 +8,7 @@ room:
     - mime: audio/opus
     - mime: audio/red
     - mime: video/h264
+    # Chrome on a Mac has a chip for this kind only. Without it, it encodes in software, and a
+    # shared page of text that scrolls came to 1 picture a second.
+    - mime: video/h264
+      fmtp_line: level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f
