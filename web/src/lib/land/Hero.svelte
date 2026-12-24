@@ -7,7 +7,7 @@
 	import Sunset from './Sunset.svelte';
 </script>
 
-<h1>video calls, without the weight.</h1>
+<h1>the world's fastest and lightest video call platform.</h1>
 <p class="big">a little mac app for video calls. start one, send the link, and they're in. nothing for your guests to install.</p>
 <div class="acts">
 	<a class="btn" href="/new"><Icon svg={camera} />start a call</a>
