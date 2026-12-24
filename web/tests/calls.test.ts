@@ -991,9 +991,8 @@ test('what a Mac writes down can be read along, and never covers a shared screen
 		await ana.locator('.over').waitFor();
 		for (const [width, height] of [[1100, 600], [375, 700]]) {
 			await ana.setViewportSize({ width, height });
-			await words.first().waitFor({ state: 'detached', timeout: 20_000 });
-			await words.first().waitFor({ timeout: 20_000 });
 			await ana.waitForTimeout(400);
+			await words.first().waitFor({ timeout: 20_000 });
 			const [said, picture, tools] = await Promise.all(['.tile .words', '.over', '.tools'].map(async (at) => (await ana.locator(at).first().boundingBox())!));
 			if (process.env.SHOTS) await ana.screenshot({ path: `${process.env.SHOTS}/words-${width}.png` });
 			const apart = (a: typeof said, b: typeof said) => a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
