@@ -4,6 +4,10 @@
 mod latest;
 #[path = "sck_control.rs"]
 mod control;
+#[path = "sck_lease.rs"]
+mod lease;
+#[path = "sck_livekit.rs"]
+mod livekit_host;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};

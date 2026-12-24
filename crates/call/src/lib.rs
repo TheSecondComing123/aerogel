@@ -13,6 +13,8 @@ mod share;
 mod share_policy;
 #[cfg(feature = "sck-proof")]
 mod sck_ingress;
+#[cfg(feature = "sck-proof")]
+mod sck_refresh;
 mod sign;
 mod sleep;
 mod speech;
