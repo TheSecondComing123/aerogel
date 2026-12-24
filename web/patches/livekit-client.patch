@@ -1,8 +1,21 @@
 diff --git a/dist/livekit-client.esm.mjs b/dist/livekit-client.esm.mjs
-index c3d05d7ecbc16937f4be4db27d2dac3a7c9b89a8..fd852005b3c36008f2fb3b87f6d4a75b426f942e 100644
+index c3d05d7ecbc16937f4be4db27d2dac3a7c9b89a8..a4e1c1743a6b843868afd35b25889a8102516edf 100644
 --- a/dist/livekit-client.esm.mjs
 +++ b/dist/livekit-client.esm.mjs
-@@ -23908,6 +23908,20 @@ class RTCEngine extends eventsExports.EventEmitter {
+@@ -22977,7 +22977,11 @@ class RTCEngine extends eventsExports.EventEmitter {
+     this.client.on(SignalClientEvent.SubscriptionPermissionUpdate, update => this.emit(EngineEvent.SubscriptionPermissionUpdate, update));
+     this.client.on(SignalClientEvent.SpeakersChanged, update => this.emit(EngineEvent.SpeakersChanged, update));
+     this.client.on(SignalClientEvent.StreamStateUpdate, update => this.emit(EngineEvent.StreamStateChanged, update));
+-    this.client.on(SignalClientEvent.RequestResponse, response => this.emit(EngineEvent.SignalRequestResponse, response));
++    this.client.on(SignalClientEvent.RequestResponse, response => {
++      // A track that isn't allowed gets no other answer, and would be waited for all the same.
++      if (response.request.case === 'addTrack' && response.reason !== RequestResponse_Reason.OK) this.cancelPendingTrack(response.request.value.cid);
++      this.emit(EngineEvent.SignalRequestResponse, response);
++    });
+     this.client.on(SignalClientEvent.Joined, joinResponse => this.emit(EngineEvent.Joined, joinResponse));
+     const abortPendingNegotiations = () => {
+       // Iterate a copy: each handler removes itself from the set as its negotiation settles.
+@@ -23908,6 +23912,20 @@ class RTCEngine extends eventsExports.EventEmitter {
        }
        // addTransceiver for react-native is async. web is synchronous, but await won't effect it.
        const transceiver = yield this.pcManager.addPublisherTransceiver(track.mediaStreamTrack, transceiverInit);
@@ -23,7 +36,7 @@ index c3d05d7ecbc16937f4be4db27d2dac3a7c9b89a8..fd852005b3c36008f2fb3b87f6d4a75b
        return transceiver.sender;
      });
    }
-@@ -24361,6 +24375,7 @@ class RTCEngine extends eventsExports.EventEmitter {
+@@ -24361,6 +24379,7 @@ class RTCEngine extends eventsExports.EventEmitter {
            packet.value = {
              case: 'encryptedPacket',
              value: new EncryptedPacket({
@@ -31,7 +44,7 @@ index c3d05d7ecbc16937f4be4db27d2dac3a7c9b89a8..fd852005b3c36008f2fb3b87f6d4a75b
                encryptedValue: encryptedData.payload,
                iv: encryptedData.iv,
                keyIndex: encryptedData.keyIndex
-@@ -29633,6 +29648,10 @@ class RemoteParticipant extends Participant {
+@@ -29633,6 +29652,10 @@ function isElementInViewport(el, win) {
      const isVideo = mediaTrack.kind === 'video';
      let track;
      if (isVideo) {

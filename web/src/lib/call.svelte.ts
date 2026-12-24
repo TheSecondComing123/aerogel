@@ -987,7 +987,7 @@ export class Call {
 			.on(kit.RoomEvent.ParticipantPermissionsChanged, (before, who) => {
 				const could = (sources: number[] = []) => sources.includes(SCREEN_SHARE);
 				if (who !== room.localParticipant || !could(before?.canPublishSources) || could(who.permissions?.canPublishSources)) return;
-				if (this.sharing || Date.now() - this.#unshared < 1000) this.failed = 'the host stopped your sharing.';
+				if (this.sharing || this.shareChanging || Date.now() - this.#unshared < 1000) this.failed = 'the host stopped your sharing.';
 			})
 			.on(kit.RoomEvent.RoomMetadataChanged, () => this.#rules(room))
 			.on(kit.RoomEvent.ConnectionQualityChanged, (quality, who) => {
