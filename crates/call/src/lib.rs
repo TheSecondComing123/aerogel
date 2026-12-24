@@ -7,6 +7,7 @@ mod draw;
 mod fake_camera;
 #[cfg(feature = "fake-camera")]
 mod fake_mic;
+mod patience;
 mod place;
 mod share;
 mod sign;
@@ -1213,6 +1214,7 @@ fn handle(
             if publication.source() == TrackSource::Microphone {
                 let task = tokio::spawn(listen(id.clone(), track.rtc_track(), tx.clone()));
                 mine.push(task.abort_handle());
+                mine.push(tokio::spawn(patience::wait(participant.clone(), track.clone())).abort_handle());
             }
             if sealed {
                 let task = tokio::spawn(check_key(id, RemoteTrack::Audio(track), tx.clone()));
