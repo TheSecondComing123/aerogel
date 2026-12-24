@@ -30,8 +30,6 @@ fn door(cx: &mut TestAppContext) -> (Entity<Stage>, &mut VisualTestContext) {
     };
     let (stage, cx) = cx.add_window_view(|window, cx| {
         let mut stage = Stage::new(join, Instant::now(), Theme::default(), cx);
-        // Only what a test says happens, and none of it on another thread.
-        stage.listening.clear();
         stage.call.leave();
         gpui::block_on(stage.call.ended());
         stage.bars = motion::Fade::still(1.);

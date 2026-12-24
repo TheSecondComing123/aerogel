@@ -604,6 +604,10 @@ impl Stage {
 impl Stage {
     /// Follows the call just joined.
     fn listen(&mut self, mut events: call::Events, cx: &mut Context<Self>) {
+        // A test has only its own thread, and says itself what happens.
+        if cfg!(test) {
+            return;
+        }
         let mut own_video = self.call.own_video();
         let own = cx.spawn(async move |this, cx| {
             while own_video.changed().await.is_ok() {
