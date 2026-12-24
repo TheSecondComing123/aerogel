@@ -12,6 +12,7 @@ pub fn max_text(topic: &str) -> usize {
         CHAT => LONGEST,
         WORDS => 3 * LONGEST,
         "sign" => 32,
+        "rec" => 96,
         _ => 0,
     }
 }
@@ -116,7 +117,7 @@ mod tests {
             let body = if topic == WORDS { json!({"text":body}).to_string() } else { body };
             assert_eq!(valid_text(topic, &body), case[3].as_bool().unwrap(), "{case}");
         }
-        for topic in [CHAT, WORDS, "sign"] {
+        for topic in [CHAT, WORDS, "sign", "rec"] {
             let max = 3 * max_text(topic) as u64;
             assert!(valid_size(topic, Some(max)));
             assert!(!valid_size(topic, Some(max + 1)));

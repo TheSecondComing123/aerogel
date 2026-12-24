@@ -9,6 +9,7 @@ export function maxText(topic: string): number {
 		case CHAT: return LONGEST;
 		case WORDS: return 3 * LONGEST;
 		case 'sign': return 32;
+		case 'rec': return 96;
 		default: return 0;
 	}
 }

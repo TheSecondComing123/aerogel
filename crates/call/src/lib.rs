@@ -2,6 +2,7 @@
 mod ask;
 pub use ask::Crowd;
 mod camera;
+pub mod consent;
 mod draw;
 mod ear;
 #[cfg(feature = "fake-camera")]

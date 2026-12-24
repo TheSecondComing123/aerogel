@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import type { TextStreamReader } from 'livekit-client';
 import { read as drawPoints, hear, understand } from './draw.ts';
 import { Patience } from './patience.ts';
+import { Consent, read as readRec, write as writeRec } from './rec.ts';
 import { read as readSign, write as writeSign } from './sign.ts';
 import { read as readWords } from './words.ts';
 import { CHAT, WORDS, maxText, validSize, validText, readText } from './wire.ts';
@@ -14,6 +15,23 @@ test('shared hand and reaction contract', () => {
 	for (const [text, want] of cases.signs) {
 		const sign = readSign(text);
 		assert.equal(sign === undefined ? null : writeSign(sign), want, JSON.stringify(text));
+	}
+});
+
+test('shared recording contract', () => {
+	for (const [text, want] of cases.rec) {
+		const word = readRec(text);
+		assert.equal(word === undefined ? null : writeRec(word), want, JSON.stringify(text));
+	}
+	for (const steps of cases.recAsked) {
+		const ben = new Consent('ben');
+		for (const [from, said, sent, sees] of steps) {
+			const back =
+				from === 'ben' ? ben.answer(said === 'yes') : from === 'left' ? ben.left(said) : ben.hear(from, from === 'maya', readRec(said)!);
+			assert.equal(back ? writeRec(back) : null, sent, `${from} ${said}`);
+			const rec = ben.rec && `${ben.rec.at.replace(/^./, (x) => x.toUpperCase())} ${ben.rec.ms} ${ben.rec.yes}`;
+			assert.equal(rec ?? null, sees, `${from} ${said}`);
+		}
 	}
 });
 
@@ -51,7 +69,7 @@ test('shared text bounds', () => {
 		const raw = unit.repeat(count);
 		assert.equal(validText(topic, topic === WORDS ? JSON.stringify({ text: raw }) : raw), want, JSON.stringify([topic, count, unit]));
 	}
-	for (const topic of [CHAT, WORDS, 'sign']) {
+	for (const topic of [CHAT, WORDS, 'sign', 'rec']) {
 		const max = 3 * maxText(topic);
 		assert.ok(validSize(topic, max));
 		for (const bytes of [max + 1, 0, undefined, NaN, Infinity, 1.5, -1])
