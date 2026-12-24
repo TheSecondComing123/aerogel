@@ -17,6 +17,7 @@ use livekit::webrtc::native::yuv_helper::i420_to_abgr;
 use livekit::webrtc::video_frame::{BoxVideoFrame, I420Buffer};
 use livekit::webrtc::video_stream::native::NativeVideoStream;
 use livekit::webrtc::video_track::RtcVideoTrack;
+use objc2::rc::autoreleasepool;
 use objc2_core_video::{CVPixelBuffer, CVPixelBufferGetPixelFormatType, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange};
 use tokio::sync::oneshot;
 
@@ -162,7 +163,8 @@ fn run(mut film: Film, orders: Receiver<Order>, ms: &AtomicU64) -> Result<(), St
     let mut open = false;
     let (mut filmed, mut mixed) = (Duration::ZERO, 0);
     let mut at = Instant::now();
-    loop {
+    // macOS hands out pictures to let go of later, which on this thread nobody else does.
+    while autoreleasepool(|_| -> Result<bool, String> {
         // What came in since the last picture goes, even if it is opened again at once.
         let mut fresh = false;
         let next = at + Duration::from_secs(1) / FPS;
@@ -209,7 +211,7 @@ fn run(mut film: Film, orders: Receiver<Order>, ms: &AtomicU64) -> Result<(), St
                     }
                 }
                 Err(RecvTimeoutError::Timeout) => break,
-                Err(RecvTimeoutError::Disconnected) => return film.finish(),
+                Err(RecvTimeoutError::Disconnected) => return Ok(false),
             }
         }
         let now = Instant::now();
@@ -237,7 +239,7 @@ fn run(mut film: Film, orders: Receiver<Order>, ms: &AtomicU64) -> Result<(), St
         if !open || fresh {
             sounds.values_mut().map(|(_, line)| line).chain([&mut ours]).for_each(|line| *line = Line::default());
             views.iter_mut().for_each(|(_, view)| (view.last, view.fitted) = (None, None));
-            continue;
+            return Ok(true);
         }
 
         film.picture(&lay_out(&mut views), filmed.as_millis() as u64)?;
@@ -261,7 +263,9 @@ fn run(mut film: Film, orders: Receiver<Order>, ms: &AtomicU64) -> Result<(), St
         if !mix.is_empty() {
             film.sound(&mix)?;
         }
-    }
+        Ok(true)
+    })? {}
+    film.finish()
 }
 
 fn add(mix: &mut [i16], sound: &[i16]) {
