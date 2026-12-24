@@ -2307,6 +2307,12 @@ fn shot(window: &mut Window, cx: &mut App) {
                     .unwrap();
                     continue;
                 }
+                // "720x480" is how large the window gets.
+                if let Some((w, h)) = at.split_once('x') {
+                    let size = size(px(w.parse().unwrap()), px(h.parse().unwrap()));
+                    cx.update(|window, _| window.resize(size)).unwrap();
+                    continue;
+                }
                 // "+space" holds a key down and "-space" lets it go.
                 if let Some(key) = at.strip_prefix(['+', '-']) {
                     let keystroke = gpui::Keystroke::parse(key).unwrap();
