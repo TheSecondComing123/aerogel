@@ -221,6 +221,24 @@ fn fake(mut show: impl FnMut(Result<Picture, CaptureError>) + Send + 'static) ->
     let size = objc2_core_foundation::CGSize { width: 720., height: 450. };
     crate::place::pretend(objc2_core_foundation::CGRect { origin: Default::default(), size });
     let mut n = 0;
+    // "scroll" moves the page, and says when each picture was made in black and white squares along
+    // its top: a white one, the milliseconds from the lowest of 24 bits up, and a black one.
+    if std::env::var_os("AEROGEL_FAKE_SHARE").is_some_and(|how| how == "scroll") {
+        let page = data.clone();
+        let started = Instant::now();
+        return Box::new(move || {
+            let line = started.elapsed().as_millis() as usize / 2 % HEIGHT * WIDTH * 4;
+            let (top, rest) = page.split_at(line);
+            data[..rest.len()].copy_from_slice(rest);
+            data[rest.len()..].copy_from_slice(top);
+            let now = std::time::SystemTime::UNIX_EPOCH.elapsed().unwrap().as_millis();
+            let bits = 1 | (now & 0xff_ffff) << 1;
+            for bit in 0..26 {
+                fill(&mut data, bit * 72, 0, 72, 72, [if bits >> bit & 1 == 1 { 255 } else { 0 }; 3]);
+            }
+            show(Ok(Picture { width: WIDTH as u32, height: HEIGHT as u32, stride: WIDTH as u32 * 4, data: &data }));
+        });
+    }
     Box::new(move || {
         fill(&mut data, 2400, 200, 240, 240, if n / 15 % 6 == 0 { [0; 3] } else { [255; 3] });
         n += 1;
