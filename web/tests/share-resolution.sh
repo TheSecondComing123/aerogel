@@ -2,6 +2,10 @@
 # Disposable hosted CI only; temporary profile variants, no production changes.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+if [[ "${1:-}" == --self-test-cleanup ]]; then
+  # Pure lifecycle regression: no SFU, browser, normal benchmark output, or network setup.
+  OUT=$(mktemp -d); LIVEKIT_BIN=unused
+fi
 : "${OUT:?Set output directory}" "${LIVEKIT_BIN:?Set verified local LiveKit executable}"
 mkdir -p "$OUT"; OUT=$(realpath "$OUT")
 [[ -z $(find "$OUT" -mindepth 1 -print -quit) ]] || { echo "Use an empty output directory" >&2; exit 1; }
@@ -12,15 +16,22 @@ restore() { for path in "${paths[@]}"; do cp "$backup/$(basename "$path")" "$pat
 # Reserved listener state is an acceptance gate, not just HTTP readiness.
 declare -A START_TIMES=() SEEN_PIDS=()
 sfu_pid= web_pid= name=
-start_time() {
+process_identity() {
   local stat rest
   local -a fields
   stat=$(cat "/proc/$1/stat") || return
   rest=${stat##*) }
   # After comm (which may contain spaces/parens), state is field 3 and starttime is field 22.
   read -ra fields <<< "$rest"
-  [[ ${#fields[@]} -ge 20 && ${fields[0]} != Z && ${fields[19]} =~ ^[0-9]+$ ]] || return 1
-  printf '%s' "${fields[19]}"
+  [[ ${#fields[@]} -ge 20 && ${fields[19]} =~ ^[0-9]+$ ]] || return 1
+  printf '%s %s' "${fields[0]}" "${fields[19]}"
+}
+start_time() {
+  local identity state stamp
+  identity=$(process_identity "$1") || return 1
+  read -r state stamp <<< "$identity"
+  [[ "$state" != Z && "$state" != X && "$state" != x ]] || return 1
+  printf '%s' "$stamp"
 }
 remember_pid() {
   local pid=$1 role=$2 stamp
@@ -70,16 +81,49 @@ prove_listeners() {
   # Refuse unexpected protocol/port listeners within the reserved ranges, too.
   awk '$1 == "tcp" && $5 ~ /:(7994|7995|7997)$/ {next} $1 == "udp" && $5 ~ /:7996$/ {next} {bad=1} END {exit bad}' <<< "$snapshot"
 }
-stop_owned() {
-  local pid=$1
-  if owned_alive "$pid"; then
-    kill -TERM "$pid" 2>/dev/null || true
-    for _ in $(seq 1 25); do owned_alive "$pid" || break; sleep 0.2; done
-    if owned_alive "$pid"; then kill -KILL "$pid" 2>/dev/null || true; fi
-    for _ in $(seq 1 10); do owned_alive "$pid" || break; sleep 0.2; done
+# Unlike readiness, cleanup must distinguish a matching zombie from a running child
+# and from a recycled/unreadable PID. kill -0 alone reports true for a zombie.
+owned_state() {
+  local pid=$1 identity state stamp
+  [[ -n ${START_TIMES[$pid]:-} ]] || return 1
+  if identity=$(process_identity "$pid" 2>/dev/null); then
+    read -r state stamp <<< "$identity"
+    [[ "$stamp" == "${START_TIMES[$pid]}" ]] || return 1
+    case "$state" in Z|X|x) printf zombie ;; *) printf live ;; esac
+  elif [[ ! -e "/proc/$pid" ]] && ! kill -0 "$pid" 2>/dev/null; then
+    printf gone
+  else
+    return 1
   fi
-  if kill -0 "$pid" 2>/dev/null; then echo "PID $pid remained alive or its identity changed; refusing to kill or wait" >&2; return 1; fi
-  wait "$pid" 2>/dev/null || true
+}
+stop_owned() {
+  local pid=$1 state signal ticks
+  for signal in TERM KILL; do
+    state=$(owned_state "$pid") || { echo "Cannot verify identity of PID $pid; refusing signal/wait" >&2; return 1; }
+    [[ "$state" == live ]] || break
+    # Verify exact recorded starttime immediately before *each* signal.
+    kill "-$signal" "$pid" 2>/dev/null || true
+    ticks=25; [[ "$signal" == KILL ]] && ticks=10
+    for _ in $(seq 1 "$ticks"); do
+      state=$(owned_state "$pid") || { echo "PID $pid identity changed after signal" >&2; return 1; }
+      [[ "$state" == live ]] || break
+      sleep 0.2
+    done
+    [[ "$state" == live ]] || break
+  done
+  state=$(owned_state "$pid") || return 1
+  [[ "$state" == gone || "$state" == zombie ]] || { echo "Owned PID $pid remained live" >&2; return 1; }
+  # Wait only when the child is gone or exactly our matching dead/zombie child.
+  # -f avoids returning merely because a job had previously stopped.
+  wait -f "$pid" 2>/dev/null || true
+  for _ in $(seq 1 10); do
+    state=$(owned_state "$pid") || return 1
+    [[ "$state" == gone ]] && return 0
+    [[ "$state" == zombie ]] || return 1
+    sleep 0.2
+  done
+  echo "Owned PID $pid was not reaped" >&2
+  return 1
 }
 stop_trial() {
   local result=0
@@ -87,6 +131,9 @@ stop_trial() {
   if [[ -n "$sfu_pid" ]]; then stop_owned "$sfu_pid" && sfu_pid= || result=1; fi
   require_empty after || result=1
   return "$result"
+}
+finish_trial() {
+  stop_trial && printf 'passed\n' > "$OUT/$name.isolation"
 }
 cleanup() {
   local status=$? result=0
@@ -101,6 +148,50 @@ cleanup() {
   if ((result)); then status=1; fi
   exit "$status"
 }
+if [[ "${1:-}" == --self-test-cleanup ]]; then
+  # Test the actual subprocess lifecycle, but substitute empty listener evidence because
+  # this regression owns no sockets. Real trials still call sudo ss unchanged.
+  trap 'cleanup' EXIT
+  listeners() { [[ -z "$sfu_pid" && -z "$web_pid" ]] || return 1; }
+  name=term-kill
+  printf 'failed\n' > "$OUT/$name.isolation"
+  printf 'role,pid,starttime\n' > "$OUT/$name-processes.csv"
+  python3 -c 'import pathlib,signal,sys,time; signal.signal(signal.SIGTERM,signal.SIG_IGN); pathlib.Path(sys.argv[1]).touch(); time.sleep(60)' "$OUT/ready" &
+  sfu_pid=$!
+  for _ in $(seq 1 100); do [[ -f "$OUT/ready" ]] && break; sleep 0.02; done
+  [[ -f "$OUT/ready" ]]
+  remember_pid "$sfu_pid" sfu; term_ignored=$sfu_pid
+  sleep 60 & web_pid=$!
+  remember_pid "$web_pid" web
+  # A process with the same PID but different recorded starttime must not be signaled.
+  correct=${START_TIMES[$web_pid]}
+  START_TIMES[$web_pid]=$((correct+1))
+  if stop_owned "$web_pid"; then exit 1; fi
+  kill -0 "$web_pid"
+  START_TIMES[$web_pid]=$correct
+  stopped=$web_pid
+  kill -STOP "$stopped"
+  stop_trial_status=0
+  finish_trial || stop_trial_status=$?
+  [[ "$stop_trial_status" == 0 && $(cat "$OUT/$name.isolation") == passed ]]
+  rc=0; wait -f "$term_ignored" 2>/dev/null || rc=$?
+  [[ "$rc" == 137 ]] # TERM was ignored; killed and actually reaped.
+  [[ ! -e "/proc/$term_ignored" ]]
+  rc=0; wait -f "$stopped" 2>/dev/null || rc=$?
+  [[ "$rc" == 137 && ! -e "/proc/$stopped" ]]
+  # Stale listener must still invalidate successful child cleanup.
+  name=stale-listener
+  printf 'failed\n' > "$OUT/$name.isolation"
+  listeners() { printf 'tcp LISTEN fixture-stale'; }
+  if finish_trial; then exit 1; fi
+  [[ $(cat "$OUT/$name.isolation") == failed ]]
+  # Deterministic parser regression: a matching zombie is not a foreign live PID.
+  ( process_identity() { printf 'Z 100'; }; START_TIMES[123]=100; [[ $(owned_state 123) == zombie ]] )
+  echo 'cleanup regression passed: TERM-ignoring and stopped children killed/reaped, mismatched PID untouched, zombie identity recognized, stale listener rejects marker'
+  trap - EXIT
+  rm -rf "$backup" "$OUT"
+  exit 0
+fi
 trap cleanup EXIT
 sudo -n true
 command -v ss >/dev/null
@@ -164,8 +255,7 @@ PYMODE
       (cd web && SHARE_HEIGHT="$height" SHARE_FPS=60 SHARE_WORKLOAD="$workload" EXPECT_FULL_CONTROL=1 SECONDS="${SECONDS_PER_TEST:-24}" node tests/share-perf.ts) > "$OUT/$name.jsonl" 2> "$OUT/$name.stderr" || rc=$?
       echo "$rc" > "$OUT/$name.exit"
       prove_listeners after-media
-      stop_trial
-      printf 'passed\n' > "$OUT/$name.isolation"
+      finish_trial
       if [ "$rc" -ne 0 ]; then status=1; fi
     done
   done
