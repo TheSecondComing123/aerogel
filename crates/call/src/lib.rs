@@ -13,6 +13,9 @@ mod share;
 mod sign;
 mod sleep;
 mod speech;
+mod wire;
+pub use wire::{LONGEST, Phrase};
+use wire::{CHAT, WORDS};
 mod state;
 mod voice;
 #[cfg(any(test, feature = "fake-camera"))]
@@ -125,18 +128,6 @@ pub enum Event {
     Locked { id: String, lock: Option<Lock> },
     /// The answer to `Call::list_devices`.
     Devices { mics: Vec<Choice>, cameras: Vec<Choice>, speakers: Vec<Choice> },
-}
-
-/// A few words someone said, written down where they were said.
-#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize, serde::Serialize)]
-pub struct Phrase {
-    pub text: String,
-    /// Which of its words may be wrong, counted from 0.
-    #[serde(default)]
-    pub unsure: Vec<usize>,
-    /// Written down too long after it was said to be read along with.
-    #[serde(default)]
-    pub late: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -1253,17 +1244,6 @@ fn handle(
     None
 }
 
-/// What the chat's text streams are called, on the site too.
-const CHAT: &str = "chat";
-
-/// And what is said aloud and written down, which is not for the chat.
-const WORDS: &str = "words";
-/// More words than anyone says in one go. They would stay on screen for as long as it takes to read them.
-const WORDY: usize = 80;
-
-/// The longest message, in UTF-16 units, as the site counts them.
-pub const LONGEST: usize = 500;
-
 async fn say(us: LocalParticipant, text: String, tx: mpsc::UnboundedSender<Event>) {
     let event = match us.send_text(&text, SendTextOptions::new_with_topic(CHAT)).await {
         Ok(_) => Event::Said { id: None, text },
@@ -1275,30 +1255,27 @@ async fn say(us: LocalParticipant, text: String, tx: mpsc::UnboundedSender<Event
     tx.send(event).ok();
 }
 
-async fn hear(reader: TextStreamReader, id: String, sealed: bool, topic: String, tx: mpsc::UnboundedSender<Event>) {
+async fn hear(mut reader: TextStreamReader, id: String, sealed: bool, topic: String, tx: mpsc::UnboundedSender<Event>) {
     let info = reader.info();
     // As with sound and video: unencrypted, it could be from anyone.
     if sealed && info.encryption_type == EncryptionType::None {
         return eprintln!("chat from {id} isn't encrypted");
     }
-    // Three bytes is the most a UTF-16 unit takes.
-    if info.total_length.is_none_or(|bytes| bytes > 3 * LONGEST as u64) {
-        return eprintln!("chat from {id} is too long");
+    if !wire::valid_size(&topic, info.total_length) {
+        return eprintln!("chat from {id} has an invalid size");
     }
-    match reader.read_all().await {
-        Ok(text) if topic == sign::TOPIC => match sign::read(&text) {
+    let Some(text) = wire::read_text(&mut reader, &topic).await else { return };
+    match topic.as_str() {
+        sign::TOPIC => match sign::read(&text) {
             Some(sign) => drop(tx.send(Event::Signed { id, sign })),
             None => eprintln!("sign from {id} makes no sense"),
         },
-        Ok(text) if topic == WORDS => match serde_json::from_str::<Phrase>(&text) {
-            Ok(phrase) if (1..=WORDY).contains(&phrase.text.split_whitespace().count()) => drop(tx.send(Event::Told { id, phrase })),
-            _ => eprintln!("words from {id} make no sense"),
+        WORDS => match wire::phrase(&text) {
+            Some(phrase) => drop(tx.send(Event::Told { id, phrase })),
+            None => eprintln!("words from {id} make no sense"),
         },
-        Ok(text) if text.encode_utf16().count() <= LONGEST && !text.trim().is_empty() => {
-            tx.send(Event::Said { id: Some(id), text }).ok();
-        }
-        Ok(_) => {}
-        Err(e) => eprintln!("chat from {id}: {e}"),
+        CHAT => drop(tx.send(Event::Said { id: Some(id), text })),
+        _ => {}
     }
 }
 

@@ -1,14 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { event } from './calendar.ts';
-import { describe, type Look, read, shape, understand, write } from './draw.ts';
+import { describe, type Look, shape, write } from './draw.ts';
 import { scene } from './land/film.ts';
 import { beside, forward, people, withShare } from './layout.ts';
 import { address, keyIn } from './link.ts';
 import { pieces } from './math.ts';
-import { Patience } from './patience.ts';
 import { ago, names } from './recent.ts';
-import { rank, read as readSign, write as writeSign } from './sign.ts';
+import { rank } from './sign.ts';
 import { add, end, type Line, pages, read as readWords, sweep } from './words.ts';
 
 test('one other person fills the stage with us in the corner', () => {
@@ -79,27 +78,10 @@ test('a link without its whole key has none', () => {
 	assert.equal(keyIn(''), undefined);
 });
 
-// The same cases as in crates/call/src/draw.rs.
-test('reads the strokes it writes', () => {
+test('writes strokes and their metadata', () => {
 	assert.equal(write([[0, 1], [0.25, 2]]), '0,10000 2500,10000 ');
-	assert.deepEqual(read('0,10000 2500,99999 '), [[0, 1], [0.25, 1]]);
-	assert.deepEqual(read('1 a,2 -1,5 ,  7,NaN'), []);
-});
-
-test('takes only what it knows about drawing', () => {
 	const look: Look = { tool: 'arrow', color: 5, thick: true, keep: false };
-	const good = describe({ on: 'ana', line: 7, look });
-	assert.deepEqual(understand(good, 'ben'), { on: 'ana', line: 7, look });
-	for (const [key, value] of [['tool', 'gun'], ['color', '6'], ['color', '-1'], ['line', 'x'], ['on', '']]) {
-		assert.equal(understand({ ...good, [key]: value }, 'ben'), undefined, `${key} ${value}`);
-		const { [key]: _, ...without } = good;
-		assert.equal(understand(without, 'ben'), undefined, `no ${key}`);
-	}
-	assert.deepEqual(understand({ on: 'ana', cut: '12' }, 'ben'), { on: 'ana', cut: 12 });
-	assert.deepEqual(understand({ on: 'ana', cut: 'mine' }, 'ben'), { on: 'ana', cut: 'mine' });
-	assert.deepEqual(understand({ on: 'ana', cut: 'all' }, 'ana'), { on: 'ana', cut: 'all' });
-	assert.equal(understand({ on: 'ana', cut: 'all' }, 'ben'), undefined);
-	assert.equal(understand({ on: 'ana', cut: '' }, 'ana'), undefined);
+	assert.deepEqual(describe({ on: 'ana', line: 7, look }), { on: 'ana', line: '7', tool: 'arrow', color: '5', thick: '1', keep: '0' });
 });
 
 test('draws dots, curves, boxes and arrows', () => {
@@ -154,14 +136,7 @@ test('words stay as long as it takes to read them', () => {
 	assert.deepEqual(pages(three, 1).map(({ id }) => id), ['cay']);
 });
 
-// The same cases as in crates/call/src/sign.rs.
-test('hands and reactions over the wire', () => {
-	assert.deepEqual(readSign('up 1798035005000'), { up: 1798035005000 });
-	assert.deepEqual(readSign('up 0'), { up: 0 });
-	for (const sign of ['down', 'ask', 'yes', 'heart', 'laugh'] as const) assert.equal(readSign(writeSign(sign)), sign);
-	assert.equal(writeSign({ up: 5 }), 'up 5');
-	for (const bad of ['', 'up', 'up ', 'up -1', 'up 1.5', 'up 1234567890123456', ' up 1', 'up 1 ', 'up 1\n', 'UP 1', 'hand', 'yes ', 'down\n', '👍'])
-		assert.equal(readSign(bad), undefined, bad);
+test('ranks raised hands', () => {
 	assert.deepEqual([...rank(new Map([['ben', 7], ['cay', 3], ['ana', 7]]))], [['cay', 1], ['ana', 2], ['ben', 3]]);
 });
 
@@ -173,14 +148,4 @@ test('a call as an event', () => {
 		`BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//aerogel//call//EN\r\nBEGIN:VEVENT\r\nUID:1798035005000@call.example.com\r\nDTSTAMP:20261223T141005Z\r\nDTSTART:20261223T150000Z\r\nDTEND:20261223T153000Z\r\nSUMMARY:aerogel call\r\nLOCATION:${link}\r\nURL:${link}\r\nDESCRIPTION:${link}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n`
 	);
 	assert.match(event(link, 1798759800000), /DTSTART:20270101T000000Z/);
-});
-
-test('sound with gaps is waited for, until a while after the last', () => {
-	const patience = new Patience();
-	assert.equal(patience.next({ missing: 9000, all: 48000 }, 50, 0), null, 'what was before we looked');
-	assert.equal(patience.next({ missing: 9400, all: 96000 }, 50, 4000), null, 'a click is no gap');
-	assert.equal(patience.next({ missing: 12000, all: 144000 }, 50, 8000), 200);
-	assert.equal(patience.next({ missing: 12000, all: 192000 }, 900, 12000), 400, 'but not forever');
-	assert.equal(patience.next({ missing: 12000, all: 240000 }, 50, 128_000), null);
-	assert.equal(patience.next({ missing: 12000, all: 240000 }, 50, 132_000), null, 'nobody spoke');
 });

@@ -21,8 +21,8 @@ export class Patience {
 
 	/** How long to wait, in ms, or null for as long as the browser thinks best. */
 	next(heard: Heard, trip: number, now: number) {
-		const all = heard.all - (this.#before?.all ?? heard.all);
-		const missing = heard.missing - (this.#before?.missing ?? heard.missing);
+		const all = Math.max(0, heard.all - (this.#before?.all ?? heard.all));
+		const missing = Math.max(0, heard.missing - (this.#before?.missing ?? heard.missing));
 		this.#before = heard;
 		if (missing > all * FINE) this.#until = now + HOLDS;
 		return now < this.#until ? Math.min(WAIT + trip, MOST) : null;

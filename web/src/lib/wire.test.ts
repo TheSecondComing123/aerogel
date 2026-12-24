@@ -1,0 +1,114 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import type { TextStreamReader } from 'livekit-client';
+import { read as drawPoints, hear, understand } from './draw.ts';
+import { Patience } from './patience.ts';
+import { read as readSign, write as writeSign } from './sign.ts';
+import { read as readWords } from './words.ts';
+import { CHAT, WORDS, maxText, validSize, validText, readText } from './wire.ts';
+
+const cases = JSON.parse(readFileSync(new URL('../../../contracts/call.json', import.meta.url), 'utf8'));
+
+test('shared hand and reaction contract', () => {
+	for (const [text, want] of cases.signs) {
+		const sign = readSign(text);
+		assert.equal(sign === undefined ? null : writeSign(sign), want, JSON.stringify(text));
+	}
+});
+
+test('shared drawing point contract', () => {
+	for (const [text, want] of cases.drawPoints)
+		assert.deepEqual(drawPoints(text).map(([x, y]) => [Math.round(x * 10000), Math.round(y * 10000)]), want, JSON.stringify(text));
+});
+
+test('shared drawing metadata contract', () => {
+	for (const [said, by, want] of cases.drawMetadata)
+		assert.deepEqual(understand(said, by) ?? null, want, JSON.stringify(said));
+});
+
+test('shared loss recovery contract', () => {
+	for (const run of cases.patience) {
+		const patience = new Patience();
+		for (const [missing, all, trip, at, want] of run)
+			assert.equal(patience.next({ missing, all }, trip, at), want, JSON.stringify([missing, all, trip, at]));
+	}
+});
+
+test('shared caption contract', () => {
+	for (const [text, want] of cases.captions)
+		assert.deepEqual(readWords(text) ?? null, want, text);
+	const text = JSON.stringify({ text: '漢'.repeat(500) });
+	assert.ok(Buffer.byteLength(text) > 3 * maxText(CHAT));
+	assert.ok(validSize(WORDS, Buffer.byteLength(text)));
+	assert.equal(readWords(text)?.text, '漢'.repeat(500));
+	assert.equal(readWords(JSON.stringify({ text: 'a '.repeat(81) })), undefined);
+	assert.equal(readWords('{"text":"\\uD800"}'), undefined);
+});
+
+test('shared text bounds', () => {
+	for (const [topic, count, unit, want] of cases.textBounds) {
+		const raw = unit.repeat(count);
+		assert.equal(validText(topic, topic === WORDS ? JSON.stringify({ text: raw }) : raw), want, JSON.stringify([topic, count, unit]));
+	}
+	for (const topic of [CHAT, WORDS, 'sign']) {
+		const max = 3 * maxText(topic);
+		assert.ok(validSize(topic, max));
+		for (const bytes of [max + 1, 0, undefined, NaN, Infinity, 1.5, -1])
+			assert.ok(!validSize(topic, bytes), String(bytes));
+	}
+	assert.ok(!validSize('unknown', 1));
+});
+
+function stream(parts: string[], size: number | undefined, encryptionType = 1, attributes?: Record<string, string>) {
+	let read = 0, returned = false, signal: AbortSignal | undefined;
+	const reader = {
+		info: { encryptionType, size, attributes },
+		withAbortSignal(value: AbortSignal) {
+			signal = value;
+			return this;
+		},
+		[Symbol.asyncIterator]() {
+			return {
+				async next() {
+					if (signal?.aborted) throw signal.reason;
+					const part = parts[read++];
+					return part === undefined ? { done: true } : { done: false, value: part };
+				},
+				async return() {
+					returned = true;
+					return { done: true };
+				}
+			};
+		}
+	};
+	return { reader: reader as unknown as TextStreamReader, read: () => read, returned: () => returned };
+}
+
+test('short reader rejects unknown, excess and unsealed sizes before consuming body', async () => {
+	for (const source of [stream(['a'], undefined), stream(['a'], 0), stream(['a'], 1501), stream(['a'], 1, 0)]) {
+		assert.equal(await readText(source.reader, CHAT), undefined);
+		assert.equal(source.read(), 0);
+		assert.ok(source.returned());
+	}
+});
+
+test('short reader limits the actual body even if the claimed size is small', async () => {
+	const source = stream(['a'.repeat(499), 'bb', 'more'], 1);
+	assert.equal(await readText(source.reader, CHAT), undefined);
+	assert.equal(source.read(), 2);
+	assert.ok(source.returned(), 'cancel unread body');
+	assert.equal(await readText(stream(['漢'.repeat(255), '漢'.repeat(245)], 1500).reader, CHAT), '漢'.repeat(500));
+	const abort = new AbortController();
+	abort.abort();
+	assert.equal(await readText(stream(['a'], 1).reader, CHAT, abort.signal), undefined);
+});
+
+test('drawing receiver cancels a giant malformed chunk rather than counting it as one point', async () => {
+	const source = stream(['x'.repeat(100001), '1,2'], undefined, 1, { on: 'ana', line: '7', tool: 'pen', color: '0' });
+	let points = 0;
+	await hear(source.reader, 'ben', () => (newPoints) => { points += newPoints.length; });
+	assert.equal(source.read(), 1);
+	assert.equal(points, 0);
+	assert.ok(source.returned());
+});
