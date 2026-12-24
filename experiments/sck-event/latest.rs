@@ -1,0 +1,157 @@
+//! Isolated ScreenCaptureKit handoff proof. A one-frame mailbox, no polling.
+#[path = "../../crates/call/src/share_policy.rs"]
+mod share_policy;
+
+use share_policy::{Admission, SourceStatus, Sources};
+use std::sync::{Condvar, Mutex};
+
+struct State<T> {
+    sources: Sources,
+    latest: Option<(u64, T)>,
+    closed: bool,
+}
+
+pub struct Latest<T> {
+    inner: Mutex<State<T>>,
+    wake: Condvar,
+}
+
+impl<T> Latest<T> {
+    pub fn new() -> Self {
+        Self {
+            inner: Mutex::new(State { sources: Sources::new(), latest: None, closed: false }),
+            wake: Condvar::new(),
+        }
+    }
+
+    pub fn ask(&self, id: u64) {
+        self.inner.lock().unwrap().sources.ask(id);
+    }
+
+    pub fn cancel(&self, id: u64) {
+        self.inner.lock().unwrap().sources.cancel(id);
+    }
+
+    /// Called by SCK's serial sample queue. Never waits behind a slow submission.
+    /// Dropping this retained surface returns it to SCK instead of accumulating frames.
+    /// true means a frame was admitted, not that WebRTC encoded or sent it.
+    pub fn offer(&self, id: u64, frame: T) -> bool {
+        let Ok(mut s) = self.inner.try_lock() else { return false };
+        if s.closed || s.sources.frame(id) == Admission::Stale {
+            return false;
+        }
+        s.latest = Some((id, frame));
+        self.wake.notify_one();
+        true
+    }
+
+    /// Called exclusively by the publisher worker. Holding the gate until the
+    /// synchronous handoff returns orders Stop against handoff. Already-submitted
+    /// frames might still be encoded: caller must promptly unpublish the track.
+    pub fn submit_next(&self, submit: impl FnOnce(u64, T)) -> bool {
+        let mut s = self.inner.lock().unwrap();
+        loop {
+            if s.closed { return false; }
+            if let Some((id, frame)) = s.latest.take() {
+                if s.sources.status(id) == SourceStatus::Current {
+                    submit(id, frame);
+                    return true;
+                }
+            }
+            s = self.wake.wait(s).unwrap();
+        }
+    }
+
+    /// Terminal stream revocation. Pending-source failure does not revoke current.
+    pub fn end(&self, id: u64) {
+        let mut s = self.inner.lock().unwrap();
+        let current = s.sources.status(id) == SourceStatus::Current;
+        s.sources.end(id);
+        if current {
+            // User/system revoked current content: no automatic resume on a pending picker.
+            s.sources.close();
+            s.latest.take();
+            s.closed = true;
+            self.wake.notify_all();
+        }
+    }
+
+    pub fn stop(&self) {
+        let mut s = self.inner.lock().unwrap();
+        s.sources.close();
+        s.latest.take();
+        s.closed = true;
+        self.wake.notify_all();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, mpsc};
+
+    #[test]
+    fn coalesces_and_cancel_preserves_current() {
+        let latest = Latest::new();
+        assert!(latest.offer(0, 1));
+        assert!(latest.offer(0, 2));
+        latest.ask(1);
+        latest.cancel(1);
+        assert!(!latest.offer(1, 99));
+        assert!(latest.submit_next(|id, frame| assert_eq!((id, frame), (0, 2))));
+    }
+
+    #[test]
+    fn switch_replaces_pending_old_frame_and_rejects_old_callbacks() {
+        let latest = Latest::new();
+        latest.offer(0, 1);
+        latest.ask(1);
+        assert!(latest.offer(1, 10));
+        assert!(!latest.offer(0, 9));
+        assert!(latest.submit_next(|id, frame| assert_eq!((id, frame), (1, 10))));
+    }
+
+    #[test]
+    fn revoked_current_never_restarts_after_pending_filter() {
+        let latest = Latest::new();
+        latest.ask(1);
+        latest.offer(0, 1);
+        latest.end(0);
+        assert!(!latest.offer(1, 2));
+        assert!(!latest.submit_next(|_, _| panic!("must not send")));
+    }
+
+    #[test]
+    fn failed_pending_source_leaves_current() {
+        let latest = Latest::new();
+        latest.ask(1);
+        latest.end(1);
+        assert!(!latest.offer(1, 90));
+        assert!(latest.offer(0, 5));
+        assert!(latest.submit_next(|id, frame| assert_eq!((id, frame), (0, 5))));
+    }
+
+    #[test]
+    fn capture_drops_when_submission_is_busy_and_stop_orders_after_handoff() {
+        let latest = Arc::new(Latest::new());
+        latest.offer(0, 1);
+        let (entered, inside) = mpsc::channel();
+        let (done, finish) = mpsc::channel();
+        let worker = latest.clone();
+        let handle = std::thread::spawn(move || {
+            worker.submit_next(|_, _| {
+                entered.send(()).unwrap();
+                finish.recv().unwrap();
+            });
+        });
+        inside.recv().unwrap();
+        assert!(!latest.offer(0, 2)); // try_lock means callback does not block.
+        let stop = latest.clone();
+        let handle_stop = std::thread::spawn(move || stop.stop());
+        done.send(()).unwrap();
+        handle.join().unwrap();
+        handle_stop.join().unwrap();
+        assert!(!latest.offer(0, 3));
+        assert!(!latest.submit_next(|_, _| panic!("must not send")));
+    }
+}

@@ -13,9 +13,11 @@ const profiles = ['baseline', 'progressive'] as const;
 let comparable = true;
 const results: Record<string, unknown> = {};
 const netemModes: string[] = [];
+const cleanupStates: string[] = [];
 for (const profile of profiles) {
 	const dir = join(root, profile), files = await readdir(dir).catch(() => [] as string[]);
 	netemModes.push(await readFile(join(dir, 'netem-mode.txt'), 'utf8').then(value => value.trim()).catch(() => 'missing'));
+	cleanupStates.push(await readFile(join(dir, 'cleanup-status.txt'), 'utf8').then(value => value.trim()).catch(() => 'missing'));
 	const cases = [];
 	for (const tag of expected) {
 		const file = `${tag}.jsonl`;
@@ -39,7 +41,8 @@ for (const profile of profiles) {
 	results[profile] = cases;
 }
 comparable &&= netemModes[0] !== 'missing' && netemModes[0] === netemModes[1];
-const summary = { comparable, netemModes, results };
+comparable &&= cleanupStates.every(state => state === 'passed');
+const summary = { comparable, netemModes, cleanupStates, results };
 await writeFile(join(root, 'comparison.json'), JSON.stringify(summary, null, 2));
 console.log(JSON.stringify(summary));
 if (!comparable) process.exitCode = 1;

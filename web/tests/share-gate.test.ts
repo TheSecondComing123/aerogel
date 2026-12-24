@@ -66,3 +66,11 @@ test('progressive requires simultaneous exact 360p/1440p delivery', () => {
 	assert.equal(concurrentRuns(pairs, [HIGH, BASE]).longest, 3);
 	assert.equal(concurrentRuns(clean(), [HIGH, BASE]).longest, 0);
 });
+
+// Browser-only diagnostic alternatives must pass the same actual decode/presentation gate.
+test('alternate codec must match explicitly; ordinary calls still require H.264', () => {
+	const pairs: Pair[] = Array.from({ length: 4 }, (_, i) => [frame(HIGH, i), frame(HIGH, i)]);
+	for (const pair of pairs) for (const picture of pair) picture!.stats[0].codec = 'video/VP9';
+	assert.equal(concurrentRuns(pairs, [HIGH, HIGH], 'video/vp9').longest, 3);
+	assert.equal(concurrentRuns(pairs, [HIGH, HIGH]).longest, 0);
+});

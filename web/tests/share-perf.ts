@@ -11,6 +11,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join as pathJoin } from 'node:path';
+import { RoomServiceClient, TrackSource } from 'livekit-server-sdk';
 import { chromium, type CDPSession, type Page } from 'playwright-core';
 import { concurrentRuns, HIGH, LOW, BASE, type Pair } from './share-gate.ts';
 
@@ -247,7 +248,7 @@ async function sample(page: Page, publisher: boolean) {
 			time: performance.now(), produced: publishing ? self.share.frames : undefined, changedFraction: publishing ? self.share.changedFraction : undefined,
 			picture: video ? [video.videoWidth, video.videoHeight] : undefined,
 			capture: publishing ? [track.getSettings().width, track.getSettings().height, track.getSettings().frameRate] : undefined,
-			encodings: publishing ? (end as RTCRtpSender).getParameters?.().encodings.map(({ rid, scaleResolutionDownBy, maxBitrate, maxFramerate, active }) => ({ rid, scaleResolutionDownBy, maxBitrate, maxFramerate, active })) : undefined,
+			encodings: publishing ? (end as RTCRtpSender).getParameters?.().encodings.map(e => ({ rid: e.rid, scaleResolutionDownBy: e.scaleResolutionDownBy, maxBitrate: e.maxBitrate, maxFramerate: e.maxFramerate, active: e.active, scalabilityMode: Reflect.get(e, 'scalabilityMode') })) : undefined,
 			bwe: transport ? { availableOutgoingBitrate: transport.availableOutgoingBitrate, currentRoundTripTime: transport.currentRoundTripTime } : undefined,
 			// Protocol only. Never dump candidate addresses; report the known test veth as a boolean.
 			path: transport ? { protocol: localCandidate?.protocol, remoteMediaVeth: remoteCandidate?.address === '198.18.0.1',
@@ -266,19 +267,22 @@ const RECOVERY_SECONDS = Number(process.env.RECOVERY_SECONDS ?? 0);
 const EXPECT_FULL_CONTROL = process.env.EXPECT_FULL_CONTROL === '1';
 const WORKLOAD = (process.env.SHARE_WORKLOAD ?? 'scroll') as Workload;
 const PROFILE = process.env.SHARE_PROFILE ?? 'baseline';
-assert(['baseline', 'progressive'].includes(PROFILE), 'unknown share profile');
+const DIAGNOSTIC_CODEC = process.env.DIAGNOSTIC_CODEC?.toLowerCase();
+assert(!DIAGNOSTIC_CODEC || ['h264', 'vp9', 'av1'].includes(DIAGNOSTIC_CODEC));
+assert(PROFILE !== 'single' || DIAGNOSTIC_CODEC, 'single profile is diagnostic only');
+assert(['baseline', 'progressive', 'single'].includes(PROFILE), 'unknown share profile');
 const SHARE_FPS = Number(process.env.SHARE_FPS ?? 15);
 assert(Number.isInteger(SHARE_FPS) && SHARE_FPS >= 5 && SHARE_FPS <= 60);
 const EVIDENCE_DIR = process.env.STARTUP_EVIDENCE_DIR;
 const FIXTURE = { workload: WORKLOAD, fps: SHARE_FPS, evidence: !!EVIDENCE_DIR, quantify: process.argv.includes('--probe') };
-const scales = PROFILE === 'progressive' ? [1, 2, 4] : [1, 2];
+const scales = PROFILE === 'progressive' ? [1, 2, 4] : PROFILE === 'single' ? [1] : [1, 2];
 const weakSize = PROFILE === 'progressive' ? BASE : LOW;
 const ceilings = (env: string | undefined, defaults: number[]) => {
 	const values = env ? env.split(',').map(Number) : defaults;
 	assert(values.length === scales.length && values.every(v => Number.isFinite(v) && v > 0));
 	return values;
 };
-const expectedBitrates = ceilings(process.env.EXPECT_MAX_BITRATES, PROFILE === 'progressive' ? [3_000_000, 750_000, 200_000] : [3_000_000, 750_000]);
+const expectedBitrates = ceilings(process.env.EXPECT_MAX_BITRATES, PROFILE === 'progressive' ? [3_000_000, 750_000, 200_000] : PROFILE === 'single' ? [16_000_000] : [3_000_000, 750_000]);
 const expectedFramerates = ceilings(process.env.EXPECT_MAX_FRAMERATES, scales.map(() => 15));
 const JOIN_TIMEOUT = Number(process.env.JOIN_TIMEOUT_MS ?? (SLOW_KBPS ? 90_000 : 30_000));
 assert(Number.isInteger(JOIN_TIMEOUT) && JOIN_TIMEOUT >= 15_000 && JOIN_TIMEOUT <= 180_000);
@@ -300,6 +304,12 @@ assert(['localhost', '127.0.0.1', '[::1]'].includes(host) || (BENCHMARK_NETWORK 
 if (SLOW_CDP) assert(BENCHMARK_NETWORK && new URL(SLOW_CDP).hostname === '198.18.1.2' && new URL(SLOW_CDP).protocol === 'http:', 'slow browser CDP must be on the isolated control veth');
 const probe = process.argv.includes('--probe');
 const networkOnly = process.argv.includes('--network-probe');
+const SFU = process.env.SFU ?? 'http://127.0.0.1:7880';
+if (DIAGNOSTIC_CODEC) {
+	assert(['localhost', '127.0.0.1', '[::1]'].includes(new URL(SFU).hostname) &&
+		['localhost', '127.0.0.1', '[::1]'].includes(host) && !SLOW_KBPS && !BENCHMARK_NETWORK &&
+		!EXTERNAL_SHAPER && !probe && !networkOnly && SHARE_FPS === 60, 'diagnostic codecs are loopback-only, real media tests');
+}
 assert(!networkOnly || (!probe && SLOW_KBPS > 0), 'network preflight requires a nonzero cap');
 const browser = await chromium.launch({
 	...(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' }),
@@ -522,7 +532,7 @@ async function collect(publisher: Page, viewers: Page[], seconds: number, phase:
 function viewGate(rows: Snapshot[][], slow: boolean, warmup: number) {
 	const triplets = rows.slice(warmup) as Triplet[];
 	const pairs = triplets.map(([, fast, slow]) => [fast, slow] as Pair);
-	const outcome = concurrentRuns(pairs, [HIGH, slow ? weakSize : HIGH]);
+	const outcome = concurrentRuns(pairs, [HIGH, slow ? weakSize : HIGH], `video/${DIAGNOSTIC_CODEC ?? 'h264'}`);
 	console.log(JSON.stringify({ preflight: 'overlapping-presented-resolution', expected: slow ? [HIGH, weakSize] : [HIGH, HIGH], warmup, ...outcome }));
 	assert(outcome.longest >= 3, 'inconclusive: expected concurrent layer resolutions did not decode AND visibly advance over three consecutive windows');
 	return { triplets, runs: outcome.runs.filter(r => r.intervals >= 3) };
@@ -568,8 +578,19 @@ try {
 			});
 			viewers = [publisher];
 		} else {
-			const link = `${SITE}/r/${randomBytes(10).toString('hex')}#${randomBytes(18).toString('base64url')}`;
+			const room = randomBytes(10).toString('hex');
+			const link = `${SITE}/r/${room}#${randomBytes(18).toString('base64url')}`;
 			const [source, fast, slow] = await Promise.all([freshPage(), freshPage(), freshPage(true)]);
+			if (DIAGNOSTIC_CODEC) {
+				// Advertisement is not proof of actual encode support. Verify actual selected RTP codec separately.
+				const capabilities = await source.goto(SITE).then(() => source.evaluate(() => ({
+					send: RTCRtpSender.getCapabilities('video')?.codecs,
+					receive: RTCRtpReceiver.getCapabilities('video')?.codecs
+				})));
+				console.log(JSON.stringify({ diagnosticCapabilities: capabilities, expected: DIAGNOSTIC_CODEC }));
+				for (const direction of [capabilities.send,capabilities.receive])
+					assert(direction?.some(c => c.mimeType.toLowerCase() === `video/${DIAGNOSTIC_CODEC}`), 'requested codec not advertised');
+			}
 			await preflight(fast, slow);
 			publisher = await join(source, 'Publisher', link);
 			const joined = await Promise.allSettled([join(fast, 'Fast viewer', link), join(slow, 'Slow viewer', link)]);
@@ -587,8 +608,19 @@ try {
 			start = Date.now();
 			await Promise.all(viewers.map(viewer => viewer.evaluate(at => { (window as unknown as Probe).benchmarkStart = at; }, start)));
 			await publisher.getByRole('button', { name: 'share', exact: true }).click();
+			if (DIAGNOSTIC_CODEC) {
+				const rooms = new RoomServiceClient(SFU, 'devkey', 'secret');
+				let gcm = false;
+				for (let attempt = 0; attempt < 40 && !gcm; attempt++) {
+					const participants = await rooms.listParticipants(room);
+					gcm = !!participants.find(p => p.name === 'Publisher')?.tracks.some(t => t.source === TrackSource.SCREEN_SHARE && t.encryption === 1);
+					if (!gcm) await new Promise(resolve => setTimeout(resolve, 100));
+				}
+				console.log(JSON.stringify({ diagnosticEncryption: gcm ? 'GCM' : 'unknown-or-off' }));
+				assert(gcm, 'cannot benchmark a plaintext or missing screen-share publication');
+			}
 		}
-		console.log(JSON.stringify({ mode: probe ? 'capture-probe-fixture' : 'livekit', browser: browser.version(), seconds: SECONDS, workload: WORKLOAD, profile: PROFILE, requestedFps: SHARE_FPS, expectedBitrates, expectedFramerates, shaper: EXTERNAL_SHAPER ? 'external' : 'cdp',
+		console.log(JSON.stringify({ mode: probe ? 'capture-probe-fixture' : 'livekit', browser: browser.version(), seconds: SECONDS, workload: WORKLOAD, profile: PROFILE, diagnosticCodec: DIAGNOSTIC_CODEC, requestedFps: SHARE_FPS, expectedBitrates, expectedFramerates, shaper: EXTERNAL_SHAPER ? 'external' : 'cdp',
 			slow: { kbps: SLOW_KBPS, delayMs: SLOW_DELAY, lossPercent: SLOW_LOSS } }));
 		// Both counters must advance before the fixed first-picture deadline. Preserve timeout snapshots.
 		const pictures = await Promise.all(viewers.map((viewer, i) => startup(viewer, i, start)));
@@ -606,13 +638,15 @@ try {
 				assert(!mediaGate(1500, 2500, 2400, 2200));
 				assert(!mediaGate(1500, undefined, 2400, 900));
 			} else {
-				assert(base.stats.some(stat => stat.type === 'outbound-rtp' && stat.codec === 'video/H264'), 'screen did not negotiate H.264');
-				if (process.env.EXPECT_SIMULCAST === '1' || PROFILE === 'progressive') {
+				const target = `video/${DIAGNOSTIC_CODEC ?? 'h264'}`;
+				assert(base.stats.some(stat => stat.type === 'outbound-rtp' && String(stat.codec).toLowerCase() === target), 'screen did not negotiate requested codec');
+				if (process.env.EXPECT_SIMULCAST === '1' || PROFILE === 'progressive' || PROFILE === 'single') {
 					const encodings = base.encodings?.slice().sort((a, b) => (a.scaleResolutionDownBy ?? 0) - (b.scaleResolutionDownBy ?? 0));
 					console.log(JSON.stringify({ negotiatedEncodings: encodings, expectedScales: scales, expectedBitrates, expectedFramerates }));
-					assert.deepEqual(encodings?.map(e => e.scaleResolutionDownBy), scales, 'unexpected number or scale of encodings');
+					assert.deepEqual(encodings?.map(e => e.scaleResolutionDownBy ?? (PROFILE === 'single' ? 1 : undefined)), scales, 'unexpected number or scale of encodings');
 					assert.deepEqual(encodings?.map(e => e.maxBitrate), expectedBitrates, 'unexpected bitrate ceilings');
 					assert.deepEqual(encodings?.map(e => e.maxFramerate), expectedFramerates, 'unexpected frame rate ceilings');
+					if (DIAGNOSTIC_CODEC && DIAGNOSTIC_CODEC !== 'h264') assert.deepEqual(encodings?.map(e => e.scalabilityMode), ['L1T1'], 'alternate codec may have enabled SVC');
 				}
 			}
 		} catch (error) {

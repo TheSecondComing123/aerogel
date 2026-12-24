@@ -1,0 +1,39 @@
+name: browser codec and simulcast diagnosis
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  codec:
+    if: github.head_ref == 'codex-progressive-experiment' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm install -g pnpm@12.30.1
+      - run: pnpm -C web install --frozen-lockfile
+      - name: Validate exact codec and decoded layer gates
+        run: cd web && node --test tests/share-gate.test.ts
+      - name: Local LiveKit
+        run: |
+          curl --fail --location --retry 3 -o "$RUNNER_TEMP/livekit.tar.gz" https://github.com/livekit/livekit/releases/download/v1.14.1/livekit_1.14.1_linux_amd64.tar.gz
+          echo "29343c0fec9fd0ef87e68fd339eb7aae4b8c9c22217db7b5695bb0290f91eb54  $RUNNER_TEMP/livekit.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/livekit.tar.gz" -C "$RUNNER_TEMP" livekit-server
+      - name: Matched H264 single/triple and browser-only VP9/AV1 trials
+        run: |
+          OUT="$RUNNER_TEMP/codec-results" LIVEKIT_BIN="$RUNNER_TEMP/livekit-server" REPS=2 bash web/tests/share-codec.sh
+      - name: Retain all results, including unsupported codecs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-codec-diagnostics
+          path: ${{ runner.temp }}/codec-results/
+          if-no-files-found: warn
+          retention-days: 7

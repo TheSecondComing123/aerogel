@@ -19,7 +19,7 @@ function sameSize(size: number[] | undefined, [w, h]: Dimensions) {
 	return size?.[0] === w && size[1] === h;
 }
 
-function advancement(a: Picture, b: Picture, size: Dimensions): Window | undefined {
+function advancement(a: Picture, b: Picture, size: Dimensions, codec: string): Window | undefined {
 	if (!a || !b || !sameSize(a.picture, size) || !sameSize(b.picture, size)) return;
 	const ap = a.presentation, bp = b.presentation;
 	if (!ap || !bp || ap.generation !== bp.generation || !(bp.mediaTime > ap.mediaTime)) return;
@@ -33,8 +33,8 @@ function advancement(a: Picture, b: Picture, size: Dimensions): Window | undefin
 		const n = (bp.counts[k] ?? 0) - (ap.counts[k] ?? 0);
 		if (!Number.isFinite(n) || n < 0 || (k !== key && n !== 0)) return;
 	}
-	const after = b.stats.find(s => s.type === 'inbound-rtp' && s.codec === 'video/H264' && s.frameWidth === size[0] && s.frameHeight === size[1]);
-	const before = a.stats.find(s => s.id === after?.id && s.type === 'inbound-rtp' && s.codec === 'video/H264');
+	const after = b.stats.find(s => s.type === 'inbound-rtp' && String(s.codec).toLowerCase() === codec.toLowerCase() && s.frameWidth === size[0] && s.frameHeight === size[1]);
+	const before = a.stats.find(s => s.id === after?.id && s.type === 'inbound-rtp' && String(s.codec).toLowerCase() === codec.toLowerCase());
 	if (!before || !after || before.frameWidth !== size[0] || before.frameHeight !== size[1]) return;
 	const decoded = Number(after.framesDecoded) - Number(before.framesDecoded);
 	const start = Math.max(Number(before.timestamp), ap.at), end = Math.min(Number(after.timestamp), bp.at);
@@ -42,13 +42,13 @@ function advancement(a: Picture, b: Picture, size: Dimensions): Window | undefin
 	return { start, end, decoded, presented };
 }
 
-export function concurrentRuns(pairs: Pair[], expected: [Dimensions, Dimensions]) {
+export function concurrentRuns(pairs: Pair[], expected: [Dimensions, Dimensions], codec = 'video/H264') {
 	const intervals: { from: number; to: number; overlapMs: number; fast?: Window; slow?: Window; pass: boolean }[] = [];
 	const runs: { from: number; to: number; intervals: number }[] = [];
 	let running: { from: number; to: number; intervals: number } | undefined;
 	for (let i = 1; i < pairs.length; i++) {
-		const fast = advancement(pairs[i - 1][0], pairs[i][0], expected[0]);
-		const slow = advancement(pairs[i - 1][1], pairs[i][1], expected[1]);
+		const fast = advancement(pairs[i - 1][0], pairs[i][0], expected[0], codec);
+		const slow = advancement(pairs[i - 1][1], pairs[i][1], expected[1], codec);
 		const overlapMs = fast && slow ? Math.max(0, Math.min(fast.end, slow.end) - Math.max(fast.start, slow.start)) : 0;
 		const pass = overlapMs >= MIN_OVERLAP_MS;
 		intervals.push({ from: i - 1, to: i, overlapMs, fast, slow, pass });

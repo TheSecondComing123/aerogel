@@ -1,0 +1,22 @@
+name: ScreenCaptureKit callback proof
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  compile-proof:
+    if: github.head_ref == 'codex-progressive-experiment' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: macos-15
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Type-check system picker and retained pixel-buffer API without capture
+        run: swiftc -swift-version 5 -target arm64-apple-macos14.0 -typecheck experiments/sck-event/SelectedCapture.swift
+      - name: Validate portable latest-frame lifecycle
+        run: |
+          rustc --edition=2024 --test experiments/sck-event/latest.rs -o "$RUNNER_TEMP/sck-lifecycle-tests"
+          "$RUNNER_TEMP/sck-lifecycle-tests"
