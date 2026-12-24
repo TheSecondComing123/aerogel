@@ -11,8 +11,10 @@ use objc2::runtime::AnyObject;
 use objc2::msg_send;
 use objc2_av_foundation::{
     AVAssetWriter, AVAssetWriterInput, AVAssetWriterInputPixelBufferAdaptor, AVFileTypeMPEG4, AVMediaTypeAudio,
-    AVMediaTypeVideo, AVVideoAverageBitRateKey, AVVideoCodecKey, AVVideoCodecTypeH264, AVVideoCompressionPropertiesKey,
-    AVVideoHeightKey, AVVideoMaxKeyFrameIntervalDurationKey, AVVideoWidthKey,
+    AVMediaTypeVideo, AVVideoAllowFrameReorderingKey, AVVideoAverageBitRateKey, AVVideoCodecKey, AVVideoCodecTypeH264, AVVideoColorPrimaries_ITU_R_709_2,
+    AVVideoColorPrimariesKey, AVVideoColorPropertiesKey, AVVideoCompressionPropertiesKey, AVVideoHeightKey,
+    AVVideoMaxKeyFrameIntervalDurationKey, AVVideoTransferFunction_ITU_R_709_2, AVVideoTransferFunctionKey,
+    AVVideoWidthKey, AVVideoYCbCrMatrix_ITU_R_601_4, AVVideoYCbCrMatrixKey,
 };
 use objc2_avf_audio::{AVEncoderBitRateKey, AVFormatIDKey, AVNumberOfChannelsKey, AVSampleRateKey};
 use objc2_core_audio_types::{
@@ -66,8 +68,16 @@ impl Film {
             writer.setInitialMovieFragmentInterval(time(1, 1));
 
             let encoder = settings([
+                // With it, a picture that comes a little early or late breaks the file.
+                (AVVideoAllowFrameReorderingKey.unwrap(), &NSNumber::new_bool(false)),
                 (AVVideoAverageBitRateKey.unwrap(), &number(2_000_000)),
                 (AVVideoMaxKeyFrameIntervalDurationKey.unwrap(), &number(2)),
+            ]);
+            // How libwebrtc writes colors down.
+            let colors = settings([
+                (AVVideoColorPrimariesKey.unwrap(), AVVideoColorPrimaries_ITU_R_709_2.unwrap()),
+                (AVVideoTransferFunctionKey.unwrap(), AVVideoTransferFunction_ITU_R_709_2.unwrap()),
+                (AVVideoYCbCrMatrixKey.unwrap(), AVVideoYCbCrMatrix_ITU_R_601_4.unwrap()),
             ]);
             let pictures = AVAssetWriterInput::assetWriterInputWithMediaType_outputSettings(
                 AVMediaTypeVideo.unwrap(),
@@ -76,6 +86,7 @@ impl Film {
                     (AVVideoWidthKey.unwrap(), &number(WIDTH)),
                     (AVVideoHeightKey.unwrap(), &number(HEIGHT)),
                     (AVVideoCompressionPropertiesKey.unwrap(), &encoder),
+                    (AVVideoColorPropertiesKey.unwrap(), &colors),
                 ])),
             );
             let key = |key: &'static objc2_core_foundation::CFString| &*std::ptr::from_ref(key).cast::<NSString>();
@@ -110,7 +121,11 @@ impl Film {
     }
 
     fn trouble(&self) -> String {
-        unsafe { self.writer.error() }.map_or("nothing was written".into(), |e| e.localizedDescription().to_string())
+        unsafe { self.writer.error() }.map_or("nothing was written".into(), |e| {
+            // Which says more than it does itself.
+            let why = e.underlyingErrors().firstObject();
+            why.map_or(e.localizedDescription().to_string(), |why| format!("{} {}", why.domain(), why.code()))
+        })
     }
 
     /// Later than the one before. Left out if the encoder is behind.
@@ -201,14 +216,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_second_of_film() {
+    fn pictures_come_unevenly() {
         let path = std::env::temp_dir().join(format!("aerogel-film-{}.mp4", std::process::id()));
         std::fs::remove_file(&path).ok();
         let mut film = Film::start(&path).unwrap();
         let picture = I420Buffer::new_black(WIDTH, HEIGHT);
-        for n in 0..10 {
-            film.picture(&picture, n * 100).unwrap();
-            film.sound(&[0; RATE as usize / 10]).unwrap();
+        for n in 0..120 {
+            film.picture(&picture, n * 67 + n % 3).unwrap();
+            film.sound(&[0; RATE as usize / 15]).unwrap();
+            // The encoder leaves out what comes faster.
+            std::thread::sleep(std::time::Duration::from_millis(8));
         }
         film.finish().unwrap();
         let data = std::fs::read(&path).unwrap();
