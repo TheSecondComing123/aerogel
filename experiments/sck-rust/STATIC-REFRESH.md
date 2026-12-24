@@ -1,4 +1,4 @@
-# Static bootstrap/late-join replay proof (not connected to capture or publication)
+# Static bootstrap/late-join replay (opt-in developer harness only)
 
 Static SCK content is not an ordinary 60-fps camera. The pinned
 `vendor/libwebrtc/src/native/video_source.rs` increments captured_frames
@@ -16,23 +16,25 @@ specifies that Idle has no new IOSurface. Therefore the prototype treats
 Started as a separate diagnostic status (not sufficient to admit frame).
 Complete still requires valid, data-ready CMSampleBuffer, image reference,
 expected video-range NV12 format, exact dimensions/planes. Blank,
-Suspended and Stopped terminalize; unknown status ignored. A real static
+Suspended and Stopped terminalize; invalid samples or unknown status
+invalidate the cache without inventing a Complete observation. A real static
 window must be tested for whether Complete follows Started. Never fabricate
 a missing image or accept a Started buffer blindly.
 
 ## One cache per authorized generation
 
-- On every validated Complete callback assign monotonic generation-local
-  frame sequence, invalidate the older cached sequence **even if the
+- On every Complete with readable sample status (even unready or missing
+  the usable payload), assign a monotonic generation-local frame sequence, invalidate the older cached sequence **even if the
   mailbox dropped this callback**. Do not use periodic snapshots as if
   they were current. The pure model serializes this transition; actual
-  callback should publish newest sequence atomically so it never waits
+  callback publishes newest sequence atomically so it never waits
   for a slow handoff/copy. Worker checks latest sequence on copy installation
   and again under the publication generation gate immediately before replay.
-- First frame must be copied to independent app-owned storage before
-  source-readiness/publication. If a newer frame supersedes while publishing,
-  ack still arms replay but waits for a valid copy of the newest sequence.
-  The cache stores one immutable independent frame only. This research
+- A validated fresh native SDK submission permits source-readiness even if
+  independent cache copying fails or a newer callback arrives during copying.
+  Replay still requires an independently owned copy of the newest sequence.
+  Fresh submission happens before copy; ack arms replay even if the latest
+  copy is not yet available. The cache stores one immutable independent frame only. This research
   helper copies actual 420v NV12 planes at bounded dimensions into a fresh
   IOSurface-backed CVPixelBuffer, honors input/output row strides and
   initializes padding. It locks source read-only and destination writable,
@@ -43,8 +45,9 @@ a missing image or accept a Started buffer blindly.
   real validation; copying arbitrary attachment references could retain SCK
   resources.
 - Only an actual publication success **plus current authorized unmute**
-  informs publication_ack(id, stable RTC track id). First replay attempts
-  immediately (not another publication). Match publisher
+  informs publication_ack(id, stable RTC track id). First replay may be
+  attempted on the next worker idle tick (up to 100 ms while quiet), not
+  another publication. Match publisher
   `RoomEvent::LocalTrackSubscribed {track}`, pinned vendor/livekit room/mod.rs
   144 and 1789; it may only fire for first subscriber, so an idle 1 Hz
   cache replay is also eligible. ParticipantConnected is not proof of
@@ -59,8 +62,10 @@ a missing image or accept a Started buffer blindly.
   evidence, not new capture). Replays are tagged and excluded from unique
   acquisition or honest motion-FPS claims. SDK keyframe/PLI response and
   real receiver presentation require end-to-end measurement.
-- Revoke invalidates and drops owned cache synchronously, clears pending,
-  prevents any new handoffs under gate. Reject delayed copy completion,
+- Revoke atomically closes the handoff gate. The worker clears the owned
+  cache on exit and Ingress drop drains/joins synchronously. An already
+  in-flight SDK call may finish; do not claim hard bounded teardown if it
+  wedges. No new handoffs after gate revocation. Reject delayed copy completion,
   ack and subscriber event of revoked generation even if same SID. New
   selection creates a new cache; no replay from previous content. Already
   sent pixels may still arrive: mute/disable/unpublish/track tombstone
@@ -78,8 +83,9 @@ copy duration, allocator/lock wait, retained surface count and CPU/energy.
 For SCK depth 3 at 60 fps, Apple recommends surface release within ~33ms
 (WWDC22 [surface lifetime](https://developer.apple.com/videos/play/wwdc2022/10155/)).
 Consider bounded independent pool / GPU blit only after actual evidence.
-The helper does not implement pool or GPU copy, and current direct native
-capture remains unchanged. If newest copy fails or was dropped, cache
+The helper does not implement pool or GPU copy. Fresh direct native handoff
+precedes copy, so cache work can overlap encoder work; copies can still delay
+the next handoff. Inspect the separate `static_cache_copy` timing histogram. If newest copy fails or was dropped, cache
 cannot safely replay until another valid Complete is copied; prefer silence
 to stale content, log the condition. Physical static-drop recovery and
 first picture after picker remain test gaps.

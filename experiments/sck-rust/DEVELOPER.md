@@ -71,7 +71,7 @@ environment, clear after run.
 
 ```sh
 set +x
-LAB_ROOM="sck-lab-$(openssl rand -hex 6)"
+LAB_ROOM="scklab$(openssl rand -hex 6)" # guest room names must be lowercase letters/digits
 export AEROGEL_URL=ws://127.0.0.1:7880
 export AEROGEL_TOKEN="$(cargo run --quiet --locked -p call --example token -- native-probe "$LAB_ROOM")"
 export AEROGEL_KEY="$(openssl rand -hex 20)"
@@ -106,7 +106,9 @@ Terminal commands:
    second selection in process. Verify remote tile/track removed, no new
    unique capture after revoke (already-transmitted packets may arrive).
 6. **quit** revokes before room close, waits native stop and worker terminal
-   close. 15s timeout is **test failure**, never success. Use normal stop/
+   close. A 15s timeout in the responsive event loop is **test failure**, never
+   success. It is not a hard kill: a wedged synchronous SDK handoff or
+   worker join can block the loop. Use normal stop/
    quit, not suspended/background process. If teardown uncertain, quit
    process and check OS sharing indicator before continuing.
 
@@ -117,15 +119,73 @@ unset AEROGEL_TOKEN AEROGEL_KEY AEROGEL_URL LAB_ROOM
 printf '' | pbcopy
 ```
 
+## Sender-side measurement output
+
+Each `status` has cumulative, generation-scoped counts and host-monotonic
+milliseconds since preparation. Counters survive Stop and print again after
+orderly Quit; no frame payload, pixel checksum, room or track identity is
+saved. Compute rates between two status readings during a controlled motion
+interval using their `clock_ms` difference. The terminal summary is not a
+sustained motion-rate measurement if it also includes static content.
+
+- `complete`: all valid-sample Complete callbacks, including unready
+  samples; `started` and `idle` are excluded from fresh cadence. `first_complete_ms`/`last_complete_ms` and
+  `complete_callback_span_fps` cover the entire first-to-last Complete span,
+  not the wall-clock interval after the last callback. This is callback
+  arrival time, not content PTS or proof of unique content.
+- `handoff_accepted` counts accepted offers, including replacements;
+  `worker_taken` counts offers actually taken by the worker. A complete
+  frame may be invalid, have no image or be dropped by mailbox pressure.
+  `native` counts validated native SDK submissions, and
+  `adapter_forwarded` means only that the local SDK forwarding API returned
+  true. None of these establish encode, network delivery or viewer FPS.
+- `complete_interval`, `callback_to_worker`, `callback_to_sdk` and
+  `sdk_sync_call` and `static_cache_copy` give sample count, bounded p50/p95 upper estimates and
+  max in microseconds (rounded up). The SDK timing measures synchronous
+  fresh API handoff only, not asynchronous encoding. The cache-copy timing
+  measures the separate owned static-copy cost after fresh submission;
+  no replay is counted in the fresh timing histograms. No per-frame logging or heap growth.
+  Live relaxed-counter reads may be momentarily inconsistent; rely on
+  settled counts after teardown for accounting and on viewer measurements
+  for actual decoded/presented frames.
+
 ## Separate static/E2EE cases (not a motion pass)
 
-Static replay/cache proof is **not wired into this harness**. Initial
-static window may not yield a first remote picture, or late subscriber may
-wait for content changes. Do not count idle/black keepalive/cached tag
-as fresh capture. Run static first selection and late join as distinct
-diagnostics; document Started/Complete/Idle status, picture age, remote
-decoded picture. See STATIC-REFRESH.md for bounded-copy integration.
-Motion evidence does not establish static reliability.
+The opt-in harness now connects the static refresh policy to the native
+publisher worker. Fresh frames retain the native path. After fresh handoff,
+the worker attempts a separate immutable 420v buffer copy only while that
+frame is current; never copy on the SCK callback. A newer Complete (including
+one rejected at mailbox admission or with invalid payload) invalidates old
+cache at the next worker observation, so a late subscriber or Idle cannot
+cause replay of the prior sequence. The one-slot mailbox is independent of
+the SDK handoff barrier to retain the latest Complete while SDK submission
+is busy. Stop, terminal callbacks, and track revocation close that barrier;
+already-submitted frames may still arrive remotely. The worker releases its
+copy on exit and synchronous drop drains it.
+
+After exact authorized stable-track grant, idle ticks may resubmit current
+owned pixels (first picture, matching subscriber, or Idle). Maximum one
+attempt per second; adapter rejection retries, not proof of browser decode.
+No source-frame count includes replays. Status separately exposes
+`cached_copies`, `copy_failed`, `replay_attempt`, `replay_forwarded`.
+Actual native capture is not blocked solely by a failed/static copy, but
+if the newest copy was lost there is intentionally no replay fallback.
+The fresh path clones one CF reference before handoff; copy bandwidth and
+allocation overhead must be measured, not called free. The copy does not
+yet replicate vetted color attachments; evaluate static-vs-fresh color
+and range on physical hardware before any production use.
+
+Run separate static first selection, late subscriber, and A→B final Complete
+then Idle cases with a distinct non-sensitive marker. Deliberately reject B
+and verify no A cache replay (receiver may retain its last decoded A until
+a fresh update; record this as a static delivery failure, not success).
+Check remote decoded B eventually on a valid final Complete, matching stable
+track, no subsequent new unique frame after Stop. Do not count Idle/black
+keepalive/cached marker as fresh acquisition. Record Started/Complete/Idle,
+native vs replay counters, remote first picture and picture age. If no
+Complete follows Started, report missing source; never reinterpret
+Started as pixel-valid just to pass. See STATIC-REFRESH.md for policy
+background. Motion evidence does not establish static reliability.
 
 Worker verifies requested GCM, enabled manager, actual encrypted publication
 metadata. This is not direct proof of decoded picture. Correct-key local

@@ -2,10 +2,11 @@
 //! The caller serializes this state with the publication lease and generation gate.
 #![allow(dead_code)]
 use std::time::Duration;
+use std::sync::{Mutex, atomic::{AtomicU64, Ordering}};
 
 #[cfg(all(target_os = "macos", feature = "sck-proof"))]
 #[path = "sck_refresh_copy.rs"]
-mod copy;
+pub(super) mod copy;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Status { Started, Complete, Idle, Terminal, Unknown }
@@ -27,6 +28,74 @@ pub(super) fn classify(status: Status, data_ready: bool, validated_payload: bool
 
 const REFRESH: Duration = Duration::from_secs(1);
 
+/// Callback-side watermark, independent of mailbox admission. A Complete that
+/// loses the mailbox race is still newer than the cached image. The callback
+/// writes no pixels and takes no lock here. Idle identifies the exact latest
+/// sequence, not just a boolean that can leak across an update.
+pub(super) struct Signals {
+    id: u64,
+    seq: AtomicU64,
+    idle_seq: AtomicU64,
+    cue: Mutex<TrackCue>,
+}
+
+#[derive(Default)]
+struct TrackCue {
+    track: Option<String>,
+    subscribed: bool,
+}
+
+impl Signals {
+    pub(super) fn new(id: u64) -> Self {
+        Self { id, seq: AtomicU64::new(0), idle_seq: AtomicU64::new(0), cue: Mutex::new(TrackCue::default()) }
+    }
+
+    pub(super) fn complete(&self, id: u64) -> Option<u64> {
+        if id != self.id { return None; }
+        Some(self.seq.fetch_add(1, Ordering::AcqRel) + 1)
+    }
+
+    pub(super) fn idle(&self, id: u64) {
+        if id == self.id { self.idle_seq.store(self.seq.load(Ordering::Acquire), Ordering::Release); }
+    }
+
+    pub(super) fn current(&self, id: u64, seq: u64) -> bool {
+        id == self.id && seq != 0 && self.seq.load(Ordering::Acquire) == seq
+    }
+
+    /// Only the explicit, currently authorized SDK grant may post this.
+    pub(super) fn grant(&self, id: u64, track: &str) {
+        if id != self.id || track.is_empty() { return; }
+        let mut cue = self.cue.lock().unwrap();
+        if cue.track.is_none() { cue.track = Some(track.to_owned()); }
+    }
+
+    pub(super) fn subscriber(&self, id: u64, track: &str) {
+        if id != self.id { return; }
+        let mut cue = self.cue.lock().unwrap();
+        if cue.track.as_deref() == Some(track) { cue.subscribed = true; }
+    }
+
+    /// Run exclusively on the ingress worker. Ordering latest before cache
+    /// install/replay catches newer callbacks, including dropped ones.
+    pub(super) fn sync<T>(&self, refresh: &mut Refresh<T>) {
+        let seq = self.seq.load(Ordering::Acquire);
+        if seq != 0 {
+            refresh.complete(self.id, seq);
+            if self.idle_seq.load(Ordering::Acquire) == seq { refresh.idle(self.id); }
+        }
+        let mut cue = self.cue.lock().unwrap();
+        if let Some(track) = &cue.track {
+            refresh.publication_ack(self.id, track);
+            if cue.subscribed {
+                refresh.subscriber(self.id, track);
+                cue.subscribed = false;
+            }
+        }
+    }
+}
+
+
 /// Store only a separately owned copy of the latest admitted frame. No SCK
 /// surface may be retained here. T is an independent copy created by the
 /// isolated native copy helper, not a borrowed sample-image reference.
@@ -38,7 +107,7 @@ pub(super) struct Refresh<T> {
     open: bool,
     latest_seq: Option<u64>,
     owned: Option<T>,
-    first_copy_ready: bool,
+    first_frame_ready: bool,
     track: Option<String>,
     static_now: bool,
     pending: bool,
@@ -47,7 +116,7 @@ pub(super) struct Refresh<T> {
 
 impl<T> Refresh<T> {
     pub(super) fn new(id: u64) -> Self {
-        Self { id, open: true, latest_seq: None, owned: None, first_copy_ready: false, track: None,
+        Self { id, open: true, latest_seq: None, owned: None, first_frame_ready: false, track: None,
             static_now: false, pending: false, last_attempt: None }
     }
 
@@ -67,7 +136,7 @@ impl<T> Refresh<T> {
     pub(super) fn install_copy(&mut self, id: u64, seq: u64, copy: T) -> bool {
         if !self.open || self.id != id || self.latest_seq != Some(seq) { return false; }
         self.owned = Some(copy);
-        self.first_copy_ready = true;
+        self.first_frame_ready = true;
         true
     }
 
@@ -79,7 +148,7 @@ impl<T> Refresh<T> {
     /// unmute authorization). The RTC track id stays stable across republish.
     /// Do not call with a stale SID or on merely creating NativeVideoSource.
     pub(super) fn publication_ack(&mut self, id: u64, stable_track: &str) -> bool {
-        if !self.open || id != self.id || stable_track.is_empty() || self.track.is_some() || !self.first_copy_ready {
+        if !self.open || id != self.id || stable_track.is_empty() || self.track.is_some() || !self.first_frame_ready {
             return false;
         }
         self.track = Some(stable_track.to_owned());
@@ -114,13 +183,33 @@ impl<T> Refresh<T> {
         true // attempt, not proof encoder or browser decoded
     }
 
+    /// A validated original native frame reached the synchronous source
+    /// handoff. This permits publication even if the static copy failed or
+    /// was superseded; replay still requires a separately owned current copy.
+    pub(super) fn fresh_handoff(&mut self, id: u64) {
+        if self.open && self.id == id { self.first_frame_ready = true; }
+    }
+
+    /// Keep the latest watermark check at the actual handoff boundary.
+    /// The source gate must additionally be active. A Complete racing after
+    /// this check is an update after the handoff linearization point.
+    pub(super) fn refresh_signaled(&mut self, signals: &Signals, now: Duration,
+        submit: impl FnOnce(u64, &T) -> bool) -> bool {
+        signals.sync(self);
+        let Some(seq) = self.latest_seq else { return false };
+        let Some(track) = self.track.clone() else { return false };
+        let id = self.id;
+        if !signals.current(id, seq) { return false; }
+        self.refresh(id, &track, now, |copy| signals.current(id, seq) && submit(seq, copy))
+    }
+
     /// Revocation releases the cache immediately; no stale track event or
     /// completion may recreate it. A later selection constructs a new instance.
     pub(super) fn revoke(&mut self, id: u64) {
         if id != self.id { return; }
         self.open = false;
         self.owned.take();
-        self.first_copy_ready = false;
+        self.first_frame_ready = false;
         self.track.take();
         self.pending = false;
         self.static_now = false;
@@ -218,5 +307,59 @@ mod tests {
         c.subscriber(3,"new-sid");
         c.subscriber(2,"stable");
         assert!(!c.refresh(3,"stable",sec(1),|_| panic!()));
+    }
+
+    #[test]
+    fn watermark_invalidates_dropped_complete_then_idle() {
+        let signals = Signals::new(7);
+        let mut cache = Refresh::new(7);
+        let a = signals.complete(7).unwrap();
+        signals.sync(&mut cache);
+        assert!(cache.install_copy(7,a,10));
+        signals.grant(7,"stable");
+        signals.idle(7);
+        assert!(cache.refresh_signaled(&signals,sec(0),|_,p| { assert_eq!(*p,10); true }));
+        let b = signals.complete(7).unwrap(); // Latest::offer can reject this frame
+        signals.idle(7);
+        signals.subscriber(7,"stable");
+        assert!(!cache.refresh_signaled(&signals,sec(1),|_,_| panic!("must not replay A")));
+        assert!(!cache.install_copy(7,a,9));
+        assert!(cache.install_copy(7,b,20));
+        assert!(cache.refresh_signaled(&signals,sec(1),|_,p| { assert_eq!(*p,20); true }));
+    }
+
+    #[test]
+    fn signal_generation_and_track_must_match_and_revoke_is_terminal() {
+        let signals = Signals::new(7);
+        let mut cache = Refresh::new(7);
+        assert!(signals.complete(8).is_none());
+        let seq = signals.complete(7).unwrap();
+        signals.sync(&mut cache);
+        assert!(cache.install_copy(7,seq,1));
+        signals.grant(8,"wrong");
+        assert!(!cache.refresh_signaled(&signals,sec(0),|_,_| panic!()));
+        signals.grant(7,"stable");
+        assert!(cache.refresh_signaled(&signals,sec(0),|_,_| true));
+        signals.subscriber(7,"wrong");
+        signals.idle(8);
+        assert!(!cache.refresh_signaled(&signals,sec(1),|_,_| panic!()));
+        cache.revoke(7);
+        signals.subscriber(7,"stable");
+        signals.idle(7);
+        assert!(!cache.refresh_signaled(&signals,sec(2),|_,_| panic!()));
+    }
+
+    #[test]
+    fn grant_motion_even_without_independent_copy_but_no_unsafe_replay() {
+        let signals = Signals::new(1);
+        let mut cache = Refresh::new(1);
+        let seq = signals.complete(1).unwrap();
+        signals.sync(&mut cache);
+        cache.fresh_handoff(1);
+        signals.grant(1,"stable");
+        signals.idle(1);
+        assert!(!cache.refresh_signaled(&signals,sec(0),|_,_| panic!("no owned copy")));
+        assert!(cache.install_copy(1,seq,123));
+        assert!(cache.refresh_signaled(&signals,sec(0),|n,p| { assert_eq!((n,*p),(seq,123)); true }));
     }
 }

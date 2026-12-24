@@ -22,6 +22,47 @@ use crate::{
     rtp_sender::VideoEncoderBackend, stats::RtcStats, RtcError, RtcErrorType,
 };
 
+// Stats are a native JSON boundary; an unknown report type or malformed
+// field is an ordinary diagnostic error, not a panic across the C++ callback.
+fn decode_stats(stats: &str) -> Result<Vec<RtcStats>, RtcError> {
+    if stats.is_empty() {
+        return Ok(vec![]);
+    }
+    serde_json::from_str(stats).map_err(|_| RtcError {
+        error_type: RtcErrorType::Internal,
+        // Do not include raw stats (may contain endpoint/session identifiers).
+        message: "invalid RTP sender stats report".to_owned(),
+    })
+}
+
+#[cfg(test)]
+mod decode_tests {
+    use super::*;
+
+    #[test]
+    fn missing_and_reported_video_stats_parse() {
+        assert!(decode_stats("").unwrap().is_empty());
+        assert!(decode_stats("[]").unwrap().is_empty());
+        let report = decode_stats(r#"[{"type":"outbound-rtp","id":"track","timestamp":100,
+            "kind":"video","codecId":"codec","framesEncoded":55,"encoderImplementation":"VideoToolbox",
+            "powerEfficientEncoder":true}]"#).unwrap();
+        let RtcStats::OutboundRtp(stat) = &report[0] else { panic!("wrong report type") };
+        assert_eq!(stat.outbound.frames_encoded, 55);
+        assert_eq!(stat.outbound.encoder_implementation, "VideoToolbox");
+        assert!(stat.outbound.power_efficient_encoder);
+    }
+
+    #[test]
+    fn malformed_or_new_native_stats_fail_as_redacted_result() {
+        for report in ["{bad secret report", r#"[{"type":"unsupported-future-stats","id":"private"}]"#,
+            r#"[{"type":"outbound-rtp","framesEncoded":"unexpected"}]"#] {
+            let err = decode_stats(report).unwrap_err();
+            assert_eq!(err.error_type, RtcErrorType::Internal);
+            assert_eq!(err.message, "invalid RTP sender stats report");
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct RtpSender {
     pub(crate) sys_handle: SharedPtr<sys_rs::ffi::RtpSender>,
@@ -44,14 +85,7 @@ impl RtpSender {
         self.sys_handle.get_stats(ctx, |ctx, stats| {
             let tx = ctx.0.downcast::<oneshot::Sender<Result<Vec<RtcStats>, RtcError>>>().unwrap();
 
-            if stats.is_empty() {
-                let _ = tx.send(Ok(vec![]));
-                return;
-            }
-
-            // Unwrap because it should not happens
-            let vec = serde_json::from_str(&stats).unwrap();
-            let _ = tx.send(Ok(vec));
+            let _ = tx.send(decode_stats(&stats));
         });
 
         rx.await.map_err(|_| RtcError {

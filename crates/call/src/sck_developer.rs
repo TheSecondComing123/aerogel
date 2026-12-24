@@ -4,6 +4,7 @@ use super::*;
 use std::cell::RefCell;
 use std::io::{BufRead, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use objc2::rc::autoreleasepool;
@@ -30,6 +31,16 @@ struct PickerIvars {
     pending: Arc<AtomicU64>,
     stop: Arc<AtomicBool>,
     failed: Arc<AtomicBool>,
+    capture_gate: Arc<Mutex<Option<Arc<Latest<Captured>>>>>,
+}
+
+impl PickerIvars {
+    fn signal_terminal(&self, flag: &AtomicBool) {
+        flag.store(true, Ordering::Release);
+        if let Some(gate) = self.capture_gate.lock().unwrap().as_ref() {
+            gate.request_stop();
+        }
+    }
 }
 
 define_class!(
@@ -43,17 +54,17 @@ define_class!(
             let state = self.ivars();
             // Do not accept system-side replacement/update. The explicit harness only
             // authorizes a fresh nil-stream choice once; a changed scope is terminal.
-            if stream.is_some() { state.stop.store(true, Ordering::Release); return; }
+            if stream.is_some() { state.signal_terminal(&state.stop); return; }
             let id = state.pending.swap(0, Ordering::AcqRel);
-            if id == 0 { state.stop.store(true, Ordering::Release); return; }
+            if id == 0 { state.signal_terminal(&state.stop); return; }
             if MainThreadMarker::new().is_none() {
                 // No unchecked Send of SCContentFilter. Fail closed if OS delivers
                 // picker callbacks off-main. Real-device verification must check this.
-                state.failed.store(true, Ordering::Release);
+                state.signal_terminal(&state.failed);
                 return;
             }
             let Some(filter) = (unsafe { Retained::retain((filter as *const SCContentFilter).cast_mut()) }) else {
-                state.failed.store(true, Ordering::Release);
+                state.signal_terminal(&state.failed);
                 return;
             };
             PICK_RESULT.with(|slot| *slot.borrow_mut() = Some(PickResult::Selected(id,filter)));
@@ -66,7 +77,7 @@ define_class!(
             let id = state.pending.swap(0,Ordering::AcqRel);
             if id == 0 { return; }
             if MainThreadMarker::new().is_none() {
-                state.failed.store(true, Ordering::Release);
+                state.signal_terminal(&state.failed);
                 return;
             }
             PICK_RESULT.with(|slot| *slot.borrow_mut() = Some(PickResult::Cancelled(id)));
@@ -75,7 +86,7 @@ define_class!(
         #[unsafe(method(contentSharingPickerStartDidFailWithError:))]
         fn failed(&self, _: &NSError) {
             self.ivars().pending.store(0,Ordering::Release);
-            self.ivars().failed.store(true,Ordering::Release);
+            self.ivars().signal_terminal(&self.ivars().failed);
         }
     }
 );
@@ -91,6 +102,7 @@ struct ScopedPicker {
     pending: Arc<AtomicU64>,
     stop: Arc<AtomicBool>,
     failed: Arc<AtomicBool>,
+    capture_gate: Arc<Mutex<Option<Arc<Latest<Captured>>>>>,
 }
 
 impl ScopedPicker {
@@ -98,6 +110,7 @@ impl ScopedPicker {
         let pending = Arc::new(AtomicU64::new(id));
         let stop = Arc::new(AtomicBool::new(false));
         let failed = Arc::new(AtomicBool::new(false));
+        let capture_gate = Arc::new(Mutex::new(None));
         unsafe {
             let picker = SCContentSharingPicker::sharedPicker();
             if picker.isActive() { return Err("Another picker is already active; refusing to alter it.".into()); }
@@ -107,14 +120,14 @@ impl ScopedPicker {
             config.setAllowedPickerModes(SCContentSharingPickerMode::SingleWindow | SCContentSharingPickerMode::SingleDisplay);
             config.setAllowsChangingSelectedContent(false);
             let observer: Retained<PickerObserver> = msg_send![super(PickerObserver::alloc().set_ivars(PickerIvars {
-                pending: pending.clone(), stop: stop.clone(), failed: failed.clone(),
+                pending: pending.clone(), stop: stop.clone(), failed: failed.clone(), capture_gate: capture_gate.clone(),
             })), init];
             picker.setDefaultConfiguration(&config);
             picker.setMaximumStreamCount(Some(&NSNumber::new_u32(1)));
             picker.addObserver(ProtocolObject::from_ref(&*observer));
             picker.setActive(true);
             picker.present();
-            Ok(Self { picker, observer, previous, previous_max, pending, stop, failed })
+            Ok(Self { picker, observer, previous, previous_max, pending, stop, failed, capture_gate })
         }
     }
 }
@@ -132,15 +145,30 @@ impl Drop for ScopedPicker {
     }
 }
 
-fn status(owner: &Prototype) {
-    if let Some(s) = &owner.session {
-        let counters = &s.ingress.stats;
-        println!("status generation={} dims={}x{} complete={} idle={} native={} adapter_forwarded={} busy={} replaced={} invalid={} rejected={} terminal={}",
-            s.id, s.ingress.width, s.ingress.height, counters.complete.load(Relaxed),
+// Keep only the counters, never a source or pixel, after a session retires.
+struct LastMetrics {
+    id: u64,
+    width: u32,
+    height: u32,
+    stats: Arc<Stats>,
+}
+
+fn status(owner: &Prototype, last: Option<&LastMetrics>) {
+    if let Some(s) = last {
+        let counters = &s.stats;
+        let active = owner.session.as_ref().is_some_and(|session| session.id == s.id);
+        println!("status generation={} session_exists={} dims={}x{} complete={} idle={} native={} adapter_forwarded={} busy={} replaced={} invalid={} rejected={} terminal={} cached_copies={} copy_failed={} replay_attempt={} replay_forwarded={}",
+            s.id, active, s.width, s.height, counters.complete.load(Relaxed),
             counters.idle.load(Relaxed), counters.native.load(Relaxed), counters.forwarded.load(Relaxed),
             counters.busy.load(Relaxed), counters.replaced.load(Relaxed), counters.invalid.load(Relaxed),
-            counters.rejected.load(Relaxed), counters.terminal.load(Relaxed));
-    } else { println!("status no active capture session"); }
+            counters.rejected.load(Relaxed), counters.terminal.load(Relaxed), counters.copied.load(Relaxed),
+            counters.copy_failed.load(Relaxed), counters.replay_attempt.load(Relaxed), counters.replay_forwarded.load(Relaxed));
+        println!("disposition generation={} screen_callbacks={} invalid_sample={} started={} complete_unready={} missing_image={} other_status={} handoff_accepted={} worker_taken={}",
+            s.id, counters.screen_callbacks.load(Relaxed), counters.invalid_sample.load(Relaxed), counters.started.load(Relaxed),
+            counters.complete_unready.load(Relaxed), counters.missing_image.load(Relaxed),
+            counters.other_status.load(Relaxed), counters.accepted.load(Relaxed), counters.worker_taken.load(Relaxed));
+        println!("timings generation={} {}", s.id, counters.timings.summary(Instant::now()));
+    } else { println!("status no capture session"); }
 }
 
 /// Build/run this example only on a person-controlled Mac, only when they
@@ -179,8 +207,9 @@ pub fn run_developer_harness() -> Result<(),String> {
     let mut started = false;
     let mut stopped = false;
     let mut quitting: Option<Instant> = None;
-    let mut closed = false;
+    let mut closed = None;
     let mut begin_sent = false;
+    let mut last_metrics = None;
 
     loop {
         autoreleasepool(|_| {
@@ -195,7 +224,23 @@ pub fn run_developer_harness() -> Result<(),String> {
             match result {
                 PickResult::Selected(generation,filter) if !stopped && quitting.is_none() => {
                     match owner.selected(generation,&filter) {
-                        Ok(rx) => { source_rx=Some(rx); println!("Selected and prepared. No capture yet; type start or stop."); }
+                        Ok(rx) => {
+                            source_rx=Some(rx);
+                            if let (Some(picker), Some(session)) = (&picker, &owner.session) {
+                                let gate=session.ingress.frames.clone();
+                                let mut slot=picker.capture_gate.lock().unwrap();
+                                *slot=Some(gate.clone());
+                                if picker.stop.load(Ordering::Acquire) || picker.failed.load(Ordering::Acquire) {
+                                    gate.request_stop();
+                                }
+                            }
+                            let session = owner.session.as_ref().unwrap();
+                            last_metrics = Some(LastMetrics {
+                                id: session.id, width: session.ingress.width,
+                                height: session.ingress.height, stats: session.ingress.stats.clone(),
+                            });
+                            println!("Selected and prepared. No capture yet; type start or stop.");
+                        }
                         Err(e) => { eprintln!("selection rejected: {e}"); stopped=true; }
                     }
                 }
@@ -250,9 +295,23 @@ pub fn run_developer_harness() -> Result<(),String> {
                     } else { worker.send(WorkerCommand::Revoke(generation)); }
                 }
                 WorkerNotice::Transport(Notice::Settled { generation,.. }) => { owner.unpublished(generation,true); println!("Publication removed."); }
-                WorkerNotice::Granted { generation,id:Some(_) } => println!("Live generation={generation}. Move/scroll selected content for motion test. Static replay is not integrated."),
+                WorkerNotice::Granted { generation,id:Some(track) } => {
+                    if !stopped && quitting.is_none() && owner.control.live(generation) {
+                        if let Some(s) = owner.session.as_ref().filter(|s|s.id==generation) {
+                            s.ingress.publication_granted(generation,&track);
+                        }
+                        println!("Live generation={generation}. Verify motion and static replay at viewer.");
+                    }
+                },
                 WorkerNotice::Granted { generation,id:None } => { owner.stop(generation); worker.send(WorkerCommand::Revoke(generation)); stopped=true; }
-                WorkerNotice::Subscribed { generation,.. } => println!("Viewer subscribed to generation={generation}; verify actual decoded pictures."),
+                WorkerNotice::Subscribed { generation,id:track } => {
+                    if !stopped && quitting.is_none() && owner.control.live(generation) {
+                        if let Some(s) = owner.session.as_ref().filter(|s|s.id==generation) {
+                            s.ingress.subscriber(generation,&track);
+                        }
+                    }
+                    println!("Viewer subscribed to generation={generation}; verify actual decoded pictures.");
+                },
                 WorkerNotice::Transport(Notice::Closing) | WorkerNotice::Disconnected => {
                     if let Some(g)=id { owner.stop(g); worker.send(WorkerCommand::Revoke(g)); }
                     stopped=true;
@@ -261,12 +320,13 @@ pub fn run_developer_harness() -> Result<(),String> {
                 }
                 WorkerNotice::Transport(Notice::Closed(ok)) => println!("Transport room-close completed={ok}; waiting for worker."),
                 WorkerNotice::Closed(ok) => {
-                    closed=ok; joined=false;
+                    closed=Some(ok); joined=false;
                     if let Some(g)=id {
                         owner.stop(g);
                         // Successful room close is terminal publication cleanup;
                         // native start/stop still has its own completion barrier.
-                        if ok { owner.published(g,false); owner.unpublished(g,true); }
+                        if !started { owner.cancel(g); }
+                        if ok { owner.unpublished(g,true); }
                     }
                     stopped=true; quitting.get_or_insert(Instant::now());
                     println!("Room closed={ok}.");
@@ -281,7 +341,7 @@ pub fn run_developer_harness() -> Result<(),String> {
                         _ => println!("Missing local room credentials; did not join."),
                     }
                 }
-                "pick" if joined && id.is_none() && quitting.is_none() => {
+                "pick" if joined && !stopped && id.is_none() && quitting.is_none() => {
                     if let Some(g)=owner.request() {
                         id=Some(g);
                         match ScopedPicker::present(g) {
@@ -290,14 +350,21 @@ pub fn run_developer_harness() -> Result<(),String> {
                         }
                     }
                 }
-                "start" if joined && !started && !stopped && quitting.is_none() => {
+                "start" if joined && !started && !stopped && quitting.is_none()
+                    && picker.as_ref().is_some_and(|p| !p.stop.load(Ordering::Acquire) && !p.failed.load(Ordering::Acquire)) => {
                     if let Some(g)=id.filter(|g|owner.start(*g)) {
                         started=true; println!("Starting explicitly authorized generation={g}.");
                     } else { println!("No prepared authorized selection; did not start."); }
                 }
-                "status" => status(&owner),
+                "status" => status(&owner,last_metrics.as_ref()),
                 "stop" | "quit" => {
-                    if let Some(g)=id { owner.stop(g); worker.send(WorkerCommand::Revoke(g)); }
+                    if let Some(g)=id {
+                        owner.stop(g);
+                        if !started { owner.cancel(g); }
+                        worker.send(WorkerCommand::Revoke(g));
+                    }
+                    if !started { drop(picker.take()); }
+                    source_rx.take();
                     source.take(); stopped=true;
                     println!("Capture revoked; wait for native stop/removal acknowledgements.");
                     if command.trim()=="quit" {
@@ -309,12 +376,18 @@ pub fn run_developer_harness() -> Result<(),String> {
             }
         }
         // Keep observer and stream owner until native/room teardown completes.
-        // Timeout means test failed, never claim settled; process termination
+        // Timeout while this loop is responsive means failure, not a hard kill.
+        // Synchronous native handoff/worker join can block this thread. Process termination
         // releases the session, worker attempts fail-closed cleanup.
         if let Some(at)=quitting {
-            if closed && owner.control.idle() { drop(picker.take()); break; }
+            if let Some(ok)=closed.filter(|_| owner.control.idle()) {
+                drop(picker.take());
+                status(&owner,last_metrics.as_ref());
+                if ok { break; }
+                return Err("room close failed; test failed (do not reuse process)".into());
+            }
             if at.elapsed()>Duration::from_secs(15) {
-                status(&owner);
+                status(&owner,last_metrics.as_ref());
                 return Err("teardown did not settle within 15s; test failed (do not reuse process)".into());
             }
         }

@@ -9,8 +9,8 @@ use livekit::prelude::{LocalTrack, LocalVideoTrack, Room, RoomEvent, RoomOptions
 use livekit::webrtc::{video_source::RtcVideoSource, video_source::native::NativeVideoSource};
 use tokio::sync::mpsc;
 
-use super::{control::Mode, latest::Latest, lease::{Action, Book}, publish_options};
-use crate::camera::Picture;
+use super::{control::Mode, encoder, latest::Latest, lease::{Action, Book}, publish_options};
+use super::Captured;
 
 fn encrypted(room: &Room) -> bool {
     room.e2ee_manager().enabled() && room.e2ee_manager().encryption_type() == EncryptionType::Gcm
@@ -45,7 +45,7 @@ pub(super) enum Notice {
     Closed(bool),
 }
 
-type Gate = Arc<Latest<Picture>>;
+type Gate = Arc<Latest<Captured>>;
 
 pub(super) struct Host {
     room: Arc<Room>,
@@ -54,12 +54,13 @@ pub(super) struct Host {
     tracks: HashMap<String, LocalVideoTrack>,
     gates: HashMap<String, Gate>,
     tx: mpsc::UnboundedSender<Completion>,
+    encoder_probe: Option<encoder::Probe>,
 }
 
 impl Host {
     pub(super) fn new(room: Arc<Room>, runtime: tokio::runtime::Handle) -> (Self, mpsc::UnboundedReceiver<Completion>) {
         let (tx, rx) = mpsc::unbounded_channel();
-        (Self { room, runtime, book: Book::default(), tracks: HashMap::new(), gates: HashMap::new(), tx }, rx)
+        (Self { room, runtime, book: Book::default(), tracks: HashMap::new(), gates: HashMap::new(), tx, encoder_probe: None }, rx)
     }
 
     /// Owner alone calls this after explicit selection, native start success and first frame.
@@ -112,6 +113,9 @@ impl Host {
             self.revoke(generation);
             return None;
         }
+        let gate = Arc::downgrade(&gate);
+        self.encoder_probe = Some(encoder::start(&self.runtime, track, generation,
+            move || gate.upgrade().is_some_and(|gate| gate.active())));
         Some((generation, id.into()))
     }
 
@@ -191,6 +195,7 @@ impl Host {
                 // Pure policy orders these ahead of Mute, Unpublish and Room close.
                 Action::RevokeCapture(id) => {
                     if let Some(gate) = self.gates.remove(&id) { gate.request_stop(); }
+                    self.encoder_probe.take();
                 }
                 Action::Mute(id) => {
                     if let Some(track) = self.tracks.get(&id) { mute(track); }
@@ -336,6 +341,7 @@ async fn worker(mut commands: mpsc::UnboundedReceiver<WorkerCommand>, out: mpsc:
     let mut joining = false;
     let mut ending = false;
     let mut connected: Option<Connected> = None;
+    let mut deferred_close=None;
     loop {
         let input = if let Some(c) = &mut connected {
             tokio::select! {
@@ -386,7 +392,7 @@ async fn worker(mut commands: mpsc::UnboundedReceiver<WorkerCommand>, out: mpsc:
                         None
                     }
                     Err(()) if ending => Some(true),
-                    Err(()) => { let _ = out.send(WorkerNotice::JoinFailed); Some(false) }
+                    Err(()) => { let _ = out.send(WorkerNotice::JoinFailed); None }
                 }
             }
             Input::Command(Some(WorkerCommand::Begin { generation, source, mode, gate })) => {
@@ -437,7 +443,11 @@ async fn worker(mut commands: mpsc::UnboundedReceiver<WorkerCommand>, out: mpsc:
                 Some(false)
             }
         };
-        if let Some(success) = closed {
+        // Room close may finish while an asynchronous publication is still
+        // pending. Deliver its actual outcome before terminal Closed; a
+        // fabricated acknowledgment could drop the still-running task.
+        if closed.is_some() { deferred_close=closed; }
+        if let Some(success) = deferred_close.filter(|_| connected.as_ref().is_none_or(|c| !c.host.book.publishing())) {
             let _ = out.send(WorkerNotice::Closed(success));
             return;
         }

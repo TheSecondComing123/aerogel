@@ -13,7 +13,7 @@ use objc2_core_video::{
 
 /// Own independent pixels, not a retained ScreenCaptureKit pool surface. Private
 /// constructor prevents the cache being accidentally populated with the input.
-pub(super) struct OwnedNv12(CFRetained<CVPixelBuffer>);
+pub(crate) struct OwnedNv12(CFRetained<CVPixelBuffer>);
 
 struct Lock<'a> {
     image: &'a CVPixelBuffer,
@@ -65,7 +65,7 @@ fn has_layout(image: &CVPixelBuffer, width: usize, height: usize) -> bool {
 impl OwnedNv12 {
     /// Synchronous bounded copy on the publisher worker; never perform this
     /// allocation or plane copy on the SCK sample callback queue.
-    pub(super) fn copy(image: &CVPixelBuffer, expected: (usize,usize)) -> Option<Self> {
+    pub(crate) fn copy(image: &CVPixelBuffer, expected: (usize,usize)) -> Option<Self> {
         let (width,height) = expected;
         if width < 2 || height < 2 || width > 2560 || height > 1440 || width%2 != 0 || height%2 != 0
             || !has_layout(image,width,height) { return None; }
@@ -97,7 +97,7 @@ impl OwnedNv12 {
 
     /// A replay owns a new CF reference to the independent immutable cache.
     /// NativeBuffer adopts this reference. No SCK-originating pointer survives.
-    pub(super) fn retain_for_replay(&self) -> CFRetained<CVPixelBuffer> { self.0.clone() }
+    pub(crate) fn retain_for_replay(&self) -> CFRetained<CVPixelBuffer> { self.0.clone() }
 }
 
 #[cfg(test)]

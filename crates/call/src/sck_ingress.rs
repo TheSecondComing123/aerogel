@@ -10,11 +10,16 @@ mod lease;
 mod livekit_host;
 #[path = "sck_developer.rs"]
 mod developer;
+#[path = "sck_metrics.rs"]
+mod metrics;
+#[path = "sck_encoder.rs"]
+mod encoder;
 pub use developer::run_developer_harness;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use block2::RcBlock;
 use dispatch2::{DispatchQueue, DispatchRetained};
@@ -39,6 +44,7 @@ use objc2_screen_capture_kit::{
 use tokio::sync::mpsc;
 
 use crate::camera::Picture;
+use crate::sck_refresh::{Refresh, Signals, copy::OwnedNv12};
 use latest::{Latest, Offer};
 use control::{Control, Action, Mode};
 
@@ -53,11 +59,32 @@ struct Stats {
     replaced: AtomicU64,
     busy: AtomicU64,
     rejected: AtomicU64,
+    copied: AtomicU64,
+    copy_failed: AtomicU64,
+    replay_attempt: AtomicU64,
+    replay_forwarded: AtomicU64,
+    screen_callbacks: AtomicU64,
+    invalid_sample: AtomicU64,
+    started: AtomicU64,
+    complete_unready: AtomicU64,
+    missing_image: AtomicU64,
+    other_status: AtomicU64,
+    accepted: AtomicU64,
+    worker_taken: AtomicU64,
+    timings: metrics::Timings,
 }
 
-/// One owner, one worker, no timers. Does not publish to a room or touch a device.
+/// Retains precisely one SCK surface in the mailbox, never in the static cache.
+pub(super) struct Captured {
+    pub(super) picture: Picture,
+    pub(super) seq: u64,
+    received: Instant,
+}
+
+/// One worker and a bounded idle wake. Does not publish to a room or touch a device.
 struct Ingress {
-    frames: Arc<Latest<Picture>>,
+    frames: Arc<Latest<Captured>>,
+    signals: Arc<Signals>,
     worker: Option<JoinHandle<()>>,
     stats: Arc<Stats>,
     width: u32,
@@ -67,35 +94,97 @@ struct Ingress {
 impl Ingress {
     fn new(width: u32, height: u32) -> (Self, mpsc::UnboundedReceiver<NativeVideoSource>) {
         assert!(width > 0 && height > 0 && width % 2 == 0 && height % 2 == 0);
-        Self::with_runtime(width, height, tokio::runtime::Handle::current())
+        Self::with_runtime(width, height, 0, tokio::runtime::Handle::current())
     }
 
-    fn with_runtime(width: u32, height: u32, runtime: tokio::runtime::Handle) -> (Self, mpsc::UnboundedReceiver<NativeVideoSource>) {
-        let frames = Arc::new(Latest::<Picture>::new());
+    fn with_runtime(width: u32, height: u32, generation: u64, runtime: tokio::runtime::Handle) -> (Self, mpsc::UnboundedReceiver<NativeVideoSource>) {
+        let frames = Arc::new(Latest::<Captured>::new());
+        let signals = Arc::new(Signals::new(generation));
         let stats = Arc::new(Stats::default());
         let (tx, rx) = mpsc::unbounded_channel();
-        let (gate, counters) = (frames.clone(), stats.clone());
+        let (gate, cues, counters) = (frames.clone(), signals.clone(), stats.clone());
         let worker = std::thread::spawn(move || {
             let _runtime = runtime.enter();
+            let clock = Instant::now();
             let mut source: Option<NativeVideoSource> = None;
-            while gate.submit_next(|_, Picture(image)| {
-                // sample.image_buffer() returns an already-retained reference.
-                // NativeBuffer adopts that one reference (webrtc-sys releases it).
-                let ptr = CFRetained::into_raw(image).as_ptr().cast();
-                let buffer = unsafe { NativeBuffer::from_cv_pixel_buffer(ptr) };
-                if buffer.get_cv_pixel_buffer() == ptr && buffer.width() == width && buffer.height() == height {
-                    counters.native.fetch_add(1, Relaxed);
-                    let new = source.is_none();
+            let mut sent_source = false;
+            let mut refresh = Refresh::new(generation);
+            while gate.submit_next_or_tick(Duration::from_millis(100), |next| {
+                if !gate.active() { return; }
+                cues.sync(&mut refresh);
+                if let Some((id, Captured { picture: Picture(image), seq, received })) = next {
+                    if id != generation { return; }
+                    counters.worker_taken.fetch_add(1, Relaxed);
+                    counters.timings.handoff(Instant::now(), received);
+                    // The fresh handoff uses the original native image;
+                    // clone only a CF reference, not pixels. Copy for static
+                    // replay after submission so the encoder can work in parallel.
+                    let ptr = CFRetained::into_raw(image.clone()).as_ptr().cast();
+                    let buffer = unsafe { NativeBuffer::from_cv_pixel_buffer(ptr) };
+                    if !gate.active() { return; }
+                    if buffer.get_cv_pixel_buffer() != ptr || buffer.width() != width || buffer.height() != height {
+                        return;
+                    }
                     let s = source.get_or_insert_with(|| NativeVideoSource::new(VideoResolution {width,height}, true));
+                    if !gate.active() { return; }
+                    counters.native.fetch_add(1, Relaxed);
+                    let before = Instant::now();
+                    counters.timings.before_sdk(before, received);
                     let forwarded = s.capture_frame(&VideoFrame::new(VideoRotation::VideoRotation0, buffer));
+                    counters.timings.sdk_call(before.elapsed());
                     if forwarded {
                         counters.forwarded.fetch_add(1, Relaxed);
                     }
-                    if new { tx.send(s.clone()).ok(); }
+                    refresh.fresh_handoff(id);
+                    if !sent_source && gate.active() {
+                        sent_source = true;
+                        if tx.send(s.clone()).is_err() { gate.request_stop(); }
+                    }
+                    // Only a new, still-current independently owned copy can
+                    // back refresh. Skip superseded frames before allocating.
+                    if gate.active() && cues.current(id, seq) {
+                        let copy_start = Instant::now();
+                        let copied = OwnedNv12::copy(&image, (width as usize, height as usize));
+                        counters.timings.cache_copy(copy_start.elapsed());
+                        cues.sync(&mut refresh); // a dropped newer Complete also invalidates
+                        if let Some(copy) = copied {
+                            if gate.active() && cues.current(id, seq) && refresh.install_copy(id, seq, copy) {
+                                counters.copied.fetch_add(1, Relaxed);
+                            }
+                        } else {
+                            counters.copy_failed.fetch_add(1, Relaxed);
+                        }
+                    }
+                } else if let Some(s) = &source {
+                    // Fresh motion already flows. On idle ticks the policy
+                    // schedules first/grant, subscriber and periodic static
+                    // refreshes, at most one attempt per second.
+                    refresh.refresh_signaled(&cues, clock.elapsed(), |seq,copy| {
+                        if !gate.active() { return false; }
+                        let ptr = CFRetained::into_raw(copy.retain_for_replay()).as_ptr().cast();
+                        let buffer = unsafe { NativeBuffer::from_cv_pixel_buffer(ptr) };
+                        if buffer.get_cv_pixel_buffer() != ptr || buffer.width() != width || buffer.height() != height
+                            || !gate.active() || !cues.current(generation, seq) { return false; }
+                        counters.replay_attempt.fetch_add(1, Relaxed);
+                        // timestamp_us=0 means SDK generates a current timestamp;
+                        // replay remains old optical content, never a new capture.
+                        let forwarded = s.capture_frame(&VideoFrame::new(VideoRotation::VideoRotation0, buffer));
+                        if forwarded { counters.replay_forwarded.fetch_add(1, Relaxed); }
+                        forwarded
+                    });
                 }
             }) {}
+            refresh.revoke(generation);
         });
-        (Self { frames, worker: Some(worker), stats, width, height }, rx)
+        (Self { frames, signals, worker: Some(worker), stats, width, height }, rx)
+    }
+
+    fn publication_granted(&self, generation: u64, track: &str) {
+        if self.frames.active() { self.signals.grant(generation, track); }
+    }
+
+    fn subscriber(&self, generation: u64, track: &str) {
+        if self.frames.active() { self.signals.subscriber(generation, track); }
     }
 
     fn callback(&self, generation: u64) -> Retained<Output> {
@@ -103,7 +192,7 @@ impl Ingress {
     }
 
     fn callback_events(&self, generation: u64, events: Option<mpsc::UnboundedSender<NativeEvent>>) -> Retained<Output> {
-        let ivars = Callback { generation, frames: self.frames.clone(), stats: self.stats.clone(), events,
+        let ivars = Callback { generation, frames: self.frames.clone(), signals: self.signals.clone(), stats: self.stats.clone(), events,
             width: self.width, height: self.height };
         unsafe { msg_send![super(Output::alloc().set_ivars(ivars)), init] }
     }
@@ -121,7 +210,8 @@ impl Drop for Ingress {
 
 struct Callback {
     generation: u64,
-    frames: Arc<Latest<Picture>>,
+    frames: Arc<Latest<Captured>>,
+    signals: Arc<Signals>,
     stats: Arc<Stats>,
     events: Option<mpsc::UnboundedSender<NativeEvent>>,
     width: u32,
@@ -130,12 +220,24 @@ struct Callback {
 
 impl Callback {
     fn receive(&self, image: CFRetained<CVPixelBuffer>) -> bool {
+        let received = Instant::now();
+        let Some(seq) = self.mark_complete() else { return false; };
+        self.receive_complete(seq, image, received)
+    }
+
+    fn mark_complete(&self) -> Option<u64> {
+        if !self.frames.active() { return None; }
+        self.signals.complete(self.generation)
+    }
+
+    fn receive_complete(&self, seq: u64, image: CFRetained<CVPixelBuffer>, received: Instant) -> bool {
         let valid = CVPixelBufferGetPixelFormatType(&image) == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
             && CVPixelBufferGetWidth(&image) == self.width as usize
             && CVPixelBufferGetHeight(&image) == self.height as usize;
         if !valid { self.stats.invalid.fetch_add(1, Relaxed); return false; }
-        match self.frames.offer_detailed(self.generation, Picture(image)) {
+        match self.frames.offer_detailed(self.generation, Captured { picture: Picture(image), seq, received }) {
             Offer::Accepted { replaced } => {
+                self.stats.accepted.fetch_add(1, Relaxed);
                 if replaced { self.stats.replaced.fetch_add(1, Relaxed); }
                 true
             }
@@ -174,19 +276,54 @@ define_class!(
     unsafe impl SCStreamOutput for Output {
         #[unsafe(method(stream:didOutputSampleBuffer:ofType:))]
         fn sample(&self, _: &SCStream, sample: &CMSampleBuffer, kind: SCStreamOutputType) {
-            if kind != SCStreamOutputType::Screen || !unsafe { sample.is_valid() } { return; }
+            if kind != SCStreamOutputType::Screen { return; }
+            let received = Instant::now();
+            let stats = &self.ivars().stats;
+            stats.screen_callbacks.fetch_add(1, Relaxed);
+            if !unsafe { sample.is_valid() } {
+                stats.invalid_sample.fetch_add(1, Relaxed);
+                // Unknown potential content change: quarantine existing static
+                // copy without fabricating a Complete observation.
+                let _ = self.ivars().mark_complete();
+                return;
+            }
             match status(sample) {
                 Some(SCFrameStatus::Blank | SCFrameStatus::Suspended | SCFrameStatus::Stopped) => {
                     self.ivars().end();
                 }
-                Some(SCFrameStatus::Complete) if unsafe { sample.data_is_ready() } => {
-                    self.ivars().stats.complete.fetch_add(1, Relaxed);
-                    if let Some(image) = unsafe { sample.image_buffer() } {
-                        self.ivars().receive(image);
+                Some(SCFrameStatus::Complete) => {
+                    stats.complete.fetch_add(1, Relaxed);
+                    stats.timings.complete(received);
+                    // Advance the watermark even if a malformed Complete or
+                    // busy mailbox cannot supply a frame. Never replay its predecessor.
+                    if let Some(seq) = self.ivars().mark_complete() {
+                        if unsafe { sample.data_is_ready() } {
+                            if let Some(image) = unsafe { sample.image_buffer() } {
+                                self.ivars().receive_complete(seq, image, received);
+                            } else {
+                                stats.missing_image.fetch_add(1, Relaxed);
+                                stats.invalid.fetch_add(1, Relaxed);
+                            }
+                        } else {
+                            stats.complete_unready.fetch_add(1, Relaxed);
+                            stats.invalid.fetch_add(1, Relaxed);
+                        }
+                    } else {
+                        stats.rejected.fetch_add(1, Relaxed);
                     }
                 }
-                Some(SCFrameStatus::Idle) => { self.ivars().stats.idle.fetch_add(1, Relaxed); }
-                _ => {}
+                Some(SCFrameStatus::Idle) => {
+                    stats.idle.fetch_add(1, Relaxed);
+                    self.ivars().signals.idle(self.ivars().generation);
+                }
+                Some(SCFrameStatus::Started) => {
+                    stats.started.fetch_add(1, Relaxed);
+                    let _ = self.ivars().mark_complete(); // diagnostic, not a usable frame
+                }
+                _ => {
+                    stats.other_status.fetch_add(1, Relaxed);
+                    let _ = self.ivars().mark_complete(); // unknown/missing status cannot certify cached content
+                }
             }
         }
     }
@@ -289,7 +426,7 @@ impl Prototype {
             return Err("invalid selected source geometry".into());
         };
         let (_, _, fps, _) = self.mode.settings();
-        let (ingress, rx) = Ingress::with_runtime(width, height, self.runtime.clone());
+        let (ingress, rx) = Ingress::with_runtime(width, height, id, self.runtime.clone());
         ingress.ask(id);
         let prepared = match prepare(filter, &ingress, id, fps, Some(self.events.clone())) {
             Ok(p) => p,
@@ -306,7 +443,7 @@ impl Prototype {
     /// Deliberately separate from selection. Stale/cancelled tokens cannot start.
     fn start(&mut self, id: u64) -> bool {
         let Some(session) = self.session.as_mut().filter(|s| s.id == id) else { return false };
-        if !self.control.start(id) { return false; }
+        if !session.ingress.frames.active() || !self.control.start(id) { return false; }
         session.started = true;
         let events = self.events.clone();
         let completion = RcBlock::new(move |error: *mut NSError| {
@@ -459,8 +596,47 @@ mod tests {
         }
         let source = tokio::time::timeout(std::time::Duration::from_secs(5), published.recv()).await.unwrap().unwrap();
         assert_eq!(ingress.stats.native.load(Relaxed), 1); // SDK wrapper points to exact original CVPixelBuffer
+        assert_eq!(ingress.stats.accepted.load(Relaxed), 1);
+        assert_eq!(ingress.stats.worker_taken.load(Relaxed), 1);
+        let timings = ingress.stats.timings.summary(Instant::now());
+        assert!(timings.contains("callback_to_worker=[n=1"));
+        assert!(timings.contains("sdk_sync_call=[n=1"));
+        assert!(timings.contains("complete_callback_span_fps=n/a")); // direct fixture, no physical callbacks
         drop(ingress); // closes mailbox before releasing SDK source
         assert!(!output.ivars().receive(frame())); // stale callback cannot forward
         drop(source);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn synthetic_static_idle_grant_replays_then_dropped_complete_revokes_cache() {
+        let (ingress, mut published) = Ingress::new(64, 64);
+        let output = ingress.callback(0);
+        for _ in 0..10 {
+            if output.ivars().receive(frame()) { break; }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        let _source = tokio::time::timeout(Duration::from_secs(5), published.recv()).await.unwrap().unwrap();
+        ingress.publication_granted(0,"synthetic-track"); // exact grant route, no room/track needed
+        ingress.signals.idle(0);
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while ingress.stats.replay_attempt.load(Relaxed) == 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }).await.unwrap();
+        let timings = ingress.stats.timings.summary(Instant::now());
+        assert!(timings.contains("sdk_sync_call=[n=1")); // replay stays separate
+        assert!(timings.contains("static_cache_copy=[n=1"));
+        // Simulate a new SCK Complete with unusable payload, followed by Idle:
+        // the previous independently copied frame is no longer safe to replay.
+        assert!(output.ivars().mark_complete().is_some());
+        ingress.signals.idle(0);
+        ingress.subscriber(0,"synthetic-track");
+        let attempts = ingress.stats.replay_attempt.load(Relaxed);
+        tokio::time::sleep(Duration::from_millis(1300)).await;
+        assert_eq!(ingress.stats.replay_attempt.load(Relaxed),attempts);
+        let stats = ingress.stats.clone();
+        drop(ingress);
+        assert!(!output.ivars().receive(frame()));
+        assert_eq!(stats.replay_attempt.load(Relaxed),attempts);
     }
 }

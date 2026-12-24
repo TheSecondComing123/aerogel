@@ -6,13 +6,14 @@
 	import yes from '@phosphor-icons/core/assets/fill/thumbs-up-fill.svg?raw';
 	import share from '@phosphor-icons/core/assets/duotone/monitor-arrow-up-duotone.svg?raw';
 	import micOff from '@phosphor-icons/core/assets/fill/microphone-slash-fill.svg?raw';
-	import type { Track } from 'livekit-client';
+	import { Track, RemoteVideoTrack } from 'livekit-client';
 	import type { Snippet } from 'svelte';
 	import Block from './Block.svelte';
 	import { color } from './color.ts';
 	import Icon from './Icon.svelte';
 	import { NARROWEST } from './layout.ts';
 	import type { React } from './sign.ts';
+	import { attachReceiverQoe, receiverQoeEnabled } from './receiver-qoe.ts';
 
 	const SIGNS = { hand: [hand, 'hand up'], yes: [yes, 'says yes'], heart: [heart, 'loves it'], laugh: [laugh, 'laughs'] } as const;
 
@@ -95,7 +96,13 @@
 			track.attach(el);
 			// A track that starts late may set this itself. Its sound has its own element.
 			el.muted = true;
-			return () => void track.detach(el);
+			const stopQoe = import.meta.env.DEV && track instanceof RemoteVideoTrack
+				&& track.source === Track.Source.ScreenShare && receiverQoeEnabled(location)
+				? attachReceiverQoe(el, () => track.getRTCStatsReport()) : undefined;
+			return () => {
+				stopQoe?.();
+				track.detach(el);
+			};
 		};
 	}
 </script>

@@ -59,6 +59,7 @@ impl Book {
     }
 
     pub(super) fn contains(&self, id: &str) -> bool { self.leases.contains_key(id) }
+    pub(super) fn publishing(&self) -> bool { self.leases.values().any(|lease| lease.pending) }
     pub(super) fn generation(&self, id: &str) -> Option<u64> { self.leases.get(id).map(|lease| lease.generation) }
 
     pub(super) fn published(&mut self, id: &str, sid: Option<String>) -> Vec<Action> {
@@ -158,6 +159,20 @@ mod tests {
     fn begin(book: &mut Book, generation: u64, id: &str) { assert!(book.begin(generation, id.into())); }
     fn remove(id: &str, sid: &str) -> Action { Action::Remove { id:id.into(), sid:sid.into() } }
     fn mute(id: &str) -> Action { Action::Mute(id.into()) }
+
+    #[test]
+    fn close_does_not_acknowledge_an_outstanding_publication() {
+        for sid in [None, Some("TR_A".to_string())] {
+            let mut b=Book::default();
+            begin(&mut b,1,"a");
+            assert!(b.publishing());
+            assert!(b.leave().contains(&Action::Close));
+            assert!(b.publishing());
+            b.published("a",sid);
+            assert!(!b.publishing());
+            assert!(!b.grant(1,"a"));
+        }
+    }
 
     #[test]
     fn late_publish_is_never_granted_and_waits_for_actual_removal() {

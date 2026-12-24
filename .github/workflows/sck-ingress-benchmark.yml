@@ -26,11 +26,17 @@ jobs:
             ~/.cargo/git
             target
           key: app-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-      - name: Compile and run synthetic retained-IOSurface ingress test
+      # The module filter includes nested sender metrics and encoder telemetry tests.
+      - name: Compile and run synthetic ingress, sender timing and encoder proof
         run: cargo test --locked -p call --features sck-proof --lib sck_ingress -- --nocapture
       - name: Compile and run independent synthetic static refresh proof
         if: github.head_ref == 'codex-sck-session-transaction' || github.head_ref == 'codex-sck-developer-harness'
         run: cargo test --locked -p call --features sck-proof --lib sck_refresh -- --nocapture
+      - name: Run portable native app bridge contract
+        if: github.head_ref == 'codex-sck-developer-harness'
+        run: |
+          rustc --edition=2024 --test experiments/sck-rust/bridge_contract.rs -o "$RUNNER_TEMP/aerogel-bridge-contract"
+          "$RUNNER_TEMP/aerogel-bridge-contract"
       - name: Compile and link developer harness without launching
         if: github.head_ref == 'codex-sck-developer-harness'
         run: cargo build --locked -p call --features sck-proof --example sck-developer
