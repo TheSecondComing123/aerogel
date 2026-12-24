@@ -9,6 +9,7 @@ mod ear;
 mod fake_camera;
 #[cfg(feature = "fake-camera")]
 mod fake_mic;
+pub mod film;
 mod patience;
 mod place;
 mod share;
