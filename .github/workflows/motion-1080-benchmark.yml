@@ -1,0 +1,44 @@
+name: 1080p60 motion benchmark
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  motion-1080:
+    # Use an isolated benchmark branch so older unrelated progressive benchmarks don't rerun.
+    if: github.event_name == 'workflow_dispatch' || (github.head_ref == 'codex-1080-motion-bench' && github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm install -g pnpm@12.30.1
+      - run: pnpm -C web install --frozen-lockfile
+      - name: Verify decoder and motion summary gates
+        run: |
+          cd web
+          node --test tests/share-gate.test.ts
+          python3 tests/share-resolution-summary.py --self-test
+      - name: Local LiveKit
+        run: |
+          curl --fail --location --retry 3 -o "$RUNNER_TEMP/livekit.tar.gz" https://github.com/livekit/livekit/releases/download/v1.14.1/livekit_1.14.1_linux_amd64.tar.gz
+          echo "29343c0fec9fd0ef87e68fd339eb7aae4b8c9c22217db7b5695bb0290f91eb54  $RUNNER_TEMP/livekit.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/livekit.tar.gz" -C "$RUNNER_TEMP" livekit-server
+      - name: Matched 1440p60 versus 1080p60 encrypted browser motion
+        run: |
+          OUT="$RUNNER_TEMP/motion-resolution" LIVEKIT_BIN="$RUNNER_TEMP/livekit-server" REPS=2 bash web/tests/share-resolution.sh
+      - name: Retain raw evidence even when 55 fps target fails
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: motion-resolution-diagnostics
+          path: ${{ runner.temp }}/motion-resolution/
+          if-no-files-found: warn
+          retention-days: 7

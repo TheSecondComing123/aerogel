@@ -33,6 +33,36 @@ test('experimental motion profile requests 1440p60 while retaining lower layers'
 	]);
 });
 
+test('explicit 1080p60 motion bounds the full layer while preserving weak-link layers', () => {
+	const { capture, publish } = screenProfile(VideoPreset, 'motion');
+	assert.deepEqual(capture, { contentHint: 'motion', selfBrowserSurface: 'exclude',
+		resolution: { width: 1920, height: 1080, frameRate: 60 } });
+	assert.equal(publish.videoCodec, 'h264');
+	assert.equal(publish.simulcast, true);
+	assert.equal(publish.backupCodec, false);
+	assert.equal(publish.degradationPreference, 'maintain-framerate');
+	assert.deepEqual(publish.screenShareEncoding, { maxBitrate: 9_000_000, maxFramerate: 60 });
+	assert.deepEqual(publish.screenShareSimulcastLayers?.map(layer => [layer.width, layer.height, layer.encoding.maxBitrate, layer.encoding.maxFramerate]), [
+		[640, 360, 200_000, 15], [1280, 720, 1_500_000, 30]
+	]);
+});
+
+test('explicit 1440p30 clarity preserves text and default 360p15 fallback', () => {
+	const { capture, publish } = screenProfile(VideoPreset, 'clarity');
+	assert.deepEqual(capture, { contentHint: 'text', selfBrowserSurface: 'exclude',
+		resolution: { width: 2560, height: 1440, frameRate: 30 } });
+	assert.equal(publish.videoCodec, 'h264');
+	assert.equal(publish.simulcast, true);
+	assert.equal(publish.backupCodec, false);
+	assert.equal(publish.degradationPreference, 'maintain-resolution');
+	assert.deepEqual(publish.screenShareEncoding, { maxBitrate: 6_000_000, maxFramerate: 30 });
+	assert.deepEqual(publish.screenShareSimulcastLayers?.map(layer => [layer.width, layer.height, layer.encoding.maxBitrate, layer.encoding.maxFramerate]), [
+		[640, 360, 200_000, 15], [1280, 720, 750_000, 15]
+	]);
+	assert.deepEqual(screenProfile(VideoPreset, false), screenProfile(VideoPreset));
+	assert.deepEqual(screenProfile(VideoPreset, true), screenProfile(VideoPreset, 'motion-1440'));
+});
+
 test('concurrent shares subscribe to exactly one eligible screen and keep it stable', () => {
 	const a = screen('A'), b = screen('B'), hidden = screen('C', true, true), open = screen('D', false);
 	const tracks = [hidden, open, a, b];

@@ -1,18 +1,30 @@
 import type { ScreenShareCaptureOptions, TrackPublishOptions, VideoPreset } from 'livekit-client';
 
-/** Progressive low/mid/full ladder. Motion is experimental; do not enable by default. */
-export function screenProfile(Preset: typeof VideoPreset, motion = false) {
+/** Explicit choice before sharing. Keep text as the default until the other modes pass real media tests. */
+type ShareMode = 'text' | 'motion' | 'clarity' | 'motion-1440';
+
+export function screenProfile(Preset: typeof VideoPreset, profile: ShareMode | boolean = 'text') {
+	// Preserve the original experimental 1440p60 boolean for existing lab scripts.
+	const mode = profile === true ? 'motion-1440' : profile === false ? 'text' : profile;
+	const motion = mode === 'motion' || mode === 'motion-1440';
+	const frameRate = motion ? 60 : mode === 'clarity' ? 30 : 15;
+	const fullBitrate = mode === 'motion' ? 9_000_000 : mode === 'motion-1440' ? 16_000_000 :
+		mode === 'clarity' ? 6_000_000 : 3_000_000;
 	const capture: ScreenShareCaptureOptions = {
 		contentHint: motion ? 'motion' : 'text',
 		selfBrowserSurface: 'exclude',
-		resolution: { width: 2560, height: 1440, frameRate: motion ? 60 : 15 }
+		resolution: {
+			width: mode === 'motion' ? 1920 : 2560,
+			height: mode === 'motion' ? 1080 : 1440,
+			frameRate
+		}
 	};
 	const publish: TrackPublishOptions = {
 		videoCodec: 'h264',
 		simulcast: true,
 		backupCodec: false,
 		degradationPreference: motion ? 'maintain-framerate' : 'maintain-resolution',
-		screenShareEncoding: { maxBitrate: motion ? 16_000_000 : 3_000_000, maxFramerate: motion ? 60 : 15 },
+		screenShareEncoding: { maxBitrate: fullBitrate, maxFramerate: frameRate },
 		screenShareSimulcastLayers: [
 			new Preset(640, 360, 200_000, 15),
 			new Preset(1280, 720, motion ? 1_500_000 : 750_000, motion ? 30 : 15)

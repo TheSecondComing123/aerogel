@@ -13,7 +13,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join as pathJoin } from 'node:path';
 import { RoomServiceClient, TrackSource } from 'livekit-server-sdk';
 import { chromium, type CDPSession, type Page } from 'playwright-core';
-import { concurrentRuns, HIGH, LOW, BASE, type Pair } from './share-gate.ts';
+import { concurrentRuns, LOW, BASE, type Dimensions, type Pair } from './share-gate.ts';
 
 type Presentation = { generation: number; trackId: string; counts: Record<string, number>; mediaTime: number };
 type Workload = 'scroll' | 'mixed' | 'stress' | 'coherent' | 'fullmotion';
@@ -28,7 +28,7 @@ type Probe = Window & {
 	share: { track: MediaStreamTrack; frames: number; timer: number; changedFraction?: number };
 };
 
-function install({ workload = 'scroll', fps = 15, evidence = false, quantify = false }: { workload?: Workload; fps?: number; evidence?: boolean; quantify?: boolean } = {}) {
+function install({ workload = 'scroll', fps = 15, evidence = false, quantify = false, height = 1440 }: { workload?: Workload; fps?: number; evidence?: boolean; quantify?: boolean; height?: number } = {}) {
 	const self = window as unknown as Probe;
 	self.peers = [];
 	self.presentations = new WeakMap();
@@ -85,8 +85,10 @@ function install({ workload = 'scroll', fps = 15, evidence = false, quantify = f
 	};
 	// No real screen or sensitive content is captured, even if the app requests it.
 	const capture = async () => {
-		const canvas = Object.assign(document.createElement('canvas'), { width: 2560, height: 1440 });
+		const scale = height / 1440;
+		const canvas = Object.assign(document.createElement('canvas'), { width: Math.round(2560 * scale), height });
 		const paint = canvas.getContext('2d')!;
+		paint.scale(scale, scale);
 		const stream = canvas.captureStream(0);
 		const track = stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack;
 		const state: Probe['share'] = { track, frames: 0, timer: 0 };
@@ -114,7 +116,7 @@ function install({ workload = 'scroll', fps = 15, evidence = false, quantify = f
 			nc.putImageData(pixels, 0, 0);
 		}
 		// Pre-scale once, then pan via an unscaled crop. Avoid fixture-side per-frame interpolation.
-		const scene = workload === 'fullmotion' ? Object.assign(document.createElement('canvas'), { width: 3072, height: 1800 }) : undefined;
+		const scene = workload === 'fullmotion' ? Object.assign(document.createElement('canvas'), { width: Math.round(3072 * scale), height: Math.round(1800 * scale) }) : undefined;
 		if (scene) scene.getContext('2d')!.drawImage(noise, 0, 0, scene.width, scene.height);
 		let textureStep = -1;
 		let firstPixels: Uint8ClampedArray | undefined;
@@ -126,10 +128,10 @@ function install({ workload = 'scroll', fps = 15, evidence = false, quantify = f
 				// Whole-frame coherent motion: continuous triangle-wave translation without a wrap cut.
 				const x = Math.abs(Math.round(phase * 12) % 1024 - 512);
 				const offsetY = Math.round(180 + Math.sin(phase * 0.015) * 160);
-				paint.drawImage(scene, x, offsetY, canvas.width, canvas.height, 0, 0, canvas.width, canvas.height);
+				paint.drawImage(scene, Math.round(x * scale), Math.round(offsetY * scale), canvas.width, canvas.height, 0, 0, 2560, 1440);
 			} else {
 				paint.fillStyle = '#f8fafc';
-				paint.fillRect(0, 0, canvas.width, canvas.height);
+				paint.fillRect(0, 0, 2560, 1440);
 				paint.font = '24px monospace';
 				paint.fillStyle = '#10243b';
 				for (let row = -1; row <= 51; row++) {
@@ -273,9 +275,12 @@ assert(PROFILE !== 'single' || DIAGNOSTIC_CODEC, 'single profile is diagnostic o
 assert(['baseline', 'progressive', 'single'].includes(PROFILE), 'unknown share profile');
 const SHARE_FPS = Number(process.env.SHARE_FPS ?? 15);
 assert(Number.isInteger(SHARE_FPS) && SHARE_FPS >= 5 && SHARE_FPS <= 60);
+const SHARE_HEIGHT = Number(process.env.SHARE_HEIGHT ?? 1440);
+assert([1080, 1440].includes(SHARE_HEIGHT), 'use only 1080p or 1440p source dimensions');
+const HIGH: Dimensions = [SHARE_HEIGHT * 16 / 9, SHARE_HEIGHT];
 const EVIDENCE_DIR = process.env.STARTUP_EVIDENCE_DIR;
-const FIXTURE = { workload: WORKLOAD, fps: SHARE_FPS, evidence: !!EVIDENCE_DIR, quantify: process.argv.includes('--probe') };
-const scales = PROFILE === 'progressive' ? [1, 2, 4] : PROFILE === 'single' ? [1] : [1, 2];
+const FIXTURE = { workload: WORKLOAD, fps: SHARE_FPS, evidence: !!EVIDENCE_DIR, quantify: process.argv.includes('--probe'), height: SHARE_HEIGHT };
+const scales = PROFILE === 'progressive' ? (SHARE_HEIGHT === 1080 ? [1, 1.5, 3] : [1, 2, 4]) : PROFILE === 'single' ? [1] : [1, 2];
 const weakSize = PROFILE === 'progressive' ? BASE : LOW;
 const ceilings = (env: string | undefined, defaults: number[]) => {
 	const values = env ? env.split(',').map(Number) : defaults;
@@ -303,6 +308,7 @@ const host = new URL(SITE).hostname;
 assert(['localhost', '127.0.0.1', '[::1]'].includes(host) || (BENCHMARK_NETWORK && host === '198.18.0.1' && new URL(SITE).protocol === 'http:'), 'developer workload must use loopback or the reserved namespace-test address');
 if (SLOW_CDP) assert(BENCHMARK_NETWORK && new URL(SLOW_CDP).hostname === '198.18.1.2' && new URL(SLOW_CDP).protocol === 'http:', 'slow browser CDP must be on the isolated control veth');
 const probe = process.argv.includes('--probe');
+if (SHARE_HEIGHT === 1080) assert(probe || (DIAGNOSTIC_CODEC === 'h264' && EXPECT_FULL_CONTROL && !SLOW_KBPS && PROFILE === 'progressive'), '1080p is a diagnostic-only H264 motion comparison');
 const networkOnly = process.argv.includes('--network-probe');
 const SFU = process.env.SFU ?? 'http://127.0.0.1:7880';
 if (DIAGNOSTIC_CODEC) {
@@ -566,7 +572,7 @@ try {
 				video.srcObject = stream;
 				const sample = (type: string) => new Map([['video', {
 					id: 'video', type, kind: 'video', timestamp: performance.now(), codecId: 'codec',
-					framesEncoded: 14, framesDecoded: 13, frameWidth: 2560, frameHeight: 1440, targetBitrate: 2_000_000,
+					framesEncoded: 14, framesDecoded: 13, frameWidth: track.getSettings().width, frameHeight: track.getSettings().height, targetBitrate: 2_000_000,
 					privateAddress: 'must not appear'
 				}]]);
 				const mock = {
@@ -620,7 +626,7 @@ try {
 				assert(gcm, 'cannot benchmark a plaintext or missing screen-share publication');
 			}
 		}
-		console.log(JSON.stringify({ mode: probe ? 'capture-probe-fixture' : 'livekit', browser: browser.version(), seconds: SECONDS, workload: WORKLOAD, profile: PROFILE, diagnosticCodec: DIAGNOSTIC_CODEC, requestedFps: SHARE_FPS, expectedBitrates, expectedFramerates, shaper: EXTERNAL_SHAPER ? 'external' : 'cdp',
+		console.log(JSON.stringify({ mode: probe ? 'capture-probe-fixture' : 'livekit', browser: browser.version(), seconds: SECONDS, workload: WORKLOAD, profile: PROFILE, diagnosticCodec: DIAGNOSTIC_CODEC, requestedSize: HIGH, requestedFps: SHARE_FPS, expectedBitrates, expectedFramerates, shaper: EXTERNAL_SHAPER ? 'external' : 'cdp',
 			slow: { kbps: SLOW_KBPS, delayMs: SLOW_DELAY, lossPercent: SLOW_LOSS } }));
 		// Both counters must advance before the fixed first-picture deadline. Preserve timeout snapshots.
 		const pictures = await Promise.all(viewers.map((viewer, i) => startup(viewer, i, start)));
@@ -630,7 +636,7 @@ try {
 		try {
 			assert(base && base.stats.some(stat => stat.type === 'outbound-rtp'), 'no screen sender stats');
 			if (probe) {
-				assert.deepEqual(base.capture?.slice(0, 2), [2560, 1440]);
+				assert.deepEqual(base.capture?.slice(0, 2), HIGH);
 				assert.equal(base.stats[0]?.codec, 'video/H264');
 				assert(!JSON.stringify(base).includes('must not appear'));
 				assert(mediaGate(1500, 2500, 2400, 900));
@@ -639,6 +645,7 @@ try {
 				assert(!mediaGate(1500, undefined, 2400, 900));
 			} else {
 				const target = `video/${DIAGNOSTIC_CODEC ?? 'h264'}`;
+				if (DIAGNOSTIC_CODEC) assert.deepEqual(base.capture?.slice(0, 2), HIGH, 'actual captured track must use requested dimensions');
 				assert(base.stats.some(stat => stat.type === 'outbound-rtp' && String(stat.codec).toLowerCase() === target), 'screen did not negotiate requested codec');
 				if (process.env.EXPECT_SIMULCAST === '1' || PROFILE === 'progressive' || PROFILE === 'single') {
 					const encodings = base.encodings?.slice().sort((a, b) => (a.scaleResolutionDownBy ?? 0) - (b.scaleResolutionDownBy ?? 0));
@@ -671,7 +678,7 @@ try {
 			'no screen receiver stats');
 		if (probe) {
 			assert(rows.at(-1)![0]!.produced! > base!.produced! + (SECONDS * 5), 'synthetic screen stalled');
-			const frames = rows.at(-1)![1]?.presentation?.counts['2560x1440'] ?? 0;
+			const frames = rows.at(-1)![1]?.presentation?.counts[HIGH.join('x')] ?? 0;
 			assert(frames >= 3, 'browser presentation callback not advancing on synthetic stream');
 			console.log(JSON.stringify({ fixturePresentationCallbacks: frames }));
 		} else {
