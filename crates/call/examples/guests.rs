@@ -103,12 +103,13 @@ async fn guest(
         })
         .to_jwt()
         .unwrap();
+    let url = std::env::var("AEROGEL_URL").unwrap_or_else(|_| "ws://localhost:7880".into());
     let mut options = RoomOptions::default();
     options.encryption = key.map(|key| E2eeOptions {
         encryption_type: EncryptionType::Gcm,
         key_provider: KeyProvider::with_shared_key(KeyProviderOptions::default(), key.into_bytes()),
     });
-    let (room, mut events) = Room::connect("ws://localhost:7880", &token, options)
+    let (room, mut events) = Room::connect(&url, &token, options)
         .await
         .expect("connect");
     if hand {
