@@ -1,0 +1,71 @@
+name: encrypted audio benchmark
+on:
+  pull_request:
+    paths:
+      - 'crates/call/src/patience.rs'
+      - 'web/src/lib/patience.ts'
+      - 'web/tests/audio-*'
+      - '.github/workflows/audio-benchmark.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  ab:
+    if: github.head_ref == 'codex-audio-recovery-experiment' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm install -g pnpm@12.30.1
+      - name: Isolate known recovery base
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/audio-base" 86e123f17f91d1d3e01b60f1fa644d2610e5e4c5
+          cp web/tests/audio-{perf.ts,netns.sh,summary.py} "$RUNNER_TEMP/audio-base/web/tests/"
+          pnpm -C web install --frozen-lockfile
+          pnpm -C "$RUNNER_TEMP/audio-base/web" install --frozen-lockfile
+      - name: Install local SFU and network tools
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq socat iptables iproute2
+          curl --fail --location --retry 3 -o "$RUNNER_TEMP/livekit.tar.gz" https://github.com/livekit/livekit/releases/download/v1.14.1/livekit_1.14.1_linux_amd64.tar.gz
+          echo "29343c0fec9fd0ef87e68fd339eb7aae4b8c9c22217db7b5695bb0290f91eb54  $RUNNER_TEMP/livekit.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/livekit.tar.gz" -C "$RUNNER_TEMP" livekit-server
+      - name: Alternating A-B-B-A, real UDP loss and recovery
+        run: |
+          set -euo pipefail
+          export LIVEKIT_BIN="$RUNNER_TEMP/livekit-server"
+          export CAP=200 DELAY=50 JITTER=20 LOSS=5 SEED=none
+          mkdir -p "$RUNNER_TEMP/audio-results"
+          status=0
+          for label in A1 B1 B2 A2; do
+            script=web/tests/audio-netns.sh
+            if [[ "$label" == A* ]]; then script="$RUNNER_TEMP/audio-base/web/tests/audio-netns.sh"; fi
+            out="$RUNNER_TEMP/audio-results/$label"
+            OUT="$out" bash "$script" || status=1
+            if [[ ! -f "$out/cleanup-status.txt" || $(cat "$out/cleanup-status.txt") != passed ]]; then
+              echo "::error::$label did not prove cleanup; stopping A/B rather than reusing a possibly stale SFU"
+              exit 1
+            fi
+            if [[ ! -s "$out/listeners-ready.log" || ! -s "$out/listeners-finished.log" || ! -s "$out/samples.jsonl" || ! -s "$out/qdisc-end.log" ]]; then
+              echo "::error::$label lacks complete readiness/measurement evidence"
+              status=1
+            fi
+          done
+          for path in "$RUNNER_TEMP/audio-results"/*/samples.jsonl; do
+            python3 web/tests/audio-summary.py "$path" | tee "$path.summary" || status=1
+          done
+          exit "$status"
+      - name: Keep raw RTP and netem counters
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: encrypted-audio-ab
+          path: ${{ runner.temp }}/audio-results/
+          if-no-files-found: warn
+          retention-days: 7
