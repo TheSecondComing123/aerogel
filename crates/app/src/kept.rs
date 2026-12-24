@@ -31,6 +31,10 @@ pub struct Kept {
     pub noting: bool,
     /// Send what we say as text.
     pub words: bool,
+    /// What a recording leaves out or takes in besides the picture and the sound.
+    pub film_no_chat: bool,
+    pub film_words: bool,
+    pub film_no_drawings: bool,
     pub style: crate::theme::Style,
 }
 

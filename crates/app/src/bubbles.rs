@@ -56,6 +56,8 @@ impl Stage {
         self.picker = None;
         self.inviting = false;
         self.asking_share = false;
+        self.tape.picking = false;
+        self.tape.open = false;
         self.reacting = false;
         self.asked = None;
         self.grab = None;

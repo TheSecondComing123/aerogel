@@ -1270,7 +1270,7 @@ fn large_text_fits_in_the_smallest_window(cx: &mut TestAppContext) {
     fits(cx, ["mic", "leave"]);
     // As small as it gets with every word.
     for text in [13., 15.] {
-        let width = px(text * 82.);
+        let width = px(text * 88.);
         stage.update(cx, |stage, _| stage.theme = theme::Style { text: Some(text), ..Default::default() }.theme());
         cx.simulate_resize(size(width, px(480.)));
         assert!(place("mic", cx).x > px(0.) && place("leave", cx).x < width);
@@ -1527,4 +1527,69 @@ fn a_pinned_bubble_survives_switching_to_one_picture(cx: &mut TestAppContext) {
     click("bubbles comfortable", popup);
     assert_eq!(stage.read_with(popup, |stage, _| stage.bubbled.len()), 2);
     assert!(stage.read_with(popup, |stage, _| stage.folded));
+}
+
+/// Someone's recording, with who said yes to it.
+fn rec(by: &str, at: call::At, yes: &[&str]) -> call::Event {
+    let keep = call::Keep { chat: true, ..Default::default() };
+    let yes = yes.iter().map(|id| id.to_string()).collect();
+    call::Event::Recording(Some(call::Rec { by: by.into(), n: 1, keep, at, ms: 0, yes, turn: 0 }))
+}
+
+/// Lets the question come or go.
+fn slid(cx: &mut VisualTestContext) {
+    place("chat", cx);
+    std::thread::sleep(FADE_IN * 2);
+    place("chat", cx);
+}
+
+#[gpui::test]
+fn recording_asks_and_the_call_makes_room(cx: &mut TestAppContext) {
+    use call::{At, Event};
+    let (stage, cx) = call(false, cx);
+    happens(Event::Us("us".into()), &stage, cx);
+    assert!(place_of("record", cx).is_none(), "only the host can");
+    let room = |cx: &mut VisualTestContext| {
+        slid(cx);
+        stage.read_with(cx, |stage, _| stage.room.0.height)
+    };
+    let before = room(cx);
+    happens(rec("ana", At::Asking, &["ana"]), &stage, cx);
+    assert!(room(cx) < before - px(80.));
+    assert!(place_of("recording", cx).is_none(), "nothing runs yet");
+    place("say yes", cx);
+    click("say no", cx);
+    assert_eq!(room(cx), before, "it isn't asked twice");
+    happens(Event::Recording(None), &stage, cx);
+    happens(rec("ana", At::On, &["ana", "us"]), &stage, cx);
+    assert_eq!(room(cx), before);
+    click("recording", cx);
+    click("take back", cx);
+    assert!(place_of("take back", cx).is_none());
+}
+
+#[gpui::test]
+fn whoever_records_sees_who_it_waits_for(cx: &mut TestAppContext) {
+    use call::{At, Event};
+    let (stage, cx) = call(false, cx);
+    stage.update(cx, |stage, _| stage.invite = Some(Link::fresh("localhost:1")));
+    happens(Event::Us("us".into()), &stage, cx);
+    click("record", cx);
+    click("keep words", cx);
+    assert!(stage.read_with(cx, |stage, _| stage.kept().film_words));
+    click("ask", cx);
+    assert!(place_of("ask", cx).is_none());
+    happens(rec("us", At::Asking, &["us"]), &stage, cx);
+    slid(cx);
+    place("stop asking", cx);
+    happens(rec("us", At::On, &["us", "ana"]), &stage, cx);
+    slid(cx);
+    assert!(place_of("stop asking", cx).is_none());
+    happens(Event::Recording(None), &stage, cx);
+    assert!(stage.read_with(cx, |stage, _| stage.failed.is_some()), "it wasn't us who ended it");
+    happens(rec("us", At::On, &["us", "ana"]), &stage, cx);
+    stage.update(cx, |stage, _| stage.failed = None);
+    click("record", cx);
+    happens(Event::Recording(None), &stage, cx);
+    assert!(stage.read_with(cx, |stage, _| stage.failed.is_none()));
 }

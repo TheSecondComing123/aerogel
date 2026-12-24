@@ -3,7 +3,8 @@
 // listens with AEROGEL_NO_AUDIO=1 or it is audible. --talk=4000 makes it 4 s.
 // With --words each also sends what it "said" as text when its turn ends, as a Mac that writes it down would.
 // --key=<key> encrypts everything, for calls with a browser in them.
-// Usage: cargo run -p call --release --example guests -- <count> [width height] [room] [prefix] [--talk[=ms]] [--words] [--key=<key>] [--hand]
+// Usage: cargo run -p call --release --example guests -- <count> [width height] [room] [prefix] [--talk[=ms]] [--words] [--key=<key>] [--hand] [--yes[=ms]]
+// With --yes they all let themselves be recorded, or take it back after that many ms.
 // Identities are <prefix>-<i>, guest by default; a second process needs another prefix.
 // Width 0 joins with no camera and prints when others publish, mute or unmute a track.
 // Guests never open an audio device, so nothing here makes sound.
@@ -12,6 +13,7 @@
 // Ctrl-C (SIGINT) leaves the room properly, so the others see the guests go at once.
 use std::time::Duration;
 
+use livekit::data_stream::api::StreamReader;
 use livekit::e2ee::key_provider::{KeyProvider, KeyProviderOptions};
 use livekit::e2ee::{E2eeOptions, EncryptionType};
 use livekit::options::{TrackPublishOptions, VideoCodec};
@@ -47,6 +49,7 @@ async fn main() {
     let words = flags.iter().any(|flag| flag == "--words");
     let key = flags.iter().find_map(|flag| flag.strip_prefix("--key=")).map(str::to_string);
     let hand = flags.iter().any(|flag| flag == "--hand");
+    let yes = flags.iter().find_map(|flag| flag.strip_prefix("--yes")).map(|ms| ms.strip_prefix('=').map(|ms| ms.parse().unwrap()));
     let turn = talk.map(|ms| ms.strip_prefix('=').map_or(1000, |ms| ms.parse().unwrap()));
     let count: usize = args.first().map_or(1, |n| n.parse().unwrap());
     let width: u32 = args.get(1).map_or(640, |n| n.parse().unwrap());
@@ -67,6 +70,7 @@ async fn main() {
             turn.map(|turn| (count, turn, words)),
             key.clone(),
             hand,
+            yes,
         )));
     }
     tokio::spawn(async move {
@@ -88,6 +92,7 @@ async fn guest(
     talkers: Option<(usize, usize, bool)>,
     key: Option<String>,
     hand: bool,
+    yes: Option<Option<u64>>,
 ) {
     let token = AccessToken::with_api_key("devkey", "secret")
         .with_identity(&identity)
@@ -121,6 +126,29 @@ async fn guest(
             loop {
                 us.send_text(&up, livekit::data_stream::api::SendTextOptions::new_with_topic("sign")).await.ok();
                 tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+        });
+    }
+    if let Some(until) = yes {
+        let us = room.local_participant();
+        let mut events = room.subscribe();
+        tokio::spawn(async move {
+            let mut since = None;
+            while let Some(event) = events.recv().await {
+                let RoomEvent::TextStreamOpened { reader, topic, .. } = event else { continue };
+                if topic != "rec" {
+                    continue;
+                }
+                let Some(reader) = reader.take() else { continue };
+                let text = reader.read_all().await.unwrap_or_default();
+                let Some(n) = text.strip_prefix("ask ").and_then(|ask| ask.split(' ').next()) else {
+                    println!("{} hears {text}", us.identity());
+                    continue;
+                };
+                let since = *since.get_or_insert_with(std::time::Instant::now);
+                let yes = until.is_none_or(|until| since.elapsed() < Duration::from_millis(until));
+                let answer = format!("{} {n} {}", if yes { "yes" } else { "no" }, us.identity());
+                us.send_text(&answer, livekit::data_stream::api::SendTextOptions::new_with_topic("rec")).await.ok();
             }
         });
     }

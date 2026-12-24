@@ -28,6 +28,7 @@ mod draw;
 mod ended;
 mod field;
 mod film;
+mod folder;
 mod grab;
 mod home;
 mod greet;
@@ -41,6 +42,7 @@ mod motion;
 mod notes;
 mod picker;
 mod recent;
+mod record;
 mod settings;
 mod sharing;
 mod sign;
@@ -85,6 +87,7 @@ mod icon {
     pub const MORE: &[u8] = include_bytes!("../icons/dots-three-bold.svg");
     pub const CHAT: &[u8] = include_bytes!("../icons/chat-duotone.svg");
     pub const SHARE: &[u8] = include_bytes!("../icons/monitor-arrow-up-duotone.svg");
+    pub const RECORD: &[u8] = include_bytes!("../icons/record-duotone.svg");
     pub const SPEAKER: &[u8] = include_bytes!("../icons/speaker-high-duotone.svg");
     pub const SPEAKER_OFF: &[u8] = include_bytes!("../icons/speaker-slash-duotone.svg");
     pub const PAUSE: &[u8] = include_bytes!("../icons/pause-duotone.svg");
@@ -247,6 +250,7 @@ struct Stage {
     /// What to share is being asked, and whether with its sound.
     asking_share: bool,
     share_loud: bool,
+    tape: record::Tape,
     /// Our own tile.
     me: Tile,
     /// The tiles as last drawn.
@@ -521,6 +525,7 @@ impl Stage {
             share_heard: false,
             asking_share: false,
             share_loud: false,
+            tape: Default::default(),
             me: Tile {
                 name: "you".into(),
                 ..Default::default()
@@ -877,6 +882,8 @@ impl Stage {
                     self.queue.clear();
                 }
             }
+            call::Event::Recording(rec) => self.taped(rec, cx),
+            call::Event::Recorded { ms, trouble } => eprintln!("recorded {ms} ms, {trouble:?}"),
             call::Event::ShareSound(on) => self.share_heard = on,
             call::Event::Show(who) => self.show = who,
             call::Event::Queue(queue) => {
@@ -1006,6 +1013,7 @@ impl Stage {
         self.paused = false;
         self.share_heard = false;
         self.asking_share = false;
+        self.tape.over();
         self.drawn.clear();
         self.leaving.clear();
         self.grab = None;
@@ -1188,6 +1196,7 @@ impl Stage {
             || !self.queue.is_empty()
             || self.inviting
             || self.asking_share
+            || self.taping()
             || self.reacting
             || self.me.hand.is_some()
             || self.asked.is_some()
@@ -1431,13 +1440,15 @@ impl Render for Stage {
             .text_color(theme.quiet)
             .relative()
             // As wide as what is across from it, which keeps the rest in the middle.
-            .child(div().flex_1().min_w_0().child(div().pl(px(80.)).children(self.aside_word(cx))))
+            .child(div().flex_1().min_w_0().child(div().pl(px(if self.tape.rec.is_some() { 160. } else { 80. })).children(self.aside_word(cx))))
             .child(self.heading(window))
             .when(self.sharing, |header| header.child(self.pause_button(cx).ml(px(8.))).child(self.sound_button(cx)).child(self.change_button(cx)))
             .child(div().flex_1())
             .children(self.ways_out(cx));
+        let dot = self.record_dot(window, cx);
         let root = div()
             .size_full()
+            .relative()
             .flex()
             .flex_col()
             .bg(theme.background())
@@ -1477,7 +1488,8 @@ impl Render for Stage {
                     cx.notify();
                 }
             }))
-            .child(header.opacity(bars));
+            .child(header.opacity(bars))
+            .children(dot);
         if let call::State::Ended(reason) = &self.state {
             let reason = reason.clone();
             if self.advance(cx.reduce_motion()) {
@@ -1507,7 +1519,8 @@ impl Render for Stage {
             };
         }
         let viewport = window.viewport_size();
-        let edges = px(self.theme.header + self.theme.bar);
+        let question = self.question_height(cx.reduce_motion(), window);
+        let edges = px(self.theme.header + self.theme.bar) + question;
         let room = size(viewport.width - self.chat.takes(viewport.width), viewport.height - edges);
         if !self.chat.settled(now) {
             window.request_animation_frame();
@@ -1596,12 +1609,13 @@ impl Render for Stage {
             .flex()
             .items_center()
             .justify_center()
-            .gap(px(6.))
+            .gap(px(if self.cramped(window) { 2. } else { 6. }))
             .relative()
             .child(div().absolute().left(px(6.)).children(self.wiper(cx)))
             .children(self.hint(window))
             .children(self.switches(window, cx))
             .child(self.share_button(Some(window), cx))
+            .children(self.record_button(window, cx))
             .child(self.hand_button(window, cx))
             .children(self.everyone_button(window, cx))
             .children(self.missed_button(window, cx))
@@ -1612,9 +1626,10 @@ impl Render for Stage {
                     .ml(px(16.))
                     .on_click(cx.listener(|this, _, _, _| this.call.leave())),
             );
+        let question = self.question_line(question, window, cx);
         match theme.bar_at {
-            Edge::Top => root.child(bar).child(stage),
-            Edge::Bottom => root.child(stage).child(bar),
+            Edge::Top => root.child(bar).children(question).child(stage),
+            Edge::Bottom => root.child(stage).children(question).child(bar),
         }
     }
 }
@@ -1967,10 +1982,16 @@ impl Stage {
             }))
     }
 
-    /// Only its picture, where the bar has no room for every word.
+    /// The bar has no room for every word.
+    fn cramped(&self, window: &Window) -> bool {
+        self.in_call() && window.viewport_size().width < px(self.theme.text * 88.)
+    }
+
+    /// Only its picture then.
     fn short(&self, id: &'static str, svg: &[u8], word: &'static str, look: Look, window: &Window) -> Stateful<Div> {
-        match self.in_call() && window.viewport_size().width < px(self.theme.text * 82.) {
-            true => self.button(id, svg, "", look).py(px(8.)).tooltip(tools::tip(word, &self.theme)),
+        match self.cramped(window) {
+            // It would lie over what the button opened.
+            true => self.button(id, svg, "", look).py(px(8.)).when(look != Look::Open, |button| button.tooltip(tools::tip(word, &self.theme))),
             false => self.button(id, svg, word, look),
         }
     }
@@ -2622,6 +2643,7 @@ fn main() {
                         stage.noting = kept.noting;
                         stage.set_writing(kept.words, cx);
                         stage.style = kept.style;
+                        stage.tape.keep = call::Keep { chat: !kept.film_no_chat, words: kept.film_words, drawings: !kept.film_no_drawings };
                         stage.drawing = drawing;
                         if let Some(width) = kept.chat {
                             stage.chat.width = px(width);

@@ -3,6 +3,7 @@
 //! AEROGEL_TOKEN=... cargo run -p call --example headless
 //! AEROGEL_NO_AUDIO=1 opens no audio device, so remote audio isn't played.
 //! AEROGEL_LIST_DEVICES=1 prints the microphones and cameras.
+//! AEROGEL_RECORD=<file.mp4> asks to record into it.
 //! AEROGEL_LEAVE_AFTER=<seconds> leaves the call after that long.
 
 fn main() {
@@ -19,20 +20,24 @@ fn main() {
         camera_device: None,
         original: false,
     });
+    let call = std::sync::Arc::new(call);
     if std::env::var_os("AEROGEL_LIST_DEVICES").is_some() {
         call.list_devices();
     }
     if let Ok(seconds) = std::env::var("AEROGEL_LEAVE_AFTER") {
         let seconds = seconds.parse().expect("AEROGEL_LEAVE_AFTER in seconds");
+        let call = call.clone();
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_secs_f64(seconds));
             call.leave();
-            // Keep the call alive until the leave is handled; dropping it would also leave.
-            std::thread::park();
         });
     }
     while let Some(event) = events.blocking_recv() {
         match event {
+            call::Event::Us(_) if let Some(file) = std::env::var_os("AEROGEL_RECORD") => {
+                let keep = call::Keep { chat: true, ..Default::default() };
+                call.record(keep, move || Ok(file.into()));
+            }
             call::Event::State(state) => {
                 println!("state {state:?}");
                 if matches!(state, call::State::Ended(_)) {
@@ -69,6 +74,8 @@ fn main() {
             call::Event::Us(id) => println!("us {id}"),
             call::Event::Unsaid(text) => println!("unsaid {text:?}"),
             call::Event::Crowd { crowd, .. } => println!("{crowd:?}"),
+            call::Event::Recording(rec) => println!("recording {rec:?}"),
+            call::Event::Recorded { ms, trouble } => println!("recorded {ms} ms {trouble:?}"),
             call::Event::Shut(shut) => println!("shut {shut}"),
             call::Event::ShareSound(on) => println!("share sound {on}"),
             call::Event::Show(who) => println!("show {who}"),

@@ -2,16 +2,17 @@
 mod ask;
 pub use ask::Crowd;
 mod camera;
-pub mod consent;
+mod consent;
 mod draw;
 mod ear;
 #[cfg(feature = "fake-camera")]
 mod fake_camera;
 #[cfg(feature = "fake-camera")]
 mod fake_mic;
-pub mod film;
+mod film;
 mod patience;
 mod place;
+mod record;
 mod share;
 mod share_policy;
 mod share_sound;
@@ -22,11 +23,13 @@ mod wire;
 pub use wire::{LONGEST, Phrase};
 use wire::{CHAT, WORDS};
 mod state;
+mod studio;
 mod voice;
 #[cfg(any(test, feature = "fake-camera"))]
 mod vowel;
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::RecvTimeoutError;
@@ -60,6 +63,7 @@ use tokio::task::AbortHandle;
 
 pub use camera::{Picture, mic_allowed, show_effects};
 pub use ear::uid;
+pub use consent::{At, Keep, Rec};
 pub use draw::{COLORS, Cut, Look, Mark, Tool};
 pub use place::area as shared_area;
 use state::Input;
@@ -115,6 +119,10 @@ pub enum Event {
     Sharing(bool),
     /// Whether others hear what we share.
     ShareSound(bool),
+    /// The recording someone asks for or makes, each time anything about it changes.
+    Recording(Option<Rec>),
+    /// Ours is finished: how many ms are in the file, and why it stopped if we didn't stop it.
+    Recorded { ms: u64, trouble: Option<String> },
     /// Whether the call is locked: nobody new gets in.
     Shut(bool),
     /// Whether people have to be let in.
@@ -256,6 +264,22 @@ impl Call {
         self.commands.send(Command::ShareOther).ok();
     }
 
+    /// Asks everyone whether we may record, and starts once they all say yes. `place` is only asked
+    /// for a file then. Nobody answers unless we started the call.
+    pub fn record(&self, keep: Keep, place: impl FnOnce() -> std::io::Result<PathBuf> + Send + 'static) {
+        self.commands.send(Command::Record(keep, Box::new(place))).ok();
+    }
+
+    /// Ends our recording, or stops asking.
+    pub fn stop_recording(&self) {
+        self.commands.send(Command::StopRecording).ok();
+    }
+
+    /// Whether we may be recorded. Can be taken back.
+    pub fn answer(&self, yes: bool) {
+        self.commands.send(Command::Answer(yes)).ok();
+    }
+
     /// Lets nobody new in. Only for whoever started the call.
     pub fn lock(&self, on: bool) {
         self.commands.send(Command::Lock(on)).ok();
@@ -371,6 +395,9 @@ enum Command {
     ShareSound(bool),
     ShareOther,
     PauseShare(bool),
+    Record(Keep, Place),
+    StopRecording,
+    Answer(bool),
     Lock(bool),
     Hold(bool),
     LetShare(String),
@@ -382,6 +409,8 @@ enum Command {
     Tell(Phrase),
     Sign(Sign, Option<String>),
 }
+
+type Place = Box<dyn FnOnce() -> std::io::Result<PathBuf> + Send>;
 
 enum DeviceCommand {
     List,
@@ -921,7 +950,12 @@ async fn run(
     // Whether its sound goes with it from the start.
     let mut loud = false;
     let mut desk = draw::Desk::new(room.local_participant(), tx.clone());
+    let mut studio = studio::Studio::new(room.clone(), tx.clone());
     loop {
+        studio.look(state == State::Connected, || {
+            (audio.is_some() && devices.heard.0 != Ear::Send)
+                .then(|| find(&devices.mics(), devices.mic.as_deref()).and_then(ear::uid))
+        });
         let input = tokio::select! {
             event = events.recv() => match event {
                 Some(RoomEvent::RoomMetadataChanged { metadata, .. }) => {
@@ -969,7 +1003,13 @@ async fn run(
                     }
                     continue;
                 }
-                Some(event) => match handle(event, &tx, &mut tasks, sealed, started) {
+                Some(RoomEvent::TextStreamOpened { reader, topic, participant_identity }) if topic == consent::TOPIC => {
+                    if let Some(reader) = reader.take() {
+                        studio.receive(reader, participant_identity.to_string(), sealed);
+                    }
+                    continue;
+                }
+                Some(event) => match handle(studio.notice(event), &tx, &mut tasks, sealed, started) {
                     Some(input) => input,
                     None => continue,
                 },
@@ -1001,18 +1041,19 @@ async fn run(
                     continue;
                 }
                 Some(Command::Watch(id, view)) => {
-                    let publications = room.remote_participants().get(&id.into())
-                        .map(|p| p.track_publications()).unwrap_or_default();
-                    for publication in publications.values() {
-                        if publication.source() == TrackSource::Camera {
-                            publication.set_enabled(view != View::Off);
-                            match view {
-                                View::Off => {}
-                                View::Small => publication.update_video_dimensions(TrackDimension(320, 180)),
-                                View::Whole => publication.update_video_dimensions(TrackDimension(1280, 720)),
-                            }
-                        }
-                    }
+                    studio.watch(id, view);
+                    continue;
+                }
+                Some(Command::Record(keep, place)) => {
+                    studio.ask(keep, place);
+                    continue;
+                }
+                Some(Command::StopRecording) => {
+                    studio.stop();
+                    continue;
+                }
+                Some(Command::Answer(yes)) => {
+                    studio.answer(yes);
                     continue;
                 }
                 Some(Command::Say(text)) => {
@@ -1061,13 +1102,7 @@ async fn run(
                     continue;
                 }
                 Some(Command::WatchShares(on)) => {
-                    for person in room.remote_participants().values() {
-                        for publication in person.track_publications().values() {
-                            if publication.source() == TrackSource::Screenshare {
-                                publication.set_enabled(on);
-                            }
-                        }
-                    }
+                    studio.watch_shares(on);
                     continue;
                 }
                 // Still asking.
@@ -1157,9 +1192,14 @@ async fn run(
                 }
                 continue;
             }
+            Some((from, word)) = studio.words.recv() => {
+                studio.hear(from, word);
+                continue;
+            }
             // Not back in by ourselves: nobody wants to open their Mac into a call with the camera on.
             _ = each_second.tick() => {
                 if sleep.so_far() < TOO_LONG_ASLEEP {
+                    studio.tick();
                     continue;
                 }
                 tokio::time::timeout(Duration::from_secs(5), room.close()).await.ok();
@@ -1294,7 +1334,7 @@ fn early(command: Option<Command>, join: &mut Join, devices: &mut Devices, web: 
             join.camera = on;
         }
         Some(Command::Device(command)) => devices.handle(command),
-        Some(Command::Draw(..) | Command::Lift | Command::Cut(..) | Command::Ask | Command::Again(..) | Command::Watch(..) | Command::WatchShares(_) | Command::Share(..) | Command::ShareSound(_) | Command::ShareOther | Command::PauseShare(_) | Command::Lock(_) | Command::Hold(_) | Command::LetShare(_) | Command::StopShare(_) | Command::Admit(_) | Command::Deny(_) | Command::Remove(_) | Command::Say(_) | Command::Tell(_) | Command::Sign(..)) => {}
+        Some(Command::Draw(..) | Command::Lift | Command::Cut(..) | Command::Ask | Command::Again(..) | Command::Watch(..) | Command::WatchShares(_) | Command::Share(..) | Command::ShareSound(_) | Command::ShareOther | Command::PauseShare(_) | Command::Record(..) | Command::StopRecording | Command::Answer(_) | Command::Lock(_) | Command::Hold(_) | Command::LetShare(_) | Command::StopShare(_) | Command::Admit(_) | Command::Deny(_) | Command::Remove(_) | Command::Say(_) | Command::Tell(_) | Command::Sign(..)) => {}
         Some(Command::Leave) | None => return false,
     }
     true

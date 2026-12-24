@@ -92,6 +92,9 @@ impl Stage {
             grid: !self.film,
             noting: self.noting,
             words: self.writing,
+            film_no_chat: !self.tape.keep.chat,
+            film_words: self.tape.keep.words,
+            film_no_drawings: !self.tape.keep.drawings,
             unwarned: !self.waits,
             style: self.style.clone(),
         }
@@ -223,6 +226,8 @@ impl Stage {
             this.picker = None;
             this.inviting = false;
             this.asking_share = false;
+            this.tape.picking = false;
+            this.tape.open = false;
             this.reacting = false;
             this.missing = false;
             this.asked = None;

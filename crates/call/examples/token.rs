@@ -1,5 +1,5 @@
 // Prints a token for the local dev server (keys devkey / secret).
-// Usage: cargo run -p call --example token -- <identity> [room]
+// Usage: cargo run -p call --example token -- <identity> [room] [host]
 use livekit_api::access_token::{AccessToken, VideoGrants};
 
 fn main() {
@@ -9,6 +9,7 @@ fn main() {
 
     let token = AccessToken::with_api_key("devkey", "secret")
         .with_identity(&identity)
+        .with_attributes(args.next().map(|host| (host, "1".to_string())))
         .with_grants(VideoGrants {
             room_join: true,
             room,

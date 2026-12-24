@@ -20,7 +20,7 @@ fn time(ms: u64) -> String {
 
 /// The year, month and day of a day counted from 1970: Howard Hinnant's civil_from_days, with
 /// years that begin in March.
-fn civil(days: i64) -> (i64, i64, i64) {
+pub fn civil(days: i64) -> (i64, i64, i64) {
     let days = days + 719_468;
     let (era, day) = (days.div_euclid(146_097), days.rem_euclid(146_097));
     let year = (day - day / 1460 + day / 36_524 - day / 146_096) / 365;
