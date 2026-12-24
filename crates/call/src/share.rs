@@ -17,7 +17,23 @@ use tokio::sync::{mpsc, oneshot};
 use crate::share_policy::{Admission, Layout, SourceStatus, Sources, until_next_frame};
 
 /// Sharp text matters more than smooth motion.
-pub const FPS: f64 = 15.;
+const FPS: f64 = 15.;
+
+// Only the explicitly synthetic scroll fixture may request the higher rate.
+// Normal builds do not read any environment variable or alter publishing policy.
+pub(crate) fn rate() -> (f64, u64) {
+    #[cfg(feature = "fake-camera")]
+    if std::env::var_os("AEROGEL_FAKE_SHARE").is_some_and(|v| v == "scroll")
+        && std::env::var_os("AEROGEL_SHARE_FPS").is_some_and(|v| v == "60")
+    {
+        return (60., 16_000_000);
+    }
+    (FPS, 3_000_000)
+}
+
+#[cfg(feature = "fake-camera")]
+#[path = "fake_screen_nv12.rs"]
+mod fake_nv12;
 
 /// Enough to read a big screen by, and what the encoder still does easily.
 const LONGEST: u32 = 2560;
@@ -79,7 +95,7 @@ pub fn start() -> Share {
         // Asked for, but maybe not picked yet.
         let mut next: Option<Picked> = None;
         let mut id = 0;
-        let period = Duration::from_secs_f64(1. / FPS);
+        let period = Duration::from_secs_f64(1. / rate().0);
         while !stop_capture.load(Ordering::Acquire) && stopped.try_recv() == Err(TryRecvError::Empty) {
             let started = Instant::now();
             now.look();
@@ -127,6 +143,13 @@ struct Picked {
 impl Picked {
     fn ask(screen: &Arc<Mutex<Screen>>, id: u64) -> Option<Self> {
         let screen = screen.clone();
+        #[cfg(feature = "fake-camera")]
+        if fake_nv12::enabled() {
+            return Some(Self {
+                id,
+                capture: fake_nv12::capture(move |buffer| screen.lock().unwrap().show_native(id, buffer)),
+            });
+        }
         let capture = capture(move |picture| {
             let mut screen = screen.lock().unwrap();
             match picture {
@@ -309,28 +332,41 @@ impl Screen {
     }
 }
 
+#[cfg(feature = "fake-camera")]
+const FAKE_WIDTH: usize = 2880;
+#[cfg(feature = "fake-camera")]
+const FAKE_HEIGHT: usize = 1800;
+
+#[cfg(feature = "fake-camera")]
+fn fake_fill(data: &mut [u8], x: usize, y: usize, w: usize, h: usize, color: [u8; 3]) {
+    for row in y..y + h {
+        for pixel in x..x + w {
+            data[(row * FAKE_WIDTH + pixel) * 4..][..3].copy_from_slice(&color);
+        }
+    }
+}
+
+#[cfg(feature = "fake-camera")]
+fn fake_page() -> Vec<u8> {
+    let mut data = vec![255; FAKE_WIDTH * FAKE_HEIGHT * 4];
+    for (i, color) in [[0, 0, 255], [0, 255, 0], [255, 0, 0]].into_iter().enumerate() {
+        fake_fill(&mut data, 200 + i * 300, 200, 240, 240, color);
+    }
+    for (row, y) in (600..1600).step_by(40).enumerate() {
+        for x in (200..2600 - row * 37 % 900).step_by(14) {
+            fake_fill(&mut data, x, y, 2 + (x * 7 + row) % 8, 20, [40, 40, 40]);
+        }
+    }
+    data
+}
+
 /// A white page with rows of small marks, like text, a red, a green and a blue square, and a
 /// black one that comes and goes.
 #[cfg(feature = "fake-camera")]
 fn fake(mut show: impl FnMut(Result<Picture, CaptureError>) + Send + 'static) -> Capture {
-    const WIDTH: usize = 2880;
-    const HEIGHT: usize = 1800;
-    let mut data = vec![255; WIDTH * HEIGHT * 4];
-    let fill = move |data: &mut Vec<u8>, x: usize, y: usize, w: usize, h: usize, color: [u8; 3]| {
-        for row in y..y + h {
-            for pixel in x..x + w {
-                data[(row * WIDTH + pixel) * 4..][..3].copy_from_slice(&color);
-            }
-        }
-    };
-    for (i, color) in [[0, 0, 255], [0, 255, 0], [255, 0, 0]].into_iter().enumerate() {
-        fill(&mut data, 200 + i * 300, 200, 240, 240, color);
-    }
-    for (row, y) in (600..1600).step_by(40).enumerate() {
-        for x in (200..2600 - row * 37 % 900).step_by(14) {
-            fill(&mut data, x, y, 2 + (x * 7 + row) % 8, 20, [40, 40, 40]);
-        }
-    }
+    const WIDTH: usize = FAKE_WIDTH;
+    const HEIGHT: usize = FAKE_HEIGHT;
+    let mut data = fake_page();
     let size = objc2_core_foundation::CGSize { width: 720., height: 450. };
     crate::place::pretend(objc2_core_foundation::CGRect { origin: Default::default(), size });
     let mut n = 0;
@@ -351,7 +387,7 @@ fn fake(mut show: impl FnMut(Result<Picture, CaptureError>) + Send + 'static) ->
             let now = std::time::SystemTime::UNIX_EPOCH.elapsed().unwrap().as_millis();
             let bits = 1 | (now & 0xff_ffff) << 1;
             for bit in 0..26 {
-                fill(&mut data, bit * 72, 0, 72, 72, [if bits >> bit & 1 == 1 { 255 } else { 0 }; 3]);
+                fake_fill(&mut data, bit * 72, 0, 72, 72, [if bits >> bit & 1 == 1 { 255 } else { 0 }; 3]);
             }
             if let Some(generated) = generated {
                 let filled = Instant::now();
@@ -364,7 +400,7 @@ fn fake(mut show: impl FnMut(Result<Picture, CaptureError>) + Send + 'static) ->
         });
     }
     Box::new(move || {
-        fill(&mut data, 2400, 200, 240, 240, if n / 15 % 6 == 0 { [0; 3] } else { [255; 3] });
+        fake_fill(&mut data, 2400, 200, 240, 240, if n / 15 % 6 == 0 { [0; 3] } else { [255; 3] });
         n += 1;
         show(Ok(Picture { width: WIDTH as u32, height: HEIGHT as u32, stride: WIDTH as u32 * 4, data: &data }));
     })

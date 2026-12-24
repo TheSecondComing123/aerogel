@@ -13,6 +13,11 @@ const SFU = 'http://127.0.0.1:7880';
 const SECONDS = Number(process.env.SAMPLE_SECONDS ?? 10);
 const COUNT = Number(process.env.COUNT ?? 3);
 const NATIVE = process.env.NATIVE_SHARE_BIN;
+const PATH = process.env.AEROGEL_SHARE_PATH ?? 'bgra';
+assert(['bgra', 'nv12'].includes(PATH), 'AEROGEL_SHARE_PATH must be bgra or nv12');
+const REQUESTED_FPS = Number(process.env.AEROGEL_SHARE_FPS ?? 15);
+assert([15, 60].includes(REQUESTED_FPS), 'AEROGEL_SHARE_FPS must be 15 or 60');
+const MAX_BITRATE = REQUESTED_FPS === 60 ? 16_000_000 : 3_000_000;
 const TIMEOUT = 20_000;
 assert.equal(new URL(SITE).hostname, '127.0.0.1', 'local dev only');
 assert(Number.isInteger(SECONDS) && SECONDS >= 3 && SECONDS <= 60);
@@ -118,7 +123,7 @@ const nativeEnv = { ...process.env };
 delete nativeEnv.AEROGEL_FAKE_MIC;
 const child = spawn(NATIVE, [], {
 	env: { ...nativeEnv, AEROGEL_TOKEN: token, AEROGEL_URL: url, AEROGEL_KEY: key,
-		AEROGEL_SHARE_PROFILE: '1', AEROGEL_FAKE_SHARE: 'scroll', AEROGEL_NO_CAMERA: '1', AEROGEL_NO_AUDIO: '1' },
+		AEROGEL_SHARE_PATH: PATH, AEROGEL_SHARE_FPS: String(REQUESTED_FPS), AEROGEL_SHARE_PROFILE: '1', AEROGEL_FAKE_SHARE: 'scroll', AEROGEL_NO_CAMERA: '1', AEROGEL_NO_AUDIO: '1' },
 	stdio: ['pipe', 'pipe', 'pipe']
 });
 const events: string[] = [];
@@ -171,7 +176,7 @@ try {
 	});
 	console.log(JSON.stringify({ type: 'environment', revision: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
 		browser: browser.version(), arch: process.arch, platform: process.platform, release: release(),
-		cpu: cpus()[0]?.model, logicalCPUs: availableParallelism(), input: 'native-synthetic-scroll', count: COUNT, seconds: SECONDS }));
+		cpu: cpus()[0]?.model, logicalCPUs: availableParallelism(), input: 'native-synthetic-scroll', path: PATH, requestedFps: REQUESTED_FPS, configuredMaxBitrate: MAX_BITRATE, count: COUNT, seconds: SECONDS }));
 	const context = await browser.newContext({ viewport: { width: 1600, height: 1000 }, permissions: ['camera', 'microphone'] });
 	await context.addInitScript(installProbe);
 	const page = await context.newPage();

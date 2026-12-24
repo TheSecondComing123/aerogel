@@ -45,3 +45,53 @@ export NATIVE_SHARE_BIN="$PWD/target/release/examples/native-share-bench"
 Treat any missing SDK/platform capability or decode failure as a diagnostic failure, never as zero latency or a measured speedup. Hosted VM CPU/GPU, local SFU and one Chrome receiver are separate from Alan's M5, a real ScreenCaptureKit source, constrained networks, and multiple viewers. No absolute performance target or hardware-encode claim. To compare revisions, hold runner image/architecture and codec/device behavior constant, use release builds and retain all raw results. A later Mac/actual capture run is still required.
 
 Hosted Darwin note: cgo must be enabled because the pinned go-osstat Darwin implementation exposes CPU Stats/Get only with cgo; the hosted Xcode clang is used without any upstream patch.
+
+
+## Optional synthetic NV12 experiment (local branch only)
+
+Build the same release example and start the same local encrypted SFU and web fixture
+as above. Keep the same host, 15 fps cap, 3 Mbit H.264 encoding parameters, count
+and sample window. Run both variants using separate output files:
+
+```sh
+for path in bgra nv12 nv12 bgra; do
+  (cd web && AEROGEL_SHARE_PATH="$path" node tests/native-share-perf.ts) \
+    > "native-$path-$(date +%s).jsonl"
+done
+```
+
+The existing BGRA fixture uses 2880×1800, changes the entire image every tick,
+copies/diffs, converts to I420 and scales to 2560×1600. The NV12 fixture
+preconverts and scales that same reference page once, scrolls the resulting
+Y/UV planes at output size (rounding scroll to two rows for chroma alignment),
+and reinforces the same timestamp marker. It allocates a fresh IOSurface-backed
+CVPixelBuffer each frame (not unsafe reuse) and transfers its sole owned
+reference to the SDK NativeBuffer, mirroring the camera's ownership model.
+The complete original share lifecycle and browser E2EE / H.264 tests run
+in both modes, on one common native pipeline and encoding policy.
+
+Compare real decoded counters and presentation, sender encoded/sent counts,
+capture-stage intervals, allocation/plane-fill cost, and optical age. The scene,
+output size, configured send rate, codec, bitrate, and lifecycle are matched;
+frames are not bit-identical because scrolling before vs. after scaling differs.
+This measures the **native-buffer handoff**, not real ScreenCaptureKit
+acquisition or verified end-to-end zero-copy. The synthetic NV12 route still
+writes every pixel on CPU. Browser decoding and sending can use different
+drivers in virtualization; report encoder implementation/power and the adapter
+result. The result must not be reported as M5 performance or 1440p60 support.
+
+
+### 60 fps stress point
+
+Setting `AEROGEL_SHARE_FPS=60` opts into the **synthetic only** 60 fps capture
+deadline and matching 16 Mbps H.264 cap. Otherwise the 15 fps / 3 Mbps baseline
+is unchanged. The 60-fps experiment still emits 2560×1600, not exactly
+2560×1440. It does not change any default application publishing mode.
+
+The opt-in `native-nv12-benchmark.yml` workflow runs only on same-repository
+`codex-native-nv12-experiment` pull requests. It runs ABBA for each cap (reversed
+for the 60-fps cap), `COUNT=2` and a 10-second steady interval, collecting per-run
+JSONL/stdout, stderr and an exit code even when any condition fails. Compare
+BGRA vs NV12 within each configured rate/bitrate; across-cap comparison changes
+both bitrate and frame rate. The experiment does not claim physical Mac
+capture/encoding throughput.

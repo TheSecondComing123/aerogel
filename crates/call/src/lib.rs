@@ -1058,12 +1058,13 @@ fn publish_share(
     let room = room.clone();
     tokio::spawn(async move {
         let track = LocalVideoTrack::create_video_track("screen", RtcVideoSource::Native(source));
+        let (max_framerate, max_bitrate) = share::rate();
         let options = TrackPublishOptions {
             source: TrackSource::Screenshare,
             video_codec: VideoCodec::H264,
             // Small text is lost in anything smaller.
             simulcast: false,
-            video_encoding: Some(VideoEncoding { max_bitrate: 3_000_000, max_framerate: share::FPS }),
+            video_encoding: Some(VideoEncoding { max_bitrate, max_framerate }),
             ..Default::default()
         };
         let us = room.local_participant();
