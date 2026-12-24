@@ -546,7 +546,6 @@ impl Stage {
             }
         });
 
-        let joined = self.joined;
         let frame_stats = self.stats.clone();
         let events = cx.spawn(async move |this, cx| {
             while let Some(event) = events.recv().await {
@@ -596,7 +595,10 @@ impl Stage {
                             continue;
                         };
                         if frame_stats.native.load(Relaxed) == 1 {
-                            call::mark("first video frame", joined);
+                            // Read now: pressing enter starts the clock again after this task began.
+                            if let Ok(joined) = this.update(cx, |this, _| this.joined) {
+                                call::mark("first video frame", joined);
+                            }
                             let format = CVPixelBufferGetPixelFormatType(&buffer).to_be_bytes();
                             eprintln!(
                                 "first frame pixel format: {}",
