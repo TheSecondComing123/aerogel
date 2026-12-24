@@ -19,6 +19,7 @@ The world's fastest and lightest video call platform. Open it and you're in: no 
 - When someone is waiting at your link, they show at the edge of your screen
 - Whoever starts a call can lock it and remove people
 - Four color themes to pick from, or bring your own: colors live in a config file, reloaded the moment you save
+- Made for bad wifi too: when someone's sound has gaps it waits a little longer for what got lost, and it says so when the weak connection is yours
 - Fast by design: it only receives the people it has room to show, and small pictures for the bubbles
 
 It leaves out whiteboards and recording.
