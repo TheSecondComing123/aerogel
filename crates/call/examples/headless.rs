@@ -71,6 +71,7 @@ fn main() {
             call::Event::Shut(shut) => println!("shut {shut}"),
             call::Event::Failed(what) => println!("failed {what}"),
             call::Event::Locked { id, lock } => println!("locked {id} {lock:?}"),
+            call::Event::Weak(weak) => println!("weak {weak}"),
             call::Event::MicUnavailable => println!("mic unavailable"),
             call::Event::CameraUnavailable => println!("camera unavailable"),
             call::Event::ParticipantLeft { id } => println!("left {id}"),

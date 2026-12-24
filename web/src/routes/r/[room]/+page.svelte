@@ -110,15 +110,17 @@
 			call?.mismatch ??
 			(call?.sharing
 				? "you're sharing"
-				: call?.sharer
-					? `${call.sharer.name} is sharing`
-					: call?.shut
-						? 'locked'
-						: '')
+				: call?.weak
+					? 'your connection is weak'
+					: call?.sharer
+						? `${call.sharer.name} is sharing`
+						: call?.shut
+							? 'locked'
+							: '')
 	);
 
 	/** Whether that is to be seen elsewhere too. */
-	const shown = $derived(!call?.failed && !call?.mismatch && !call?.sharing && !!(call?.sharer || call?.shut));
+	const shown = $derived(!call?.failed && !call?.mismatch && !call?.sharing && !call?.weak && !!(call?.sharer || call?.shut));
 
 	const onMac = navigator.platform.startsWith('Mac') && navigator.maxTouchPoints === 0;
 	const inApp = $derived(`aerogel://${location.host}/r/${params.room}${hash}`);

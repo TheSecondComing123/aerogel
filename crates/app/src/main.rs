@@ -164,6 +164,8 @@ struct Stage {
     shut: bool,
     /// What we asked for as the host and didn't get.
     failed: Option<&'static str>,
+    /// Our own connection is what makes it bad.
+    weak: bool,
     /// The last way in we had to each call, by room: a locked one knows us by it.
     seats: std::collections::HashMap<String, Arc<std::sync::Mutex<Option<String>>>>,
     /// We were told who was here before us.
@@ -434,6 +436,7 @@ impl Stage {
             picker: None,
             asked: None,
             failed: None,
+            weak: false,
             seats: Default::default(),
             shut: false,
             looked: false,
@@ -818,6 +821,7 @@ impl Stage {
                     self.me.spoke = Some(Instant::now());
                 }
             }
+            call::Event::Weak(weak) => self.weak = weak,
             call::Event::MicUnavailable => self.mic = Device::Unavailable,
             call::Event::CameraUnavailable => {
                 self.camera = Device::Unavailable;
@@ -893,6 +897,7 @@ impl Stage {
         self.me.react = None;
         self.asked = None;
         self.failed = None;
+        self.weak = false;
         self.shut = false;
         self.looked = false;
         self.met = false;
@@ -1888,6 +1893,7 @@ impl Stage {
             _ if self.failed.is_some() => {
                 Some(word.text_color(self.theme.leave).children(self.failed).into_any_element())
             }
+            _ if self.weak => Some(word.child("your connection is weak").into_any_element()),
             _ if self.unshown && self.filming() => Some(word.child(self.show_me(cx)).into_any_element()),
             _ if self.tiles.len() > self.shown() => {
                 let more = div()

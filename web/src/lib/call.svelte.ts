@@ -225,6 +225,8 @@ export class Call {
 	readonly hosting: boolean;
 	/** What we asked for and didn't get. */
 	failed = $state<string>();
+	/** Our own connection is what makes it bad. */
+	weak = $state(false);
 	#room?: Room;
 	/** The last token we were given, to come back as the same person. */
 	#last?: string;
@@ -777,6 +779,7 @@ export class Call {
 		this.#desk = new Desk(room.localParticipant);
 		await room.setE2EEEnabled(true);
 		this.#locked.clear();
+		this.weak = false;
 
 		const look = () => this.#look(room);
 		for (const event of [
@@ -812,6 +815,9 @@ export class Call {
 			})
 			.on(kit.RoomEvent.AudioPlaybackStatusChanged, () => (this.silent = !room.canPlaybackAudio))
 			.on(kit.RoomEvent.RoomMetadataChanged, () => this.#rules(room))
+			.on(kit.RoomEvent.ConnectionQualityChanged, (quality, who) => {
+				if (who === room.localParticipant) this.weak = quality === kit.ConnectionQuality.Poor;
+			})
 			.on(kit.RoomEvent.Reconnecting, () => (this.stage = { at: 'call', back: false }))
 			.on(kit.RoomEvent.Reconnected, () => {
 				this.stage = { at: 'call', back: true };
