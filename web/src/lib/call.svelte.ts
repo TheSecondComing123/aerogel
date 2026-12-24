@@ -4,6 +4,7 @@ import { crowd, readDoor } from './door.ts';
 import { forward, SHOWN } from './layout.ts';
 import { visited } from './recent.ts';
 import { COLORS, type Cut, Desk, DRAW, hear, isShape, type Look, type Mark, type Pen, type Point, type Said, type Tool, TOOLS } from './draw.ts';
+import { EVERY, Patience } from './patience.ts';
 import joined from './assets/join.m4a';
 import { address, mine, secretOf } from './link.ts';
 import { rank, read as readSign, type React, SIGN, type Sign, write as writeSign } from './sign.ts';
@@ -244,6 +245,8 @@ export class Call {
 	#ready = Promise.resolve();
 	#locked = new SvelteSet<string>();
 	#checking = new Set<string>();
+	#patience = new WeakMap<Track, Patience>();
+	#listening?: ReturnType<typeof setInterval>;
 	/** What people say, as text. */
 	said = $state.raw<Line[]>([]);
 	#sweeping?: ReturnType<typeof setTimeout>;
@@ -876,6 +879,24 @@ export class Call {
 		this.#rules(room);
 		look();
 		this.#sign('ask');
+		clearInterval(this.#listening);
+		this.#listening = setInterval(() => this.#wait(room).catch(console.error), EVERY);
+	}
+
+	/** Waits longer for the sound of whoever has gaps in it. */
+	async #wait(room: Room) {
+		for (const person of room.remoteParticipants.values()) {
+			const track = person.getTrackPublication(kit.Track.Source.Microphone)?.track;
+			if (!track?.receiver) continue;
+			let [missing, all, trip] = [0, 0, 0];
+			for (const stat of (await track.receiver.getStats()).values()) {
+				if (stat.type === 'inbound-rtp') [missing, all] = [stat.concealedSamples - stat.silentConcealedSamples, stat.totalSamplesReceived];
+				if (stat.type === 'candidate-pair' && stat.nominated) trip = 1000 * (stat.currentRoundTripTime ?? 0);
+			}
+			const patience = this.#patience.get(track) ?? new Patience();
+			this.#patience.set(track, patience);
+			track.receiver.jitterBufferTarget = patience.next({ missing, all }, trip, Date.now());
+		}
 	}
 
 	#rules(room: Room) {
@@ -1060,6 +1081,7 @@ export class Call {
 		this.keep = false;
 		this.#shared.clear();
 		this.#answered.clear();
+		clearInterval(this.#listening);
 		clearTimeout(this.#sweeping);
 		this.said = [];
 		clearTimeout(this.#floor?.timer);

@@ -6,6 +6,7 @@ import { scene } from './land/film.ts';
 import { beside, forward, people, withShare } from './layout.ts';
 import { address, keyIn } from './link.ts';
 import { pieces } from './math.ts';
+import { Patience } from './patience.ts';
 import { ago, names } from './recent.ts';
 import { rank, read as readSign, write as writeSign } from './sign.ts';
 import { add, end, type Line, pages, read as readWords, sweep } from './words.ts';
@@ -172,4 +173,14 @@ test('a call as an event', () => {
 		`BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//aerogel//call//EN\r\nBEGIN:VEVENT\r\nUID:1798035005000@call.example.com\r\nDTSTAMP:20261223T141005Z\r\nDTSTART:20261223T150000Z\r\nDTEND:20261223T153000Z\r\nSUMMARY:aerogel call\r\nLOCATION:${link}\r\nURL:${link}\r\nDESCRIPTION:${link}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n`
 	);
 	assert.match(event(link, 1798759800000), /DTSTART:20270101T000000Z/);
+});
+
+test('sound with gaps is waited for, until a while after the last', () => {
+	const patience = new Patience();
+	assert.equal(patience.next({ missing: 9000, all: 48000 }, 50, 0), null, 'what was before we looked');
+	assert.equal(patience.next({ missing: 9400, all: 96000 }, 50, 4000), null, 'a click is no gap');
+	assert.equal(patience.next({ missing: 12000, all: 144000 }, 50, 8000), 200);
+	assert.equal(patience.next({ missing: 12000, all: 192000 }, 900, 12000), 400, 'but not forever');
+	assert.equal(patience.next({ missing: 12000, all: 240000 }, 50, 128_000), null);
+	assert.equal(patience.next({ missing: 12000, all: 240000 }, 50, 132_000), null, 'nobody spoke');
 });
