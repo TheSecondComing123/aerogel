@@ -173,6 +173,16 @@ impl Stage {
         (!rec.yes.contains(&self.drawing.us) && self.tape.no != Some(rec.n)).then_some(Question::Us)
     }
 
+    /// What the small windows say of the question. A click on them brings the app back to answer it.
+    pub fn small_question(&self) -> Option<(String, &'static str)> {
+        let rec = self.tape.rec.as_ref()?;
+        Some(match self.question()? {
+            Question::Us if rec.at == At::Asking => (format!("{} wants to record", self.maker(rec)), "click to say yes or no."),
+            Question::Us => (format!("{} is recording", self.maker(rec)), "it's paused. click to say yes or no."),
+            Question::Them => (format!("waiting for {}", recent::names(&self.unasked(rec))), "nothing is saved until they say yes."),
+        })
+    }
+
     /// Whether anything of it needs the bars.
     pub fn taping(&self) -> bool {
         self.tape.picking || self.tape.open || self.question().is_some()

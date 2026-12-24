@@ -15,6 +15,8 @@ use crate::{bubble_policy::{self, Mode, Person}, Device, Stage, hidden, icon};
 
 /// The line under them, with the two privacy controls.
 const LINE: Pixels = px(36.);
+/// The question whether the call may be recorded, under that.
+const ASKED: Pixels = px(50.);
 
 /// Passing another app on the way to a third shouldn't make anything flicker.
 const SETTLED: Duration = Duration::from_millis(150);
@@ -85,6 +87,9 @@ impl Stage {
 
     /// What the line under the bubbles says beside our microphone, if anything.
     fn line(&self) -> Option<String> {
+        if let Some(words) = self.dot_words() {
+            return Some(words);
+        }
         let more = self.tiles.len().saturating_sub(self.bubble_mode.count());
         if self.state == call::State::Reconnecting {
             Some("reconnecting".into())
@@ -217,10 +222,11 @@ impl Stage {
         let gap = px(self.theme.gap);
         let count = self.bubbled().count().max(1);
         let room = room.map(|room| (room.size.width.into(), room.size.height.into()));
-        let width = px(bubble_policy::tile_width(self.bubble_mode, count, gap.into(), LINE.into(), room));
+        let under = if self.small_question().is_some() { LINE + ASKED } else { LINE };
+        let width = px(bubble_policy::tile_width(self.bubble_mode, count, gap.into(), under.into(), room));
         let bubble = size(width, width * (9. / 16.));
         let n = count as f32;
-        (bubble, size(width, bubble.height * n + gap * (n - 1.) + LINE))
+        (bubble, size(width, bubble.height * n + gap * (n - 1.) + under))
     }
 }
 
@@ -404,9 +410,10 @@ impl Render for Bubbles {
                 .child(stage.bubble_pin(tile, &self.stage))
         }).collect();
         let unread = stage.chat.unread;
+        let asked = stage.small_question();
         let line = div()
             .absolute()
-            .bottom_0()
+            .bottom(if asked.is_some() { ASKED } else { px(0.) })
             .h(LINE)
             .w_full()
             .pr(px(8.))
@@ -418,6 +425,7 @@ impl Render for Bubbles {
             .child(stage.small_mic(&self.stage))
             .child(stage.small_camera(&self.stage))
             .child(stage.bubble_modes(&self.stage))
+            .children(stage.dot_words().map(|_| stage.dot(8.).mx(px(4.))))
             .child(div().id("bubble status").flex_1().min_w_0().truncate()
                 .child(stage.line().unwrap_or_else(|| "open call".into()))
                 .tooltip(crate::tools::tip("return to call", theme)))
@@ -433,7 +441,23 @@ impl Render for Bubbles {
             .text_color(theme.ink)
             .cursor_pointer()
             .children(tiles)
-            .child(line);
+            .child(line)
+            .children(asked.map(|(title, about)| {
+                div()
+                    .debug_selector(|| "small question".into())
+                    .absolute()
+                    .bottom_0()
+                    .w_full()
+                    .h(ASKED)
+                    .px(px(10.))
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .border_t_1()
+                    .border_color(Rgba { a: 0.14, ..theme.ink })
+                    .child(div().truncate().font_weight(gpui::FontWeight(600.)).child(title))
+                    .child(div().truncate().text_color(theme.quiet).child(about))
+            }));
         loose(root, &self.stage)
     }
 }

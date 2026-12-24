@@ -1596,6 +1596,20 @@ fn a_recorded_call_ends_with_its_folder(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn bubbles_ask_and_say_that_it_records(cx: &mut TestAppContext) {
+    use call::{At, Event};
+    let (stage, cx) = call(false, cx);
+    happens(Event::Us("us".into()), &stage, cx);
+    stage.update(cx, |stage, _| { stage.folded = true; stage.away = true; });
+    let (_, popup) = cx.add_window_view(|_, _| bubbles::Bubbles { stage: stage.clone() });
+    for (at, yes, asks) in [(At::Asking, &["ana"][..], true), (At::On, &["us", "ana"], false)] {
+        happens(rec("ana", at, yes), &stage, popup);
+        assert_eq!(place_of("small question", popup).is_some(), asks);
+    }
+    assert_eq!(stage.read_with(popup, |stage, _| stage.dot_words()), Some("0:00".into()));
+}
+
+#[gpui::test]
 fn whoever_records_sees_who_it_waits_for(cx: &mut TestAppContext) {
     use call::{At, Event};
     let (stage, cx) = call(false, cx);
