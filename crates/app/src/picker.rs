@@ -243,6 +243,7 @@ impl Stage {
     pub fn removal(&self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let theme = &self.theme;
         let (id, spot) = self.asked.clone()?;
+        let stop = self.shares.iter().find(|share| share.id == id).map(|share| div().px(px(12.)).child(self.stop_row(share, cx)));
         let tile = self.tiles.iter().find(|tile| tile.id == id)?;
         let row = div()
             .id("remove")
@@ -262,7 +263,7 @@ impl Stage {
                 this.asked = None;
                 cx.notify();
             }));
-        let menu = anchored().position(spot).snap_to_window_with_margin(px(8.)).child(self.panel().child(row));
+        let menu = anchored().position(spot).snap_to_window_with_margin(px(8.)).child(self.panel().children(stop).child(row));
         Some(div().absolute().child(deferred(self.backdrop(window, cx))).child(deferred(menu).priority(1)))
     }
 

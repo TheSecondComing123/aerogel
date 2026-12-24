@@ -114,6 +114,8 @@ pub enum Event {
     Shut(bool),
     /// Whether people have to be let in.
     Held(bool),
+    /// Who may show their screen besides the host, as for `Call::let_share`.
+    Show(String),
     /// Who waits for that, if we are the host: the id and the name of each.
     Queue(Vec<(String, String)>),
     /// What we asked for as the host and didn't get.
@@ -254,6 +256,16 @@ impl Call {
         self.commands.send(Command::Hold(on)).ok();
     }
 
+    /// Says who may show their screen besides us: `anyone`, `hosts` for nobody, or someone's id.
+    pub fn let_share(&self, who: String) {
+        self.commands.send(Command::LetShare(who)).ok();
+    }
+
+    /// Ends what someone shows. They can start again if they may.
+    pub fn stop_share(&self, id: String) {
+        self.commands.send(Command::StopShare(id)).ok();
+    }
+
     /// Lets in someone who waits, or `all` of them.
     pub fn admit(&self, id: String) {
         self.commands.send(Command::Admit(id)).ok();
@@ -350,6 +362,8 @@ enum Command {
     PauseShare(bool),
     Lock(bool),
     Hold(bool),
+    LetShare(String),
+    StopShare(String),
     Admit(String),
     Deny(String),
     Remove(String),
@@ -846,6 +860,7 @@ async fn run(
     }
     tx.send(Event::Shut(rules.locked)).ok();
     tx.send(Event::Held(rules.held(&named))).ok();
+    tx.send(Event::Show(rules.show())).ok();
     if rules.held(&named) {
         look_at_queue(&host, &tx);
     }
@@ -901,6 +916,7 @@ async fn run(
                     rules = Rules::read(&metadata);
                     tx.send(Event::Shut(rules.locked)).ok();
                     tx.send(Event::Held(rules.held(&named))).ok();
+                    tx.send(Event::Show(rules.show())).ok();
                     if rules.knocks != knocks {
                         look_at_queue(&host, &tx);
                     }
@@ -910,6 +926,15 @@ async fn run(
                     if host.is_some() && rules.unwelcome(p.identity().as_str()) =>
                 {
                     order(&host, Order::Remove(p.identity().to_string()), &tx);
+                    continue;
+                }
+                // The host stops a share by taking away what allows it. The SDK leaves the rest to us.
+                Some(RoomEvent::ParticipantPermissionChanged { participant: Participant::Local(_), permission: Some(may) }) => {
+                    if share.is_some() && !may.can_publish_sources().any(|of| TrackSource::from(of) == TrackSource::Screenshare) {
+                        share = None;
+                        tx.send(Event::Sharing(false)).ok();
+                        tx.send(Event::Failed("the host stopped your sharing.")).ok();
+                    }
                     continue;
                 }
                 // Stopped while it was being sent again after a reconnect.
@@ -1060,6 +1085,14 @@ async fn run(
                     order(&host, Order::Hold(on), &tx);
                     continue;
                 }
+                Some(Command::LetShare(who)) => {
+                    order(&host, Order::Show(who), &tx);
+                    continue;
+                }
+                Some(Command::StopShare(id)) => {
+                    order(&host, Order::Stop(id), &tx);
+                    continue;
+                }
                 Some(Command::Admit(id)) => {
                     order(&host, Order::Admit(id), &tx);
                     continue;
@@ -1137,6 +1170,7 @@ struct Rules {
     removed: Vec<String>,
     inside: Vec<String>,
     waits: Option<bool>,
+    show: Option<String>,
     /// Another number whenever the queue changes.
     knocks: u64,
 }
@@ -1151,6 +1185,10 @@ impl Rules {
         self.waits.unwrap_or(room.starts_with('w'))
     }
 
+    fn show(&self) -> String {
+        self.show.clone().unwrap_or_else(|| "anyone".into())
+    }
+
     /// Someone who was removed, or came past the lock. A token still works for a few minutes
     /// after the site would refuse a new one.
     fn unwelcome(&self, id: &str) -> bool {
@@ -1163,6 +1201,8 @@ enum Order {
     Lock(bool),
     Remove(String),
     Hold(bool),
+    Show(String),
+    Stop(String),
     Admit(String),
     Deny(String),
 }
@@ -1180,6 +1220,8 @@ fn order(host: &Option<ask::Host>, order: Order, tx: &mpsc::UnboundedSender<Even
             Order::Lock(false) => (host.lock(false).await, "couldn't unlock the call. try again."),
             Order::Remove(id) => (host.remove(&id).await, "couldn't remove them. try again."),
             Order::Hold(on) => (host.hold(on).await, "couldn't change who has to wait. try again."),
+            Order::Show(who) => (host.show(&who).await, "couldn't change who can share. try again."),
+            Order::Stop(id) => (host.stop(&id).await, "couldn't stop their sharing. try again."),
             Order::Admit(id) => match host.admit(&id).await {
                 Ok(()) => (Ok(()), ""),
                 Err(e) => (Err(e), e),
@@ -1228,7 +1270,7 @@ fn early(command: Option<Command>, join: &mut Join, devices: &mut Devices, web: 
             join.camera = on;
         }
         Some(Command::Device(command)) => devices.handle(command),
-        Some(Command::Draw(..) | Command::Lift | Command::Cut(..) | Command::Ask | Command::Again(..) | Command::Watch(..) | Command::WatchShares(_) | Command::Share(_) | Command::ShareOther | Command::PauseShare(_) | Command::Lock(_) | Command::Hold(_) | Command::Admit(_) | Command::Deny(_) | Command::Remove(_) | Command::Say(_) | Command::Tell(_) | Command::Sign(..)) => {}
+        Some(Command::Draw(..) | Command::Lift | Command::Cut(..) | Command::Ask | Command::Again(..) | Command::Watch(..) | Command::WatchShares(_) | Command::Share(_) | Command::ShareOther | Command::PauseShare(_) | Command::Lock(_) | Command::Hold(_) | Command::LetShare(_) | Command::StopShare(_) | Command::Admit(_) | Command::Deny(_) | Command::Remove(_) | Command::Say(_) | Command::Tell(_) | Command::Sign(..)) => {}
         Some(Command::Leave) | None => return false,
     }
     true

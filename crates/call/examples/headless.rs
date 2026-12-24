@@ -70,6 +70,7 @@ fn main() {
             call::Event::Unsaid(text) => println!("unsaid {text:?}"),
             call::Event::Crowd { crowd, .. } => println!("{crowd:?}"),
             call::Event::Shut(shut) => println!("shut {shut}"),
+            call::Event::Show(who) => println!("show {who}"),
             call::Event::Held(held) => println!("held {held}"),
             call::Event::Queue(queue) => println!("queue {queue:?}"),
             call::Event::Failed(what) => println!("failed {what}"),

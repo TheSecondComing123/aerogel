@@ -198,7 +198,7 @@
 		display: flex;
 		align-items: center;
 		gap: 8px;
-		padding: 6px 1px;
+		padding: 6px 0;
 	}
 
 	/* A browser's own are gray before they are picked. */

@@ -109,6 +109,16 @@ impl Host {
         self.order(json!({ "waits": on })).await.map(drop)
     }
 
+    /// Says who may show their screen besides us: `anyone`, `hosts` for nobody, or someone's id.
+    pub async fn show(&self, who: &str) -> Result<(), &'static str> {
+        self.order(json!({ "show": who })).await.map(drop)
+    }
+
+    /// Ends what someone shows.
+    pub async fn stop(&self, id: &str) -> Result<(), &'static str> {
+        self.order(json!({ "stop": id })).await.map(drop)
+    }
+
     /// Lets in someone who waits, or `all` of them. What went wrong is for the host.
     pub async fn admit(&self, id: &str) -> Result<(), &'static str> {
         self.order(json!({ "admit": id })).await.map(drop).map_err(|e| match e {

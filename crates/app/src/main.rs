@@ -180,6 +180,10 @@ struct Stage {
     shut: bool,
     /// People wait until the host lets them in.
     holds: bool,
+    /// Who may show their screen besides the host, as `call::Call::let_share` takes it.
+    show: String,
+    /// That is being picked.
+    picking_show: bool,
     /// Who does, if we are the host: the id and the name of each.
     queue: Vec<(String, String)>,
     /// What we asked for as the host and didn't get.
@@ -474,6 +478,8 @@ impl Stage {
             seats: Default::default(),
             shut: false,
             holds: false,
+            show: "anyone".into(),
+            picking_show: false,
             queue: Vec::new(),
             looked: false,
             met: false,
@@ -859,6 +865,7 @@ impl Stage {
                     self.queue.clear();
                 }
             }
+            call::Event::Show(who) => self.show = who,
             call::Event::Queue(queue) => {
                 let new = queue.iter().any(|(id, _)| !self.queue.iter().any(|(known, _)| known == id));
                 self.queue = queue;
@@ -970,6 +977,8 @@ impl Stage {
         self.weak = false;
         self.shut = false;
         self.holds = false;
+        self.show = "anyone".into();
+        self.picking_show = false;
         self.queue.clear();
         self.looked = false;
         self.met = false;
@@ -1833,12 +1842,18 @@ impl Stage {
         };
         match self.can_share() {
             true => button.on_click(cx.listener(|this, _, _, cx| this.toggle_share(cx))),
-            false => button.opacity(0.45).cursor_default(),
+            false => button.opacity(0.45).cursor_default().when(!self.may_share(), |button| {
+                button.tooltip(tools::tip("the host picks who can share", &self.theme))
+            }),
         }
     }
 
     fn can_share(&self) -> bool {
-        self.sharing || self.state == call::State::Connected && self.shares.is_empty()
+        self.sharing || self.state == call::State::Connected && self.shares.is_empty() && self.may_share()
+    }
+
+    fn may_share(&self) -> bool {
+        self.hosting() || self.show == "anyone" || self.show == self.drawing.us
     }
 
     fn toggle_share(&mut self, cx: &mut Context<Self>) {

@@ -622,6 +622,31 @@ fn the_host_sees_who_waits(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_host_says_who_shares(cx: &mut TestAppContext) {
+    use call::Event;
+    let (stage, cx) = call(false, cx);
+    let may = |cx: &mut VisualTestContext| stage.read_with(cx, |stage, _| stage.can_share());
+    happens(Event::Us("us".into()), &stage, cx);
+    for (who, can) in [("hosts", false), ("ana", false), ("us", true), ("hosts", false), ("anyone", true)] {
+        happens(Event::Show(who.into()), &stage, cx);
+        assert_eq!(may(cx), can, "{who}");
+    }
+    let mut link = Link::fresh("localhost:1");
+    let secret = link.secret.take();
+    stage.update(cx, |stage, _| (stage.invite, stage.inviting) = (Some(link.clone()), true));
+    assert!(place_of("show", cx).is_none(), "a guest has no say");
+    link.secret = secret;
+    stage.update(cx, |stage, _| stage.invite = Some(link));
+    happens(Event::Show("hosts".into()), &stage, cx);
+    assert!(may(cx), "it's our call");
+    click("show", cx);
+    assert!(place_of("show 2", cx).is_some() && cx.debug_bounds("show 3").is_none(), "anyone, only us, or us and Ana");
+    assert!(cx.debug_bounds("stop share").is_none());
+    share(&stage, cx);
+    assert!(place_of("stop share", cx).is_some());
+}
+
+#[gpui::test]
 fn a_locked_call_knows_us_again(cx: &mut TestAppContext) {
     let (stage, cx) = door(cx);
     let link = Link::fresh("localhost:1");

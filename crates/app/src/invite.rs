@@ -26,7 +26,7 @@ impl Stage {
                 true => (div().top(px(-6.)), Anchor::BottomLeft),
                 false => (div().bottom(px(-6.)), Anchor::TopLeft),
             };
-            let panel = anchored().anchor(corner).snap_to_window_with_margin(px(8.)).child(self.invitation(cx));
+            let panel = anchored().anchor(corner).snap_to_window_with_margin(px(8.)).child(self.invitation(window, cx));
             spot.absolute()
                 .left_0()
                 .child(deferred(self.backdrop(window, cx)))
@@ -58,7 +58,7 @@ impl Stage {
             .on_click(cx.listener(|this, _, _, cx| this.copy_invite(cx)))
     }
 
-    fn invitation(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn invitation(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = &self.theme;
         let line = Rgba { a: 0.14, ..theme.ink };
         let who = match (self.shut, self.holds) {
@@ -92,6 +92,8 @@ impl Stage {
                     this.failed = None;
                     this.call.hold(on);
                 }, cx))
+                .children(self.shares.first().map(|share| self.stop_row(share, cx)))
+                .child(self.show_rows(cx))
             })
             .when(renews, |rows| {
                 rows.child(self.row("renew", icon::RENEW, "get a new link").on_click(cx.listener(|this, _, window, cx| {
@@ -99,7 +101,11 @@ impl Stage {
                     this.renew(window, cx);
                 })))
             });
+        let room = window.viewport_size().height - px(theme.header + theme.bar + 16.);
         self.panel()
+            .id("invitation")
+            .max_h(room)
+            .overflow_y_scroll()
             .w(px(300.))
             .px(px(14.))
             .pt(px(12.))
@@ -109,6 +115,64 @@ impl Stage {
             .child(div().mt(px(2.)).text_color(theme.quiet).child(who))
             .child(link)
             .child(rows)
+    }
+
+    /// Takes down what someone shows.
+    pub fn stop_row(&self, share: &crate::Tile, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let (id, words) = (share.id.clone(), format!("stop {}'s sharing", share.name));
+        self.tinted("stop share", icon::SHARE, self.theme.leave, div().min_w_0().truncate().child(words)).on_click(cx.listener(move |this, _, _, cx| {
+            this.failed = None;
+            this.asked = None;
+            this.call.stop_share(id.clone());
+            cx.notify();
+        }))
+    }
+
+    /// Who can show their screen, and once that is clicked, who else could.
+    fn show_rows(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = &self.theme;
+        let picked = self.tiles.iter().find(|tile| tile.id == self.show);
+        let now = match picked {
+            Some(tile) => format!("only you and {} can share", tile.name),
+            None if self.show == "anyone" => "anyone can share".into(),
+            None => "only you can share".into(),
+        };
+        let words = div()
+            .flex()
+            .min_w_0()
+            .items_center()
+            .gap(px(6.))
+            .child(div().min_w_0().truncate().child(now))
+            .child(icon(if self.picking_show { icon::CARET } else { icon::DOWN }, theme.text - 1., theme.ink));
+        let head = self.row("show", icon::SHARE, words).on_click(cx.listener(|this, _, _, cx| {
+            this.picking_show = !this.picking_show;
+            cx.notify();
+        }));
+        let people = self.tiles.iter().map(|tile| (tile.id.clone(), format!("you and {}", tile.name)));
+        let all = [("anyone".into(), "anyone".into()), ("hosts".into(), "only you".into())].into_iter().chain(people);
+        let rows = all.enumerate().map(|(i, (who, words)): (usize, (String, String))| {
+            let on = who == self.show || i == 1 && self.show != "anyone" && picked.is_none();
+            let dot = div()
+                .flex_none()
+                .size(px(theme.text + 3.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .border_1()
+                .border_color(if on { theme.accent } else { Rgba { a: 0.5, ..theme.ink } })
+                .when(on, |dot| dot.bg(theme.accent).child(div().size(px(6.)).rounded_full().bg(theme.dark)));
+            self.choice(("show", i))
+                .debug_selector(move || format!("show {i}"))
+                .ml(px(18.))
+                .child(dot)
+                .child(div().min_w_0().truncate().child(words))
+                .on_click(cx.listener(move |this, _, _, _| {
+                    this.failed = None;
+                    this.call.let_share(who.clone());
+                }))
+        });
+        div().child(head).children(self.picking_show.then(|| div().children(rows)))
     }
 
     /// Who waits to be let in, first come first.
@@ -161,6 +225,10 @@ impl Stage {
     }
 
     fn row(&self, id: &'static str, svg: &[u8], words: impl IntoElement) -> Stateful<Div> {
+        self.tinted(id, svg, self.theme.ink, words)
+    }
+
+    fn tinted(&self, id: &'static str, svg: &[u8], color: Rgba, words: impl IntoElement) -> Stateful<Div> {
         let theme = &self.theme;
         div()
             .id(id)
@@ -174,7 +242,8 @@ impl Stage {
             .rounded(px(4.))
             .cursor_pointer()
             .hover(|row| row.bg(Rgba { a: 0.08, ..theme.ink })).active(|row| row.bg(Rgba { a: 0.16, ..theme.ink }))
-            .child(icon(svg, theme.text + 5., theme.ink))
+            .text_color(color)
+            .child(icon(svg, theme.text + 5., color))
             .child(words)
     }
 }
