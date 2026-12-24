@@ -1015,6 +1015,25 @@ fn home_fits_in_the_smallest_window(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_calendar_form_fits_in_the_smallest_window(cx: &mut TestAppContext) {
+    let (stage, cx) = door(cx);
+    cx.simulate_resize(size(px(720.), px(480.)));
+    stage.update(cx, |stage, _| {
+        stage.home = true;
+        stage.spaces = vec![space::Space::new("piano", "localhost:1")];
+        stage.space = Some(0);
+        stage.theme = theme::Style { text: Some(15.), ..Default::default() }.theme();
+    });
+    click("space calendar", cx);
+    click("weekly", cx);
+    for id in ["close form", "pick day", "pick end", "open calendar"] {
+        place(id, cx);
+        let at = cx.debug_bounds(id).unwrap();
+        assert!(at.top() >= px(0.) && at.bottom() <= px(480.), "{id} {at:?}");
+    }
+}
+
+#[gpui::test]
 fn settings_change_what_they_say(cx: &mut TestAppContext) {
     let (stage, cx) = door(cx);
     let main = cx.update(|window, _| window.window_handle());

@@ -243,7 +243,12 @@ impl Stage {
                 .child(word),
             false => self.act("start space", word, true),
         };
+        // As wide either way, and in both weights.
         let start = start
+            .w(px(theme.text * 4.2))
+            .px_0()
+            .flex()
+            .justify_center()
             .debug_selector(move || format!("start space {i}"))
             .flex_none()
             .on_click(cx.listener(move |this, _, window, cx| {

@@ -343,7 +343,7 @@ impl Stage {
                             .font_weight(FontWeight(theme.light))
                             .child(format!("add {} to a calendar", self.spaces[i].name)),
                     )
-                    .child(self.close_button("close form", "close").mr(px(-8.)).mt(px(-4.)).on_click(cx.listener(move |this, _, _, cx| close(this, cx)))),
+                    .child(self.close_button("close form", "close").debug_selector(|| "close form".into()).mr(px(-8.)).mt(px(-4.)).on_click(cx.listener(move |this, _, _, cx| close(this, cx)))),
             )
             .child(label("starts"))
             .child(
@@ -353,13 +353,18 @@ impl Stage {
                     .child(self.drop_down(form, List::Day, day_words(when.day), cx).flex_1())
                     .child(self.drop_down(form, List::Minute, clock(when.minute), cx).w(px(112.))),
             )
-            .child(label("lasts"))
-            .child(self.drop_down(form, List::Lasts, minutes_words(when.lasts), cx))
             .child(label("repeats"))
             .child(div().mx(px(-2.)).flex().gap(px(4.)).children(repeats))
-            .when(when.repeat != Repeat::Never, |panel| {
-                panel.child(label("ends")).child(self.drop_down(form, List::Until, until_words(when.until.unwrap_or(NEVER)), cx))
-            })
+            .child(
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .child(div().flex_1().child(label("lasts")).child(self.drop_down(form, List::Lasts, minutes_words(when.lasts), cx)))
+                    .when(when.repeat != Repeat::Never, |row| {
+                        let until = until_words(when.until.unwrap_or(NEVER));
+                        row.child(div().flex_1().child(label("ends")).child(self.drop_down(form, List::Until, until, cx)))
+                    }),
+            )
             .child(div().mt(px(16.)).text_color(theme.quiet).child(format!(
                 "times are for {}. the event has the link in it, so whoever sees it can come in. so can the company that runs the calendar.",
                 city(&zone)
@@ -414,9 +419,9 @@ impl Stage {
                     }))
             });
             let rows = div().id((id, 1000_usize)).max_h(px(190.)).overflow_y_scroll().track_scroll(&form.scroll).children(rows);
-            div().absolute().top_full().left_0().right_0().child(
-                deferred(self.panel().mt(px(4.)).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(rows)).priority(2),
-            )
+            let list = self.panel().min_w(px(150.)).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(rows);
+            let list = anchored().snap_to_window_with_margin(px(8.)).child(list);
+            div().absolute().top_full().mt(px(4.)).left_0().child(deferred(list).priority(2))
         });
         let button = div()
             .id(id)
