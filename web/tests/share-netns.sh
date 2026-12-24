@@ -77,8 +77,15 @@ done
 # A failed stress run is still a real result; continue to the other workloads and return failure at the end.
 export EXPECT_SIMULCAST=1
 status=0
-CAP=${CAP_KBPS:-1200}; DELAY=${DELAY_MS:-60}; LOSS=${LOSS_PERCENT:-1}
-[[ "$CAP" =~ ^[0-9]+$ && "$DELAY" =~ ^[0-9]+$ && "$LOSS" =~ ^[0-9]+$ ]]
+# Optional explicit cases: each fixes workload:cap_kbps:delay_ms:loss_percent before measurement.
+# Legacy SHARE_WORKLOADS/CAP_KBPS/DELAY_MS/LOSS_PERCENT are still supported.
+explicit=${SHARE_CASES:-}
+if [[ -n "$explicit" ]]; then cases=$explicit; else
+  cases=''
+  for workload in ${SHARE_WORKLOADS:-scroll mixed stress}; do
+    cases+=" $workload:${CAP_KBPS:-1200}:${DELAY_MS:-60}:${LOSS_PERCENT:-1}"
+  done
+fi
 ensure_slow() {
   if ! curl -fsS --max-time 2 "$SLOW_CDP/json/version" >/dev/null; then
     start_slow "$1"
@@ -89,18 +96,24 @@ ensure_slow() {
 { ip -o addr show dev "$MH"; ip -o addr show dev "$CH"; sudo -n ip netns exec "$NS" ip -o addr; sudo -n ip netns exec "$NS" iptables -S; } >"$OUT/network-isolation.log"
 printf '#!/bin/bash\nset -e\nsudo -n tc -s qdisc show dev %q\nsudo -n tc qdisc del dev %q root\nsudo -n tc -s qdisc show dev %q\n' "$MH" "$MH" "$MH" >"$TMP/recover"
 chmod +x "$TMP/recover"
-for workload in ${SHARE_WORKLOADS:-scroll mixed stress}; do
-  case "$workload" in scroll|mixed|stress) ;; *) echo "unknown workload $workload" >&2; exit 1;; esac
-  ensure_slow "control-$workload"
+for spec in $cases; do
+  IFS=: read -r workload CAP DELAY LOSS extra <<< "$spec"
+  case "$workload" in scroll|mixed|stress|coherent) ;; *) echo "unknown workload $workload" >&2; exit 1;; esac
+  [[ -z "$extra" && "$CAP" =~ ^[0-9]+$ && "$DELAY" =~ ^[0-9]+$ && "$LOSS" =~ ^[0-9]+([.][0-9]+)?$ ]]
+  # Include predefined conditions in filenames so a repeated workload at another cap cannot overwrite evidence.
+  tag=$workload
+  if [[ -n "$explicit" ]]; then tag="$workload-$CAP-$DELAY-$LOSS"; fi
+  printf 'Case %s: cap=%s kbps delay=%s ms loss=%s%%\n' "$workload" "$CAP" "$DELAY" "$LOSS"
+  ensure_slow "control-$tag"
   SHARE_WORKLOAD="$workload" EXPECT_FULL_CONTROL=1 SECONDS=${CONTROL_SECONDS:-24} \
-    node tests/share-perf.ts >"$OUT/control-$workload.jsonl" 2>"$OUT/control-$workload.stderr" || status=1
-  ensure_slow "shaped-$workload"
+    node tests/share-perf.ts >"$OUT/control-$tag.jsonl" 2>"$OUT/control-$tag.stderr" || status=1
+  ensure_slow "shaped-$tag"
   sudo -n tc qdisc replace dev "$MH" root netem rate "${CAP}kbit" delay "${DELAY}ms" loss "${LOSS}%" limit 50
-  sudo -n tc -s qdisc show dev "$MH" >"$OUT/tc-before-$workload.log"
+  sudo -n tc -s qdisc show dev "$MH" >"$OUT/tc-before-$tag.log"
   SHARE_WORKLOAD="$workload" EXTERNAL_SHAPER=1 RECOVERY_HOOK="$TMP/recover" SLOW_KBPS="$CAP" SLOW_DELAY="$DELAY" SLOW_LOSS="$LOSS" \
     SECONDS=${SHAPED_SECONDS:-30} RECOVERY_SECONDS=${RECOVERY_SECONDS:-24} \
-    node tests/share-perf.ts >"$OUT/shaped-$workload.jsonl" 2>"$OUT/shaped-$workload.stderr" || status=1
-  sudo -n tc -s qdisc show dev "$MH" >"$OUT/tc-after-$workload.log"
+    node tests/share-perf.ts >"$OUT/shaped-$tag.jsonl" 2>"$OUT/shaped-$tag.stderr" || status=1
+  sudo -n tc -s qdisc show dev "$MH" >"$OUT/tc-after-$tag.log"
   # If first picture/join failed before recovery, remove this workload's temporary cap before control.
   if sudo -n tc qdisc show dev "$MH" | grep -q '^qdisc netem '; then sudo -n tc qdisc del dev "$MH" root; fi
 done

@@ -1,0 +1,79 @@
+name: native synthetic screen benchmark
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  native-share:
+    if: github.head_ref == 'codex-benchmark' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: app-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.9'
+          cache: false
+      - run: npm install -g pnpm@12.30.1
+      - run: pnpm -C web install --frozen-lockfile
+      - name: Build production web client
+        run: |
+          cp web/.env.example web/.env
+          sed -i '' 's|ws://localhost:7880|ws://127.0.0.1:7880|' web/.env
+          pnpm -C web build
+      - name: Build pinned upstream LiveKit v1.14.1
+        run: |
+          git init "$RUNNER_TEMP/livekit-src"
+          git -C "$RUNNER_TEMP/livekit-src" remote add origin https://github.com/livekit/livekit.git
+          git -C "$RUNNER_TEMP/livekit-src" fetch --depth=1 origin 8a74bad9688b94282ffb8f511a1f6645738886d1
+          git -C "$RUNNER_TEMP/livekit-src" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/livekit-src" rev-parse HEAD)" = 8a74bad9688b94282ffb8f511a1f6645738886d1
+          cd "$RUNNER_TEMP/livekit-src"
+          GOTOOLCHAIN=local CGO_ENABLED=0 go build -mod=readonly -o "$RUNNER_TEMP/livekit-server" ./cmd/server
+      - name: Build synthetic native publisher
+        run: cargo build --locked --release -p call --example native-share-bench --features fake-camera
+      - name: Benchmark native screen delivery
+        env:
+          SITE: http://127.0.0.1:5173
+          COUNT: "3"
+          SAMPLE_SECONDS: "10"
+        run: |
+          set -o pipefail
+          output="$RUNNER_TEMP/native-media-results"
+          mkdir -p "$output"
+          export NATIVE_SHARE_BIN="$PWD/target/release/examples/native-share-bench"
+          "$RUNNER_TEMP/livekit-server" --dev --config dev/livekit.yaml --bind 127.0.0.1 > "$output/livekit.log" 2>&1 &
+          livekit=$!
+          (cd web && set -a && . ./.env && set +a && HOST=127.0.0.1 PORT=5173 ORIGIN="$SITE" node build/index.js) > "$output/web.log" 2>&1 &
+          web=$!
+          trap 'kill "$livekit" "$web" 2>/dev/null || true' EXIT
+          for url in http://127.0.0.1:7880 "$SITE"; do
+            for retry in $(seq 1 60); do
+              if curl --silent --show-error --max-time 3 "$url" >/dev/null 2>&1; then break; fi
+              sleep 1
+            done
+            curl --silent --show-error --max-time 3 "$url" >/dev/null
+          done
+          (cd web && node tests/native-share-perf.ts) 2> "$output/native-share.stderr" | tee "$output/native-share.jsonl"
+      - name: Retain native results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-media-benchmarks
+          path: ${{ runner.temp }}/native-media-results/
+          if-no-files-found: warn
+          retention-days: 7

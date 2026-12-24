@@ -20,7 +20,7 @@ type Probe = Window & {
 	share: { track: MediaStreamTrack; frames: number; timer: number };
 };
 
-function install(workload: 'scroll' | 'mixed' | 'stress' = 'scroll') {
+function install(workload: 'scroll' | 'mixed' | 'stress' | 'coherent' = 'scroll') {
 	const self = window as unknown as Probe;
 	self.peers = [];
 	self.presentations = new WeakMap();
@@ -46,6 +46,22 @@ function install(workload: 'scroll' | 'mixed' | 'stress' = 'scroll') {
 		const nc = noise.getContext('2d')!;
 		const pixels = nc.createImageData(noise.width, noise.height);
 		let seed = 0x51ec7;
+		if (workload === 'coherent') {
+			// Fixed textured image, not fresh random noise per frame. Continuous camera motion
+			// creates residuals an inter-frame encoder can exploit; the lower layer loses fine detail.
+			for (let y = 0; y < noise.height; y++) {
+				for (let x = 0; x < noise.width; x++) {
+					const i = 4 * (y * noise.width + x);
+					seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
+					const detail = Math.sin(x * 0.87 + y * 0.51) * 23 + Math.cos(x * 0.46 - y * 0.96) * 28 + (seed & 31) - 15;
+					pixels.data[i] = 127 + Math.sin(x * 0.032) * 62 + detail;
+					pixels.data[i + 1] = 128 + Math.cos(y * 0.048 + x * 0.015) * 66 + detail;
+					pixels.data[i + 2] = 130 + Math.sin((x + y) * 0.043) * 68 + detail;
+					pixels.data[i + 3] = 255;
+				}
+			}
+			nc.putImageData(pixels, 0, 0);
+		}
 		const frame = () => {
 			const y = state.frames * 6;
 			paint.fillStyle = '#f8fafc';
@@ -57,7 +73,15 @@ function install(workload: 'scroll' | 'mixed' | 'stress' = 'scroll') {
 				paint.fillText(`${String(line).padStart(5, '0')}    function draw(frame) { return frame * 17 + 42; }    // screen sharing benchmark`, 40, row * 30 - y % 30);
 			}
 			paint.fillRect(40 + (state.frames * 20) % 2300, 1300, 90, 40);
-			if (workload !== 'scroll') {
+			if (workload === 'coherent') {
+				paint.save();
+				paint.beginPath(); paint.rect(0, 720, 2560, 720); paint.clip();
+				paint.translate(1280 + Math.sin(state.frames * 0.07) * 112, 1080 + Math.cos(state.frames * 0.043) * 48);
+				paint.rotate(Math.sin(state.frames * 0.036) * 0.19);
+				paint.imageSmoothingEnabled = true;
+				paint.drawImage(noise, -1700, -620, 3400, 1240);
+				paint.restore();
+			} else if (workload !== 'scroll') {
 				// Mixed: a quarter-screen texture updated at 5 fps, while text keeps scrolling at 15 fps.
 				if (workload === 'stress' || state.frames % 3 === 0) {
 					for (let i = 0; i < pixels.data.length; i += 4) {
@@ -154,7 +178,7 @@ const SLOW_LOSS = Number(process.env.SLOW_LOSS ?? 0);
 const SECONDS = Number(process.env.SECONDS ?? 20);
 const RECOVERY_SECONDS = Number(process.env.RECOVERY_SECONDS ?? 0);
 const EXPECT_FULL_CONTROL = process.env.EXPECT_FULL_CONTROL === '1';
-const WORKLOAD = (process.env.SHARE_WORKLOAD ?? 'scroll') as 'scroll' | 'mixed' | 'stress';
+const WORKLOAD = (process.env.SHARE_WORKLOAD ?? 'scroll') as 'scroll' | 'mixed' | 'stress' | 'coherent';
 const JOIN_TIMEOUT = Number(process.env.JOIN_TIMEOUT_MS ?? (SLOW_KBPS ? 90_000 : 30_000));
 assert(Number.isInteger(JOIN_TIMEOUT) && JOIN_TIMEOUT >= 15_000 && JOIN_TIMEOUT <= 180_000);
 const BENCHMARK_NETWORK = process.env.BENCHMARK_NETWORK === '1';
@@ -162,7 +186,7 @@ const EXTERNAL_SHAPER = process.env.EXTERNAL_SHAPER === '1';
 const SLOW_CDP = process.env.SLOW_CDP;
 assert(!EXTERNAL_SHAPER || (BENCHMARK_NETWORK && SLOW_CDP), 'external shaper requires the isolated test network');
 assert(!RECOVERY_SECONDS || !EXTERNAL_SHAPER || process.env.RECOVERY_HOOK, 'external recovery needs a local recovery hook');
-assert(['scroll', 'mixed', 'stress'].includes(WORKLOAD));
+assert(['scroll', 'mixed', 'stress', 'coherent'].includes(WORKLOAD));
 assert(Number.isInteger(RECOVERY_SECONDS) && (RECOVERY_SECONDS === 0 || RECOVERY_SECONDS >= 6));
 assert(!RECOVERY_SECONDS || SLOW_KBPS > 0, 'recovery needs a nonzero shaping cap');
 assert(!EXPECT_FULL_CONTROL || (!SLOW_KBPS && !SLOW_DELAY && !SLOW_LOSS), 'full control must be unshaped');
@@ -477,7 +501,6 @@ try {
 				const slow = bitrate(first[2], last[2], 'inbound-rtp');
 				const separated = mediaGate(SLOW_KBPS, high, fast, slow);
 				console.log(JSON.stringify({ preflight: 'rtp-observed', targetKbps: SLOW_KBPS, high, fast, slow, separated }));
-				assert(separated, 'inconclusive: RTP high/fast did not exceed the cap or slow was not limited; use external shaping');
 				const { triplets, runs } = viewGate(rows, true, warmup);
 				const concurrent = runs.map(run => {
 					const [a, b] = [triplets[run.from], triplets[run.to]];
@@ -485,6 +508,7 @@ try {
 					return { ...run, high: rates[0], fast: rates[1], slow: rates[2], separated: mediaGate(SLOW_KBPS, ...rates) };
 				});
 				console.log(JSON.stringify({ preflight: 'concurrent-rtp-and-resolution', targetKbps: SLOW_KBPS, concurrent }));
+				assert(separated, 'inconclusive: RTP high/fast did not exceed the cap or slow was not limited; use external shaping');
 				assert(concurrent.some(run => run.separated), 'inconclusive: bitrate separation did not coincide with the actual layer-delivery windows');
 			} catch (error) {
 				shapedError = error;

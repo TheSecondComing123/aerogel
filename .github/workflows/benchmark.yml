@@ -63,7 +63,7 @@ jobs:
           (cd web && EXPECT_SIMULCAST=1 EXPECT_FULL_CONTROL=1 SHARE_WORKLOAD=stress SECONDS=24 node tests/share-perf.ts) 2> "$output/share-stress.stderr" | tee "$output/share-stress.jsonl" || stress_status=$?
           echo "$stress_status" > "$output/share-stress.exit"
           if [ "$stress_status" -ne 0 ]; then echo "::warning::High-entropy stress gate did not pass; inspect raw diagnostics. This is a separate extreme workload, not the representative scrolling gate."; fi
-          OUT="$output/weak-netns" LIVEKIT_BIN="$RUNNER_TEMP/livekit-server" SHARE_WORKLOADS="scroll mixed" bash web/tests/share-netns.sh || status=1
+          OUT="$output/weak-netns" LIVEKIT_BIN="$RUNNER_TEMP/livekit-server" SHARE_CASES="scroll:450:60:1 coherent:500:60:0" SHAPED_SECONDS=36 bash web/tests/share-netns.sh || status=1
           for f in "$output"/weak-netns/*.jsonl; do
             if [ -f "$f" ]; then
               echo "== $f =="
