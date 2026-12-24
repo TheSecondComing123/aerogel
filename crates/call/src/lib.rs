@@ -52,7 +52,7 @@ use objc2_core_video::CVPixelBuffer;
 use tokio::sync::{mpsc, watch};
 use tokio::task::AbortHandle;
 
-pub use camera::{Picture, show_effects};
+pub use camera::{Picture, mic_allowed, show_effects};
 pub use ear::uid;
 pub use draw::{COLORS, Cut, Look, Mark, Tool};
 pub use place::area as shared_area;
@@ -150,6 +150,7 @@ pub enum Lock {
 }
 
 /// A microphone, camera or speaker to pick from.
+#[derive(Clone)]
 pub struct Choice {
     pub id: String,
     /// Finds it again another day; an audio device gets a new id when it is plugged in again.

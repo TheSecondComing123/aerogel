@@ -9,6 +9,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, ProtocolObject};
 use objc2::{AllocAnyThread, DefinedClass, define_class, msg_send};
 use objc2_av_foundation::{
+    AVAuthorizationStatus, AVMediaTypeAudio,
     AVCaptureConnection, AVCaptureDevice, AVCaptureDeviceInput, AVCaptureDevicePosition,
     AVCaptureDeviceDiscoverySession, AVCaptureDeviceFormat, AVCaptureDeviceTypeBuiltInWideAngleCamera,
     AVCaptureDeviceTypeContinuityCamera, AVCaptureDeviceTypeDeskViewCamera,
@@ -88,6 +89,11 @@ pub(crate) fn request_access(media: &AVMediaType) -> oneshot::Receiver<bool> {
     });
     unsafe { AVCaptureDevice::requestAccessForMediaType_completionHandler(media, &answer) };
     rx
+}
+
+/// Whether macOS lets us listen, as things are now.
+pub fn mic_allowed() -> bool {
+    unsafe { AVCaptureDevice::authorizationStatusForMediaType(AVMediaTypeAudio.unwrap()) == AVAuthorizationStatus::Authorized }
 }
 
 /// Keeps capture running until dropped.

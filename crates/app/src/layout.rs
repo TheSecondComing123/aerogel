@@ -42,7 +42,11 @@ pub const NARROWEST: Pixels = px(96.);
 
 /// How wide our own picture is before a call, and the room the controls under it need.
 const MIRROR: Pixels = px(412.);
-const CONTROLS: Pixels = px(180.);
+const CONTROLS: Pixels = px(112.);
+/// Beside it: the devices, the name and the way in.
+pub const CHECK: Pixels = px(252.);
+pub const CHECK_GAP: Pixels = px(30.);
+const CHECK_TALL: Pixels = px(350.);
 /// And the line over it.
 pub const TITLE: Pixels = px(54.);
 
@@ -52,10 +56,11 @@ pub const TOOLS: Pixels = px(52.);
 /// Our own picture before a call, so that it and what is around it are centered in `stage`.
 pub fn mirror(stage: Size<Pixels>) -> Bounds<Pixels> {
     let tallest = (stage.height - TITLE - CONTROLS).max(px(90.));
-    let width = MIRROR.min(stage.width - px(48.)).min(tallest * ASPECT);
+    let beside = CHECK_GAP + CHECK;
+    let width = MIRROR.min(stage.width - beside - px(48.)).min(tallest * ASPECT);
     let height = width / ASPECT;
-    let top = TITLE + ((stage.height - TITLE - height - CONTROLS) / 2.).max(px(0.));
-    Bounds::new(point((stage.width - width) / 2., top), size(width, height))
+    let top = TITLE + ((stage.height - TITLE - (height + CONTROLS).max(CHECK_TALL)) / 2.).max(px(0.));
+    Bounds::new(point((stage.width - width - beside) / 2., top), size(width, height))
 }
 
 /// Bounds for `others` people and then us: alone we fill the stage, with one other we sit in

@@ -151,6 +151,10 @@ struct Stage {
     copied: Option<Task<()>>,
     /// The open list of microphones or cameras.
     picker: Option<picker::Picker>,
+    /// The microphone and speaker in use, once we were told.
+    using: Option<[Option<call::Choice>; 2]>,
+    /// Whether this microphone has heard us.
+    audible: bool,
     /// The link is on show.
     inviting: bool,
     /// The reactions are on show.
@@ -458,6 +462,8 @@ impl Stage {
             form: None,
             there: std::collections::HashMap::new(),
             picker: None,
+            using: None,
+            audible: false,
             asked: None,
             failed: None,
             weak: false,
@@ -808,6 +814,7 @@ impl Stage {
                 }
             }
             call::Event::Devices { mics, cameras, speakers } => {
+                self.used(&mics, &speakers);
                 if let Some(picker) = &mut self.picker {
                     picker.fill(mics, cameras, speakers);
                 }
@@ -853,6 +860,7 @@ impl Stage {
                 self.me.voice = step;
                 words::us(step >= TALKING);
                 if step >= TALKING {
+                    self.audible = true;
                     self.me.spoke = Some(Instant::now());
                 }
             }
@@ -929,6 +937,7 @@ impl Stage {
     fn clear(&mut self, cx: &mut Context<Self>) {
         self.sweep = None;
         self.picker = None;
+        self.audible = false;
         self.inviting = false;
         self.reacting = false;
         self.talked = 0;
@@ -1242,6 +1251,9 @@ impl Stage {
             if !window.is_window_active() {
                 stage.hush();
                 cx.notify();
+            } else if stage.mic == Device::Unavailable && stage.at_door() && call::mic_allowed() {
+                // They turned it on in System Settings.
+                stage.start(None, cx);
             }
             stage.look();
             stage.follow_focus(window, cx);

@@ -918,6 +918,55 @@ fn the_background_is_offered_while_macos_can_change_it(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn the_door_checks_the_microphone_and_speaker(cx: &mut TestAppContext) {
+    use call::Event;
+    let (stage, cx) = door(cx);
+    let choice = |id: &str, used| call::Choice { id: id.into(), keep: id.into(), name: format!("system default ({id})"), used, effects: false };
+    let devices = |used: &str| Event::Devices {
+        mics: ["one", "two"].map(|id| choice(id, id == used)).into(),
+        cameras: vec![],
+        speakers: vec![choice("three", true)],
+    };
+    let audible = |cx: &mut VisualTestContext| stage.read_with(cx, |stage, _| stage.audible);
+    happens(devices("one"), &stage, cx);
+    happens(Event::OwnVoice { step: 1 }, &stage, cx);
+    assert!(!audible(cx));
+    happens(Event::OwnVoice { step: 4 }, &stage, cx);
+    happens(Event::OwnVoice { step: 0 }, &stage, cx);
+    happens(devices("one"), &stage, cx);
+    assert!(audible(cx), "and it stays said");
+    happens(devices("two"), &stage, cx);
+    assert!(!audible(cx), "not by this one yet");
+    // Each list is under its own.
+    for (id, there, not) in [("pick mic", "mic 1", "speaker 0"), ("pick speaker", "speaker 0", "mic 0")] {
+        click(id, cx);
+        happens(devices("two"), &stage, cx);
+        assert!(place_of(there, cx).is_some() && place_of(not, cx).is_none(), "{id}");
+        click(there, cx);
+    }
+    assert!(place_of("ring", cx).is_some() && place_of("allow mic", cx).is_none());
+    happens(Event::MicUnavailable, &stage, cx);
+    assert!(place_of("ring", cx).is_none() && place_of("allow mic", cx).is_some());
+}
+
+#[gpui::test]
+fn the_door_fits_in_the_smallest_window(cx: &mut TestAppContext) {
+    let (stage, cx) = door(cx);
+    cx.simulate_resize(size(px(720.), px(480.)));
+    for mic in [Device::On, Device::Unavailable] {
+        stage.update(cx, |stage, _| {
+            stage.theme = theme::Style { text: Some(15.), ..Default::default() }.theme();
+            stage.mic = mic;
+        });
+        for id in ["enter", "paste", "camera"] {
+            place(id, cx);
+            let at = cx.debug_bounds(id).unwrap();
+            assert!(at.left() >= px(0.) && at.right() <= px(720.) && at.bottom() <= px(480.), "{id} {at:?}");
+        }
+    }
+}
+
+#[gpui::test]
 fn home_keeps_the_way_back_to_calls(cx: &mut TestAppContext) {
     use call::{Event, State};
     let (stage, cx) = door(cx);

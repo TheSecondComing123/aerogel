@@ -36,6 +36,11 @@ impl Picker {
     }
 }
 
+/// Its own name, where macOS picks it.
+fn plain(name: &str) -> &str {
+    name.strip_prefix("system default (").and_then(|name| name.strip_suffix(')')).unwrap_or(name)
+}
+
 impl Stage {
     fn pick(&mut self, kind: Kind, id: String, keep: String) {
         // One that couldn't be used gets a fresh start with the new device.
@@ -61,6 +66,7 @@ impl Stage {
             }
         }
         self.picker = None;
+        self.call.list_devices();
         self.keep();
     }
 
@@ -88,6 +94,69 @@ impl Stage {
             unwarned: !self.waits,
             style: self.style.clone(),
         }
+    }
+
+    pub fn used(&mut self, mics: &[Choice], speakers: &[Choice]) {
+        let used = |choices: &[Choice]| choices.iter().find(|choice| choice.used).cloned();
+        let id = |using: &Option<[Option<Choice>; 2]>| using.as_ref().and_then(|[mic, _]| Some(mic.as_ref()?.id.clone()));
+        let using = Some([used(mics), used(speakers)]);
+        if id(&using) != id(&self.using) {
+            self.audible = false;
+        }
+        self.using = using;
+    }
+
+    /// Before a call: the one in use, and a list of the others.
+    pub fn device(&self, kind: Kind, window: &Window, cx: &mut Context<Self>) -> Div {
+        let (i, id, none) = match kind {
+            Kind::Speaker => (1, "pick speaker", "no speakers found"),
+            _ => (0, "pick mic", "no microphones found"),
+        };
+        let name = self.using.as_ref().map(|using| match &using[i] {
+            Some(choice) => plain(&choice.name).to_string(),
+            None => none.into(),
+        });
+        let open = self.picker.as_ref().filter(|picker| picker.kind == kind).and_then(|picker| picker.choices.as_ref());
+        div()
+            .relative()
+            .child(
+                self.select(id, name.unwrap_or_default()).on_click(cx.listener(move |this, _, _, cx| {
+                    this.picker = Some(Picker::new(kind));
+                    this.call.list_devices();
+                    cx.notify();
+                })),
+            )
+            .children(open.map(|sections| {
+                let list = anchored().snap_to_window_with_margin(px(8.)).child(self.list(&sections[i..=i], cx));
+                div()
+                    .absolute()
+                    .top_full()
+                    .mt(px(4.))
+                    .left_0()
+                    .child(deferred(self.backdrop(window, cx)))
+                    .child(deferred(list).priority(1))
+            }))
+    }
+
+    /// What is picked, and that there is more.
+    pub fn select(&self, id: &'static str, words: String) -> Stateful<Div> {
+        let theme = &self.theme;
+        div()
+            .id(id)
+            .debug_selector(|| id.into())
+            .px(px(10.))
+            .py(px(6.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(8.))
+            .rounded(px(5.))
+            .border_1()
+            .border_color(Rgba { a: 0.4, ..theme.ink })
+            .cursor_pointer()
+            .hover(|button| button.bg(Rgba { a: 0.06, ..theme.ink }))
+            .child(div().min_w_0().truncate().min_h(px(theme.text * 1.6)).child(words))
+            .child(icon(icon::DOWN, theme.text - 1., theme.ink))
     }
 
     pub fn arrow(&self, id: &'static str) -> Stateful<Div> {
@@ -271,6 +340,7 @@ impl Stage {
             .children(choices.iter().enumerate().map(|(i, choice)| {
                 let (id, keep) = (choice.id.clone(), choice.keep.clone());
                 self.choice((name, i))
+                    .debug_selector(|| format!("{name} {i}"))
                     .child(div().size(px(theme.text)).when(choice.used, |mark| {
                         mark.child(icon(icon::CHECK, theme.text, theme.ink))
                     }))

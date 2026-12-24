@@ -1,11 +1,12 @@
 //! The screen before a call: how we look, which devices, and under what name.
 use std::time::{Duration, Instant};
 
-use gpui::{Context, FontWeight, IntoElement, PromptButton, Rgba, Window, div, prelude::*, px, size};
+use gpui::{Context, Div, FontWeight, IntoElement, PromptButton, Rgba, Window, div, prelude::*, px, size};
 
 use crate::field::{self, field};
 use crate::link::Link;
 use crate::motion::{Fade, Motion};
+use crate::picker::Kind;
 use crate::space::Space;
 use crate::{Device, Look, Stage, ended, host, icon, layout};
 
@@ -87,6 +88,9 @@ impl Stage {
     pub fn look(&self) {
         if let Some(link) = self.invite.as_ref().filter(|_| self.state == call::State::Waiting) {
             self.call.look(link.site(), link.room.clone());
+            if !self.home {
+                self.call.list_devices();
+            }
             self.look_at_recents();
             self.look_at_spaces();
         }
@@ -197,15 +201,55 @@ impl Stage {
         self.visit(&copied.unwrap_or_default(), window, cx);
     }
 
-    /// A microphone or camera we can't use: what is missing, and where macOS lets us have it.
-    fn missing(&self) -> Option<(&'static str, &'static str)> {
-        let gone = |device| device == Device::Unavailable;
-        match (gone(self.mic), gone(self.camera)) {
-            (false, false) => None,
-            (true, false) => Some(("no mic?", "Privacy_Microphone")),
-            (false, true) => Some(("no camera?", "Privacy_Camera")),
-            (true, true) => Some(("no mic or camera?", "Privacy_Camera")),
+    pub fn at_door(&self) -> bool {
+        self.state == call::State::Waiting && !self.home
+    }
+
+    /// Whether they can hear us, or what to do about it.
+    fn mic_check(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let theme = &self.theme;
+        let check = div().child(div().text_color(theme.quiet).child("your microphone"));
+        if self.mic == Device::Unavailable {
+            return check.child(
+                div()
+                    .mt(px(7.))
+                    .pl(px(12.))
+                    .border_l(px(3.))
+                    .border_color(theme.leave)
+                    .child(div().font_weight(FontWeight(650.)).child("your mac isn't letting aerogel hear you"))
+                    .child(
+                        div()
+                            .mt(px(3.))
+                            .text_color(theme.quiet)
+                            .child("turn aerogel on under microphone in system settings. this page notices by itself."),
+                    )
+                    .child(
+                        div()
+                            .mt(px(10.))
+                            .flex()
+                            .child(self.big_button("allow mic", None, "open system settings", false).on_click(|_, _, cx| cx.open_url(&privacy("Microphone")))),
+                    ),
+            );
         }
+        let bars = (0..call::VOICE_STEPS).map(|i| {
+            let color = if i < self.me.voice { theme.accent } else { Rgba { a: 0.2, ..theme.ink } };
+            div().w(px(4.)).h(px(14.)).rounded(px(1.)).bg(color)
+        });
+        let said = match (self.mic, self.audible) {
+            (Device::On, true) => div().child("we can hear you"),
+            (Device::On, false) => div().text_color(theme.quiet).child("say something to check it"),
+            _ => div().text_color(theme.quiet).child("you're muted"),
+        };
+        let none = self.using.as_ref().is_some_and(|[mic, _]| mic.is_none());
+        check.child(self.device(Kind::Mic, window, cx).mt(px(5.))).children((!none).then(||
+            div()
+                .mt(px(8.))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .when(self.mic == Device::On, |line| line.child(div().flex().gap(px(3.)).children(bars)))
+                .child(said),
+        ))
     }
 
     pub fn door(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -227,15 +271,22 @@ impl Stage {
         let go = div()
             .id("enter")
             .debug_selector(|| "enter".into())
-            .px(px(14.))
-            .py(px(6.))
+            .mt(px(10.))
+            .py(px(7.))
+            .flex()
+            .justify_center()
             .rounded(px(5.))
             .bg(theme.ink)
             .text_color(theme.dark)
             .font_weight(FontWeight(650.))
             .cursor_pointer()
             .hover(|button| button.opacity(0.88)).active(|button| button.opacity(0.76))
-            .child(if first { "start" } else { "join" })
+            .child(match (first, self.mic == Device::Unavailable) {
+                (true, false) => "start",
+                (false, false) => "join",
+                (true, true) => "start without sound",
+                (false, true) => "join without sound",
+            })
             .on_click(cx.listener(|this, _, window, cx| this.enter(window, cx)));
         let below = div()
             .absolute()
@@ -250,37 +301,18 @@ impl Stage {
                     .gap(px(6.))
                     // Lines the first icon up with the picture.
                     .ml(px(-10.))
-                    .children(self.switches(window, cx))
+                    .child(self.mic_button(cx).child(div().w(self.mic_slack(window))))
+                    .child(self.with_picker(Kind::Camera, self.camera_button(cx), window, cx))
                     .children(self.invite_button(window, cx).map(|invite| div().flex_1().flex().justify_end().child(invite))),
             )
-            .children(self.missing().map(|(what, place)| {
-                let place = format!("x-apple.systempreferences:com.apple.preference.security?{place}");
-                div().mt(px(4.)).flex().gap(px(5.)).text_color(theme.quiet).child(what).child(
-                    link("allow", "allow it in System Settings").on_click(move |_, _, cx| cx.open_url(&place)),
-                )
-            }))
-            .child(div().mt(px(14.)).text_color(theme.quiet).child("your name"))
+            .when(self.camera == Device::Unavailable, |below| {
+                below.child(div().mt(px(4.)).flex().gap(px(5.)).text_color(theme.quiet).child("no camera?").child(
+                    link("allow", "allow it in System Settings").on_click(|_, _, cx| cx.open_url(&privacy("Camera"))),
+                ))
+            })
             .child(
                 div()
-                    .mt(px(5.))
-                    .flex()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .px(px(9.))
-                            .py(px(5.))
-                            .rounded(px(5.))
-                            .border_1()
-                            .border_color(if nameless { theme.leave } else { Rgba { a: 0.4, ..theme.ink } })
-                            .child(field(&self.name, theme.accent, window, cx)),
-                    )
-                    .child(go),
-            )
-            .child(
-                div()
-                    .mt(px(12.))
+                    .mt(px(4.))
                     .ml(px(-10.))
                     .flex()
                     .items_center()
@@ -292,6 +324,38 @@ impl Stage {
                     })),
             )
             .children(self.trouble.or(self.locked_out()).map(|trouble| div().mt(px(4.)).text_color(theme.leave).child(trouble)));
+        let label = |words: &'static str| div().mt(px(15.)).text_color(theme.quiet).child(words);
+        let beside = div()
+            .absolute()
+            .left(mirror.right() + layout::CHECK_GAP)
+            .top(mirror.top())
+            .w(layout::CHECK)
+            .flex()
+            .flex_col()
+            .child(self.mic_check(window, cx))
+            // Without a microphone there is enough to do already.
+            .when(self.mic != Device::Unavailable, |beside| {
+                beside
+                    .child(label("your speakers"))
+                    .child(self.device(Kind::Speaker, window, cx).mt(px(5.)))
+                    .child(
+                        div().mt(px(4.)).ml(px(-10.)).flex().child(
+                            self.button("ring", icon::PLAY, "play a short sound", Look::Plain).on_click(cx.listener(|this, _, _, _| this.ring())),
+                        ),
+                    )
+            })
+            .child(label("your name"))
+            .child(
+                div()
+                    .mt(px(5.))
+                    .px(px(9.))
+                    .py(px(5.))
+                    .rounded(px(5.))
+                    .border_1()
+                    .border_color(if nameless { theme.leave } else { Rgba { a: 0.4, ..theme.ink } })
+                    .child(field(&self.name, theme.accent, window, cx)),
+            )
+            .child(go);
         div()
             .flex_1()
             .relative()
@@ -323,6 +387,7 @@ impl Stage {
             )
             .child(self.draw(&self.me, self.me.motion.map_or(mirror, |motion| motion.bounds()), true))
             .child(below.opacity(around))
+            .child(beside.opacity(around))
     }
 }
 
@@ -334,6 +399,11 @@ fn crowd_words(crowd: call::Crowd) -> String {
         call::Crowd { here: 1, .. } => "1 person is here".into(),
         call::Crowd { here, .. } => format!("{here} people are here"),
     }
+}
+
+/// Where macOS lets us have something.
+fn privacy(what: &str) -> String {
+    format!("x-apple.systempreferences:com.apple.preference.security?Privacy_{what}")
 }
 
 fn name_file() -> std::path::PathBuf {

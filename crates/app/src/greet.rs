@@ -3,7 +3,7 @@ use objc2::AnyThread;
 use objc2::rc::Retained;
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSApplication, NSRequestUserAttentionType, NSSound};
-use objc2_foundation::NSData;
+use objc2_foundation::{NSData, NSString};
 
 use crate::Stage;
 
@@ -21,19 +21,29 @@ impl Stage {
         let Some(main) = MainThreadMarker::new().filter(|_| !crate::hidden()) else {
             return;
         };
-        if self.chimes && std::env::var_os("AEROGEL_NO_AUDIO").is_none() {
-            // Kept, or it would end with this function.
-            let sound = self.chime.get_or_insert_with(|| {
-                NSSound::initWithData(NSSound::alloc(), &NSData::with_bytes(JOIN)).expect("our own sound")
-            });
-            // From the start, if two come at once.
-            sound.stop();
-            sound.play();
+        if self.chimes {
+            self.ring();
         }
         let app = NSApplication::sharedApplication(main);
         if !self.folded && !app.isActive() {
             app.requestUserAttention(NSRequestUserAttentionType::InformationalRequest);
         }
+    }
+
+    /// Plays it on the speaker in use.
+    pub fn ring(&mut self) {
+        if std::env::var_os("AEROGEL_NO_AUDIO").is_some() {
+            return;
+        }
+        // Kept, or it would end with this function.
+        let sound = self.chime.get_or_insert_with(|| {
+            NSSound::initWithData(NSSound::alloc(), &NSData::with_bytes(JOIN)).expect("our own sound")
+        });
+        // From the start, if two come at once.
+        sound.stop();
+        let speaker = self.using.as_ref().and_then(|using| call::uid(&using[1].as_ref()?.id));
+        sound.setPlaybackDeviceIdentifier(speaker.map(|uid| NSString::from_str(&uid)).as_deref());
+        sound.play();
     }
 }
 

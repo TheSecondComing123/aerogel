@@ -7,7 +7,7 @@ use objc2_foundation::{NSDate, NSTimeZone};
 use serde::{Deserialize, Serialize};
 
 use crate::space::{self, Space};
-use crate::{Stage, icon, link};
+use crate::{Stage, link};
 
 const HOUR: u64 = 3_600_000;
 
@@ -423,21 +423,8 @@ impl Stage {
             let list = anchored().snap_to_window_with_margin(px(8.)).child(list);
             div().absolute().top_full().mt(px(4.)).left_0().child(deferred(list).priority(2))
         });
-        let button = div()
-            .id(id)
-            .debug_selector(|| id.into())
-            .px(px(10.))
-            .py(px(6.))
-            .flex()
-            .items_center()
-            .justify_between()
-            .rounded(px(5.))
-            .border_1()
-            .border_color(Rgba { a: 0.4, ..theme.ink })
-            .cursor_pointer()
-            .hover(|button| button.bg(Rgba { a: 0.06, ..theme.ink }))
-            .child(words)
-            .child(icon(icon::DOWN, theme.text - 1., theme.ink))
+        let button = self
+            .select(id, words)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(form) = &mut this.form {
