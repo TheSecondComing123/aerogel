@@ -4,7 +4,7 @@ import { crowd, readDoor, shows, waits } from './door.ts';
 import { forward, SHOWN } from './layout.ts';
 import { visited } from './recent.ts';
 import { COLORS, type Cut, Desk, DRAW, hear, isShape, type Look, type Mark, type Pen, type Point, type Said, type Tool, TOOLS } from './draw.ts';
-import { EVERY, Patience } from './patience.ts';
+import { EVERY, hearing, Patience } from './patience.ts';
 import { Consent, read as readRec, REC, type Rec, write as writeRec } from './rec.ts';
 import { captureScreen, captureSound, publishScreen, subscriptions } from './screen.ts';
 import joined from './assets/join.m4a';
@@ -286,6 +286,7 @@ export class Call {
 	#checking = new Set<string>();
 	#patience = new WeakMap<Track, Patience>();
 	#listening?: ReturnType<typeof setInterval>;
+	#waitingForStats = false;
 	/** Someone's Mac records the call, or wants to. */
 	rec = $state.raw<Rec>();
 	/** When that last changed. */
@@ -1126,19 +1127,25 @@ export class Call {
 
 	/** Waits longer for what someone sends if their sound has gaps. Pictures too: they freeze less, and lips stay with the words. */
 	async #wait(room: Room) {
-		for (const person of room.remoteParticipants.values()) {
-			const track = person.getTrackPublication(kit.Track.Source.Microphone)?.track;
-			if (!track?.receiver) continue;
-			let [missing, all, trip] = [0, 0, 0];
-			for (const stat of (await track.receiver.getStats()).values()) {
-				if (stat.type === 'inbound-rtp') [missing, all] = [stat.concealedSamples - stat.silentConcealedSamples, stat.totalSamplesReceived];
-				if (stat.type === 'candidate-pair' && stat.nominated) trip = 1000 * (stat.currentRoundTripTime ?? 0);
+		if (this.#waitingForStats) return;
+		this.#waitingForStats = true;
+		try {
+			for (const person of room.remoteParticipants.values()) {
+				const track = person.getTrackPublication(kit.Track.Source.Microphone)?.track;
+				const receiver = track?.receiver;
+				if (!track || !receiver || !('jitterBufferTarget' in receiver)) continue;
+				const report = await receiver.getStats().catch(() => undefined);
+				const got = report && hearing(report);
+				if (this.#room !== room || this.#gone) return;
+				if (track.receiver !== receiver || person.getTrackPublication(kit.Track.Source.Microphone)?.track !== track) continue;
+				const patience = this.#patience.get(track) ?? new Patience();
+				this.#patience.set(track, patience);
+				const delay = patience.next(got?.heard, got?.trip ?? 0, performance.now(), got?.id);
+				for (const { track } of person.trackPublications.values())
+					if (track?.receiver && 'jitterBufferTarget' in track.receiver) track.receiver.jitterBufferTarget = delay;
 			}
-			const patience = this.#patience.get(track) ?? new Patience();
-			this.#patience.set(track, patience);
-			const delay = patience.next({ missing, all }, trip, Date.now());
-			for (const { track } of person.trackPublications.values())
-				if (track?.receiver) track.receiver.jitterBufferTarget = delay;
+		} finally {
+			this.#waitingForStats = false;
 		}
 	}
 

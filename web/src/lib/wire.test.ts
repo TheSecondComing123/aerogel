@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import type { TextStreamReader } from 'livekit-client';
 import { read as drawPoints, hear, understand } from './draw.ts';
-import { Patience } from './patience.ts';
+import { hearing, Patience } from './patience.ts';
 import { clock, Consent, extras, list, read as readRec, write as writeRec } from './rec.ts';
 import { read as readSign, write as writeSign } from './sign.ts';
 import { read as readWords } from './words.ts';
@@ -134,4 +134,28 @@ test('drawing receiver cancels a giant malformed chunk rather than counting it a
 	assert.equal(source.read(), 1);
 	assert.equal(points, 0);
 	assert.ok(source.returned());
+});
+
+test('audio recovery ignores missing stats and measures the selected ICE pair', () => {
+	const audio = { type: 'inbound-rtp', kind: 'audio', id: 'audio', transportId: 'transport', concealedSamples: 9000, silentConcealedSamples: 7000, totalSamplesReceived: 48000 };
+	const stats = new Map<string, any>([
+		['audio', audio],
+		['transport', { selectedCandidatePairId: 'active' }],
+		['active', { type: 'candidate-pair', nominated: true, currentRoundTripTime: 0.05 }],
+		['old', { type: 'candidate-pair', nominated: true, currentRoundTripTime: 0.9 }]
+	]);
+	const report = stats as unknown as RTCStatsReport;
+	assert.deepEqual(hearing(report), { id: 'audio', heard: { missing: 2000, all: 48000 }, trip: 50 });
+	stats.set('audio', { ...audio, silentConcealedSamples: undefined });
+	assert.equal(hearing(report), undefined);
+});
+
+test('counter resets and replaced RTP streams do not look like missing speech', () => {
+	const patience = new Patience();
+	assert.equal(patience.next({ missing: 300, all: 10000 }, 50, 1, 'old'), null);
+	assert.equal(patience.next({ missing: 2000, all: 48000 }, 50, 4001, 'new'), null);
+	assert.equal(patience.next({ missing: 3000, all: 48000 }, 50, 8001, 'new'), null);
+	assert.equal(patience.next({ missing: 5000, all: 96000 }, 50, 12001, 'new'), 200);
+	assert.equal(patience.next(undefined, 0, 16001), 200);
+	assert.equal(patience.next(undefined, 0, 132001), null);
 });

@@ -21,38 +21,63 @@ struct Patience {
     /// Samples missing and in all, so far.
     before: Option<(u64, u64)>,
     until: Option<Instant>,
+    delay: f64,
 }
 
 impl Patience {
     /// How long to wait, in seconds, or None for as long as WebRTC thinks best.
     fn next(&mut self, heard: (u64, u64), trip: f64, now: Instant) -> Option<f64> {
         let before = self.before.replace(heard).unwrap_or(heard);
-        let (missing, all) = (heard.0.saturating_sub(before.0), heard.1.saturating_sub(before.1));
-        if missing as f64 > all as f64 * FINE {
+        let (missing, all) = if heard.0 >= before.0 && heard.1 >= before.1 {
+            (heard.0 - before.0, heard.1 - before.1)
+        } else {
+            (0, 0)
+        };
+        if all > 0 && missing as f64 > all as f64 * FINE {
             self.until = Some(now + HOLDS);
         }
-        self.until.filter(|until| now < *until).map(|_| (WAIT + trip).min(MOST))
+        self.delay = (WAIT + trip).min(MOST);
+        self.until.filter(|until| now < *until).map(|_| self.delay)
+    }
+
+    /// A failed stats read is neither silence nor a network symptom. Let the hold still expire.
+    fn gap(&mut self, now: Instant) -> Option<f64> {
+        self.before = None;
+        self.until.filter(|until| now < *until).map(|_| self.delay)
     }
 }
 
 /// Goes on for as long as `track`, their microphone, does.
 pub async fn wait(who: RemoteParticipant, track: RemoteAudioTrack) {
     let mut patience = Patience::default();
+    let mut id = String::new();
     loop {
         tokio::time::sleep(EVERY).await;
-        let Ok(stats) = track.get_stats().await else { return };
-        let (mut heard, mut trip) = ((0, 0), 0.);
-        for stat in stats {
-            match stat {
-                RtcStats::InboundRtp(stat) => {
-                    let got = stat.inbound;
-                    heard = (got.concealed_samples.saturating_sub(got.silent_concealed_samples), got.total_samples_received);
-                }
-                RtcStats::CandidatePair(pair) if pair.candidate_pair.nominated => trip = pair.candidate_pair.current_round_trip_time,
-                _ => {}
+        let now = Instant::now();
+        let stats = track.get_stats().await.unwrap_or_default();
+        let audio = stats.iter().find_map(|stat| match stat {
+            RtcStats::InboundRtp(audio) if audio.stream.kind == "audio" => Some(audio),
+            _ => None,
+        });
+        let delay = if let Some(audio) = audio {
+            if id != audio.rtc.id {
+                id.clone_from(&audio.rtc.id);
+                patience.before = None;
             }
-        }
-        let delay = patience.next(heard, trip, Instant::now());
+            let selected = stats.iter().find_map(|stat| match stat {
+                RtcStats::Transport(t) if t.rtc.id == audio.stream.transport_id => Some(&t.transport.selected_candidate_pair_id),
+                _ => None,
+            });
+            let trip = stats.iter().find_map(|stat| match stat {
+                RtcStats::CandidatePair(pair) if Some(&pair.rtc.id) == selected => Some(pair.candidate_pair.current_round_trip_time),
+                _ => None,
+            }).unwrap_or(0.);
+            let got = &audio.inbound;
+            let heard = (got.concealed_samples.saturating_sub(got.silent_concealed_samples), got.total_samples_received);
+            patience.next(heard, trip, now)
+        } else {
+            patience.gap(now)
+        };
         // Pictures too: they freeze less, and lips stay with the words.
         for publication in who.track_publications().values() {
             match publication.track() {
@@ -67,6 +92,17 @@ pub async fn wait(who: RemoteParticipant, track: RemoteAudioTrack) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_read_expires_the_hold_and_counter_resets_are_not_loss() {
+        let mut patience = Patience::default();
+        let start = Instant::now();
+        assert_eq!(patience.next((300, 10_000), 0.05, start), None);
+        assert_eq!(patience.next((400, 100), 0.05, start), None);
+        assert_eq!(patience.next((5_000, 48_000), 0.05, start), Some(0.2));
+        assert_eq!(patience.gap(start + Duration::from_secs(4)), Some(0.2));
+        assert_eq!(patience.gap(start + HOLDS), None);
+    }
 
     #[test]
     fn sound_with_gaps_is_waited_for() {
