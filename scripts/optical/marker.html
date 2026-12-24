@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aerogel | optical timing marker</title>
+<style>
+* { box-sizing: border-box }
+body { margin: 0; font: 16px system-ui, sans-serif; background: #f4f2e9; color: #212121 }
+main { max-width: 1080px; margin: auto; padding: 36px 24px }
+h1 { font-size: 36px; letter-spacing: -.04em; margin: 0 0 14px }
+#marker { display: flex; width: 100%; height: 100px; border: 6px solid #888; background: #fff }
+#marker > div { flex: 1; min-width: 0; }
+#time { font: 700 clamp(24px, 6vw, 76px) ui-monospace, monospace; font-variant-numeric: tabular-nums; margin-block: 12px; }
+details { margin-block: 24px; }
+button { font: inherit; background: #ddd6ff; border: 1px solid; border-radius: 5px; padding: 8px 12px; cursor: pointer }
+#work { white-space: pre; overflow: hidden; font: 14px/1.5 ui-monospace,monospace; background: #fff; border: 1px solid #bbb; height: 280px; padding: 16px }
+</style>
+</head>
+<body><main>
+<h1>Screen-share timing</h1>
+<p>Share this window. Film the local and receiver markers together. The marker is updated on each rendered frame.</p>
+<div id="marker" aria-label="Optical millisecond timestamp"></div>
+<div id="time">0000000 ms</div>
+<button id="toggle">Start scrolling text</button>
+<div id="work"></div>
+<details><summary>How to use</summary>Keep the full marker visible in both windows. Center the camera so the bars are horizontal and legible. Do not zoom or resize during the sample. The timestamp wraps after about 17.5 minutes; decoding handles wraparound.</details>
+</main>
+<script>
+const marker = document.querySelector('#marker'), clock = document.querySelector('#time');
+const cells = Array.from({length: 30}, () => marker.appendChild(document.createElement('div')));
+const work = document.querySelector('#work');
+work.textContent = Array.from({length: 200}, (_, i) => String(i+1).padStart(3, '0') + '   fn evaluate_sample(timestamp: u32) -> Result<Frame, Error> { /* captured content */ }').join('\n');
+let moving = false;
+document.querySelector('#toggle').onclick = e => {
+  moving = !moving; e.target.textContent = moving ? 'Stop scrolling text' : 'Start scrolling text';
+};
+function crc(n) {
+  let rem = n << 4;
+  for (let bit = 23; bit >= 4; bit--) if (rem & (1 << bit)) rem ^= 0b10011 << (bit - 4);
+  return rem & 15;
+}
+function tick(t) {
+  const n = Math.floor(t) & 1048575;
+  const payload = (n << 4) | crc(n);
+  const bits = [0,1,0,1];
+  for(let b = 23; b >= 0; b--) bits.push((payload >> b) & 1);
+  bits.push(1,0);
+  cells.forEach((el,i) => el.style.backgroundColor = bits[i] ? '#fff' : '#000');
+  clock.textContent = String(n).padStart(7, '0') + ' ms';
+  if(moving) work.scrollTop = (t/12) % (work.scrollHeight - work.clientHeight);
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+</script>
+</body></html>

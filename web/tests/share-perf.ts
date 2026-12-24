@@ -6,18 +6,25 @@
  */
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
-import { chromium, type Page } from 'playwright-core';
+import { chromium, type CDPSession, type Page } from 'playwright-core';
+import { concurrentRuns, HIGH, LOW, type Pair } from './share-gate.ts';
 
+type Presentation = { generation: number; trackId: string; counts: Record<string, number>; mediaTime: number };
 type Probe = Window & {
 	peers: RTCPeerConnection[];
+	presentations: WeakMap<HTMLVideoElement, Presentation>;
+	nextPresentation: number;
 	share: { track: MediaStreamTrack; frames: number; timer: number };
 };
 
-function install() {
+function install(stress = false) {
 	const self = window as unknown as Probe;
 	self.peers = [];
+	self.presentations = new WeakMap();
+	self.nextPresentation = 0;
 	const Peer = window.RTCPeerConnection;
 	window.RTCPeerConnection = class extends Peer {
 		constructor(config?: RTCConfiguration) {
@@ -33,6 +40,12 @@ function install() {
 		const track = stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack;
 		const state = { track, frames: 0, timer: 0 };
 		self.share = state;
+		// Deliberately high-motion synthetic patch, to test congestion rather than compressibility.
+		// Scroll-only real-world text may use << 1Mbps and cannot prove a 1.5Mbps cap.
+		const noise = Object.assign(document.createElement('canvas'), { width: 640, height: 360 });
+		const nc = noise.getContext('2d')!;
+		const pixels = nc.createImageData(noise.width, noise.height);
+		let seed = 0x51ec7;
 		const frame = () => {
 			const y = state.frames * 6;
 			paint.fillStyle = '#f8fafc';
@@ -44,6 +57,16 @@ function install() {
 				paint.fillText(`${String(line).padStart(5, '0')}    function draw(frame) { return frame * 17 + 42; }    // screen sharing benchmark`, 40, row * 30 - y % 30);
 			}
 			paint.fillRect(40 + (state.frames * 20) % 2300, 1300, 90, 40);
+			if (stress) {
+				for (let i = 0; i < pixels.data.length; i += 4) {
+					seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
+					pixels.data[i] = seed & 255; pixels.data[i + 1] = seed >>> 8 & 255;
+					pixels.data[i + 2] = seed >>> 16 & 255; pixels.data[i + 3] = 255;
+				}
+				nc.putImageData(pixels, 0, 0);
+				paint.imageSmoothingEnabled = false;
+				paint.drawImage(noise, 0, 720, 2560, 720);
+			}
 			track.requestFrame();
 			state.frames++;
 		};
@@ -61,6 +84,20 @@ async function sample(page: Page, publisher: boolean) {
 		const video = document.querySelector<HTMLVideoElement>('.tile.screen video');
 		const track = publishing ? self.share?.track : (video?.srcObject as MediaStream | null)?.getVideoTracks()[0];
 		if (!track) return null;
+		// Count only callbacks actually observed at their metadata's media-pixel size.
+		// A dimension snapshot alone could hide a transient switch between samples.
+		if (!publishing && video && (!self.presentations.has(video) || self.presentations.get(video)?.trackId !== track.id)) {
+			const shown: Presentation = { generation: ++self.nextPresentation, trackId: track.id, counts: {}, mediaTime: -1 };
+			self.presentations.set(video, shown);
+			const next: VideoFrameRequestCallback = (_now, frame) => {
+				if (self.presentations.get(video) !== shown || !video.isConnected) return;
+				const size = `${frame.width}x${frame.height}`;
+				shown.counts[size] = (shown.counts[size] ?? 0) + 1;
+				shown.mediaTime = frame.mediaTime;
+				video.requestVideoFrameCallback(next);
+			};
+			video.requestVideoFrameCallback(next);
+		}
 		const peers = self.peers;
 		const peer = peers.find((pc) => (publishing ? pc.getSenders() : pc.getReceivers()).some((end) => end.track?.id === track.id));
 		const end = (publishing ? peer?.getSenders() : peer?.getReceivers())?.find((end) => end.track?.id === track.id);
@@ -87,12 +124,20 @@ async function sample(page: Page, publisher: boolean) {
 		}
 		const transport = [...all.values()].filter((stat) => stat.type === 'transport')
 			.map((stat) => all.get(stat.selectedCandidatePairId)).find(Boolean);
+		const localCandidate = all.get(transport?.localCandidateId);
+		const remoteCandidate = all.get(transport?.remoteCandidateId);
+		const rendered = !publishing && video ? self.presentations.get(video) : undefined;
 		return {
+			presentation: rendered ? { generation: rendered.generation, counts: { ...rendered.counts }, mediaTime: rendered.mediaTime,
+				at: performance.timeOrigin + performance.now() } : undefined,
 			time: performance.now(), produced: publishing ? self.share.frames : undefined,
 			picture: video ? [video.videoWidth, video.videoHeight] : undefined,
 			capture: publishing ? [track.getSettings().width, track.getSettings().height, track.getSettings().frameRate] : undefined,
 			encodings: publishing ? (end as RTCRtpSender).getParameters?.().encodings.map(({ rid, scaleResolutionDownBy, maxBitrate, maxFramerate, active }) => ({ rid, scaleResolutionDownBy, maxBitrate, maxFramerate, active })) : undefined,
 			bwe: transport ? { availableOutgoingBitrate: transport.availableOutgoingBitrate, currentRoundTripTime: transport.currentRoundTripTime } : undefined,
+			// Protocol only. Never dump candidate addresses; report the known test veth as a boolean.
+			path: transport ? { protocol: localCandidate?.protocol, remoteMediaVeth: remoteCandidate?.address === '198.18.0.1',
+				localMediaVeth: localCandidate?.address === '198.18.0.2' } : undefined,
 			stats: result
 		};
 	}, publisher);
@@ -103,36 +148,81 @@ const SLOW_KBPS = Number(process.env.SLOW_KBPS ?? 0);
 const SLOW_DELAY = Number(process.env.SLOW_DELAY ?? 0);
 const SLOW_LOSS = Number(process.env.SLOW_LOSS ?? 0);
 const SECONDS = Number(process.env.SECONDS ?? 20);
+const RECOVERY_SECONDS = Number(process.env.RECOVERY_SECONDS ?? 0);
+const EXPECT_FULL_CONTROL = process.env.EXPECT_FULL_CONTROL === '1';
+const STRESS = process.env.SHARE_WORKLOAD === 'stress';
+const BENCHMARK_NETWORK = process.env.BENCHMARK_NETWORK === '1';
+const EXTERNAL_SHAPER = process.env.EXTERNAL_SHAPER === '1';
+const SLOW_CDP = process.env.SLOW_CDP;
+assert(!EXTERNAL_SHAPER || (BENCHMARK_NETWORK && SLOW_CDP), 'external shaper requires the isolated test network');
+assert(!RECOVERY_SECONDS || !EXTERNAL_SHAPER || process.env.RECOVERY_HOOK, 'external recovery needs a local recovery hook');
+assert(!process.env.SHARE_WORKLOAD || ['scroll', 'stress'].includes(process.env.SHARE_WORKLOAD));
+assert(Number.isInteger(RECOVERY_SECONDS) && (RECOVERY_SECONDS === 0 || RECOVERY_SECONDS >= 6));
+assert(!RECOVERY_SECONDS || SLOW_KBPS > 0, 'recovery needs a nonzero shaping cap');
+assert(!EXPECT_FULL_CONTROL || (!SLOW_KBPS && !SLOW_DELAY && !SLOW_LOSS), 'full control must be unshaped');
+assert(!(SLOW_KBPS || EXPECT_FULL_CONTROL) || SECONDS >= 6, 'layer benchmark needs at least six seconds');
 assert([SLOW_KBPS, SLOW_DELAY, SLOW_LOSS, SECONDS].every(Number.isFinite));
 assert((SLOW_KBPS === 0 || SLOW_KBPS >= 100) && SLOW_KBPS < 3000 && SLOW_DELAY >= 0 && SLOW_LOSS >= 0 && SLOW_LOSS <= 100 && Number.isInteger(SECONDS) && SECONDS >= 3);
 // This is a developer workload, never a production room.
-assert(['localhost', '127.0.0.1', '[::1]'].includes(new URL(SITE).hostname));
+const host = new URL(SITE).hostname;
+assert(['localhost', '127.0.0.1', '[::1]'].includes(host) || (BENCHMARK_NETWORK && host === '198.18.0.1' && new URL(SITE).protocol === 'http:'), 'developer workload must use loopback or the reserved namespace-test address');
+if (SLOW_CDP) assert(BENCHMARK_NETWORK && new URL(SLOW_CDP).hostname === '198.18.1.2' && new URL(SLOW_CDP).protocol === 'http:', 'slow browser CDP must be on the isolated control veth');
 const probe = process.argv.includes('--probe');
+const networkOnly = process.argv.includes('--network-probe');
+assert(!networkOnly || (!probe && SLOW_KBPS > 0), 'network preflight requires a nonzero cap');
 const browser = await chromium.launch({
 	...(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' }),
 	args: ['--mute-audio', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
-		'--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows']
+		'--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
+		...(BENCHMARK_NETWORK ? [`--unsafely-treat-insecure-origin-as-secure=${new URL(SITE).origin}`] : [])]
 });
 
-async function freshPage(slow = false) {
-	const context = await browser.newContext({ viewport: { width: 1600, height: 1000 }, deviceScaleFactor: 2, permissions: ['camera', 'microphone'] });
-	const page = await context.newPage();
-	if (slow && (SLOW_KBPS || SLOW_DELAY || SLOW_LOSS)) {
-		// Set network conditions on this target before navigation or creating a peer.
-		const session = await context.newCDPSession(page);
+let slowBrowser: Awaited<ReturnType<typeof chromium.connectOverCDP>> | undefined;
+const slowContexts: Awaited<ReturnType<typeof browser.newContext>>[] = [];
+async function isolatedSlow() {
+	if (!SLOW_CDP) return browser;
+	if (slowBrowser) return slowBrowser;
+	const endpoint = new URL(SLOW_CDP);
+	const response = await fetch(new URL('/json/version', endpoint));
+	assert(response.ok, 'isolated browser debugging endpoint unavailable');
+	const version = await response.json() as { webSocketDebuggerUrl: string };
+	const ws = new URL(version.webSocketDebuggerUrl);
+	// A debugger behind the namespace-local proxy may advertise its loopback listener.
+	ws.host = endpoint.host;
+	return (slowBrowser = await chromium.connectOverCDP(ws.href));
+}
+const sessions = new WeakMap<Page, CDPSession>();
+async function shape(page: Page, active: boolean) {
+	let session = sessions.get(page);
+	if (!session) {
+		session = await page.context().newCDPSession(page);
+		sessions.set(page, session);
 		await session.send('Network.enable');
-		await session.send('Network.emulateNetworkConditions', {
-			offline: false, latency: SLOW_DELAY, downloadThroughput: SLOW_KBPS ? SLOW_KBPS * 125 : -1,
-			uploadThroughput: -1, packetLoss: SLOW_LOSS
-		});
 	}
-	await page.addInitScript(install);
+	await session.send('Network.emulateNetworkConditions', {
+		offline: false, latency: active ? SLOW_DELAY : 0, downloadThroughput: active && SLOW_KBPS ? SLOW_KBPS * 125 : -1,
+		uploadThroughput: -1, packetLoss: active ? SLOW_LOSS : 0
+	});
+}
+async function clearShape(page: Page) {
+	if (!EXTERNAL_SHAPER) return shape(page, false);
+	const hook = process.env.RECOVERY_HOOK;
+	assert(hook, 'external recovery needs a local hook');
+	console.log(JSON.stringify({ externalRecovery: execFileSync(hook, [], { encoding: 'utf8' }).trim() }));
+}
+async function freshPage(slow = false) {
+	const context = await (slow ? await isolatedSlow() : browser).newContext({ viewport: { width: 1600, height: 1000 }, deviceScaleFactor: 2, permissions: ['camera', 'microphone'] });
+	if (slow && slowBrowser) slowContexts.push(context);
+	const page = await context.newPage();
+	// Set network conditions on this target before navigation or creating a peer.
+	if (slow && !EXTERNAL_SHAPER && (SLOW_KBPS || SLOW_DELAY || SLOW_LOSS)) await shape(page, true);
+	await page.addInitScript(install, STRESS);
 	return page;
 }
 
 /** Calibrate the requested CDP HTTP cap and confirm the untouched viewer is uncapped.
  * HTTP calibration is necessary but not sufficient to verify a WebRTC cap. */
-async function preflight(fast: Page, slow: Page) {
+async function preflight(fast: Page, slow: Page, active = true) {
 	if (!SLOW_KBPS) return;
 	const payload = Buffer.alloc(Math.max(128 * 1024, Math.ceil(SLOW_KBPS * 125 * 3)));
 	const server = createServer((request, response) => {
@@ -145,11 +235,12 @@ async function preflight(fast: Page, slow: Page) {
 			response.end('<!doctype html><body>network preflight</body>');
 		}
 	});
-	server.listen(0, '127.0.0.1');
+	const listen = BENCHMARK_NETWORK ? '198.18.0.1' : '127.0.0.1';
+	server.listen(0, listen);
 	await once(server, 'listening');
 	const address = server.address();
 	assert(address && typeof address !== 'string');
-	const url = `http://127.0.0.1:${address.port}`;
+	const url = `http://${listen}:${address.port}`;
 	try {
 		const measure = async (page: Page) => {
 			await page.goto(url);
@@ -160,10 +251,11 @@ async function preflight(fast: Page, slow: Page) {
 			});
 		};
 		const [control, limited] = await Promise.all([measure(fast), measure(slow)]);
-		console.log(JSON.stringify({ preflight: 'http', targetKbps: SLOW_KBPS, control, limited }));
+		console.log(JSON.stringify({ preflight: 'http', active, targetKbps: SLOW_KBPS, control, limited }));
 		assert(control.bytes === payload.length && limited.bytes === payload.length, 'incomplete preflight payload');
 		assert(control.kbps > SLOW_KBPS * 1.5, 'fast viewer did not beat slow cap');
-		assert(limited.kbps <= SLOW_KBPS * 1.3, 'HTTP cap not effective');
+		if (active) assert(limited.kbps <= SLOW_KBPS * 1.3, 'HTTP cap not effective');
+		else assert(limited.kbps > SLOW_KBPS * 1.5, 'HTTP cap did not clear');
 	} finally {
 		server.closeAllConnections();
 		await new Promise<void>((done) => server.close(() => done()));
@@ -205,103 +297,153 @@ function mediaGate(target: number, high?: number, fast?: number, slow?: number) 
 		high > target * 1.1 && fast > target * 1.1 && slow <= target * 1.25;
 }
 
-try {
-	let publisher: Page, viewers: Page[];
-	let start: number;
-	if (probe) {
-		// Real synthetic capture, deterministic RTC stats fixtures; no network required.
-		publisher = await browser.newPage();
-		await publisher.route('**/*', (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }));
-		await publisher.goto(SITE);
-		await publisher.evaluate(install);
-		start = Date.now();
-		await publisher.evaluate(async () => {
-			const self = window as unknown as Probe;
-			const stream = await navigator.mediaDevices.getDisplayMedia();
-			const track = stream.getVideoTracks()[0];
-			const video = document.createElement('video'), place = document.createElement('div');
-			place.className = 'tile screen'; place.append(video); document.body.prepend(place);
-			video.autoplay = true; video.muted = true;
-			video.srcObject = stream;
-			const sample = (type: string) => new Map([['video', {
-				id: 'video', type, kind: 'video', timestamp: performance.now(), codecId: 'codec',
-				framesEncoded: 14, framesDecoded: 13, targetBitrate: 2_000_000,
-				privateAddress: 'must not appear'
-			}]]);
-			const mock = {
-				getSenders: () => [{ track, getStats: async () => sample('outbound-rtp') }],
-				getReceivers: () => [{ track, getStats: async () => sample('inbound-rtp') }],
-				getStats: async () => new Map([['codec', { mimeType: 'video/H264', sdpFmtpLine: 'profile-level-id=42001f' }]])
-			};
-			self.peers.push(mock as unknown as RTCPeerConnection);
-		});
-		viewers = [publisher];
-	} else {
-		const link = `${SITE}/r/${randomBytes(10).toString('hex')}#${randomBytes(18).toString('base64url')}`;
-		const [source, fast, slow] = await Promise.all([freshPage(), freshPage(), freshPage(true)]);
-		await preflight(fast, slow);
-		publisher = await join(source, 'Publisher', link);
-		viewers = await Promise.all([join(fast, 'Fast viewer', link), join(slow, 'Slow viewer', link)]);
-		start = Date.now();
-		await publisher.getByRole('button', { name: 'share', exact: true }).click();
-	}
-	console.log(JSON.stringify({ mode: probe ? 'capture-probe-fixture' : 'livekit', browser: browser.version(), seconds: SECONDS,
-		slow: { kbps: SLOW_KBPS, delayMs: SLOW_DELAY, lossPercent: SLOW_LOSS } }));
-	// Samples start at the first decoded picture. The raw cumulative counters make it possible to
-	// calculate rates over real elapsed seconds, and expose resets during layer changes/reconnects.
-	await Promise.all(viewers.map(async (viewer, i) => {
-		await viewer.waitForFunction(() => (document.querySelector<HTMLVideoElement>('.tile.screen video')?.videoWidth ?? 0) > 0, undefined, { timeout: 15_000 });
-		console.log(JSON.stringify({ viewer: i, firstPictureObservedAfterMs: Date.now() - start }));
-	}));
-	const base = await sample(publisher, true);
-	assert(base && base.stats.some((stat) => stat.type === 'outbound-rtp'), 'no screen sender stats');
-	if (probe) {
-		assert.deepEqual(base?.capture?.slice(0, 2), [2560, 1440]);
-		assert.equal(base?.stats[0]?.codec, 'video/H264');
-		assert(!JSON.stringify(base).includes('must not appear'));
-		assert(mediaGate(1500, 2500, 2400, 900));
-		assert(!mediaGate(1500, 1200, 1100, 800));
-		assert(!mediaGate(1500, 2500, 2400, 2200));
-		assert(!mediaGate(1500, undefined, 2400, 900));
-	} else {
-		assert(base.stats.some((stat) => stat.type === 'outbound-rtp' && stat.codec === 'video/H264'), 'screen did not negotiate H.264');
-		if (process.env.EXPECT_SIMULCAST === '1') {
-			assert(base.encodings && base.encodings.length === 2, 'expected two screen encodings');
-			assert.deepEqual(base.encodings.map((encoding) => encoding.scaleResolutionDownBy).sort(), [1, 2]);
-		}
-	}
-	let first: Snapshot[] = [], last: Snapshot[] = [], previous: Snapshot[] = [];
+type Triplet = [Snapshot, Snapshot, Snapshot];
+async function collect(publisher: Page, viewers: Page[], seconds: number, phase: string) {
+	const rows: Snapshot[][] = [];
 	const decoded = viewers.map(() => 0);
-	for (let n = 0; n <= SECONDS; n++) {
+	for (let n = 0; n <= seconds; n++) {
 		const [sent, ...received] = await Promise.all([sample(publisher, true), ...viewers.map((p) => sample(p, false))]);
-		console.log(JSON.stringify({ second: n, sent, received }));
-		if (n === Math.min(5, Math.floor(SECONDS / 3))) first = [sent, ...received];
-		if (n === SECONDS) last = [sent, ...received];
+		console.log(JSON.stringify({ phase, second: n, sent, received }));
 		for (const [i, picture] of received.entries()) {
 			for (const stat of picture?.stats ?? []) {
 				if (stat.type !== 'inbound-rtp') continue;
-				const before = previous[i]?.stats.find((old) => old.id === stat.id);
+				const before = rows.at(-1)?.[i + 1]?.stats.find((old) => old.id === stat.id);
 				if (before) decoded[i] += Math.max(0, Number(stat.framesDecoded ?? 0) - Number(before.framesDecoded ?? 0));
 			}
 		}
-		previous = received;
-		if (probe && n === SECONDS) assert(sent!.produced! > base!.produced! + (SECONDS * 5), 'synthetic screen stalled');
-		if (n !== SECONDS) await new Promise((resolve) => setTimeout(resolve, 1000));
+		rows.push([sent, ...received]);
+		if (n !== seconds) await new Promise((resolve) => setTimeout(resolve, 1000));
 	}
-	assert(await Promise.all(viewers.map(async (v) => (await sample(v, false))?.stats.some((stat) => stat.type === 'inbound-rtp'))).then((all) => all.every(Boolean)),
-		'no screen receiver stats');
-	if (!probe) {
-		console.log(JSON.stringify({ decodedDuringSamples: decoded }));
-		assert(decoded.every((frames) => frames >= 3), 'a viewer froze across the sample window');
-	}
-	if (!probe && SLOW_KBPS) {
-		const high = bitrate(first[0], last[0], 'outbound-rtp', true);
-		const fast = bitrate(first[1], last[1], 'inbound-rtp');
-		const slow = bitrate(first[2], last[2], 'inbound-rtp');
-		const separated = mediaGate(SLOW_KBPS, high, fast, slow);
-		console.log(JSON.stringify({ preflight: 'rtp-observed', targetKbps: SLOW_KBPS, high, fast, slow, separated }));
-		assert(separated, 'inconclusive: RTP high/fast did not exceed the cap or slow was not limited; use external shaping');
+	return { rows, decoded };
+}
+function viewGate(rows: Snapshot[][], slow: boolean, warmup: number) {
+	const triplets = rows.slice(warmup) as Triplet[];
+	const pairs = triplets.map(([, fast, slow]) => [fast, slow] as Pair);
+	const outcome = concurrentRuns(pairs, [HIGH, slow ? LOW : HIGH]);
+	console.log(JSON.stringify({ preflight: 'overlapping-presented-resolution', expected: slow ? [HIGH, LOW] : [HIGH, HIGH], warmup, ...outcome }));
+	assert(outcome.longest >= 3, 'inconclusive: expected concurrent layer resolutions did not decode AND visibly advance over three consecutive windows');
+	return { triplets, runs: outcome.runs.filter(r => r.intervals >= 3) };
+}
+
+try {
+	if (networkOnly) {
+		console.log(JSON.stringify({ mode: 'http-preflight-only', browser: browser.version() }));
+		const [fast, slow] = await Promise.all([freshPage(), freshPage(true)]);
+		await preflight(fast, slow);
+		await clearShape(slow);
+		await preflight(fast, slow, false);
+	} else {
+		let publisher: Page, viewers: Page[];
+		let start: number;
+		if (probe) {
+			// Real synthetic capture, deterministic RTC stats fixtures; no network required.
+			publisher = await browser.newPage();
+			await publisher.route('**/*', (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }));
+			await publisher.goto(SITE);
+			await publisher.evaluate(install, STRESS);
+			start = Date.now();
+			await publisher.evaluate(async () => {
+				const self = window as unknown as Probe;
+				const stream = await navigator.mediaDevices.getDisplayMedia();
+				const track = stream.getVideoTracks()[0];
+				const video = document.createElement('video'), place = document.createElement('div');
+				place.className = 'tile screen'; place.append(video); document.body.prepend(place);
+				video.autoplay = true; video.muted = true;
+				video.srcObject = stream;
+				const sample = (type: string) => new Map([['video', {
+					id: 'video', type, kind: 'video', timestamp: performance.now(), codecId: 'codec',
+					framesEncoded: 14, framesDecoded: 13, targetBitrate: 2_000_000,
+					privateAddress: 'must not appear'
+				}]]);
+				const mock = {
+					getSenders: () => [{ track, getStats: async () => sample('outbound-rtp') }],
+					getReceivers: () => [{ track, getStats: async () => sample('inbound-rtp') }],
+					getStats: async () => new Map([['codec', { mimeType: 'video/H264', sdpFmtpLine: 'profile-level-id=42001f' }]])
+				};
+				self.peers.push(mock as unknown as RTCPeerConnection);
+			});
+			viewers = [publisher];
+		} else {
+			const link = `${SITE}/r/${randomBytes(10).toString('hex')}#${randomBytes(18).toString('base64url')}`;
+			const [source, fast, slow] = await Promise.all([freshPage(), freshPage(), freshPage(true)]);
+			await preflight(fast, slow);
+			publisher = await join(source, 'Publisher', link);
+			viewers = await Promise.all([join(fast, 'Fast viewer', link), join(slow, 'Slow viewer', link)]);
+			start = Date.now();
+			await publisher.getByRole('button', { name: 'share', exact: true }).click();
+		}
+		console.log(JSON.stringify({ mode: probe ? 'capture-probe-fixture' : 'livekit', browser: browser.version(), seconds: SECONDS, workload: STRESS ? 'stress' : 'scroll', shaper: EXTERNAL_SHAPER ? 'external' : 'cdp',
+			slow: { kbps: SLOW_KBPS, delayMs: SLOW_DELAY, lossPercent: SLOW_LOSS } }));
+		// Samples start at the first decoded picture. The raw cumulative counters make it possible to
+		// calculate rates over real elapsed seconds, and expose resets during layer changes/reconnects.
+		await Promise.all(viewers.map(async (viewer, i) => {
+			await viewer.waitForFunction(() => (document.querySelector<HTMLVideoElement>('.tile.screen video')?.videoWidth ?? 0) > 0, undefined, { timeout: 15_000 });
+			console.log(JSON.stringify({ viewer: i, firstPictureObservedAfterMs: Date.now() - start }));
+		}));
+		const base = await sample(publisher, true);
+		assert(base && base.stats.some((stat) => stat.type === 'outbound-rtp'), 'no screen sender stats');
+		if (probe) {
+			assert.deepEqual(base?.capture?.slice(0, 2), [2560, 1440]);
+			assert.equal(base?.stats[0]?.codec, 'video/H264');
+			assert(!JSON.stringify(base).includes('must not appear'));
+			assert(mediaGate(1500, 2500, 2400, 900));
+			assert(!mediaGate(1500, 1200, 1100, 800));
+			assert(!mediaGate(1500, 2500, 2400, 2200));
+			assert(!mediaGate(1500, undefined, 2400, 900));
+		} else {
+			assert(base.stats.some((stat) => stat.type === 'outbound-rtp' && stat.codec === 'video/H264'), 'screen did not negotiate H.264');
+			if (process.env.EXPECT_SIMULCAST === '1') {
+				assert(base.encodings && base.encodings.length === 2, 'expected two screen encodings');
+				assert.deepEqual(base.encodings.map((encoding) => encoding.scaleResolutionDownBy).sort(), [1, 2]);
+			}
+		}
+		const { rows, decoded } = await collect(publisher, viewers, SECONDS, probe ? 'probe' : SLOW_KBPS ? 'shaped' : 'control');
+		assert(await Promise.all(viewers.map(async (v) => (await sample(v, false))?.stats.some((stat) => stat.type === 'inbound-rtp'))).then((all) => all.every(Boolean)),
+			'no screen receiver stats');
+		if (probe) {
+			assert(rows.at(-1)![0]!.produced! > base!.produced! + (SECONDS * 5), 'synthetic screen stalled');
+			const frames = rows.at(-1)![1]?.presentation?.counts['2560x1440'] ?? 0;
+			assert(frames >= 3, 'browser presentation callback not advancing on synthetic stream');
+			console.log(JSON.stringify({ fixturePresentationCallbacks: frames }));
+		} else {
+			console.log(JSON.stringify({ decodedDuringSamples: decoded }));
+			assert(decoded.every((frames) => frames >= 3), 'a viewer froze across the sample window');
+		}
+		const warmup = Math.min(5, Math.floor(SECONDS / 3));
+		if (!probe && SLOW_KBPS) {
+			let shapedError: unknown;
+			try {
+				const first = rows[warmup], last = rows.at(-1)!;
+				if (EXTERNAL_SHAPER) assert(rows.slice(warmup).every(row => row[2]?.path?.protocol === 'udp' && row[2]?.path?.remoteMediaVeth), 'inconclusive: slow viewer selected a non-UDP or wrong remote media path');
+				const high = bitrate(first[0], last[0], 'outbound-rtp', true);
+				const fast = bitrate(first[1], last[1], 'inbound-rtp');
+				const slow = bitrate(first[2], last[2], 'inbound-rtp');
+				const separated = mediaGate(SLOW_KBPS, high, fast, slow);
+				console.log(JSON.stringify({ preflight: 'rtp-observed', targetKbps: SLOW_KBPS, high, fast, slow, separated }));
+				assert(separated, 'inconclusive: RTP high/fast did not exceed the cap or slow was not limited; use external shaping');
+				const { triplets, runs } = viewGate(rows, true, warmup);
+				const concurrent = runs.map(run => {
+					const [a, b] = [triplets[run.from], triplets[run.to]];
+					const rates = [bitrate(a[0], b[0], 'outbound-rtp', true), bitrate(a[1], b[1], 'inbound-rtp'), bitrate(a[2], b[2], 'inbound-rtp')] as const;
+					return { ...run, high: rates[0], fast: rates[1], slow: rates[2], separated: mediaGate(SLOW_KBPS, ...rates) };
+				});
+				console.log(JSON.stringify({ preflight: 'concurrent-rtp-and-resolution', targetKbps: SLOW_KBPS, concurrent }));
+				assert(concurrent.some(run => run.separated), 'inconclusive: bitrate separation did not coincide with the actual layer-delivery windows');
+			} catch (error) {
+				shapedError = error;
+				console.log(JSON.stringify({ phase: 'shaped-inconclusive', reason: String(error) }));
+			}
+			if (RECOVERY_SECONDS) {
+				await clearShape(viewers[1]);
+				console.log(JSON.stringify({ phase: 'recovery-start', at: Date.now() }));
+				const recovery = await collect(publisher, viewers, RECOVERY_SECONDS, 'recovery');
+				viewGate(recovery.rows, false, 0);
+			}
+			if (shapedError) throw shapedError;
+		} else if (!probe && EXPECT_FULL_CONTROL) viewGate(rows, false, warmup);
 	}
 } finally {
+	await Promise.all(slowContexts.map(context => context.close()));
+	await slowBrowser?.close(); // disconnects a connected Playwright browser
 	await browser.close();
 }

@@ -1,0 +1,86 @@
+name: media benchmarks
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    if: github.head_ref == 'codex-benchmark' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm install -g pnpm@12.30.1
+      - run: pnpm -C web install --frozen-lockfile
+      - name: Build production web client
+        run: |
+          cp web/.env.example web/.env
+          sed -i 's|ws://localhost:7880|ws://127.0.0.1:7880|' web/.env
+          pnpm -C web build
+      - name: Local LiveKit
+        run: |
+          curl --fail --location --retry 3 -o "$RUNNER_TEMP/livekit.tar.gz" https://github.com/livekit/livekit/releases/download/v1.14.1/livekit_1.14.1_linux_amd64.tar.gz
+          echo "29343c0fec9fd0ef87e68fd339eb7aae4b8c9c22217db7b5695bb0290f91eb54  $RUNNER_TEMP/livekit.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/livekit.tar.gz" -C "$RUNNER_TEMP" livekit-server
+      - name: Run controlled encrypted media benchmarks
+        env:
+          SITE: http://127.0.0.1:5173
+          SFU: http://127.0.0.1:7880
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/media-results"
+          output="$RUNNER_TEMP/media-results"
+          "$RUNNER_TEMP/livekit-server" --dev --config dev/livekit.yaml --bind 127.0.0.1 > "$output/livekit.log" 2>&1 &
+          livekit=$!
+          (cd web && set -a && . ./.env && set +a && HOST=127.0.0.1 PORT=5173 ORIGIN="$SITE" node build/index.js) > "$output/web.log" 2>&1 &
+          web=$!
+          trap 'kill "$livekit" "$web" 2>/dev/null || true' EXIT
+          for url in "$SFU" "$SITE"; do
+            for retry in $(seq 1 60); do
+              if curl --silent --show-error --max-time 3 "$url" >/dev/null 2>&1; then break; fi
+              sleep 1
+            done
+            curl --silent --show-error --max-time 3 "$url" >/dev/null
+          done
+          google-chrome --version
+          status=0
+          (cd web && COUNT=20 node tests/join-perf.ts) 2> "$output/join.stderr" | tee "$output/join.jsonl" || status=1
+          (cd web && node --test tests/share-gate.test.ts) || status=1
+          (cd web && EXPECT_SIMULCAST=1 EXPECT_FULL_CONTROL=1 SHARE_WORKLOAD=stress SECONDS=24 node tests/share-perf.ts) 2> "$output/share-clean.stderr" | tee "$output/share-clean.jsonl" || status=1
+          if ! command -v socat >/dev/null || ! command -v iptables >/dev/null || ! command -v tc >/dev/null; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq socat iptables iproute2
+          fi
+          OUT="$output/weak-netns" LIVEKIT_BIN="$RUNNER_TEMP/livekit-server" bash web/tests/share-netns.sh || status=1
+          for f in "$output"/weak-netns/*.jsonl; do
+            if [ -f "$f" ]; then
+              echo "== $f =="
+              grep -E '"preflight"|"firstPictureObservedAfterMs"|"decodedDuringSamples"|"mode"' "$f" || true
+            fi
+          done
+          for f in "$output"/*.stderr "$output"/weak-netns/*.stderr; do
+            if [ -s "$f" ]; then echo "== $f =="; tail -100 "$f"; fi
+          done
+          exit "$status"
+      - name: Validate optical analyzer
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/media-results"
+          cd scripts/optical
+          python3 analyze.py --self-test
+          python3 test_clip.py
+          python3 analyze.py synthetic-test.mp4 --source 30,27,610,27 --receiver 30,82,610,82 --csv "$RUNNER_TEMP/media-results/optical-calibration.csv"
+      - name: Retain raw diagnostics even if a benchmark fails
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: media-benchmarks
+          path: ${{ runner.temp }}/media-results/
+          if-no-files-found: warn
+          retention-days: 7
