@@ -42,7 +42,7 @@ test('room service is local, lock recovery works, and host changes avoid duplica
 	const lesson = `w${room}`;
 	const waits = { name: lesson, metadata: '{}', maxParticipants: 3 };
 	const people = new Map([
-		[lesson, [{ identity: 'owner', attributes: { host: 'yes' } }]],
+		[lesson, [{ identity: 'owner', attributes: { host: 'yes' } as Record<string, string> }]],
 		[room, [{ identity: 'owner', attributes: { host: 'yes' } }]],
 		[guarded, [{ identity: 'owner', attributes: { host: 'yes' } }, { identity: 'friend', attributes: {} }, { identity: 'blocked', attributes: {} }, { identity: 'late', attributes: {} }]]
 	]);
@@ -80,6 +80,7 @@ test('room service is local, lock recovery works, and host changes avoid duplica
 					// Whatever isn't said here is taken away.
 					assert.deepEqual([body.permission.canSubscribe, body.permission.canPublish, body.permission.canPublishData], [true, true, true]);
 					permitted.push([body.identity, body.permission.canPublishSources]);
+					Object.assign(people.get(body.room)!.find((p) => p.identity === body.identity)!.attributes, body.attributes);
 					return respond({ identity: body.identity });
 				case 'RemoveParticipant':
 					removed.push(body.identity);
@@ -209,6 +210,38 @@ test('room service is local, lock recovery works, and host changes avoid duplica
 		assert.equal((await host({ show: 'anyone' })).status, 204);
 		assert.equal('show' in JSON.parse(waits.metadata), false);
 		assert.equal((await host({ stop: maya.id }, 'another secret')).status, 403);
+
+		// A co-host lets people in too, and only while they are in the call.
+		const helper = (body: object) => post('/api/host', { again, room: lesson, ...body });
+		assert.equal((await host({ waits: true })).status, 204);
+		assert.equal((await host({ show: 'hosts' })).status, 204);
+		permitted.splice(0);
+		assert.equal((await helper({ queue: true })).status, 403, 'only a guest yet');
+		assert.equal((await helper({ cohost: maya.id, on: true })).status, 403);
+		assert.equal((await host({ cohost: maya.id, on: true })).status, 204);
+		assert.deepEqual(permitted.splice(0), [[maya.id, all]]);
+		waits.maxParticipants = 12;
+		await knock('Eli');
+		const [eli] = await (await helper({ queue: true })).json();
+		assert.equal((await helper({ admit: eli.id })).status, 204);
+		assert.ok(JSON.parse(waits.metadata).admitted.includes(eli.id));
+		await knock('Fay');
+		assert.equal((await helper({ deny: (await queue())[0].id })).status, 204);
+		for (const no of [{ locked: true }, { remove: eli.id }, { waits: false }, { show: 'anyone' }, { cohost: eli.id, on: true }, { stop: 'owner' }])
+			assert.equal((await helper(no)).status, 403, JSON.stringify(no));
+		assert.equal((await helper({ stop: maya.id })).status, 204);
+		assert.deepEqual(permitted.splice(0), [[maya.id, some], [maya.id, all]]);
+		assert.equal((await post('/api/host', { again, room, queue: true })).status, 403, 'in another call');
+		assert.equal((await post('/api/host', { again: 'made up', room: lesson, queue: true })).status, 403);
+		assert.equal((await host({ cohost: maya.id, on: false })).status, 204);
+		assert.deepEqual(permitted.splice(0), [[maya.id, some]]);
+		assert.equal((await helper({ queue: true })).status, 403, 'taken back');
+		assert.equal((await host({ cohost: maya.id, on: true })).status, 204);
+		people.set(lesson, people.get(lesson)!.filter((p) => p.identity !== maya.id));
+		assert.equal((await helper({ queue: true })).status, 403, 'she left');
+		people.get(lesson)!.push({ identity: maya.id, attributes: {} });
+		assert.equal((await helper({ queue: true })).status, 403, 'and came back as a guest');
+		assert.equal((await host({ cohost: 'nobody', on: true })).status, 404);
 
 		assert.deepEqual(await (await fetch(site + '/api/room/' + vanished)).json(), { here: 0, locked: false, full: false });
 		assert.equal((await fetch(site + '/api/room/' + broken)).status, 503);

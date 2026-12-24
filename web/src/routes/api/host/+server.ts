@@ -1,26 +1,36 @@
 import { error, json } from '@sveltejs/kit';
 import { shows, waits } from '#lib/door.ts';
-import { hosts, roomOf, starter } from '#lib/entry.ts';
+import { hosts, leads, roomOf, starter } from '#lib/entry.ts';
 import { guard, inTurn } from '#lib/guard.ts';
-import { callOf, doorOf, permit, rooms } from '#lib/livekit.ts';
+import { callOf, doorOf, identityIn, permit, rooms } from '#lib/livekit.ts';
 import { answer, waiting } from '#lib/queue.ts';
 import type { RequestHandler } from './$types';
 
 /**
  * What only whoever started a call can do: lock it, remove someone, which locks it too, let in
- * those who wait, and say who shows their screen.
+ * those who wait, say who shows their screen, and make someone a co-host. A co-host has no secret,
+ * only `again`, the token they came with. They let people in, and end what someone shows.
  */
 export const POST: RequestHandler = async ({ request }) => {
 	const body = await request.json().catch(() => null);
-	if (typeof body?.host !== 'string') error(400, 'no secret');
-	const room = typeof body.room === 'string' ? body.room : roomOf(body.host);
-	if (!hosts(body.host, room)) error(403, 'not your call');
+	if (typeof body?.host !== 'string' && typeof body?.again !== 'string') error(400, 'no secret');
+	const room = typeof body.room === 'string' ? body.room : roomOf(String(body.host));
+	if (!hosts(body.host, room) && !(await helps(room, body))) error(403, 'not your call');
 	if (body.queue === true) return json(waiting(room), { headers: { 'cache-control': 'no-store' } });
 	if (typeof body.deny === 'string') answer(room, body.deny, 'no');
 	else await inTurn(room, () => (typeof body.admit === 'string' ? admit(room, body.admit) : change(room, body)));
 	void guard(room);
 	return new Response(null, { status: 204 });
 };
+
+/** Whether a co-host asks who is in the call right now, and for something they may do. */
+async function helps(room: string, { again, queue, admit, deny, stop }: Record<string, unknown>) {
+	if (typeof again !== 'string' || (queue !== true && ![admit, deny, stop].some((id) => typeof id === 'string'))) return false;
+	const id = await identityIn(again, room);
+	const here = (id && (await callOf(room))?.people) || [];
+	// Not even they end what the host shows.
+	return here.some((person) => person.identity === id && leads(person)) && !here.some((person) => person.identity === stop && starter(person));
+}
 
 /** Lets in one of those who wait, or `all` of them. */
 async function admit(room: string, who: string) {
@@ -37,14 +47,19 @@ async function admit(room: string, who: string) {
 	for (const id of ids) answer(room, id, 'in');
 }
 
-type Change = { locked?: unknown; remove?: unknown; waits?: unknown; show?: unknown; stop?: unknown };
+type Change = { locked?: unknown; remove?: unknown; waits?: unknown; show?: unknown; stop?: unknown; cohost?: unknown; on?: unknown };
 
-async function change(room: string, { locked, remove, waits: wait, show, stop }: Change) {
+async function change(room: string, { locked, remove, waits: wait, show, stop, cohost, on }: Change) {
 	const door = await doorOf(room);
 	if (!door) error(404, 'no such call');
-	if (typeof stop === 'string') {
-		await permit(room, stop, false);
-		if (shows(door, stop, false)) await permit(room, stop, true);
+	if (typeof stop === 'string' || typeof cohost === 'string') {
+		const person = (await rooms.listParticipants(room)).find(({ identity }) => identity === (stop ?? cohost));
+		if (!person) error(404, 'they left');
+		const id = person.identity;
+		if (typeof stop === 'string') {
+			await permit(room, id, false);
+			if (shows(door, id, leads(person))) await permit(room, id, true);
+		} else await permit(room, id, shows(door, id, on === true || starter(person)), { cohost: on === true ? 'yes' : '' });
 		return;
 	}
 
@@ -71,7 +86,7 @@ async function change(room: string, { locked, remove, waits: wait, show, stop }:
 	if (typeof show === 'string') {
 		const here = await rooms.listParticipants(room);
 		// Someone may be leaving just now.
-		await Promise.all(here.map((person) => permit(room, person.identity, shows(door, person.identity, starter(person))).catch((e) => console.error(e))));
+		await Promise.all(here.map((person) => permit(room, person.identity, shows(door, person.identity, leads(person))).catch((e) => console.error(e))));
 	}
 	// Nobody has to wait any more.
 	if (was.waits && !waits(room, door) && !door.locked) for (const { id } of waiting(room)) answer(room, id, 'in');

@@ -28,6 +28,8 @@ const ALONE = 30_000;
 
 type Person = { identity: string; attributes: Record<string, string> };
 export const starter = (person: Person) => person.attributes.host === 'yes';
+/** The host, or someone they made a co-host, until that one leaves. */
+export const leads = (person: Person) => starter(person) || person.attributes.cohost === 'yes';
 
 /** Who has to go, and whether nobody is left who could ever unlock it. */
 export function due(room: string, door: Door, here: Person[], ms: number) {

@@ -1,11 +1,11 @@
 import { LIVEKIT_API_KEY, LIVEKIT_API_SECRET, LIVEKIT_URL } from '$app/env/private';
 import { error, json } from '@sveltejs/kit';
-import { AccessToken, TokenVerifier } from 'livekit-server-sdk';
+import { AccessToken } from 'livekit-server-sdk';
 import { guard, needed } from '#lib/guard.ts';
 import { readDoor, shows } from '#lib/door.ts';
 import { hosts, refusal } from '#lib/entry.ts';
 import { ROOM } from '#lib/link.ts';
-import { callOf, sources } from '#lib/livekit.ts';
+import { callOf, identityIn, sources } from '#lib/livekit.ts';
 import { hear, knock } from '#lib/queue.ts';
 import type { RequestHandler } from './$types';
 
@@ -66,13 +66,3 @@ export const POST: RequestHandler = async ({ request }) => {
 	});
 	return json({ url: LIVEKIT_URL, token: await token.toJwt() });
 };
-
-/** Who a token was for. It is ours or it isn't, but it may have run out during a long call. */
-async function identityIn(token: string, room: string) {
-	try {
-		const claims = await new TokenVerifier(LIVEKIT_API_KEY, LIVEKIT_API_SECRET).verify(token, '12h');
-		if (claims.video?.room === room) return claims.sub;
-	} catch {
-		// Someone new, then.
-	}
-}
