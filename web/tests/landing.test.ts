@@ -22,15 +22,29 @@ test('desktop landing: menu, the conversation, and palette', async () => {
 		await page.keyboard.press('Tab');
 		assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), 'skip to the page');
 		const menu = page.locator('nav details');
+		for (let i = 0; i < 5; i++) {
+			await menu.locator('summary').click();
+			assert.equal(await menu.getAttribute('open'), '');
+			await page.keyboard.press('Escape');
+			assert.equal(await menu.getAttribute('open'), null);
+			assert.equal(await menu.locator('summary').evaluate((el) => el === document.activeElement), true);
+		}
+		// A native toggle event may not have fired when the next key arrives.
+		assert.equal(await menu.evaluate((details: HTMLDetailsElement) => {
+			const summary = details.querySelector('summary')!;
+			summary.click();
+			summary.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+			return details.open;
+		}), false, 'Escape does not depend on the later toggle event');
 		await menu.locator('summary').click();
-		assert.equal(await menu.getAttribute('open'), '');
-		await page.keyboard.press('Escape');
-		assert.equal(await menu.getAttribute('open'), null);
-		assert.equal(await menu.locator('summary').evaluate((el) => el === document.activeElement), true);
+		await page.locator('.hero h1').click();
+		assert.equal(await menu.getAttribute('open'), null, 'outside click closes the same native menu');
 
 		await page.locator('nav a[href="#meetings"]').click();
 		await page.waitForFunction(() => document.querySelector('nav')?.classList.contains('night'));
 		await page.waitForFunction(() => document.querySelector('nav a[href="#meetings"]')?.getAttribute('aria-current') === 'true');
+		// The menu changes color as the new page reaches it, before smooth anchor scrolling ends.
+		await page.waitForFunction(() => Math.abs(scrollY - document.getElementById('meetings')!.offsetTop) < 3);
 		await page.getByRole('button', { name: 'pause the demo' }).click();
 		await page.getByRole('button', { name: 'two people' }).click();
 		assert.equal(await page.getByRole('button', { name: 'play the demo' }).count(), 1, 'manual shot does not unpause');
@@ -41,6 +55,40 @@ test('desktop landing: menu, the conversation, and palette', async () => {
 		assert.deepEqual(errors, []);
 		await page.close();
 	} finally {
+		await browser.close();
+	}
+});
+
+test('opening recent calls before hydration keeps the menu open', async () => {
+	const browser = await chromium.launch(chrome ? { executablePath: chrome } : { channel: 'chrome' });
+	// Hold the script until after the user has opened the native details element.
+	let release!: () => void;
+	const gate = new Promise<void>((resolve) => (release = resolve));
+	try {
+		const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+		const room = '0123456789abcdef0123';
+		await page.addInitScript((room) => {
+			localStorage.setItem('recent', JSON.stringify([{ room, key: 'A'.repeat(22), who: ['Ben'], when: Date.now() }]));
+		}, room);
+		await page.route('**/*', async (route) => {
+			if (route.request().resourceType() === 'script') await gate;
+			if (new URL(route.request().url()).pathname === `/api/room/${room}`)
+				return route.fulfill({ json: { here: 0, locked: false, full: false } });
+			return route.continue();
+		});
+		await page.goto(SITE, { waitUntil: 'commit' });
+		const menu = page.locator('nav details');
+		await menu.locator('summary').click();
+		assert.equal(await menu.getAttribute('open'), '');
+		assert.equal(await page.locator('.land.js').count(), 0, 'scripts are still gated');
+		release();
+		await page.locator('.land.js').waitFor();
+		await menu.locator('a', { hasText: 'Ben' }).getByText('just now').waitFor();
+		assert.equal(await menu.getAttribute('open'), '', 'hydration leaves the native state alone');
+		await page.getByLabel('forget').click();
+		await menu.locator('a', { hasText: 'Ben' }).waitFor({ state: 'detached' });
+	} finally {
+		release();
 		await browser.close();
 	}
 });

@@ -16,7 +16,6 @@
 	/** Someone who has been here has calls to get back to. Only this browser knows. */
 	let back = $state(false);
 	let done = $state('');
-	let opened = $state(false);
 	let details: HTMLDetailsElement;
 	let summary: HTMLElement;
 
@@ -24,12 +23,13 @@
 		ours = mine();
 		back = !!ours || recent().length > 0;
 		const outside = (e: PointerEvent) => {
-			if (opened && !details.contains(e.target as Node)) opened = false;
+			if (details.open && !details.contains(e.target as Node)) details.open = false;
 		};
 		const escape = (e: KeyboardEvent) => {
-			if (opened && e.key === 'Escape') {
-				opened = false;
-				summary.focus();
+			if (details.open && e.key === 'Escape') {
+				e.preventDefault();
+				details.open = false;
+				summary.focus({ preventScroll: true });
 			}
 		};
 		document.addEventListener('pointerdown', outside);
@@ -50,7 +50,8 @@
 <nav aria-label="main" class={{ night: all.night }} style:--nav-bg="var(--{all.surface})">
 	<a class="name" href="#top">aerogel</a>
 	{#each PARTS as part (part)}<a class="to" data-label={part} href="#{part}" aria-current={all.at === part ? 'true' : undefined}>{part}</a>{/each}
-	<details bind:this={details} bind:open={opened}>
+	<!-- Keep the native open state: it may already be open before hydration, and toggle is asynchronous. -->
+	<details bind:this={details}>
 		<summary bind:this={summary} class="quiet"><Icon svg={chain} /><span>{back ? 'your calls' : 'have a link?'}</span></summary>
 		<div class="calls">
 			<Paste label="paste the link someone sent you" />
