@@ -1,6 +1,6 @@
 import type { AudioCaptureOptions, DisconnectReason, LocalAudioTrack, LocalTrack, LocalVideoTrack, Participant, Room, Track } from 'livekit-client';
 import { SvelteSet } from 'svelte/reactivity';
-import { crowd, readDoor } from './door.ts';
+import { crowd, readDoor, waits } from './door.ts';
 import { forward, SHOWN } from './layout.ts';
 import { visited } from './recent.ts';
 import { COLORS, type Cut, Desk, DRAW, hear, isShape, type Look, type Mark, type Pen, type Point, type Said, type Tool, TOOLS } from './draw.ts';
@@ -105,6 +105,8 @@ const TURN = 3000;
 export type Stage =
 	| { at: 'door'; problem?: string }
 	| { at: 'joining' }
+	/** The host has to let us in. */
+	| { at: 'waiting' }
 	| { at: 'call'; back: boolean }
 	/** `out` if they can't come back. */
 	| { at: 'over'; title: string; detail: string; scene: Scene; out?: boolean };
@@ -112,6 +114,7 @@ export type Stage =
 /** Why the site won't let us in, by the status it answers with. */
 const REFUSED: Record<number, string> = {
 	403: 'you were removed from this call.',
+	410: 'the host said not now.',
 	409: 'this call is full. try again once someone leaves.',
 	423: 'this call is locked. ask whoever started it to unlock it.',
 	429: 'too many tries. wait a minute.'
@@ -211,6 +214,13 @@ export class Call {
 	written = $state(0);
 	/** Nobody new gets in. */
 	shut = $state(false);
+	/** People have to be let in. */
+	waits = $state(false);
+	/** Who waits for that, if we started this call. */
+	waiting = $state.raw<{ id: string; name: string }[]>([]);
+	#knocks = 0;
+	/** Ends our own waiting. */
+	#knocking?: AbortController;
 	/** Someone else has been in this call. */
 	met = $state(false);
 	/** We closed what says that nobody is here. It comes back once someone has been here since. */
@@ -279,6 +289,7 @@ export class Call {
 	) {
 		this.#secret = secretOf(id);
 		this.hosting = !!this.#secret;
+		this.waits = waits(id, readDoor());
 		this.#last = sessionStorage.getItem(this.#seat) ?? undefined;
 		// A copy of this tab gets a copy of this too, and would push us out of the call.
 		sessionStorage.removeItem(this.#seat);
@@ -309,15 +320,44 @@ export class Call {
 		return this.#ask({ remove: person.id }, `couldn't remove ${person.name}`);
 	}
 
+	/** Makes people wait until we let them in, or not. */
+	hold(waits: boolean) {
+		return this.#ask({ waits }, "couldn't change who has to wait");
+	}
+
+	/** Lets in someone who waits, or `all` of them. */
+	async admit(id: string) {
+		await this.#ask({ admit: id }, "couldn't let them in");
+		await this.#queue();
+	}
+
+	async deny(id: string) {
+		await this.#ask({ deny: id }, "couldn't say no");
+		await this.#queue();
+	}
+
+	async #queue() {
+		const response = await this.#host({ queue: true }).catch(console.error);
+		if (response?.ok) this.waiting = await response.json();
+	}
+
+	#host(what: object) {
+		return fetch('/api/host', {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ host: this.#secret, room: this.id, ...what }),
+			keepalive: true
+		});
+	}
+
 	async #ask(what: object, failed: string) {
 		this.failed = undefined;
 		try {
-			const response = await fetch('/api/host', {
-				method: 'POST',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ host: this.#secret, ...what }),
-				keepalive: true
-			});
+			const response = await this.#host(what);
+			if (response.status === 409) {
+				this.failed = "there isn't room for them.";
+				return;
+			}
 			if (!response.ok) throw new Error(`host: ${response.status}`);
 		} catch (e) {
 			console.error(e);
@@ -338,7 +378,9 @@ export class Call {
 			const response = await fetch(`/api/room/${this.id}`);
 			const found = response.ok ? await response.json() : undefined;
 			const out = found?.locked && !this.hosting && !this.#last;
-			this.crowd = found && !out ? crowd(found) : '';
+			if (found) this.waits = !!found.waits;
+			// Whoever waits doesn't get to know who is there.
+			this.crowd = found && !out && !this.waits ? crowd(found) : '';
 			// What kept us out may be over.
 			const over = [found?.locked === false && REFUSED[423], found?.full === false && REFUSED[409]];
 			if (this.stage.at === 'door' && this.stage.problem && over.includes(this.stage.problem)) this.stage = { at: 'door' };
@@ -782,8 +824,9 @@ export class Call {
 		} catch (e) {
 			console.error(e);
 			this.#room?.disconnect();
+			const stopped = e instanceof DOMException && e.name === 'AbortError';
 			const problem = e instanceof Refused ? e.message : "couldn't get in. try again in a moment.";
-			this.stage = { at: 'door', problem };
+			this.stage = { at: 'door', problem: stopped ? undefined : problem };
 			return;
 		}
 		// The prompt may still be waiting for an answer.
@@ -806,17 +849,48 @@ export class Call {
 		}
 	}
 
+	/** Gets our way in, however long the host takes to let us. */
+	async #pass(name: string) {
+		const { signal } = (this.#knocking = new AbortController());
+		let ticket: string | undefined;
+		for (;;) {
+			const response = await fetch('/api/token', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ room: this.id, name, again: this.#last, host: this.#secret, wait: true, ticket }),
+				signal
+			}).catch(async (e) => {
+				// The line may be cut while we hang on. We keep our place for a while.
+				if (!ticket || signal.aborted) throw e;
+				console.error(e);
+			});
+			const refused = REFUSED[response?.status ?? 0];
+			if (refused) throw new Refused(refused);
+			if (response?.status === 202) {
+				const first = !ticket;
+				({ ticket } = await response.json());
+				this.stage = { at: 'waiting' };
+				if (first) continue;
+			} else if (response?.ok) return response.json();
+			else if (!ticket) throw new Error(`token: ${response?.status}`);
+			// However quickly the server answers.
+			await new Promise((later) => setTimeout(later, 1000));
+			signal.throwIfAborted();
+		}
+	}
+
+	stopWaiting() {
+		this.#knocking?.abort();
+	}
+
 	async #connect(name: string) {
 		await loaded;
-		const response = await fetch('/api/token', {
-			method: 'POST',
-			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({ room: this.id, name, again: this.#last, host: this.#secret })
-		});
-		const refused = REFUSED[response.status];
-		if (refused) throw new Refused(refused);
-		if (!response.ok) throw new Error(`token: ${response.status}`);
-		const { url, token } = await response.json();
+		const { url, token } = await this.#pass(name);
+		if (this.stage.at === 'waiting') {
+			// They may be looking at something else by now.
+			new Audio(joined).play().catch(console.error);
+			this.stage = { at: 'joining' };
+		}
 		this.#last = token;
 
 		const keyProvider = new kit.ExternalE2EEKeyProvider();
@@ -961,7 +1035,13 @@ export class Call {
 	}
 
 	#rules(room: Room) {
-		this.shut = readDoor(room.metadata).locked;
+		const door = readDoor(room.metadata);
+		this.shut = door.locked;
+		this.waits = waits(this.id, door);
+		if (!this.hosting || (door.knocks === this.#knocks && this.waits)) return;
+		this.#knocks = door.knocks;
+		if (this.waits) this.#queue();
+		else this.waiting = [];
 	}
 
 	/**

@@ -729,6 +729,52 @@ test('whoever starts a call in the browser can lock it and remove people', async
 	await Promise.all([ana, ben, eve].map((page) => page.context().close()));
 });
 
+test('people wait at the door until the host lets them in', async () => {
+	const secret = randomBytes(16).toString('hex');
+	const room = `w${createHash('sha256').update(secret).digest('hex').slice(0, 20)}`;
+	const shot = (page: Page, name: string) => process.env.SHOTS && page.screenshot({ path: `${process.env.SHOTS}/${name}.png` });
+	const ask = async (name: string) => {
+		const page = await open(link(room));
+		await page.fill('#name', name);
+		await page.locator('button', { hasText: 'ask to join' }).click();
+		await page.locator('h1', { hasText: 'waiting to be let in' }).waitFor();
+		return page;
+	};
+	// Before the host is there.
+	const ben = await ask('Ben');
+	const ana = await open(link(room));
+	await ana.evaluate((kept) => localStorage.setItem('hosted', JSON.stringify([kept])), [room, secret]);
+	await ana.reload();
+	await ana.fill('#name', 'Ana');
+	await ana.keyboard.press('Enter');
+	await ana.locator('.note', { hasText: 'Ben is waiting' }).waitFor();
+	await shot(ben, 'waiting');
+	const eve = await ask('Eve');
+	await ana.locator('.note', { hasText: '2 people are waiting' }).waitFor();
+	await click(ana, 'invite');
+	await shot(ana, 'waiting-host');
+	await ana.getByLabel("don't let Eve in").click();
+	await eve.locator('.problem', { hasText: 'the host said not now' }).waitFor();
+	await ana.getByLabel('let Ben in', { exact: true }).click();
+	await ben.locator('.bar').waitFor();
+	await ana.locator('button.name', { hasText: 'Ben' }).waitFor();
+	await ana.locator('.who').waitFor({ state: 'detached' });
+
+	// They come back without asking, and others needn't ask once the host says so.
+	await ben.reload();
+	await ben.locator('.mic', { hasText: 'mute' }).waitFor();
+	await ben.locator('button', { hasText: 'ask to join' }).click();
+	await ben.locator('.bar').waitFor();
+	const dan = await ask('Dan');
+	await click(dan, 'stop waiting');
+	await dan.locator('h1', { hasText: 'join the call' }).waitFor();
+	await dan.keyboard.press('Enter');
+	await dan.locator('h1', { hasText: 'waiting to be let in' }).waitFor();
+	await ana.getByLabel('people wait until you let them in').uncheck();
+	await dan.locator('.bar').waitFor();
+	await Promise.all([ana, ben, eve, dan].map((page) => page.context().close()));
+});
+
 test('whoever starts a call takes its lock with them', async () => {
 	const secret = randomBytes(16).toString('hex');
 	const url = link(createHash('sha256').update(secret).digest('hex').slice(0, 20));

@@ -54,6 +54,10 @@
 		};
 	});
 
+	const waiting = $derived(call?.stage.at === 'waiting');
+	/** Whether we have to be let in. */
+	const asks = $derived(call?.waits && !call.hosting);
+
 	const inCall = $derived(call?.stage.at === 'call');
 	$effect(() => {
 		if (!inCall) return;
@@ -115,6 +119,8 @@
 				? call.sharePaused
 					? 'paused. they still see the last picture'
 					: "you're sharing"
+				: call?.waiting.length
+					? `${call.waiting.length === 1 ? `${call.waiting[0].name} is` : `${call.waiting.length} people are`} waiting`
 				: call?.weak
 					? 'your connection is weak'
 					: call?.sharer
@@ -125,7 +131,7 @@
 	);
 
 	/** Whether that is to be seen elsewhere too. */
-	const shown = $derived(!call?.failed && !call?.mismatch && !call?.sharing && !call?.weak && !!(call?.sharer || call?.shut));
+	const shown = $derived(!call?.failed && !call?.mismatch && !call?.sharing && !call?.waiting.length && !call?.weak && !!(call?.sharer || call?.shut));
 
 	const onMac = navigator.platform.startsWith('Mac') && navigator.maxTouchPoints === 0;
 	const inApp = $derived(`aerogel://${location.host}/r/${params.room}${hash}`);
@@ -359,7 +365,7 @@
 	<main class="door">
 		<header><Brand /></header>
 		<div class="title">
-			<h1>{call.hosting ? 'start a call' : 'join the call'}</h1>
+			<h1>{waiting ? 'waiting to be let in' : call.hosting ? 'start a call' : 'join the call'}</h1>
 			<p class="quiet" role="status">{#if call.crowd}<span>{call.crowd}</span>{/if}</p>
 		</div>
 		<div class="mirror">
@@ -375,17 +381,26 @@
 		<div class="switches">{@render switches(call)}</div>
 		<Check {call} />
 		{#if call.failed ?? call.missing}<p class="quiet" role="status">{call.failed ?? call.missing}</p>{/if}
+		{#if waiting}
+			<div class="waiting">
+				<p role="status">the host can see your name. nobody can see or hear you yet.</p>
+				<p class="quiet">keep this page open. there's a sound when you're in.</p>
+				<!-- The button that had the focus is gone. -->
+				<button {@attach focus} onclick={() => call.stopWaiting()}>stop waiting</button>
+			</div>
+		{:else}
 		<form onsubmit={join}>
 			<label for="name">your name</label>
 			<div class="row">
 				<input id="name" {@attach focusName} bind:value={name} required maxlength="40" pattern=".*\S.*" autocomplete="name" />
 				<button class="main" disabled={call.stage.at === 'joining'}>
-					<span class="longest" data-longest="joining">{call.stage.at === 'joining' ? 'joining' : 'join'}</span>
+					<span class="longest" data-longest={asks ? 'ask to join' : 'joining'}>{call.stage.at === 'joining' ? 'joining' : asks ? 'ask to join' : 'join'}</span>
 				</button>
 			</div>
 			<!-- Always there, so that nothing moves when it has something to say. -->
 			<p class="problem" role="alert">{call.stage.at === 'door' ? call.stage.problem : ''}</p>
 		</form>
+		{/if}
 		{#if onMac}<p class="quiet">have the app? <a href={inApp}>open it in aerogel</a></p>{/if}
 	</main>
 {/if}
@@ -458,6 +473,18 @@
 		display: grid;
 		gap: 5px;
 		margin-top: 8px;
+	}
+
+	.waiting {
+		display: grid;
+		justify-items: start;
+		gap: 5px;
+		margin-top: 8px;
+
+		& button {
+			margin-top: 8px;
+			border: 1px solid rgb(from var(--ink) r g b / 0.4);
+		}
 	}
 
 	label,
