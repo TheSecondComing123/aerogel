@@ -20,7 +20,7 @@ type Probe = Window & {
 	share: { track: MediaStreamTrack; frames: number; timer: number };
 };
 
-function install(stress = false) {
+function install(workload: 'scroll' | 'mixed' | 'stress' = 'scroll') {
 	const self = window as unknown as Probe;
 	self.peers = [];
 	self.presentations = new WeakMap();
@@ -42,7 +42,7 @@ function install(stress = false) {
 		self.share = state;
 		// Deliberately high-motion synthetic patch, to test congestion rather than compressibility.
 		// Scroll-only real-world text may use << 1Mbps and cannot prove a 1.5Mbps cap.
-		const noise = Object.assign(document.createElement('canvas'), { width: 640, height: 360 });
+		const noise = Object.assign(document.createElement('canvas'), { width: workload === 'mixed' ? 320 : 640, height: workload === 'mixed' ? 180 : 360 });
 		const nc = noise.getContext('2d')!;
 		const pixels = nc.createImageData(noise.width, noise.height);
 		let seed = 0x51ec7;
@@ -57,15 +57,19 @@ function install(stress = false) {
 				paint.fillText(`${String(line).padStart(5, '0')}    function draw(frame) { return frame * 17 + 42; }    // screen sharing benchmark`, 40, row * 30 - y % 30);
 			}
 			paint.fillRect(40 + (state.frames * 20) % 2300, 1300, 90, 40);
-			if (stress) {
-				for (let i = 0; i < pixels.data.length; i += 4) {
-					seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
-					pixels.data[i] = seed & 255; pixels.data[i + 1] = seed >>> 8 & 255;
-					pixels.data[i + 2] = seed >>> 16 & 255; pixels.data[i + 3] = 255;
+			if (workload !== 'scroll') {
+				// Mixed: a quarter-screen texture updated at 5 fps, while text keeps scrolling at 15 fps.
+				if (workload === 'stress' || state.frames % 3 === 0) {
+					for (let i = 0; i < pixels.data.length; i += 4) {
+						seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
+						pixels.data[i] = seed & 255; pixels.data[i + 1] = seed >>> 8 & 255;
+						pixels.data[i + 2] = seed >>> 16 & 255; pixels.data[i + 3] = 255;
+					}
+					nc.putImageData(pixels, 0, 0);
 				}
-				nc.putImageData(pixels, 0, 0);
 				paint.imageSmoothingEnabled = false;
-				paint.drawImage(noise, 0, 720, 2560, 720);
+				if (workload === 'mixed') paint.drawImage(noise, 0, 720, 1280, 720);
+				else paint.drawImage(noise, 0, 720, 2560, 720);
 			}
 			track.requestFrame();
 			state.frames++;
@@ -150,13 +154,15 @@ const SLOW_LOSS = Number(process.env.SLOW_LOSS ?? 0);
 const SECONDS = Number(process.env.SECONDS ?? 20);
 const RECOVERY_SECONDS = Number(process.env.RECOVERY_SECONDS ?? 0);
 const EXPECT_FULL_CONTROL = process.env.EXPECT_FULL_CONTROL === '1';
-const STRESS = process.env.SHARE_WORKLOAD === 'stress';
+const WORKLOAD = (process.env.SHARE_WORKLOAD ?? 'scroll') as 'scroll' | 'mixed' | 'stress';
+const JOIN_TIMEOUT = Number(process.env.JOIN_TIMEOUT_MS ?? (SLOW_KBPS ? 90_000 : 30_000));
+assert(Number.isInteger(JOIN_TIMEOUT) && JOIN_TIMEOUT >= 15_000 && JOIN_TIMEOUT <= 180_000);
 const BENCHMARK_NETWORK = process.env.BENCHMARK_NETWORK === '1';
 const EXTERNAL_SHAPER = process.env.EXTERNAL_SHAPER === '1';
 const SLOW_CDP = process.env.SLOW_CDP;
 assert(!EXTERNAL_SHAPER || (BENCHMARK_NETWORK && SLOW_CDP), 'external shaper requires the isolated test network');
 assert(!RECOVERY_SECONDS || !EXTERNAL_SHAPER || process.env.RECOVERY_HOOK, 'external recovery needs a local recovery hook');
-assert(!process.env.SHARE_WORKLOAD || ['scroll', 'stress'].includes(process.env.SHARE_WORKLOAD));
+assert(['scroll', 'mixed', 'stress'].includes(WORKLOAD));
 assert(Number.isInteger(RECOVERY_SECONDS) && (RECOVERY_SECONDS === 0 || RECOVERY_SECONDS >= 6));
 assert(!RECOVERY_SECONDS || SLOW_KBPS > 0, 'recovery needs a nonzero shaping cap');
 assert(!EXPECT_FULL_CONTROL || (!SLOW_KBPS && !SLOW_DELAY && !SLOW_LOSS), 'full control must be unshaped');
@@ -216,7 +222,7 @@ async function freshPage(slow = false) {
 	const page = await context.newPage();
 	// Set network conditions on this target before navigation or creating a peer.
 	if (slow && !EXTERNAL_SHAPER && (SLOW_KBPS || SLOW_DELAY || SLOW_LOSS)) await shape(page, true);
-	await page.addInitScript(install, STRESS);
+	await page.addInitScript(install, WORKLOAD);
 	return page;
 }
 
@@ -262,17 +268,46 @@ async function preflight(fast: Page, slow: Page, active = true) {
 	}
 }
 
-async function join(page: Page, name: string, link: string) {
-	await page.goto(link);
-	// Isolate the share: switch both devices off before joining rather than briefly publishing them.
-	for (const [on, off] of [['mute', 'unmute'], ['stop camera', 'start camera']]) {
-		await page.getByRole('button', { name: on, exact: true }).click();
-		await page.getByRole('button', { name: off, exact: true }).waitFor();
+async function join(page: Page, name: string, link: string, phase = 'initial') {
+	// Only synthetic benchmark rooms are loaded. Don't dump URL fragments or tokens.
+	const started = Date.now(), events: { type: string; text: string }[] = [];
+	const record = (type: string, text: string) => {
+		if (events.length < 20) events.push({ type, text: text.replace(/https?:\/\/[^\s]+/g, '[url]').slice(0, 200) });
+	};
+	const browserError = (error: Error) => record('pageerror', error.message);
+	const requestFailed = (request: import('playwright-core').Request) => record('requestfailed', `${request.resourceType()}: ${request.failure()?.errorText}`);
+	const consoleError = (message: import('playwright-core').ConsoleMessage) => { if (message.type() === 'error') record('console', message.text()); };
+	page.on('pageerror', browserError).on('requestfailed', requestFailed).on('console', consoleError);
+	let step = 'navigation';
+	try {
+		await page.goto(link, { waitUntil: 'domcontentloaded', timeout: JOIN_TIMEOUT });
+		// Isolate the share: switch both devices off before joining rather than briefly publishing them.
+		for (const [on, off] of [['mute', 'unmute'], ['stop camera', 'start camera']]) {
+			step = on;
+			await page.getByRole('button', { name: on, exact: true }).click({ timeout: JOIN_TIMEOUT });
+			await page.getByRole('button', { name: off, exact: true }).waitFor({ timeout: JOIN_TIMEOUT });
+		}
+		step = 'join';
+		await page.fill('#name', name, { timeout: JOIN_TIMEOUT });
+		await page.keyboard.press('Enter');
+		await page.locator('.bar').waitFor({ timeout: JOIN_TIMEOUT });
+		console.log(JSON.stringify({ phase, role: name, joinedAfterMs: Date.now() - started }));
+		return page;
+	} catch (error) {
+		const snapshot = await Promise.race([page.evaluate(() => {
+			const resources = performance.getEntriesByType('resource') as PerformanceResourceTiming[];
+			const timing = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
+			return { ready: document.readyState, secure: isSecureContext, mediaDevices: !!navigator.mediaDevices,
+				nameInput: !!document.querySelector('#name'), buttons: [...document.querySelectorAll('button')].slice(0, 20).map(b => ({ text: b.innerText.trim().slice(0, 80), disabled: b.disabled })),
+				body: document.body?.innerText.slice(0, 400), resources: resources.length,
+				resourceBytes: resources.reduce((n, r) => n + r.transferSize, 0), scriptResources: resources.filter(r => r.initiatorType === 'script').length,
+				navigationMs: timing?.domContentLoadedEventEnd };
+		}).catch(() => null), new Promise<null>(resolve => setTimeout(() => resolve(null), 3000))]);
+		console.log(JSON.stringify({ phase, role: name, joinFailedAt: step, elapsedMs: Date.now() - started, snapshot, events }));
+		throw error;
+	} finally {
+		page.off('pageerror', browserError).off('requestfailed', requestFailed).off('console', consoleError);
 	}
-	await page.fill('#name', name);
-	await page.keyboard.press('Enter');
-	await page.locator('.bar').waitFor();
-	return page;
 }
 
 type Snapshot = Awaited<ReturnType<typeof sample>>;
@@ -340,7 +375,7 @@ try {
 			publisher = await browser.newPage();
 			await publisher.route('**/*', (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }));
 			await publisher.goto(SITE);
-			await publisher.evaluate(install, STRESS);
+			await publisher.evaluate(install, WORKLOAD);
 			start = Date.now();
 			await publisher.evaluate(async () => {
 				const self = window as unknown as Probe;
@@ -368,18 +403,40 @@ try {
 			const [source, fast, slow] = await Promise.all([freshPage(), freshPage(), freshPage(true)]);
 			await preflight(fast, slow);
 			publisher = await join(source, 'Publisher', link);
-			viewers = await Promise.all([join(fast, 'Fast viewer', link), join(slow, 'Slow viewer', link)]);
+			const joined = await Promise.allSettled([join(fast, 'Fast viewer', link), join(slow, 'Slow viewer', link)]);
+			const failed = joined.find(result => result.status === 'rejected');
+			if (failed) {
+				if (SLOW_KBPS && RECOVERY_SECONDS && joined[1].status === 'rejected') {
+					// They never joined under the cap. This is a diagnostic retry, not media recovery.
+					await clearShape(slow);
+					try { await join(slow, 'Slow viewer', link, 'uncapped-join-diagnostic'); }
+					catch { /* The diagnostic logged its own failure. */ }
+				}
+				throw failed.reason;
+			}
+			viewers = [fast, slow];
 			start = Date.now();
 			await publisher.getByRole('button', { name: 'share', exact: true }).click();
 		}
-		console.log(JSON.stringify({ mode: probe ? 'capture-probe-fixture' : 'livekit', browser: browser.version(), seconds: SECONDS, workload: STRESS ? 'stress' : 'scroll', shaper: EXTERNAL_SHAPER ? 'external' : 'cdp',
+		console.log(JSON.stringify({ mode: probe ? 'capture-probe-fixture' : 'livekit', browser: browser.version(), seconds: SECONDS, workload: WORKLOAD, shaper: EXTERNAL_SHAPER ? 'external' : 'cdp',
 			slow: { kbps: SLOW_KBPS, delayMs: SLOW_DELAY, lossPercent: SLOW_LOSS } }));
 		// Samples start at the first decoded picture. The raw cumulative counters make it possible to
 		// calculate rates over real elapsed seconds, and expose resets during layer changes/reconnects.
-		await Promise.all(viewers.map(async (viewer, i) => {
+		const pictures = await Promise.allSettled(viewers.map(async (viewer, i) => {
 			await viewer.waitForFunction(() => (document.querySelector<HTMLVideoElement>('.tile.screen video')?.videoWidth ?? 0) > 0, undefined, { timeout: 15_000 });
 			console.log(JSON.stringify({ viewer: i, firstPictureObservedAfterMs: Date.now() - start }));
 		}));
+		const missing = pictures.find(result => result.status === 'rejected');
+		if (missing) {
+			console.log(JSON.stringify({ firstPictureFailed: pictures.map(result => result.status) }));
+			if (!probe && SLOW_KBPS && RECOVERY_SECONDS) {
+				await clearShape(viewers[1]);
+				console.log(JSON.stringify({ phase: 'recovery-no-first-picture', at: Date.now() }));
+				const recovery = await collect(publisher, viewers, RECOVERY_SECONDS, 'recovery');
+				viewGate(recovery.rows, false, 0);
+			}
+			throw missing.reason;
+		}
 		const base = await sample(publisher, true);
 		assert(base && base.stats.some((stat) => stat.type === 'outbound-rtp'), 'no screen sender stats');
 		if (probe) {

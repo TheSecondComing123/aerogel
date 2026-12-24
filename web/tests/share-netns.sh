@@ -63,34 +63,46 @@ PIDS+=("$!")
 { printf 'port: 7890\n'; sed 's/node_ip: 127\.0\.0\.1/node_ip: 198.18.0.1\n  tcp_port: 7891\n  udp_port: 7892\n  use_external_ip: false/' ../dev/livekit.yaml; } >"$TMP/livekit.yaml"
 "$LIVEKIT_BIN" --dev --config "$TMP/livekit.yaml" --bind 198.18.0.1 --node-ip 198.18.0.1 >"$OUT/livekit.log" 2>&1 &
 PIDS+=("$!")
-LIVEKIT_URL=ws://198.18.0.1:7890 LIVEKIT_API_KEY=devkey LIVEKIT_API_SECRET=secret \
-  pnpm dev --host 198.18.0.1 --port 5190 --strictPort >"$OUT/web.log" 2>&1 &
+# No unbundled Vite dev modules on a 1.2 Mbps cold join. Build and run the production adapter,
+# with the same isolated endpoint at build and runtime. Keep the listener on the private media veth.
+export LIVEKIT_URL=ws://198.18.0.1:7890 LIVEKIT_API_KEY=devkey LIVEKIT_API_SECRET=secret
+pnpm build >"$OUT/web-build.log" 2>&1
+HOST=198.18.0.1 PORT=5190 ORIGIN="$SITE" node build/index.js >"$OUT/web.log" 2>&1 &
 PIDS+=("$!")
 for url in "$SLOW_CDP/json/version" "http://198.18.0.1:7890" "$SITE"; do
   for i in $(seq 1 45); do if curl -s --max-time 2 "$url" >/dev/null; then break; fi; sleep 1; done
   curl -sS --max-time 3 "$url" >/dev/null
 done
-# The harness closes its contexts after each run. Restart the debugger if needed.
-# Baseline and weak run use identical synthetic stress content and controller/receiver placement.
-export SHARE_WORKLOAD=${SHARE_WORKLOAD:-stress}
+# Every workload has its own matched clean/shaped/recovered run and evidence files.
+# A failed stress run is still a real result; continue to the other workloads and return failure at the end.
 export EXPECT_SIMULCAST=1
 status=0
-EXPECT_FULL_CONTROL=1 SECONDS=${CONTROL_SECONDS:-24} node tests/share-perf.ts >"$OUT/control.jsonl" 2>"$OUT/control.stderr" || status=1
-# Reconnect to a fresh external browser if this CDP implementation closed it.
-if ! curl -fsS --max-time 2 "$SLOW_CDP/json/version" >/dev/null; then
-  start_slow shaped
-  for i in $(seq 1 30); do if curl -fsS --max-time 2 "$SLOW_CDP/json/version" >/dev/null 2>&1; then break; fi; sleep 1; done
-  curl -fsS --max-time 2 "$SLOW_CDP/json/version" >/dev/null
-fi
 CAP=${CAP_KBPS:-1200}; DELAY=${DELAY_MS:-60}; LOSS=${LOSS_PERCENT:-1}
 [[ "$CAP" =~ ^[0-9]+$ && "$DELAY" =~ ^[0-9]+$ && "$LOSS" =~ ^[0-9]+$ ]]
-sudo -n tc qdisc replace dev "$MH" root netem rate "${CAP}kbit" delay "${DELAY}ms" loss "${LOSS}%" limit 50
+ensure_slow() {
+  if ! curl -fsS --max-time 2 "$SLOW_CDP/json/version" >/dev/null; then
+    start_slow "$1"
+    for i in $(seq 1 30); do if curl -fsS --max-time 2 "$SLOW_CDP/json/version" >/dev/null 2>&1; then break; fi; sleep 1; done
+    curl -fsS --max-time 2 "$SLOW_CDP/json/version" >/dev/null
+  fi
+}
 { ip -o addr show dev "$MH"; ip -o addr show dev "$CH"; sudo -n ip netns exec "$NS" ip -o addr; sudo -n ip netns exec "$NS" iptables -S; } >"$OUT/network-isolation.log"
-sudo -n tc -s qdisc show dev "$MH" >"$OUT/tc-before.log"
 printf '#!/bin/bash\nset -e\nsudo -n tc -s qdisc show dev %q\nsudo -n tc qdisc del dev %q root\nsudo -n tc -s qdisc show dev %q\n' "$MH" "$MH" "$MH" >"$TMP/recover"
 chmod +x "$TMP/recover"
-EXTERNAL_SHAPER=1 RECOVERY_HOOK="$TMP/recover" SLOW_KBPS="$CAP" SLOW_DELAY="$DELAY" SLOW_LOSS="$LOSS" \
- SECONDS=${SHAPED_SECONDS:-30} RECOVERY_SECONDS=${RECOVERY_SECONDS:-24} node tests/share-perf.ts >"$OUT/shaped.jsonl" 2>"$OUT/shaped.stderr" || status=1
-sudo -n tc -s qdisc show dev "$MH" >"$OUT/tc-after.log"
+for workload in ${SHARE_WORKLOADS:-scroll mixed stress}; do
+  case "$workload" in scroll|mixed|stress) ;; *) echo "unknown workload $workload" >&2; exit 1;; esac
+  ensure_slow "control-$workload"
+  SHARE_WORKLOAD="$workload" EXPECT_FULL_CONTROL=1 SECONDS=${CONTROL_SECONDS:-24} \
+    node tests/share-perf.ts >"$OUT/control-$workload.jsonl" 2>"$OUT/control-$workload.stderr" || status=1
+  ensure_slow "shaped-$workload"
+  sudo -n tc qdisc replace dev "$MH" root netem rate "${CAP}kbit" delay "${DELAY}ms" loss "${LOSS}%" limit 50
+  sudo -n tc -s qdisc show dev "$MH" >"$OUT/tc-before-$workload.log"
+  SHARE_WORKLOAD="$workload" EXTERNAL_SHAPER=1 RECOVERY_HOOK="$TMP/recover" SLOW_KBPS="$CAP" SLOW_DELAY="$DELAY" SLOW_LOSS="$LOSS" \
+    SECONDS=${SHAPED_SECONDS:-30} RECOVERY_SECONDS=${RECOVERY_SECONDS:-24} \
+    node tests/share-perf.ts >"$OUT/shaped-$workload.jsonl" 2>"$OUT/shaped-$workload.stderr" || status=1
+  sudo -n tc -s qdisc show dev "$MH" >"$OUT/tc-after-$workload.log"
+  # If first picture/join failed before recovery, remove this workload's temporary cap before control.
+  if sudo -n tc qdisc show dev "$MH" | grep -q '^qdisc netem '; then sudo -n tc qdisc del dev "$MH" root; fi
+done
 printf 'Raw benchmark logs: %s\n' "$OUT"
 exit "$status"
