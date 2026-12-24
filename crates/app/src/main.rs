@@ -42,6 +42,7 @@ mod notes;
 mod picker;
 mod recent;
 mod settings;
+mod sharing;
 mod sign;
 mod space;
 mod strip;
@@ -84,6 +85,8 @@ mod icon {
     pub const MORE: &[u8] = include_bytes!("../icons/dots-three-bold.svg");
     pub const CHAT: &[u8] = include_bytes!("../icons/chat-duotone.svg");
     pub const SHARE: &[u8] = include_bytes!("../icons/monitor-arrow-up-duotone.svg");
+    pub const SPEAKER: &[u8] = include_bytes!("../icons/speaker-high-duotone.svg");
+    pub const SPEAKER_OFF: &[u8] = include_bytes!("../icons/speaker-slash-duotone.svg");
     pub const PAUSE: &[u8] = include_bytes!("../icons/pause-duotone.svg");
     pub const PLAY: &[u8] = include_bytes!("../icons/play-duotone.svg");
     pub const PEN: &[u8] = include_bytes!("../icons/pencil-simple-duotone.svg");
@@ -239,6 +242,11 @@ struct Stage {
     sharing: bool,
     /// Others keep the last picture of it.
     paused: bool,
+    /// Others hear it.
+    share_heard: bool,
+    /// What to share is being asked, and whether with its sound.
+    asking_share: bool,
+    share_loud: bool,
     /// Our own tile.
     me: Tile,
     /// The tiles as last drawn.
@@ -510,6 +518,9 @@ impl Stage {
             shares: Vec::new(),
             sharing: false,
             paused: false,
+            share_heard: false,
+            asking_share: false,
+            share_loud: false,
             me: Tile {
                 name: "you".into(),
                 ..Default::default()
@@ -844,6 +855,7 @@ impl Stage {
                     }
                     false => {
                         self.paused = false;
+                        self.share_heard = false;
                         self.strip_closed = false;
                         self.wipe(cx);
                     }
@@ -865,6 +877,7 @@ impl Stage {
                     self.queue.clear();
                 }
             }
+            call::Event::ShareSound(on) => self.share_heard = on,
             call::Event::Show(who) => self.show = who,
             call::Event::Queue(queue) => {
                 let new = queue.iter().any(|(id, _)| !self.queue.iter().any(|(known, _)| known == id));
@@ -991,6 +1004,8 @@ impl Stage {
         self.shares.clear();
         self.sharing = false;
         self.paused = false;
+        self.share_heard = false;
+        self.asking_share = false;
         self.drawn.clear();
         self.leaving.clear();
         self.grab = None;
@@ -1171,6 +1186,7 @@ impl Stage {
             || self.held_open
             || self.picker.is_some()
             || self.inviting
+            || self.asking_share
             || self.reacting
             || self.me.hand.is_some()
             || self.asked.is_some()
@@ -1413,9 +1429,11 @@ impl Render for Stage {
             .justify_center()
             .text_color(theme.quiet)
             .relative()
-            .child(self.heading())
-            .when(self.sharing, |header| header.child(self.pause_button(cx).ml(px(8.))).child(self.change_button(cx)))
-            .children(self.aside_word(cx))
+            // As wide as what is across from it, which keeps the rest in the middle.
+            .child(div().flex_1().min_w_0().child(div().pl(px(80.)).children(self.aside_word(cx))))
+            .child(self.heading(window))
+            .when(self.sharing, |header| header.child(self.pause_button(cx).ml(px(8.))).child(self.sound_button(cx)).child(self.change_button(cx)))
+            .child(div().flex_1())
             .children(self.ways_out(cx));
         let root = div()
             .size_full()
@@ -1798,8 +1816,12 @@ impl Stage {
     }
 
     /// The word in the middle of the header.
-    fn heading(&self) -> Div {
+    fn heading(&self, window: &Window) -> Div {
         let theme = &self.theme;
+        // The bar says so too, if there is no room.
+        if self.sharing && window.viewport_size().width < px(860.) {
+            return div();
+        }
         if self.sharing {
             return div()
                 .flex()
@@ -1808,7 +1830,7 @@ impl Stage {
                 .text_color(theme.ink)
                 .font_weight(FontWeight(600.))
                 .child(icon(icon::SHARE, theme.text + 3., theme.leave))
-                .child(if self.paused { "paused. they still see the last picture" } else { "you're sharing your screen" });
+                .child(if self.paused { "paused" } else { "you're sharing" });
         }
         if self.shut {
             return div().child("this call is locked");
@@ -1834,18 +1856,21 @@ impl Stage {
     fn share_button(&self, bar: Option<&Window>, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (word, look) = match self.sharing {
             true => ("stop sharing", Look::Off),
+            false if self.asking_share => ("share", Look::Open),
             false => ("share", Look::Plain),
         };
         let button = match bar {
             Some(window) => self.short("share", icon::SHARE, word, look, window),
             None => self.button("share", icon::SHARE, word, look),
         };
-        match self.can_share() {
+        let button = match self.can_share() {
             true => button.on_click(cx.listener(|this, _, _, cx| this.toggle_share(cx))),
             false => button.opacity(0.45).cursor_default().when(!self.may_share(), |button| {
                 button.tooltip(tools::tip("the host picks who can share", &self.theme))
             }),
-        }
+        };
+        let panel = bar.filter(|_| self.asking_share && self.can_share()).map(|window| self.share_panel(window, cx));
+        div().relative().child(button).children(panel)
     }
 
     fn can_share(&self) -> bool {
@@ -1857,8 +1882,12 @@ impl Stage {
     }
 
     fn toggle_share(&mut self, cx: &mut Context<Self>) {
-        // It starts once they have picked something.
-        self.call.share(!self.sharing);
+        if self.sharing {
+            self.call.share(false, false);
+        } else {
+            self.asking_share = !self.asking_share;
+            self.share_loud = false;
+        }
         self.sharing = false;
         self.paused = false;
         self.strip(cx);
@@ -1997,7 +2026,7 @@ impl Stage {
     /// The word at the start of the header, past the window's buttons: about the connection, or
     /// how many people have no tile.
     fn aside_word(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let word = div().absolute().left(px(80.)).text_color(self.theme.quiet);
+        let word = div().truncate().text_color(self.theme.quiet);
         match self.state {
             call::State::Connecting if self.joined.elapsed() >= SLOW_JOIN => {
                 Some(word.child("connecting").into_any_element())

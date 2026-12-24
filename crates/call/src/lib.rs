@@ -12,6 +12,7 @@ mod patience;
 mod place;
 mod share;
 mod share_policy;
+mod share_sound;
 mod sign;
 mod sleep;
 mod speech;
@@ -36,7 +37,7 @@ use livekit::e2ee::{E2eeOptions, EncryptionType};
 use livekit::webrtc::stats::RtcStats;
 
 use livekit::{PlatformAudio, PlayoutDeviceId, RecordingDeviceId};
-use livekit::options::audio::MUSIC_HIGH_QUALITY;
+use livekit::options::audio::{MUSIC_HIGH_QUALITY, MUSIC_HIGH_QUALITY_STEREO};
 use livekit::options::{TrackPublishOptions, VideoCodec, VideoEncoding};
 use livekit::prelude::*;
 use livekit::rtc_engine::EngineError;
@@ -110,6 +111,8 @@ pub enum Event {
     /// Whether others see our screen. False also when nothing was picked to share, and true once
     /// more when something else was.
     Sharing(bool),
+    /// Whether others hear what we share.
+    ShareSound(bool),
     /// Whether the call is locked: nobody new gets in.
     Shut(bool),
     /// Whether people have to be let in.
@@ -232,8 +235,13 @@ impl Call {
     }
 
     /// Asks which screen or window to share, or stops sharing it.
-    pub fn share(&self, on: bool) {
-        self.commands.send(Command::Share(on)).ok();
+    pub fn share(&self, on: bool, sound: bool) {
+        self.commands.send(Command::Share(on, sound)).ok();
+    }
+
+    /// Whether others hear what we share, for as long as we share it.
+    pub fn share_sound(&self, on: bool) {
+        self.commands.send(Command::ShareSound(on)).ok();
     }
 
     /// Leaves others with the last picture of our screen, until it goes on.
@@ -357,7 +365,8 @@ enum Command {
     Device(DeviceCommand),
     Watch(String, View),
     WatchShares(bool),
-    Share(bool),
+    Share(bool, bool),
+    ShareSound(bool),
     ShareOther,
     PauseShare(bool),
     Lock(bool),
@@ -907,6 +916,8 @@ async fn run(
     let mut each_second = tokio::time::interval(Duration::from_secs(1));
     let mut tasks: HashMap<String, Vec<AbortHandle>> = HashMap::new();
     let mut share: Option<share::Share> = None;
+    // Whether its sound goes with it from the start.
+    let mut loud = false;
     let mut desk = draw::Desk::new(room.local_participant(), tx.clone());
     loop {
         let input = tokio::select! {
@@ -939,7 +950,8 @@ async fn run(
                 }
                 // Stopped while it was being sent again after a reconnect.
                 Some(RoomEvent::LocalTrackRepublished { publication, participant, .. })
-                    if publication.source() == TrackSource::Screenshare && share.is_none() =>
+                    if publication.source() == TrackSource::Screenshare && share.is_none()
+                        || publication.source() == TrackSource::ScreenshareAudio && share.as_ref().is_none_or(|share| share.sound.is_none()) =>
                 {
                     tokio::spawn(async move { participant.unpublish_track(&publication.sid()).await.ok() });
                     continue;
@@ -1057,11 +1069,20 @@ async fn run(
                     continue;
                 }
                 // Still asking.
-                Some(Command::Share(true)) if share.is_some() => continue,
-                Some(Command::Share(on)) => {
+                Some(Command::Share(true, _)) if share.is_some() => continue,
+                Some(Command::Share(on, sound)) => {
+                    loud = sound;
                     share = on.then(share::start);
                     if !on {
                         tx.send(Event::Sharing(false)).ok();
+                    }
+                    continue;
+                }
+                Some(Command::ShareSound(on)) => {
+                    if let Some(share) = share.as_mut().filter(|share| share.published.is_some()) {
+                        // Only one can listen.
+                        share.sound = None;
+                        share.sound = on.then(|| publish_sound(&room, share.paused.clone(), &tx));
                     }
                     continue;
                 }
@@ -1128,6 +1149,7 @@ async fn run(
                     (Some(_), Some(share)) if share.published.is_some() => {}
                     (Some(source), Some(share)) => {
                         share.published = Some(publish_share(&room, source, share.stop.clone()));
+                        share.sound = loud.then(|| publish_sound(&room, share.paused.clone(), &tx));
                     }
                     _ => share = None,
                 }
@@ -1270,7 +1292,7 @@ fn early(command: Option<Command>, join: &mut Join, devices: &mut Devices, web: 
             join.camera = on;
         }
         Some(Command::Device(command)) => devices.handle(command),
-        Some(Command::Draw(..) | Command::Lift | Command::Cut(..) | Command::Ask | Command::Again(..) | Command::Watch(..) | Command::WatchShares(_) | Command::Share(_) | Command::ShareOther | Command::PauseShare(_) | Command::Lock(_) | Command::Hold(_) | Command::LetShare(_) | Command::StopShare(_) | Command::Admit(_) | Command::Deny(_) | Command::Remove(_) | Command::Say(_) | Command::Tell(_) | Command::Sign(..)) => {}
+        Some(Command::Draw(..) | Command::Lift | Command::Cut(..) | Command::Ask | Command::Again(..) | Command::Watch(..) | Command::WatchShares(_) | Command::Share(..) | Command::ShareSound(_) | Command::ShareOther | Command::PauseShare(_) | Command::Lock(_) | Command::Hold(_) | Command::LetShare(_) | Command::StopShare(_) | Command::Admit(_) | Command::Deny(_) | Command::Remove(_) | Command::Say(_) | Command::Tell(_) | Command::Sign(..)) => {}
         Some(Command::Leave) | None => return false,
     }
     true
@@ -1325,6 +1347,53 @@ fn publish_share(
         }
     });
     stop
+}
+
+/// Sends what we share sounds like until what this returns is dropped.
+fn publish_sound(
+    room: &std::sync::Arc<Room>,
+    paused: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    tx: &mpsc::UnboundedSender<Event>,
+) -> share_sound::Sound {
+    let mut sound = share_sound::start(paused);
+    let (stop, mut stopped) = tokio::sync::oneshot::channel();
+    sound.published = Some(stop);
+    let (ready, source) = (sound.ready.take().unwrap(), sound.source.clone());
+    let (room, tx) = (room.clone(), tx.clone());
+    tokio::spawn(async move {
+        let failed = || {
+            tx.send(Event::ShareSound(false)).ok();
+            tx.send(Event::Failed("couldn't send its sound.")).ok();
+        };
+        match ready.await {
+            Ok(Ok(())) => {}
+            Ok(Err(_)) => return failed(),
+            // Stopped before it began.
+            Err(_) => return,
+        }
+        let track = LocalAudioTrack::create_audio_track("screen-audio", RtcAudioSource::Native(source));
+        let options = TrackPublishOptions {
+            source: TrackSource::ScreenshareAudio,
+            // The pauses in music are part of it.
+            dtx: false,
+            audio_encoding: Some(MUSIC_HIGH_QUALITY_STEREO.encoding),
+            ..Default::default()
+        };
+        let us = room.local_participant();
+        if let Err(e) = us.publish_track(LocalTrack::Audio(track.clone()), options).await {
+            eprintln!("publish sound: {e}");
+            return failed();
+        }
+        // Not if it was turned off while it started.
+        if let Err(tokio::sync::oneshot::error::TryRecvError::Empty) = stopped.try_recv() {
+            tx.send(Event::ShareSound(true)).ok();
+            stopped.await.ok();
+        }
+        if let Err(e) = us.unpublish_track(&track.sid()).await {
+            eprintln!("unpublish sound: {e}");
+        }
+    });
+    sound
 }
 
 /// Our microphone in the call.
@@ -1640,7 +1709,7 @@ fn ears(source: NativeAudioSource, tx: mpsc::UnboundedSender<Event>) -> std::syn
                     let (source, mut left) = (source.clone(), Vec::new());
                     Box::new(move |samples| {
                         left.extend_from_slice(samples);
-                        send_whole(&mut left, &source);
+                        send_whole(&mut left, &source, 1);
                     })
                 }
             };
@@ -1660,11 +1729,12 @@ fn ears(source: NativeAudioSource, tx: mpsc::UnboundedSender<Event>) -> std::syn
 }
 
 /// Sends what fills whole frames of 10 ms, which is all libwebrtc takes, and leaves the rest.
-fn send_whole(samples: &mut Vec<i16>, source: &NativeAudioSource) {
-    const FRAME: usize = ear::RATE as usize / 100;
-    let whole = samples.len() / FRAME * FRAME;
-    for frame in samples[..whole].chunks(FRAME) {
-        let frame = AudioFrame { data: frame.into(), sample_rate: ear::RATE, num_channels: 1, samples_per_channel: FRAME as u32 };
+fn send_whole(samples: &mut Vec<i16>, source: &NativeAudioSource, channels: u32) {
+    const FRAME: u32 = ear::RATE / 100;
+    let size = (FRAME * channels) as usize;
+    let whole = samples.len() / size * size;
+    for frame in samples[..whole].chunks(size) {
+        let frame = AudioFrame { data: frame.into(), sample_rate: ear::RATE, num_channels: channels, samples_per_channel: FRAME };
         // Done at once, as the source has no queue.
         if let Some(Err(e)) = source.capture_frame(&frame).now_or_never() {
             eprintln!("ear: {e}");

@@ -28,6 +28,8 @@ pub struct Share {
     pub source: mpsc::UnboundedReceiver<NativeVideoSource>,
     /// Takes the track back when it is dropped.
     pub published: Option<oneshot::Sender<()>>,
+    /// What it sounds like, if others are to hear it.
+    pub sound: Option<crate::share_sound::Sound>,
     /// Sent on, it asks what to share instead.
     pub other: Sender<()>,
     /// Sent on or dropped, it ends the capture.
@@ -107,7 +109,7 @@ pub fn start() -> Share {
         screen.lock().unwrap().close();
         eprintln!("share: over");
     });
-    Share { source, published: None, other, stop, paused, stopped: stop_flag }
+    Share { source, published: None, sound: None, other, stop, paused, stopped: stop_flag }
 }
 
 /// A screen or window, from when we ask which.
@@ -379,7 +381,7 @@ mod capture_tests {
         let publisher = stop.clone();
         let stopping = Arc::new(AtomicBool::new(false));
         let share = Share {
-            source, published: None, other: channel().0, stop, paused: Arc::default(), stopped: stopping.clone(),
+            source, published: None, sound: None, other: channel().0, stop, paused: Arc::default(), stopped: stopping.clone(),
         };
         drop(share);
         assert!(stopping.load(Ordering::Acquire));

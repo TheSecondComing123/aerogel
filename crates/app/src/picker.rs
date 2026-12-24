@@ -222,6 +222,7 @@ impl Stage {
         let close = |this: &mut Self, cx: &mut Context<Self>| {
             this.picker = None;
             this.inviting = false;
+            this.asking_share = false;
             this.reacting = false;
             this.missing = false;
             this.asked = None;

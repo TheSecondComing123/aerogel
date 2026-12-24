@@ -103,6 +103,7 @@ impl Render for Strip {
                 .child(div().w(stage.mic_slack(window)))
                 .child(stage.camera_button(cx))
                 .child(stage.pause_button(cx))
+                .child(stage.sound_button(cx))
                 .child(stage.change_button(cx))
                 .child(stage.share_button(None, cx))
                 .child(stage.close_button("close bar", "close").debug_selector(|| "close bar".into()).on_click(cx.listener(|stage, _, _, cx| {

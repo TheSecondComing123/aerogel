@@ -4,7 +4,7 @@ use std::sync::{Mutex, Once};
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, NSObject};
-use objc2::{AnyThread, define_class, msg_send, sel};
+use objc2::{AnyThread, Message, define_class, msg_send, sel};
 use objc2_core_foundation::{CFArray, CFDictionary, CFRetained, CFString, CGRect};
 use objc2_core_graphics::{
     CGRectMakeWithDictionaryRepresentation, CGWindowListCopyWindowInfo, CGWindowListOption, kCGWindowBounds, kCGWindowIsOnscreen,
@@ -27,6 +27,7 @@ define_class!(
     impl Observer {
         #[unsafe(method(contentSharingPicker:didUpdateWithFilter:forStream:))]
         fn picked(&self, _picker: &AnyObject, filter: &AnyObject, _stream: *mut AnyObject) {
+            crate::share_sound::picked(filter.retain());
             // SAFETY: the selectors and types are those of SCContentFilter, SCWindow and SCDisplay.
             let picked = unsafe {
                 let mut windows = None;

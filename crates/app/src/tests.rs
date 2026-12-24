@@ -249,12 +249,41 @@ fn enter_joins_after_clicking_a_switch(cx: &mut TestAppContext) {
 fn sharing_starts_with_a_pick(cx: &mut TestAppContext) {
     let (stage, cx) = call(false, cx);
     let sharing = |cx: &mut VisualTestContext| stage.read_with(cx, |stage, _| stage.sharing);
+    let loud = |cx: &mut VisualTestContext| stage.read_with(cx, |stage, _| stage.share_loud);
     click("share", cx);
-    assert!(!sharing(cx));
-    stage.update(cx, |stage, cx| stage.apply(call::Event::Sharing(true), cx));
-    assert!(sharing(cx));
+    assert!(!loud(cx) && place_of("choose", cx).is_some());
+    click("share loud", cx);
+    assert!(loud(cx));
+    click("choose", cx);
+    assert!(!sharing(cx) && place_of("choose", cx).is_none());
+    happens(call::Event::Sharing(true), &stage, cx);
+    happens(call::Event::ShareSound(true), &stage, cx);
+    let heard = |cx: &mut VisualTestContext| stage.read_with(cx, |stage, _| stage.share_heard);
+    click("sound", cx);
+    assert!(!heard(cx));
+    click("sound", cx);
+    assert!(sharing(cx) && heard(cx));
     click("share", cx);
-    assert!(!sharing(cx));
+    happens(call::Event::Sharing(false), &stage, cx);
+    assert!(!sharing(cx) && !heard(cx), "stopping stops both");
+    click("share", cx);
+    assert!(!loud(cx), "off again every time");
+}
+
+#[gpui::test]
+fn the_header_has_room_for_who_waits(cx: &mut TestAppContext) {
+    let (stage, cx) = call(false, cx);
+    happens(call::Event::Sharing(true), &stage, cx);
+    for width in [720., 960.] {
+        cx.simulate_resize(size(px(width), px(480.)));
+        for names in [&["Bartholomew Worthington"][..], &["Ben", "Maya"]] {
+            happens(call::Event::Queue(names.iter().map(|name| (name.to_string(), name.to_string())).collect()), &stage, cx);
+            place_of("who waits", cx).unwrap();
+            let [who, pause, change, settings] = ["who waits", "pause", "change", "settings"].map(|id| cx.debug_bounds(id).unwrap());
+            assert!(who.right() < pause.left() && change.right() < settings.left(), "{width}: {who:?} {pause:?} {settings:?}");
+            assert!(((pause.left() + change.right()) / 2. - px(width / 2.)).abs() < px(if width < 860. { 8. } else { 80. }), "in the middle");
+        }
+    }
 }
 
 #[gpui::test]
