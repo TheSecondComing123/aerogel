@@ -27,7 +27,7 @@ test('shared recording contract', () => {
 		const ben = new Consent('ben');
 		for (const [from, said, sent, sees] of steps) {
 			const back =
-				from === 'ben' ? ben.answer(said === 'yes') : from === 'left' ? ben.left(said) : ben.hear(from, from === 'maya', readRec(said)!);
+				from === 'ben' ? ben.answer(said === 'yes') : from === 'away' ? ben.away() : from === 'left' ? ben.left(said) : ben.hear(from, from === 'maya', readRec(said)!);
 			assert.equal(back ? writeRec(back) : null, sent, `${from} ${said}`);
 			const rec = ben.rec && `${ben.rec.at.replace(/^./, (x) => x.toUpperCase())} ${ben.rec.ms} ${ben.rec.yes}`;
 			assert.equal(rec ?? null, sees, `${from} ${said}`);

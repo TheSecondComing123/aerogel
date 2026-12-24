@@ -62,8 +62,8 @@ export class Consent {
 	}
 
 	#count(id: string, yes: boolean) {
-		const others = this.rec!.yes.filter((known) => known !== id);
-		this.rec = { ...this.rec!, yes: yes ? [...others, id] : others };
+		const known = this.rec!.yes;
+		if (known.includes(id) !== yes) this.rec = { ...this.rec!, yes: yes ? [...known, id] : known.filter((x) => x !== id) };
 	}
 
 	/** Takes in what `from` sent, who may be the host. Returns what to send back. */
@@ -84,6 +84,11 @@ export class Consent {
 		} else if (rec.by !== from) return;
 		else if (word.say === 'off') this.rec = undefined;
 		else if (word.turn > rec.turn) this.rec = { ...rec, at: word.say, ms: word.ms, turn: word.turn };
+	}
+
+	/** We may have missed what was said meanwhile. It is told again soon, if there still is one. */
+	away() {
+		this.rec = undefined;
 	}
 
 	/** Someone who comes back says so again. */

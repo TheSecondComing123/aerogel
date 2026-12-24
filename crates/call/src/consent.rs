@@ -71,7 +71,8 @@ pub struct Rec {
     /// How much there was when it last changed.
     pub ms: u64,
     pub yes: Vec<String>,
-    turn: u64,
+    /// How often it went on or paused.
+    pub turn: u64,
 }
 
 #[derive(Default)]
@@ -91,6 +92,11 @@ impl Consent {
         self.rec.as_mut().filter(|rec| rec.by == self.us)
     }
 
+    /// Whether there is one of ours, or we ask for it.
+    pub fn recording(&self) -> bool {
+        self.rec.as_ref().is_some_and(|rec| rec.by == self.us)
+    }
+
     /// Asks everyone. None if someone else already does.
     pub fn ask(&mut self, n: u64, keep: Keep) -> Option<Word> {
         if self.rec.is_some() {
@@ -100,11 +106,11 @@ impl Consent {
         Some(Word::Ask { n, keep })
     }
 
-    /// Everything someone who wasn't there to hear it has to know.
-    pub fn again(&mut self) -> Vec<Word> {
+    /// Everything someone who wasn't there to hear it has to know. There are `ms` of it now.
+    pub fn again(&mut self, ms: u64) -> Vec<Word> {
         let Some(rec) = self.ours() else { return vec![] };
         let ask = Word::Ask { n: rec.n, keep: rec.keep };
-        let at = Word::At { n: rec.n, turn: rec.turn, on: rec.at == At::On, ms: rec.ms };
+        let at = Word::At { n: rec.n, turn: rec.turn, on: rec.at == At::On, ms };
         if rec.at == At::Asking { vec![ask] } else { vec![ask, at] }
     }
 
@@ -136,8 +142,9 @@ impl Consent {
     pub fn answer(&mut self, yes: bool) -> Option<Word> {
         let rec = self.rec.as_mut().filter(|rec| rec.by != self.us)?;
         self.said = Some((rec.n, yes));
-        rec.yes.retain(|id| *id != self.us);
-        if yes {
+        if !yes {
+            rec.yes.retain(|id| *id != self.us);
+        } else if !rec.yes.contains(&self.us) {
             rec.yes.push(self.us.clone());
         }
         Some(Word::Answer { n: rec.n, yes, id: self.us.clone() })
@@ -160,11 +167,13 @@ impl Consent {
             Word::Answer { n, yes, id } => {
                 let ours = self.ours().is_some();
                 let rec = self.rec.as_mut().filter(|rec| rec.n == n && id == from && rec.by != from)?;
-                rec.yes.retain(|known| *known != id);
-                if yes {
+                if !yes {
+                    rec.yes.retain(|known| *known != id);
+                    if ours {
+                        return self.stop();
+                    }
+                } else if !rec.yes.contains(&id) {
                     rec.yes.push(id);
-                } else if ours {
-                    return self.stop();
                 }
             }
             Word::At { n, turn, on, ms } => {
@@ -176,6 +185,16 @@ impl Consent {
             }
         }
         None
+    }
+
+    /// We may have missed what was said while we were away.
+    pub fn away(&mut self) {
+        let us = self.us.clone();
+        match self.ours() {
+            Some(rec) => rec.yes = vec![us],
+            // It is told again soon, if there still is one.
+            None => self.rec = None,
+        }
     }
 
     /// Someone who comes back says so again.
@@ -212,6 +231,10 @@ mod tests {
                 let said = |i: usize| step[i].as_str();
                 let sent = match said(0).unwrap() {
                     "ben" => ben.answer(said(1).unwrap() == "yes"),
+                    "away" => {
+                        ben.away();
+                        None
+                    }
                     "left" => {
                         ben.left(said(1).unwrap());
                         None
@@ -244,10 +267,14 @@ mod tests {
 
         assert!(!open(&maya, &["ben", "theo", "priya"]), "someone came");
         assert_eq!(maya.turn(false, 700), Some(Word::At { n: 5, turn: 2, on: false, ms: 700 }));
-        assert_eq!(maya.again().len(), 2);
+        assert_eq!(maya.again(7).len(), 2);
         maya.left("theo");
         assert!(open(&maya, &["ben"]) && !open(&maya, &["ben", "theo"]), "back, he says it again");
 
+        maya.away();
+        assert!(!open(&maya, &["ben"]), "he may have said no meanwhile");
+        answer(&mut maya, "ben", 5, true, "ben");
+        assert!(open(&maya, &["ben"]));
         assert_eq!(answer(&mut maya, "ben", 5, false, "ben"), Some(Word::Off { n: 5 }), "one no ends it");
         answer(&mut maya, "ben", 5, true, "ben");
         assert!(!open(&maya, &["ben"]) && !open(&maya, &[]), "for good");
