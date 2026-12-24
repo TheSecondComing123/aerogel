@@ -3,7 +3,7 @@
 // listens with AEROGEL_NO_AUDIO=1 or it is audible. --talk=4000 makes it 4 s.
 // With --words each also sends what it "said" as text when its turn ends, as a Mac that writes it down would.
 // --key=<key> encrypts everything, for calls with a browser in them.
-// Usage: cargo run -p call --release --example guests -- <count> [width height] [room] [prefix] [--talk[=ms]] [--words] [--key=<key>]
+// Usage: cargo run -p call --release --example guests -- <count> [width height] [room] [prefix] [--talk[=ms]] [--words] [--key=<key>] [--hand]
 // Identities are <prefix>-<i>, guest by default; a second process needs another prefix.
 // Width 0 joins with no camera and prints when others publish, mute or unmute a track.
 // Guests never open an audio device, so nothing here makes sound.
@@ -46,6 +46,7 @@ async fn main() {
     let talk = flags.iter().find_map(|flag| flag.strip_prefix("--talk"));
     let words = flags.iter().any(|flag| flag == "--words");
     let key = flags.iter().find_map(|flag| flag.strip_prefix("--key=")).map(str::to_string);
+    let hand = flags.iter().any(|flag| flag == "--hand");
     let turn = talk.map(|ms| ms.strip_prefix('=').map_or(1000, |ms| ms.parse().unwrap()));
     let count: usize = args.first().map_or(1, |n| n.parse().unwrap());
     let width: u32 = args.get(1).map_or(640, |n| n.parse().unwrap());
@@ -65,6 +66,7 @@ async fn main() {
             quitting.clone(),
             turn.map(|turn| (count, turn, words)),
             key.clone(),
+            hand,
         )));
     }
     tokio::spawn(async move {
@@ -85,6 +87,7 @@ async fn guest(
     mut quit: tokio::sync::watch::Receiver<()>,
     talkers: Option<(usize, usize, bool)>,
     key: Option<String>,
+    hand: bool,
 ) {
     let token = AccessToken::with_api_key("devkey", "secret")
         .with_identity(&identity)
@@ -108,6 +111,18 @@ async fn guest(
     let (room, mut events) = Room::connect("ws://localhost:7880", &token, options)
         .await
         .expect("connect");
+    if hand {
+        let us = room.local_participant();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(1000 + 700 * seed as u64)).await;
+            let up = format!("up {}", std::time::UNIX_EPOCH.elapsed().unwrap().as_millis());
+            // For whoever comes later. Real ones wait to be asked.
+            loop {
+                us.send_text(&up, livekit::data_stream::api::SendTextOptions::new_with_topic("sign")).await.ok();
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+        });
+    }
     if width == 0 {
         loop {
             tokio::select! {
