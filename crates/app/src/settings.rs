@@ -86,12 +86,12 @@ impl Stage {
         }
     }
 
-    fn check(
+    pub fn check(
         &self,
         id: &'static str,
         on: bool,
         words: &'static str,
-        set: fn(&mut Self, bool, &mut Context<Self>),
+        set: fn(&mut Self, bool, &mut Window, &mut Context<Self>),
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = &self.theme;
@@ -106,8 +106,8 @@ impl Stage {
             .border_color(if on { theme.accent } else { Rgba { a: 0.5, ..theme.ink } })
             .when(on, |mark| mark.bg(theme.accent).child(icon(icon::CHECK, theme.text - 1., theme.dark)));
         self.choice(id).debug_selector(|| id.into()).ml(px(-8.)).child(mark).child(div().debug_selector(|| format!("{id} says")).min_w_0().child(words)).on_click(cx.listener(
-            move |this, _, _, cx| {
-                set(this, !on, cx);
+            move |this, _, window, cx| {
+                set(this, !on, window, cx);
                 this.keep();
                 cx.notify();
             },
@@ -217,7 +217,7 @@ impl Stage {
                 }).into_any_element()
             }
             _ => self
-                .check("words", self.writing, "send what i say as text, made on this mac", |this, on, cx| this.set_writing(on, cx), cx)
+                .check("words", self.writing, "send what i say as text, made on this mac", |this, on, _, cx| this.set_writing(on, cx), cx)
                 .into_any_element(),
         }
     }
@@ -270,8 +270,8 @@ impl Stage {
             .child(
                 part("joining").child(
                     side()
-                        .child(self.check("start muted", self.muted, "start muted", |this, on, _| this.start_muted(on), cx))
-                        .child(self.check("start unseen", self.unseen, "start with the camera off", |this, on, _| this.start_unseen(on), cx)),
+                        .child(self.check("start muted", self.muted, "start muted", |this, on, _, _| this.start_muted(on), cx))
+                        .child(self.check("start unseen", self.unseen, "start with the camera off", |this, on, _, _| this.start_unseen(on), cx)),
                 ),
             )
             .child(
@@ -284,7 +284,7 @@ impl Stage {
                             "clear",
                             self.style.clear,
                             "let the desktop show through",
-                            |this, on, cx| this.pick_style(|style| style.clear = on, cx),
+                            |this, on, _, cx| this.pick_style(|style| style.clear = on, cx),
                             cx,
                         ))
                         .when(Theme::path().exists(), |side| {
@@ -295,10 +295,10 @@ impl Stage {
             .child(
                 part("during calls").child(
                     side()
-                        .child(self.check("fold", self.folds, "fold into bubbles when i switch apps", |this, on, _| this.folds = on, cx))
-                        .child(self.check("film", self.film, "show whoever is talking instead of a grid", |this, on, cx| this.set_film(on, cx), cx))
+                        .child(self.check("fold", self.folds, "fold into bubbles when i switch apps", |this, on, _, _| this.folds = on, cx))
+                        .child(self.check("film", self.film, "show whoever is talking instead of a grid", |this, on, _, cx| this.set_film(on, cx), cx))
                         .child(self.words_row(cx))
-                        .child(self.check("chime", self.chimes, "play a sound when someone joins", |this, on, _| this.chimes = on, cx)),
+                        .child(self.check("chime", self.chimes, "play a sound when someone joins", |this, on, _, _| this.chimes = on, cx)),
                 ),
             )
             .child(
@@ -306,7 +306,7 @@ impl Stage {
                     side()
                         .gap(px(6.))
                         .child(div().flex().gap(px(8.)).child(renew).child(clear))
-                        .child(self.check("waits", self.waits, "show who's at my link over other apps", |this, on, cx| {
+                        .child(self.check("waits", self.waits, "show who's at my link over other apps", |this, on, _, cx| {
                             this.waits = on;
                             this.before(cx);
                         }, cx)),

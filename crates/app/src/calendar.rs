@@ -366,8 +366,9 @@ impl Stage {
                     }),
             )
             .child(div().mt(px(16.)).text_color(theme.quiet).child(format!(
-                "times are for {}. the event has the link in it, so whoever sees it can come in. so can the company that runs the calendar.",
-                city(&zone)
+                "times are for {}. the event has the link in it, so whoever sees it can {}. so can the company that runs the calendar.",
+                city(&zone),
+                if self.spaces[i].waits { "ask to come in" } else { "come in" }
             )))
             .child(
                 div().mt(px(14.)).flex().flex_col().child(

@@ -85,6 +85,8 @@ impl Stage {
         let more = self.tiles.len().saturating_sub(self.bubble_mode.count());
         if self.state == call::State::Reconnecting {
             Some("reconnecting".into())
+        } else if let Some(waiting) = self.queue_words() {
+            Some(waiting)
         } else if let hands @ [first, ..] = &self.hands()[..] {
             Some(if hands.len() > 1 { format!("{} hands up", hands.len()) } else { format!("hand up: {first}") })
         } else if let Some(share) = self.shares.first() {

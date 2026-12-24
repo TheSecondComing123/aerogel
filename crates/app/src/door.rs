@@ -86,8 +86,8 @@ impl Stage {
 
     /// Sees who is in the call already. Ours too: anyone with the link can be there before us.
     pub fn look(&self) {
-        if let Some(link) = self.invite.as_ref().filter(|_| self.state == call::State::Waiting) {
-            self.call.look(link.site(), link.room.clone());
+        if let Some(link) = self.invite.as_ref().filter(|_| self.home || self.at_door()) {
+            self.call.look(link.site(), link.room.clone(), link.secret.clone());
             if !self.home {
                 self.call.list_devices();
             }
@@ -102,8 +102,17 @@ impl Stage {
         self.crowd.filter(|crowd| crowd.locked && !ours).map(|_| "this call is locked. ask whoever started it to unlock it.")
     }
 
+    /// The host has to let us in.
+    fn asks(&self) -> bool {
+        self.crowd.is_some_and(|crowd| crowd.waits) && self.invite.as_ref().is_some_and(|link| link.secret.is_none())
+    }
+
     fn behind(&self) -> Option<String> {
-        self.crowd.filter(|crowd| (crowd.here > 0 || !self.fresh) && self.locked_out().is_none()).map(crowd_words)
+        // Nobody says how many are in there.
+        if self.asks() || self.state == call::State::Knocking {
+            return None;
+        }
+        self.crowd.filter(|crowd| (crowd.here > 0 || crowd.waiting > 0 || !self.fresh) && self.locked_out().is_none()).map(crowd_words)
     }
 
     /// Someone opened or pasted this. In a call, it asks before leaving that one.
@@ -180,7 +189,15 @@ impl Stage {
         self.join.entry = Some(entry.clone());
         self.call.enter(entry);
         // Not when the call says so: a second press must not find us still waiting.
+        if self.asks() {
+            self.state = call::State::Knocking;
+            return self.stir(cx);
+        }
         self.state = call::State::Connecting;
+        self.go_in(window, cx);
+    }
+
+    fn go_in(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.joined = Instant::now();
         self.follow_slow_join(cx);
         // Our picture grows from here to its place in the call.
@@ -189,6 +206,32 @@ impl Stage {
         self.room = (size(window.width, window.height - px(theme.header + theme.bar)), px(theme.gap));
         self.me.motion = Some(Motion::at(self.mirror()));
         self.stir(cx);
+    }
+
+    /// The host did. We may be in another app by now.
+    pub fn let_in(&mut self, cx: &mut Context<Self>) {
+        self.greet();
+        let (stage, main) = (cx.entity(), self.window);
+        // The window needs the stage, which is busy until this returns.
+        cx.defer(move |cx| {
+            if !crate::hidden() {
+                cx.activate(true);
+            }
+            let Some(main) = main else { return };
+            drop(main.update(cx, |_, window, cx| {
+                if !crate::hidden() {
+                    window.activate_window();
+                }
+                stage.update(cx, |stage, cx| stage.go_in(window, cx));
+            }));
+        });
+    }
+
+    /// Back to the same door.
+    fn stop_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(link) = self.invite.clone() {
+            self.wait_at(link, false, window, cx);
+        }
     }
 
     pub fn paste_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -202,7 +245,7 @@ impl Stage {
     }
 
     pub fn at_door(&self) -> bool {
-        self.state == call::State::Waiting && !self.home
+        matches!(self.state, call::State::Waiting | call::State::Knocking) && !self.home
     }
 
     /// Whether they can hear us, or what to do about it.
@@ -268,6 +311,7 @@ impl Stage {
                 .hover(|link| link.opacity(0.8))
                 .child(word)
         };
+        let knocking = self.state == call::State::Knocking;
         let go = div()
             .id("enter")
             .debug_selector(|| "enter".into())
@@ -282,6 +326,7 @@ impl Stage {
             .cursor_pointer()
             .hover(|button| button.opacity(0.88)).active(|button| button.opacity(0.76))
             .child(match (first, self.mic == Device::Unavailable) {
+                _ if self.asks() => "ask to join",
                 (true, false) => "start",
                 (false, false) => "join",
                 (true, true) => "start without sound",
@@ -317,7 +362,8 @@ impl Stage {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(self.paste_button(cx))
+                    .when(knocking, |line| line.pl(px(10.)))
+                    .children((!knocking).then(|| self.paste_button(cx)))
                     // Whose server it is, since anyone can send a link.
                     .children(self.invite.as_ref().filter(|_| !self.fresh).map(|link| {
                         div().text_color(theme.quiet).child(format!("this one is on {}", link.host()))
@@ -343,7 +389,8 @@ impl Stage {
                             self.button("ring", icon::PLAY, "play a short sound", Look::Plain).on_click(cx.listener(|this, _, _, _| this.ring())),
                         ),
                     )
-            })
+            });
+        let name = div()
             .child(label("your name"))
             .child(
                 div()
@@ -356,11 +403,20 @@ impl Stage {
                     .child(field(&self.name, theme.accent, window, cx)),
             )
             .child(go);
+        let beside = match knocking {
+            false => beside.child(name),
+            true => beside
+                .child(div().mt(px(18.)).child("the host can see your name. nobody can see or hear you yet."))
+                .child(div().mt(px(8.)).text_color(theme.quiet).child("it's fine to do something else. this window comes back when you're in."))
+                .child(div().mt(px(12.)).flex().child(
+                    self.big_button("stop waiting", None, "stop waiting", false).on_click(cx.listener(|this, _, window, cx| this.stop_waiting(window, cx))),
+                )),
+        };
         div()
             .flex_1()
             .relative()
             .on_mouse_down(gpui::MouseButton::Left, crate::stay)
-            .on_action(cx.listener(|this, _: &field::Submit, window, cx| this.enter(window, cx)))
+            .when(!knocking, |door| door.on_action(cx.listener(|this, _: &field::Submit, window, cx| this.enter(window, cx))))
             .child(
                 div()
                     .absolute()
@@ -378,6 +434,7 @@ impl Stage {
                             .font_weight(FontWeight(theme.light))
                             .truncate()
                             .child(match (self.at_space(), first) {
+                                _ if knocking => "waiting to be let in".into(),
                                 (Some(i), _) => self.spaces[i].name.clone(),
                                 (None, true) => "start a call".into(),
                                 (None, false) => "join the call".into(),
@@ -394,6 +451,8 @@ impl Stage {
 /// Who is in a call, for those not in it. The browser says the same, web/src/lib/door.ts.
 fn crowd_words(crowd: call::Crowd) -> String {
     match crowd {
+        call::Crowd { waiting: 1, .. } => "1 person is waiting".into(),
+        call::Crowd { waiting: 2.., .. } => format!("{} people are waiting", crowd.waiting),
         call::Crowd { full: true, .. } => "this call is full".into(),
         call::Crowd { here: 0, .. } => "nobody's here yet".into(),
         call::Crowd { here: 1, .. } => "1 person is here".into(),

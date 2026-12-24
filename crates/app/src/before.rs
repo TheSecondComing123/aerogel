@@ -24,13 +24,13 @@ impl Stage {
     /// How many are at our link, where we wait for nobody.
     pub fn waiting(&self) -> usize {
         let idle = self.home && self.state == call::State::Waiting;
-        self.crowd.filter(|_| idle).map_or(0, |crowd| crowd.here)
+        self.crowd.filter(|_| idle).map_or(0, |crowd| if crowd.waits { crowd.waiting } else { crowd.here })
     }
 
     /// Asks again, also while another app is in front.
     pub fn look_for_company(&self) {
         if let Some(link) = self.invite.as_ref().filter(|_| self.waits && self.home) {
-            self.call.look(link.site(), link.room.clone());
+            self.call.look(link.site(), link.room.clone(), link.secret.clone());
         }
     }
 

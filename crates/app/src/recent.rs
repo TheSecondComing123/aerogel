@@ -88,6 +88,16 @@ pub fn there_now(people: usize) -> String {
     if people == 1 { "1 person there now".into() } else { format!("{people} people there now") }
 }
 
+/// Who is at a call of ours, if anyone is.
+pub fn at_ours(crowd: call::Crowd) -> Option<String> {
+    match crowd {
+        call::Crowd { waiting: 1, .. } => Some("1 person waiting".into()),
+        call::Crowd { waiting: 2.., .. } => Some(format!("{} people waiting", crowd.waiting)),
+        call::Crowd { here: 1.., .. } => Some(there_now(crowd.here)),
+        _ => None,
+    }
+}
+
 /// The site says the same.
 fn ago(time: Duration) -> String {
     let count = |n: u64, unit: &str| format!("{n} {unit}{} ago", if n == 1 { "" } else { "s" });
@@ -164,7 +174,7 @@ impl Stage {
     pub fn look_at_recents(&self) {
         let links = self.recent.iter().filter_map(|call| Link::read(&call.link));
         for link in links.filter(|link| link.host() == host()) {
-            self.call.look(link.site(), link.room);
+            self.call.look(link.site(), link.room, link.secret);
         }
     }
 }

@@ -41,6 +41,11 @@ impl Link {
         Self { host: host.into(), room: room_of(secret), key: key.into(), secret: Some(secret.into()) }
     }
 
+    /// The same, where people wait until the host lets them in: the site tells by the room's name.
+    pub fn held(self) -> Self {
+        Self { room: format!("w{}", self.room), ..self }
+    }
+
     fn mine_in(kept: &str, host: &str) -> Option<Self> {
         let (line, key) = kept.split_once('\n')?;
         let (its, secret) = line.split_once(' ')?;
@@ -151,7 +156,7 @@ fn kept() -> String {
 /// would learn it.
 fn ours(line: &str, host: &str, room: &str) -> Option<String> {
     let (its, secret) = line.split_once(' ')?;
-    (its == host && room_of(secret) == room).then(|| secret.into())
+    (its == host && room_of(secret) == room.strip_prefix('w').unwrap_or(room)).then(|| secret.into())
 }
 
 /// The room is named after the secret, so the server knows who started a call without keeping a
@@ -203,6 +208,7 @@ mod tests {
     fn only_the_same_host_gets_the_secret() {
         let line = "call.example.com secret";
         assert_eq!(ours(line, "call.example.com", "2bb80d537b1da3e38bd3"), Some("secret".into()));
+        assert_eq!(ours(line, "call.example.com", "w2bb80d537b1da3e38bd3"), Some("secret".into()));
         assert_eq!(ours(line, "evil.example.com", "2bb80d537b1da3e38bd3"), None);
         assert_eq!(ours(line, "call.example.com", "aaaaaaaaaaaaaaaaaaaa"), None);
         assert_eq!(ours("", "", ""), None);

@@ -28,6 +28,9 @@ pub struct Space {
     /// How often it went to a calendar: only a higher number replaces what is there.
     #[serde(default)]
     pub sent: u32,
+    /// People wait until we let them in.
+    #[serde(default)]
+    pub waits: bool,
     pub when: Option<When>,
     /// Newest first.
     #[serde(default)]
@@ -75,6 +78,7 @@ impl Space {
             key: String::new(),
             who: Vec::new(),
             sent: 0,
+            waits: false,
             when: None,
             past: Vec::new(),
         };
@@ -83,7 +87,8 @@ impl Space {
     }
 
     pub fn link(&self) -> Link {
-        Link::of(&self.host, &self.secret, &self.key)
+        let link = Link::of(&self.host, &self.secret, &self.key);
+        if self.waits { link.held() } else { link }
     }
 
     fn renew(&mut self, host: &str) {
@@ -144,7 +149,7 @@ impl Stage {
     /// Sees who is in them now.
     pub fn look_at_spaces(&self) {
         for link in self.spaces.iter().map(Space::link) {
-            self.call.look(link.site(), link.room);
+            self.call.look(link.site(), link.room, link.secret);
         }
     }
 
@@ -219,16 +224,17 @@ impl Stage {
     fn space_row(&self, i: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = &self.theme;
         let space = &self.spaces[i];
-        let there = self.there.get(&space.link().room).filter(|crowd| crowd.here > 0);
-        let (color, words) = match (there, &space.when) {
-            (Some(crowd), _) => (theme.accent, recent::there_now(crowd.here)),
+        let there = self.there.get(&space.link().room).copied().and_then(recent::at_ours);
+        let (color, words) = match (&there, &space.when) {
+            (Some(there), _) => (theme.accent, there.clone()),
             (None, Some(when)) => (theme.quiet, when.next_words(calendar::now()).unwrap_or_else(|| "it's over".into())),
             (None, None) => (theme.quiet, "any time".into()),
         };
         let soon = there.is_some() || space.when.as_ref().is_some_and(|when| when.soon(calendar::now()));
         let blocks = (0..space.who.len().min(3)).map(|i| ended::person(theme.person(i + 1), false, 18., Point::default()));
         let link = space.link();
-        let word = if there.is_some() { "join" } else { "start" };
+        let here = self.there.get(&link.room).is_some_and(|crowd| crowd.here > 0);
+        let word = if here { "join" } else { "start" };
         let start = match soon {
             true => div()
                 .id("start space")
@@ -286,8 +292,10 @@ impl Stage {
                 .child(div().flex_none().w(px(104.)).text_color(theme.quiet).child(name))
         };
         let side = || div().flex_1().min_w_0().flex().flex_col();
-        let there = self.crowd.map_or(0, |crowd| crowd.here);
-        let start = self.big_button("start", Some(icon::CAMERA), if there > 0 { "join" } else { "start" }, true).on_click(
+        let here = self.crowd.is_some_and(|crowd| crowd.here > 0);
+        // An older one doesn't know of it, and says so by not saying it.
+        let cannot = space.waits && self.crowd.is_some_and(|crowd| !crowd.waits);
+        let start = self.big_button("start", Some(icon::CAMERA), if here { "join" } else { "start" }, true).on_click(
             cx.listener(move |this, _, window, cx| this.wait_at(link.clone(), true, window, cx)),
         );
         let past = space.past.iter().map(|past| {
@@ -318,7 +326,7 @@ impl Stage {
                             .font_weight(FontWeight(theme.light))
                             .child(space.name.clone()),
                     )
-                    .children((there > 0).then(|| div().flex_none().text_color(theme.accent).child(recent::there_now(there))))
+                    .children(self.crowd.and_then(recent::at_ours).map(|there| div().flex_none().text_color(theme.accent).child(there)))
                     .child(start),
             )
             .child(
@@ -331,7 +339,11 @@ impl Stage {
                                     .on_click(cx.listener(move |this, _, window, cx| this.replace_link(i, window, cx))),
                             )
                             .child(div().text_color(theme.quiet).child("the old one stops working for everyone")),
-                        ),
+                        )
+                        .child(div().mt(px(6.)).child(self.check("space waits", space.waits, "people wait until you let them in", Self::hold_space, cx)))
+                        .when(cannot, |side| {
+                            side.child(div().mt(px(2.)).text_color(theme.leave).child("this server can't do that yet, so they come right in."))
+                        }),
                 ),
             )
             .child(
@@ -373,15 +385,30 @@ impl Stage {
             .children(self.form.as_ref().map(|form| self.calendar_form(i, form, window, cx)))
     }
 
+    /// The link says whether people wait there, so it takes another one.
+    fn hold_space(&mut self, waits: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(i) = self.space else { return };
+        let title = if waits { "Make people wait?" } else { "Let people come right in?" };
+        self.new_link(i, waits, title, window, cx);
+    }
+
     fn replace_link(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let detail = Some("The old one won't lead to you anymore, in a calendar either.");
+        self.new_link(i, self.spaces[i].waits, "Replace the link?", window, cx);
+    }
+
+    fn new_link(&mut self, i: usize, waits: bool, title: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let detail = match waits == self.spaces[i].waits {
+            true => "The old one won't lead to you anymore, in a calendar either.",
+            false => "This takes a new link. The old one won't lead to you anymore, in a calendar either.",
+        };
         let answers = [PromptButton::new("Replace the Link"), PromptButton::cancel("Cancel")];
-        let answer = window.prompt(PromptLevel::Info, "Replace the link?", detail, &answers, cx);
+        let answer = window.prompt(PromptLevel::Info, title, Some(detail), &answers, cx);
         let id = self.spaces[i].id.clone();
         cx.spawn(async move |this, cx| {
             if answer.await == Ok(0) {
                 this.update(cx, |this, cx| {
                     if let Some(i) = this.spaces.iter().position(|space| space.id == id) {
+                        this.spaces[i].waits = waits;
                         this.spaces[i].renew(&host());
                         save(&this.spaces);
                         this.open_space(i, cx);
@@ -422,6 +449,8 @@ mod tests {
         assert!(Link::read(&space.link().web()).is_some());
         space.met("Ana", true);
         space.when = Some(When::new(20_000, 960));
+        space.waits = true;
+        assert!(space.link().room.starts_with('w') && Link::read(&space.link().web()).is_some());
         for minutes in 0..12 {
             space.over(1, minutes);
         }

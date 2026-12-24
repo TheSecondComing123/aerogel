@@ -178,6 +178,10 @@ struct Stage {
     asked: Option<(String, Point<Pixels>)>,
     /// Nobody new gets in.
     shut: bool,
+    /// People wait until the host lets them in.
+    holds: bool,
+    /// Who does, if we are the host: the id and the name of each.
+    queue: Vec<(String, String)>,
     /// What we asked for as the host and didn't get.
     failed: Option<&'static str>,
     /// Our own connection is what makes it bad.
@@ -469,6 +473,8 @@ impl Stage {
             weak: false,
             seats: Default::default(),
             shut: false,
+            holds: false,
+            queue: Vec::new(),
             looked: false,
             met: false,
             chimes: true,
@@ -743,7 +749,8 @@ impl Stage {
                         self.space_over();
                         self.close(cx);
                     }
-                    call::State::Waiting | call::State::Connecting => {}
+                    call::State::Connecting if self.state == call::State::Knocking => self.let_in(cx),
+                    call::State::Waiting | call::State::Knocking | call::State::Connecting => {}
                 }
                 self.state = state;
                 self.stir(cx);
@@ -845,6 +852,20 @@ impl Stage {
                 self.shut = shut;
                 // The first one comes right after everyone who was here before us.
                 self.looked = true;
+            }
+            call::Event::Held(holds) => {
+                self.holds = holds;
+                if !holds {
+                    self.queue.clear();
+                }
+            }
+            call::Event::Queue(queue) => {
+                let new = queue.iter().any(|(id, _)| !self.queue.iter().any(|(known, _)| known == id));
+                self.queue = queue;
+                if new {
+                    self.greet();
+                }
+                self.stir(cx);
             }
             call::Event::Failed(what) => {
                 self.failed = Some(what);
@@ -948,6 +969,8 @@ impl Stage {
         self.failed = None;
         self.weak = false;
         self.shut = false;
+        self.holds = false;
+        self.queue.clear();
         self.looked = false;
         self.met = false;
         self.alone = Fade::still(0.);
@@ -1182,7 +1205,7 @@ impl Stage {
     }
 
     fn in_call(&self) -> bool {
-        self.live() && self.state != call::State::Waiting
+        self.live() && !matches!(self.state, call::State::Waiting | call::State::Knocking)
     }
 
     /// The window is to be closed. In a call that would end it, so we ask first, and stay open.
@@ -1251,7 +1274,7 @@ impl Stage {
             if !window.is_window_active() {
                 stage.hush();
                 cx.notify();
-            } else if stage.mic == Device::Unavailable && stage.at_door() && call::mic_allowed() {
+            } else if stage.mic == Device::Unavailable && stage.state == call::State::Waiting && !stage.home && call::mic_allowed() {
                 // They turned it on in System Settings.
                 stage.start(None, cx);
             }
@@ -1434,7 +1457,7 @@ impl Render for Stage {
             }
             return root.child(self.ended(&reason, window, cx));
         }
-        if self.state == call::State::Waiting {
+        if matches!(self.state, call::State::Waiting | call::State::Knocking) {
             if self.home && self.follow(window.mouse_position(), cx.reduce_motion()) {
                 window.request_animation_frame();
             }
@@ -1940,6 +1963,7 @@ impl Stage {
             .child(match (id, self.chat.unread) {
                 // In place of the icon, so nothing beside it moves.
                 ("chat", 1..) => chat::count(self.chat.unread, theme).w(px(theme.text + 5.)).px_0().into_any_element(),
+                ("invite", _) if !self.queue.is_empty() => chat::count(self.queue.len(), theme).w(px(theme.text + 5.)).px_0().into_any_element(),
                 _ => icon(svg, theme.text + 5., picture).into_any_element(),
             })
             .map(|button| match id {
@@ -1976,6 +2000,20 @@ impl Stage {
             }
             _ if self.failed.is_some() => {
                 Some(word.text_color(self.theme.leave).children(self.failed).into_any_element())
+            }
+            _ if !self.queue.is_empty() => {
+                let who = div()
+                    .id("who waits")
+                    .debug_selector(|| "who waits".into())
+                    .cursor_pointer()
+                    .text_color(self.theme.accent)
+                    .hover(|who| who.opacity(0.88))
+                    .children(self.queue_words())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.inviting = true;
+                        cx.notify();
+                    }));
+                Some(word.child(who).into_any_element())
             }
             _ if self.weak => Some(word.child("your connection is weak").into_any_element()),
             _ if self.unshown && self.filming() => Some(word.child(self.show_me(cx)).into_any_element()),

@@ -61,9 +61,10 @@ impl Stage {
     fn invitation(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = &self.theme;
         let line = Rgba { a: 0.14, ..theme.ink };
-        let who = match self.shut {
-            true => "the call is locked, so nobody new can join.",
-            false => "anyone with the link can join, from a browser too.",
+        let who = match (self.shut, self.holds) {
+            (true, _) => "the call is locked, so nobody new can join.",
+            (_, true) => "people with the link wait until the host lets them in.",
+            _ => "anyone with the link can join, from a browser too.",
         };
         let link = self.link_box(cx).mt(px(10.));
         let renews = !self.in_call() && self.at_ours();
@@ -73,7 +74,7 @@ impl Stage {
             .border_t_1()
             .border_color(line)
             .child({
-                let words = div().child("add to calendar").child(div().text_color(theme.quiet).child("whoever can see the event can join"));
+                let words = div().child("add to calendar").child(div().text_color(theme.quiet).child(if self.holds { "whoever can see the event can ask to join" } else { "whoever can see the event can join" }));
                 self.row("calendar", icon::CALENDAR, words).on_click(cx.listener(|this, _, _, cx| this.add_to_calendar(cx)))
             })
             .when(self.hosting(), |rows| {
@@ -86,6 +87,10 @@ impl Stage {
                     this.call.lock(!this.shut);
                     cx.notify();
                 })))
+                .child(self.check("hold", self.holds, "people wait until you let them in", |this, on, _, _| {
+                    this.failed = None;
+                    this.call.hold(on);
+                }, cx))
             })
             .when(renews, |rows| {
                 rows.child(self.row("renew", icon::RENEW, "get a new link").on_click(cx.listener(|this, _, window, cx| {
@@ -98,10 +103,55 @@ impl Stage {
             .px(px(14.))
             .pt(px(12.))
             .pb(px(8.))
+            .children((!self.queue.is_empty()).then(|| self.queue_box(cx).mb(px(12.)).pb(px(12.)).border_b_1().border_color(line)))
             .child(div().text_size(px(theme.text + 2.)).font_weight(FontWeight(600.)).child("invite people"))
             .child(div().mt(px(2.)).text_color(theme.quiet).child(who))
             .child(link)
             .child(rows)
+    }
+
+    /// Who waits to be let in, first come first.
+    fn queue_box(&self, cx: &mut Context<Self>) -> Div {
+        let theme = &self.theme;
+        let people = self.queue.iter().enumerate().map(|(i, (id, name))| {
+            let (yes, no) = (id.clone(), id.clone());
+            div()
+                .id(("guest", i))
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .child(div().flex_1().min_w_0().truncate().child(name.clone()))
+                .child(self.act("deny", "no", false).debug_selector(move || format!("deny {i}")).on_click(cx.listener(move |this, _, _, _| {
+                    this.failed = None;
+                    this.call.deny(no.clone());
+                })))
+                .child(self.act("admit", "let in", true).debug_selector(move || format!("admit {i}")).on_click(cx.listener(move |this, _, _, _| {
+                    this.failed = None;
+                    this.call.admit(yes.clone());
+                })))
+        });
+        let title = match self.queue.len() {
+            1 => "someone is waiting".into(),
+            n => format!("{n} people are waiting"),
+        };
+        div()
+            .child(div().text_size(px(theme.text + 2.)).font_weight(FontWeight(600.)).child(title))
+            .child(div().id("queue").mt(px(6.)).mr(px(-8.)).max_h(px(160.)).overflow_y_scroll().flex().flex_col().gap(px(2.)).children(people))
+            .when(self.queue.len() > 1, |all| {
+                all.child(div().mt(px(6.)).ml(px(-8.)).flex().child(self.act("admit all", "let everyone in", true).debug_selector(|| "admit all".into()).on_click(cx.listener(|this, _, _, _| {
+                    this.failed = None;
+                    this.call.admit("all".into());
+                }))))
+            })
+    }
+
+    /// In a few words, for wherever there is little room.
+    pub fn queue_words(&self) -> Option<String> {
+        match &self.queue[..] {
+            [] => None,
+            [(_, name)] => Some(format!("{name} is waiting")),
+            more => Some(format!("{} people are waiting", more.len())),
+        }
     }
 
     /// Without its key: anyone who sees our screen could come in with that.

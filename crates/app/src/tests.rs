@@ -532,7 +532,7 @@ fn a_call_that_is_over_says_who_was_in_it(cx: &mut TestAppContext) {
 fn who_waits_at_our_link_shows_over_other_apps(cx: &mut TestAppContext) {
     let (stage, cx) = door(cx);
     let ours = Link::mine(&host());
-    let come = |here| call::Event::Crowd { room: ours.room.clone(), crowd: call::Crowd { here, locked: false, full: false } };
+    let come = |here| call::Event::Crowd { room: ours.room.clone(), crowd: call::Crowd { here, ..Default::default() } };
     stage.update(cx, |stage, _| {
         stage.state = call::State::Waiting;
         stage.home = true;
@@ -559,7 +559,7 @@ fn the_door_says_who_is_there(cx: &mut TestAppContext) {
     let (stage, cx) = door(cx);
     let (ours, mut theirs) = (Link::fresh("localhost:1"), Link::fresh("localhost:1"));
     theirs.secret = None;
-    let crowd = |here| call::Crowd { here, locked: false, full: false };
+    let crowd = |here| call::Crowd { here, ..Default::default() };
     let seen = |cx: &mut VisualTestContext| stage.read_with(cx, |stage, _| stage.crowd);
     stage.update_in(cx, |stage, window, cx| stage.wait_at(theirs.clone(), false, window, cx));
     happens(call::Event::Crowd { room: ours.room.clone(), crowd: crowd(9) }, &stage, cx);
@@ -568,6 +568,52 @@ fn the_door_says_who_is_there(cx: &mut TestAppContext) {
     assert_eq!(seen(cx), Some(crowd(2)));
     stage.update_in(cx, |stage, window, cx| stage.wait_at(ours, true, window, cx));
     assert_eq!(seen(cx), None);
+}
+
+#[gpui::test]
+fn waiting_happens_on_the_door_page(cx: &mut TestAppContext) {
+    use call::{Event, State};
+    let (stage, cx) = door(cx);
+    let mut theirs = Link::fresh("localhost:1").held();
+    theirs.secret = None;
+    stage.update_in(cx, |stage, window, cx| {
+        stage.wait_at(theirs.clone(), false, window, cx);
+        stage.name = cx.new(|cx| Field::new("Maya".into(), door::LONGEST_NAME, cx));
+    });
+    happens(Event::Crowd { room: theirs.room.clone(), crowd: call::Crowd { waits: true, ..Default::default() } }, &stage, cx);
+    click("enter", cx);
+    assert_eq!(stage.read_with(cx, |stage, _| stage.state.clone()), State::Knocking);
+    assert!(place_of("stop waiting", cx).is_some() && cx.debug_bounds("enter").is_none());
+    stage.read_with(cx, |stage, _| assert!(stage.at_door() && !stage.in_call()));
+    click("stop waiting", cx);
+    assert!(place_of("enter", cx).is_some(), "back at the same door");
+    assert!(stage.read_with(cx, |stage, _| stage.invite.as_ref().is_some_and(|link| link.same(&theirs))));
+    // A call may only say so once we ask.
+    stage.update(cx, |stage, _| stage.state = State::Connecting);
+    happens(Event::State(State::Knocking), &stage, cx);
+    assert!(place_of("stop waiting", cx).is_some());
+    happens(Event::State(State::Connecting), &stage, cx);
+    happens(Event::State(State::Connected), &stage, cx);
+    assert!(place_of("leave", cx).is_some());
+}
+
+#[gpui::test]
+fn the_host_sees_who_waits(cx: &mut TestAppContext) {
+    use call::Event;
+    let (stage, cx) = call(false, cx);
+    stage.update(cx, |stage, _| stage.invite = Some(Link::fresh("localhost:1").held()));
+    let queue = |names: &[&str]| Event::Queue(names.iter().map(|name| (format!("id of {name}"), name.to_string())).collect());
+    happens(Event::Held(true), &stage, cx);
+    assert!(place_of("who waits", cx).is_none());
+    happens(queue(&["Ben"]), &stage, cx);
+    click("who waits", cx);
+    assert!(place_of("admit 0", cx).is_some() && place_of("deny 0", cx).is_some());
+    assert!(place_of("admit all", cx).is_none(), "there is only one");
+    happens(queue(&["Ben", "Maya"]), &stage, cx);
+    assert!(place_of("admit all", cx).is_some());
+    assert_eq!(stage.read_with(cx, |stage, _| stage.queue_words()).as_deref(), Some("2 people are waiting"));
+    happens(Event::Held(false), &stage, cx);
+    assert!(place_of("admit 0", cx).is_none() && place_of("hold", cx).is_some());
 }
 
 #[gpui::test]
