@@ -819,6 +819,7 @@ test('the front page scrolls freely, and a call starts from its menu', async () 
 test('a camera, microphone and speaker can be picked, before the call and in it', async () => {
 	const args = ['--mute-audio', '--use-fake-device-for-media-stream=device-count=3', '--use-fake-ui-for-media-stream'];
 	const several = await chromium.launch({ channel: 'chrome', args });
+	let other: Page | undefined;
 	try {
 		const context = await several.newContext({ viewport: { width: 1100, height: 700 }, permissions: ['camera', 'microphone'] });
 		const url = link();
@@ -876,27 +877,35 @@ test('a camera, microphone and speaker can be picked, before the call and in it'
 		await picked('microphone and speaker', 'Audio Input 2');
 		await page.keyboard.press('Enter');
 		await page.locator('.bar').waitFor();
-		const other = await context.newPage();
-		await enter(other, 'Ben');
-		await other.keyboard.press('Enter');
-		const moves = () =>
-			other.waitForFunction(() => {
-				const video = [...document.querySelectorAll('video')].find((v) => !v.classList.contains('mirrored'));
+		// Ben only receives Ana's picture. Give him his own browser, not Ana's three fake
+		// devices and saved preferences; Chrome may issue different device IDs per page.
+		const viewer = (other = await join(url, 'Ben'));
+		const moves = (who: Page, selector: string) =>
+			who.waitForFunction((selector) => {
+				const video = document.querySelector<HTMLVideoElement>(selector);
 				if (!video?.videoWidth) return false;
 				const before = Number(video.dataset.at ?? video.currentTime);
+				const frames = video.getVideoPlaybackQuality().totalVideoFrames;
+				const seen = Number(video.dataset.frames ?? frames);
 				video.dataset.at = String(before);
-				return video.currentTime > before + 0.5;
-			});
-		await moves();
-		const again = () => other.evaluate(() => document.querySelectorAll('video').forEach((v) => delete v.dataset.at));
+				video.dataset.frames = String(seen);
+				return video.currentTime > before + 0.5 && frames >= seen + 3;
+			}, selector);
+		await moves(page, 'video.mirrored');
+		const remoteMoves = () => moves(viewer, 'video:not(.mirrored)');
+		await remoteMoves();
+		const again = () => viewer.evaluate(() => document.querySelectorAll('video').forEach((v) => {
+			delete v.dataset.at;
+			delete v.dataset.frames;
+		}));
 
 		await pick('camera', 'device_2');
 		await page.waitForFunction(() => /device_2/.test((document.querySelector('video.mirrored') as any)?.srcObject?.getVideoTracks()[0].label));
 		await again();
-		await moves();
+		await remoteMoves();
 		await pick('microphone and speaker', 'Audio Output 1');
 		await picked('microphone and speaker', 'Audio Output 1');
-		await other.bringToFront();
+		await viewer.bringToFront();
 		await page.bringToFront();
 		if (process.env.SHOTS) {
 			await page.getByLabel('choose microphone and speaker').click();
@@ -919,8 +928,9 @@ test('a camera, microphone and speaker can be picked, before the call and in it'
 		await page.locator('.note', { hasText: "couldn't use that camera" }).waitFor();
 		await picked('camera', 'device_0');
 		await again();
-		await moves();
+		await remoteMoves();
 	} finally {
+		await other?.context().close();
 		await several.close();
 	}
 });
