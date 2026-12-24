@@ -32,6 +32,8 @@ One small Linux server is enough: 1 CPU and 1 GB of memory, with Docker installe
    docker compose up -d --build
    ```
 
+The web server uses the private loopback LiveKit endpoint for room administration; clients still connect through the public domain. For other deployments, set the optional `LIVEKIT_INTERNAL_URL` only when the web server has direct access to the SFU. Leave it unset to use the public URL.
+
 Then point the app at it:
 
 ```bash

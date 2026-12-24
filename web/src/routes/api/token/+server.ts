@@ -1,6 +1,7 @@
 import { LIVEKIT_API_KEY, LIVEKIT_API_SECRET, LIVEKIT_URL } from '$app/env/private';
 import { error, json } from '@sveltejs/kit';
 import { AccessToken, TokenVerifier, TrackSource } from 'livekit-server-sdk';
+import { guard } from '#lib/guard.ts';
 import { readDoor } from '#lib/door.ts';
 import { refusal, roomOf } from '#lib/entry.ts';
 import { ROOM } from '#lib/link.ts';
@@ -21,6 +22,7 @@ export const POST: RequestHandler = async ({ request }) => {
 		console.error(e);
 		error(503, 'the call server is down');
 	});
+	if (call?.door.locked || call?.door.removed.length) void guard(room);
 	const refused = refusal(call?.door ?? readDoor(), before, host);
 	if (refused) error(refused.status, refused.message);
 	// Someone coming back takes their own place.
