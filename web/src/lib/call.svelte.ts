@@ -889,7 +889,7 @@ export class Call {
 		this.#listening = setInterval(() => this.#wait(room).catch(console.error), EVERY);
 	}
 
-	/** Waits longer for the sound of whoever has gaps in it. */
+	/** Waits longer for what someone sends if their sound has gaps. Pictures too: they freeze less, and lips stay with the words. */
 	async #wait(room: Room) {
 		for (const person of room.remoteParticipants.values()) {
 			const track = person.getTrackPublication(kit.Track.Source.Microphone)?.track;
@@ -901,7 +901,9 @@ export class Call {
 			}
 			const patience = this.#patience.get(track) ?? new Patience();
 			this.#patience.set(track, patience);
-			track.receiver.jitterBufferTarget = patience.next({ missing, all }, trip, Date.now());
+			const delay = patience.next({ missing, all }, trip, Date.now());
+			for (const { track } of person.trackPublications.values())
+				if (track?.receiver) track.receiver.jitterBufferTarget = delay;
 		}
 	}
 

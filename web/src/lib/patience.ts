@@ -1,6 +1,6 @@
 /**
  * What gets lost on the way is sent again, but by then the browser has often played past it. For
- * someone whose sound has gaps we wait a little longer before playing it.
+ * someone whose sound has gaps we wait a little longer before playing what they send.
  */
 export const EVERY = 4000;
 /** The share of a stretch of sound that may be missing. */
