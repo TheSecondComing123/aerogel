@@ -5,6 +5,8 @@ use livekit::DisconnectReason;
 pub enum State {
     /// Getting ready: devices can be tried and picked, nothing is sent.
     Waiting,
+    /// We asked, and the host has to let us in.
+    Knocking,
     Connecting,
     Connected,
     Reconnecting,

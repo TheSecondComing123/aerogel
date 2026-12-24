@@ -9,8 +9,19 @@ pub struct Pass {
     pub token: String,
 }
 
+pub enum Answer {
+    Pass(Pass),
+    /// The host has to let us in. We ask again with this ticket.
+    Wait(String),
+}
+
+const AWAY: &str = "couldn't reach the server.";
+const BROKEN: &str = "the server had a problem of its own.";
+const FULL: &str = "this call is full. try again once someone leaves.";
+
 /// `again` is the last token we had for this call, which says we were in it. `secret` says we
-/// started it.
+/// started it. With a `ticket` the server takes a while to answer: until the host did, or its
+/// patience is over.
 pub async fn ask(
     web: &Client,
     site: &str,
@@ -18,41 +29,111 @@ pub async fn ask(
     name: &str,
     again: Option<String>,
     secret: Option<&str>,
-) -> Result<Pass, &'static str> {
-    let body = json!({ "room": room, "name": name, "again": again, "host": secret });
-    let answer = post(web, site, "token", body).await?;
-    let pass: Pass = answer.json().await.map_err(|e| {
+    ticket: Option<String>,
+) -> Result<Answer, &'static str> {
+    #[derive(Deserialize)]
+    struct Ticket {
+        ticket: String,
+    }
+    let strange = |e: reqwest::Error| {
         eprintln!("ask: {e:?}");
         "that isn't an aerogel server."
-    })?;
+    };
+    let body = json!({ "room": room, "name": name, "again": again, "host": secret, "wait": true, "ticket": ticket });
+    let answer = match (post(web, site, "token", body).await, ticket) {
+        // The line may be cut while we hang on. We keep our place for a while.
+        (Err(AWAY | BROKEN), Some(ticket)) => return Ok(Answer::Wait(ticket)),
+        (answer, _) => answer?,
+    };
+    if answer.status() == reqwest::StatusCode::ACCEPTED {
+        return answer.json().await.map(|Ticket { ticket }| Answer::Wait(ticket)).map_err(strange);
+    }
+    let pass: Pass = answer.json().await.map_err(strange)?;
     // A site we reach over https must not send us on to somewhere that can be listened in on.
     if site.starts_with("https:") && !pass.url.starts_with("wss:") {
         eprintln!("ask: sent on to {}", pass.url);
         return Err("that server isn't set up safely.");
     }
-    Ok(pass)
+    Ok(Answer::Pass(pass))
 }
 
 /// Who is in a call, for those not in it.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct Crowd {
     pub here: usize,
     pub locked: bool,
     pub full: bool,
+    /// The host has to let people in, so `here` isn't said to others.
+    pub waits: bool,
+    /// How many wait for that. Only said to the host.
+    pub waiting: usize,
 }
 
-pub async fn crowd(web: &Client, site: &str, room: &str) -> Result<Crowd, reqwest::Error> {
-    web.get(format!("{site}/api/room/{room}")).send().await?.error_for_status()?.json().await
+pub async fn crowd(web: &Client, site: &str, room: &str, secret: Option<String>) -> Result<Crowd, reqwest::Error> {
+    let look = web.get(format!("{site}/api/room/{room}"));
+    let look = match secret {
+        Some(secret) => look.bearer_auth(secret),
+        None => look,
+    };
+    look.send().await?.error_for_status()?.json().await
 }
 
-/// Locks or unlocks a call we started.
-pub async fn lock(web: &Client, site: &str, secret: &str, locked: bool) -> Result<(), &'static str> {
-    post(web, site, "host", json!({ "host": secret, "locked": locked })).await.map(drop)
+/// A call we started.
+#[derive(Clone)]
+pub struct Host {
+    pub web: Client,
+    pub site: String,
+    pub room: String,
+    pub secret: String,
 }
 
-/// Removes someone from a call we started, and locks it.
-pub async fn remove(web: &Client, site: &str, secret: &str, id: &str) -> Result<(), &'static str> {
-    post(web, site, "host", json!({ "host": secret, "remove": id })).await.map(drop)
+impl Host {
+    async fn order(&self, mut order: Value) -> Result<reqwest::Response, &'static str> {
+        order["host"] = json!(self.secret);
+        order["room"] = json!(self.room);
+        post(&self.web, &self.site, "host", order).await
+    }
+
+    pub async fn lock(&self, locked: bool) -> Result<(), &'static str> {
+        self.order(json!({ "locked": locked })).await.map(drop)
+    }
+
+    /// Removes someone, and locks the call.
+    pub async fn remove(&self, id: &str) -> Result<(), &'static str> {
+        self.order(json!({ "remove": id })).await.map(drop)
+    }
+
+    /// Whether people wait to be let in.
+    pub async fn hold(&self, on: bool) -> Result<(), &'static str> {
+        self.order(json!({ "waits": on })).await.map(drop)
+    }
+
+    /// Lets in someone who waits, or `all` of them. What went wrong is for the host.
+    pub async fn admit(&self, id: &str) -> Result<(), &'static str> {
+        self.order(json!({ "admit": id })).await.map(drop).map_err(|e| match e {
+            FULL => "there isn't room for them.",
+            _ => "couldn't let them in. try again.",
+        })
+    }
+
+    pub async fn deny(&self, id: &str) -> Result<(), &'static str> {
+        self.order(json!({ "deny": id })).await.map(drop)
+    }
+
+    /// Who waits, first come first: the id and the name of each.
+    pub async fn queue(&self) -> Result<Vec<(String, String)>, &'static str> {
+        #[derive(Deserialize)]
+        struct Guest {
+            id: String,
+            name: String,
+        }
+        let queue: Vec<Guest> = self.order(json!({ "queue": true })).await?.json().await.map_err(|e| {
+            eprintln!("ask: {e:?}");
+            BROKEN
+        })?;
+        Ok(queue.into_iter().map(|guest| (guest.id, guest.name)).collect())
+    }
 }
 
 async fn post(web: &Client, site: &str, route: &str, body: Value) -> Result<reqwest::Response, &'static str> {
@@ -63,7 +144,7 @@ async fn post(web: &Client, site: &str, route: &str, body: Value) -> Result<reqw
         .await
         .map_err(|e| {
             eprintln!("ask: {e:?}");
-            "couldn't reach the server."
+            AWAY
         })?;
     let status = answer.status();
     if status.is_success() {
@@ -72,10 +153,11 @@ async fn post(web: &Client, site: &str, route: &str, body: Value) -> Result<reqw
     eprintln!("ask: {route} {status}");
     Err(match status.as_u16() {
         403 => "you were removed from this call.",
-        409 => "this call is full. try again once someone leaves.",
+        409 => FULL,
+        410 => "the host said not now.",
         423 => "this call is locked. ask whoever started it to unlock it.",
         429 => "too many tries. wait a minute.",
         400..500 => "the server doesn't know this link.",
-        _ => "the server had a problem of its own.",
+        _ => BROKEN,
     })
 }

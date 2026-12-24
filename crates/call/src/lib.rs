@@ -112,6 +112,10 @@ pub enum Event {
     Sharing(bool),
     /// Whether the call is locked: nobody new gets in.
     Shut(bool),
+    /// Whether people have to be let in.
+    Held(bool),
+    /// Who waits for that, if we are the host: the id and the name of each.
+    Queue(Vec<(String, String)>),
     /// What we asked for as the host and didn't get.
     Failed(&'static str),
     /// Someone wrote something: we did, without an id.
@@ -182,8 +186,9 @@ impl Call {
     }
 
     /// Sees who is in a call without going in. Answered with `Event::Crowd`, if at all.
-    pub fn look(&self, site: String, room: String) {
-        self.commands.send(Command::Look(site, room)).ok();
+    /// With its `secret`, if we would be the host, also how many wait.
+    pub fn look(&self, site: String, room: String, secret: Option<String>) {
+        self.commands.send(Command::Look(site, room, secret)).ok();
     }
 
     pub fn leave(&self) {
@@ -242,6 +247,20 @@ impl Call {
     /// Lets nobody new in. Only for whoever started the call.
     pub fn lock(&self, on: bool) {
         self.commands.send(Command::Lock(on)).ok();
+    }
+
+    /// Makes people wait until we let them in, or not.
+    pub fn hold(&self, on: bool) {
+        self.commands.send(Command::Hold(on)).ok();
+    }
+
+    /// Lets in someone who waits, or `all` of them.
+    pub fn admit(&self, id: String) {
+        self.commands.send(Command::Admit(id)).ok();
+    }
+
+    pub fn deny(&self, id: String) {
+        self.commands.send(Command::Deny(id)).ok();
     }
 
     /// Takes someone out, and locks the call so they stay out.
@@ -312,7 +331,7 @@ impl Call {
 }
 
 enum Command {
-    Look(String, String),
+    Look(String, String, Option<String>),
     Draw(String, Look, (f32, f32)),
     Lift,
     Cut(Option<String>, Cut),
@@ -330,6 +349,9 @@ enum Command {
     ShareOther,
     PauseShare(bool),
     Lock(bool),
+    Hold(bool),
+    Admit(String),
+    Deny(String),
     Remove(String),
     Say(String),
     Tell(Phrase),
@@ -693,12 +715,15 @@ async fn run(
     } else if cfg!(feature = "fake-camera") && std::env::var_os("AEROGEL_FAKE_MIC").is_some() {
         allow.send(Some(true)).ok();
     }
+    let check = |join: &Join, access: &watch::Receiver<Option<bool>>| match join.mic && *access.borrow() == Some(true) {
+        true => Ear::Check,
+        false => Ear::Shut,
+    };
     let entry = loop {
         if let Some(entry) = join.entry.take() {
             break entry;
         }
-        let check = join.mic && *access.borrow() == Some(true);
-        devices.hear(if check { Ear::Check } else { Ear::Shut });
+        devices.hear(check(&join, &access));
         tokio::select! {
             command = commands.recv() => if !early(command, &mut join, &mut devices, &web) {
                 return Ok(Reason::HungUp);
@@ -713,7 +738,9 @@ async fn run(
     // In an encrypted call we pick what to take ourselves, see `take`.
     let sealed = entry.key.is_some();
     let host = match &entry.door {
-        Door::Ask { site, secret: Some(secret), .. } => Some((web.clone(), site.clone(), secret.clone())),
+        Door::Ask { site, room, secret: Some(secret), .. } => {
+            Some(ask::Host { web: web.clone(), site: site.clone(), room: room.clone(), secret: secret.clone() })
+        }
         _ => None,
     };
     options.auto_subscribe = !sealed;
@@ -725,18 +752,64 @@ async fn run(
         encryption_type: EncryptionType::Gcm,
         key_provider: KeyProvider::with_shared_key(KeyProviderOptions::default(), key.into_bytes()),
     });
-    // The SDK's own timeouts are per attempt and per step, so one bound for the whole join.
-    let connect = tokio::time::timeout(Duration::from_secs(15), async {
-        let (url, token) = match entry.door {
-            Door::Token { url, token } => (url, token),
-            Door::Ask { site, room, name, secret, last } => {
+    const SILENT: &str = "the server didn't answer in 15 seconds.";
+    // A room's name can say that people wait there.
+    let mut named = String::new();
+    let (url, token) = match entry.door {
+        Door::Token { url, token } => (url, token),
+        Door::Ask { site, room, name, secret, last } => {
+            named = room.clone();
+            let mut ticket = None;
+            let mut patience = Duration::from_secs(15);
+            let pass = loop {
                 let again = last.lock().unwrap().clone();
-                let pass = ask::ask(&web, &site, &room, &name, again, secret.as_deref()).await?;
-                mark("token", started);
-                *last.lock().unwrap() = Some(pass.token.clone());
-                (pass.url, pass.token)
-            }
-        };
+                let asking = ask::ask(&web, &site, &room, &name, again, secret.as_deref(), ticket.clone());
+                let asking = tokio::time::timeout(patience, asking);
+                tokio::pin!(asking);
+                let answer = loop {
+                    tokio::select! {
+                        answer = &mut asking => break answer,
+                        command = commands.recv() => if !early(command, &mut join, &mut devices, &web) {
+                            return Ok(Reason::HungUp);
+                        },
+                    }
+                    if ticket.is_some() {
+                        devices.hear(check(&join, &access));
+                    }
+                };
+                let last_ticket = match (answer, ticket) {
+                    (Ok(answer), was) => match answer? {
+                        ask::Answer::Pass(pass) => {
+                            if was.is_some() {
+                                tx.send(Event::State(State::Connecting)).ok();
+                                devices.hear(Ear::Shut);
+                            }
+                            break pass;
+                        }
+                        ask::Answer::Wait(next) => (was.is_some(), next),
+                    },
+                    (Err(_), Some(ticket)) => (true, ticket),
+                    (Err(_), None) => return Err(SILENT),
+                };
+                match last_ticket {
+                    // However quickly the server answers.
+                    (true, _) => tokio::time::sleep(Duration::from_secs(1)).await,
+                    (false, _) => {
+                        tx.send(Event::State(State::Knocking)).ok();
+                        devices.hear(check(&join, &access));
+                        // It takes up to 25 s to say that nobody has said anything.
+                        patience = Duration::from_secs(40);
+                    }
+                }
+                ticket = Some(last_ticket.1);
+            };
+            mark("token", started);
+            *last.lock().unwrap() = Some(pass.token.clone());
+            (pass.url, pass.token)
+        }
+    };
+    // The SDK's own timeouts are per attempt and per step, so one bound for all of them.
+    let connect = tokio::time::timeout(Duration::from_secs(15), async {
         Room::connect(&url, &token, options).await.map_err(|e| {
             eprintln!("join: {e}");
             why(&e)
@@ -752,7 +825,7 @@ async fn run(
         }
     };
     let (room, mut events) = connected
-        .map_err(|_| "the server didn't answer in 15 seconds.")??;
+        .map_err(|_| SILENT)??;
     let room = std::sync::Arc::new(room);
     mark("connected", started);
     let _awake = sleep::Awake::start();
@@ -772,6 +845,10 @@ async fn run(
         take(participant, sealed, &tx);
     }
     tx.send(Event::Shut(rules.locked)).ok();
+    tx.send(Event::Held(rules.held(&named))).ok();
+    if rules.held(&named) {
+        look_at_queue(&host, &tx);
+    }
     let camera = LocalVideoTrack::create_video_track("camera", RtcVideoSource::Native(source));
     if !join.camera {
         camera.mute();
@@ -820,8 +897,13 @@ async fn run(
         let input = tokio::select! {
             event = events.recv() => match event {
                 Some(RoomEvent::RoomMetadataChanged { metadata, .. }) => {
+                    let knocks = rules.knocks;
                     rules = Rules::read(&metadata);
                     tx.send(Event::Shut(rules.locked)).ok();
+                    tx.send(Event::Held(rules.held(&named))).ok();
+                    if rules.knocks != knocks {
+                        look_at_queue(&host, &tx);
+                    }
                     continue;
                 }
                 Some(RoomEvent::ParticipantConnected(p))
@@ -974,6 +1056,18 @@ async fn run(
                     order(&host, Order::Lock(on), &tx);
                     continue;
                 }
+                Some(Command::Hold(on)) => {
+                    order(&host, Order::Hold(on), &tx);
+                    continue;
+                }
+                Some(Command::Admit(id)) => {
+                    order(&host, Order::Admit(id), &tx);
+                    continue;
+                }
+                Some(Command::Deny(id)) => {
+                    order(&host, Order::Deny(id), &tx);
+                    continue;
+                }
                 Some(Command::Remove(id)) => {
                     order(&host, Order::Remove(id), &tx);
                     continue;
@@ -986,8 +1080,8 @@ async fn run(
                     let unlock = async {
                         // Nobody else can. Someone we removed would walk back in, though.
                         let stuck = rules.locked && rules.removed.is_empty() && !room.remote_participants().is_empty();
-                        if let Some((web, site, secret)) = host.as_ref().filter(|_| stuck) {
-                            ask::lock(web, site, secret, false).await.map_err(|e| eprintln!("host: {e}")).ok();
+                        if let Some(host) = host.as_ref().filter(|_| stuck) {
+                            host.lock(false).await.map_err(|e| eprintln!("host: {e}")).ok();
                         }
                     };
                     tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(unlock, room.close()) }).await.ok();
@@ -1042,11 +1136,19 @@ struct Rules {
     locked: bool,
     removed: Vec<String>,
     inside: Vec<String>,
+    waits: Option<bool>,
+    /// Another number whenever the queue changes.
+    knocks: u64,
 }
 
 impl Rules {
     fn read(metadata: &str) -> Self {
         serde_json::from_str(metadata).unwrap_or_default()
+    }
+
+    /// Whether people wait to be let in. The site has the same rule, web/src/lib/door.ts.
+    fn held(&self, room: &str) -> bool {
+        self.waits.unwrap_or(room.starts_with('w'))
     }
 
     /// Someone who was removed, or came past the lock. A token still works for a few minutes
@@ -1060,23 +1162,48 @@ impl Rules {
 enum Order {
     Lock(bool),
     Remove(String),
+    Hold(bool),
+    Admit(String),
+    Deny(String),
 }
 
 /// Tells the server, if we are the host. The room's metadata says when it's done.
-fn order(host: &Option<(reqwest::Client, String, String)>, order: Order, tx: &mpsc::UnboundedSender<Event>) {
-    let Some((web, site, secret)) = host.clone() else {
+fn order(host: &Option<ask::Host>, order: Order, tx: &mpsc::UnboundedSender<Event>) {
+    let Some(host) = host.clone() else {
         return;
     };
     let tx = tx.clone();
     tokio::spawn(async move {
+        let answers = matches!(order, Order::Admit(_) | Order::Deny(_));
         let (done, failed) = match order {
-            Order::Lock(true) => (ask::lock(&web, &site, &secret, true).await, "couldn't lock the call. try again."),
-            Order::Lock(false) => (ask::lock(&web, &site, &secret, false).await, "couldn't unlock the call. try again."),
-            Order::Remove(id) => (ask::remove(&web, &site, &secret, &id).await, "couldn't remove them. try again."),
+            Order::Lock(true) => (host.lock(true).await, "couldn't lock the call. try again."),
+            Order::Lock(false) => (host.lock(false).await, "couldn't unlock the call. try again."),
+            Order::Remove(id) => (host.remove(&id).await, "couldn't remove them. try again."),
+            Order::Hold(on) => (host.hold(on).await, "couldn't change who has to wait. try again."),
+            Order::Admit(id) => match host.admit(&id).await {
+                Ok(()) => (Ok(()), ""),
+                Err(e) => (Err(e), e),
+            },
+            Order::Deny(id) => (host.deny(&id).await, "couldn't say no. try again."),
         };
         if let Err(e) = done {
             eprintln!("host: {e}");
             tx.send(Event::Failed(failed)).ok();
+        }
+        if answers {
+            look_at_queue(&Some(host), &tx);
+        }
+    });
+}
+
+/// Asks who waits, if we are the host.
+fn look_at_queue(host: &Option<ask::Host>, tx: &mpsc::UnboundedSender<Event>) {
+    let Some(host) = host.clone() else { return };
+    let tx = tx.clone();
+    tokio::spawn(async move {
+        match host.queue().await {
+            Ok(queue) => drop(tx.send(Event::Queue(queue))),
+            Err(e) => eprintln!("queue: {e}"),
         }
     });
 }
@@ -1085,10 +1212,10 @@ fn order(host: &Option<(reqwest::Client, String, String)>, order: Order, tx: &mp
 fn early(command: Option<Command>, join: &mut Join, devices: &mut Devices, web: &reqwest::Client) -> bool {
     match command {
         Some(Command::Enter(entry)) => join.entry = Some(entry),
-        Some(Command::Look(site, room)) => {
+        Some(Command::Look(site, room, secret)) => {
             let (tx, web) = (devices.tx.clone(), web.clone());
             tokio::spawn(async move {
-                match ask::crowd(&web, &site, &room).await {
+                match ask::crowd(&web, &site, &room, secret).await {
                     Ok(crowd) => drop(tx.send(Event::Crowd { room, crowd })),
                     Err(e) => eprintln!("look: {e}"),
                 }
@@ -1101,7 +1228,7 @@ fn early(command: Option<Command>, join: &mut Join, devices: &mut Devices, web: 
             join.camera = on;
         }
         Some(Command::Device(command)) => devices.handle(command),
-        Some(Command::Draw(..) | Command::Lift | Command::Cut(..) | Command::Ask | Command::Again(..) | Command::Watch(..) | Command::WatchShares(_) | Command::Share(_) | Command::ShareOther | Command::PauseShare(_) | Command::Lock(_) | Command::Remove(_) | Command::Say(_) | Command::Tell(_) | Command::Sign(..)) => {}
+        Some(Command::Draw(..) | Command::Lift | Command::Cut(..) | Command::Ask | Command::Again(..) | Command::Watch(..) | Command::WatchShares(_) | Command::Share(_) | Command::ShareOther | Command::PauseShare(_) | Command::Lock(_) | Command::Hold(_) | Command::Admit(_) | Command::Deny(_) | Command::Remove(_) | Command::Say(_) | Command::Tell(_) | Command::Sign(..)) => {}
         Some(Command::Leave) | None => return false,
     }
     true
