@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
-import { RoomServiceClient } from 'livekit-server-sdk';
+import { RoomServiceClient, TrackSource } from 'livekit-server-sdk';
 import { type Browser, chromium, type Page } from 'playwright-core';
 
 const SITE = process.env.SITE ?? 'http://localhost:5173';
@@ -51,7 +51,7 @@ const says = (page: Page, text: string) => page.locator('.mic > button:first-chi
 const draft = (page: Page) => page.inputValue('aside input');
 
 /** Shares a wide picture, not the real screen. */
-async function share(page: Page) {
+async function share(page: Page, sound = false) {
 	await page.evaluate(() => {
 		const canvas = Object.assign(document.createElement('canvas'), { width: 1600, height: 500 });
 		const paint = canvas.getContext('2d')!;
@@ -61,9 +61,21 @@ async function share(page: Page) {
 			paint.fillStyle = document.body.dataset.shade ?? '#333';
 			paint.fillRect(800, 250, 800, 250);
 		}, 100);
-		navigator.mediaDevices.getDisplayMedia = async () => canvas.captureStream(5);
+		navigator.mediaDevices.getDisplayMedia = async (asked) => {
+			const stream = canvas.captureStream(5);
+			if (asked?.audio) {
+				const context = new AudioContext();
+				const [tone, out] = [context.createOscillator(), context.createMediaStreamDestination()];
+				tone.connect(out);
+				tone.start();
+				stream.addTrack(out.stream.getAudioTracks()[0]);
+			}
+			return stream;
+		};
 	});
 	await click(page, 'share');
+	if (sound) await page.locator('.menu:popover-open').getByLabel('send its sound too').check();
+	await click(page, 'choose what to show');
 }
 
 /** Whether the mic was on at any time while they typed. */
@@ -727,6 +739,58 @@ test('whoever starts a call in the browser can lock it and remove people', async
 	await ana.keyboard.press('Enter');
 	await ana.locator('.bar button', { hasText: 'locked' }).waitFor();
 	await Promise.all([ana, ben, eve].map((page) => page.context().close()));
+});
+
+test('a share has its sound only if that was asked for', async () => {
+	const url = link();
+	const [ana, ben] = await Promise.all([join(url, 'Ana'), join(url, 'Ben')]);
+	const room = new URL(url).pathname.split('/').at(-1)!;
+	const sound = async () => (await rooms.listParticipants(room)).flatMap((p) => p.tracks).find((track) => track.source === TrackSource.SCREEN_SHARE_AUDIO);
+	const until = async (test: () => Promise<boolean>) => {
+		for (let i = 0; !(await test()); i++, await ana.waitForTimeout(100)) assert.ok(i < 60);
+	};
+	/** How loud the loudest sound that reaches Ben is. A steady tone is at 0.5, a microphone far lower. */
+	const heard = () => ben.evaluate(async () => {
+		const peers = Reflect.get(window, 'testPeers') as RTCPeerConnection[];
+		const look = async () => {
+			const stats = (await Promise.all(peers.map((peer) => peer.getStats()))).flatMap((all) => [...all.values()]);
+			return new Map(stats.filter(({ type, kind }) => type === 'inbound-rtp' && kind === 'audio').map((stat) => [stat.id, stat]));
+		};
+		const before = await look();
+		await new Promise((later) => setTimeout(later, 500));
+		const now = [...(await look()).values()].filter(({ id }) => before.has(id));
+		const levels = now.map((stat) => {
+			const was = before.get(stat.id);
+			return (stat.totalAudioEnergy - was.totalAudioEnergy) / (stat.totalSamplesDuration - was.totalSamplesDuration);
+		});
+		return Math.max(0, ...levels.filter((level) => level > 0));
+	});
+	await share(ana);
+	await click(ana, 'stop sharing');
+	assert.equal(await sound(), undefined, 'it is off at first');
+	await click(ana, 'share');
+	if (process.env.SHOTS) await ana.screenshot({ path: `${process.env.SHOTS}/share.png` });
+	await ana.keyboard.press('Escape');
+
+	await share(ana, true);
+	await until(async () => (await heard()) > 0.3);
+	assert.equal((await sound())!.encryption, 1);
+	if (process.env.SHOTS) await ana.screenshot({ path: `${process.env.SHOTS}/share-sound.png` });
+	await ana.locator('.mic > button:first-child').click();
+	assert.ok((await heard()) > 0.3, 'our own mute leaves it alone');
+	await ana.getByRole('button', { name: 'mute its sound' }).click();
+	await until(async () => (await sound())!.muted);
+	await ana.getByRole('button', { name: 'turn its sound on' }).click();
+	await until(async () => !(await sound())!.muted);
+	await click(ana, 'pause');
+	await until(async () => (await sound())!.muted);
+	if (process.env.SHOTS) await ana.screenshot({ path: `${process.env.SHOTS}/share-hush.png` });
+	await click(ana, 'go on');
+	await until(async () => !(await sound())!.muted);
+	await click(ana, 'stop sharing');
+	await until(async () => !(await sound()));
+	await ana.getByRole('button', { name: 'mute its sound' }).waitFor({ state: 'detached' });
+	await Promise.all([ana, ben].map((page) => page.context().close()));
 });
 
 test('the host stops a share and says who can', async () => {

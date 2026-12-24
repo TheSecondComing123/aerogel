@@ -5,7 +5,7 @@ import { forward, SHOWN } from './layout.ts';
 import { visited } from './recent.ts';
 import { COLORS, type Cut, Desk, DRAW, hear, isShape, type Look, type Mark, type Pen, type Point, type Said, type Tool, TOOLS } from './draw.ts';
 import { EVERY, Patience } from './patience.ts';
-import { captureScreen, publishScreen, subscriptions } from './screen.ts';
+import { captureScreen, captureSound, publishScreen, subscriptions } from './screen.ts';
 import joined from './assets/join.m4a';
 import { address, mine, secretOf } from './link.ts';
 import { rank, read as readSign, type React, SIGN, type Sign, write as writeSign } from './sign.ts';
@@ -196,6 +196,10 @@ export class Call {
 	shareChanging = $state(false);
 	/** Others keep the last picture of it. */
 	sharePaused = $state(false);
+	/** Whether others hear what we show, if we send its sound at all. */
+	shareSound = $state<boolean>();
+	/** Only browsers that know of this can send it. */
+	readonly canShareSound = 'suppressLocalAudioPlayback' in (navigator.mediaDevices?.getSupportedConstraints() ?? {});
 	#still?: MediaStreamTrack;
 	#screenSid = $state<string>();
 	readonly remoteSharing = $derived(!!this.#screenSid);
@@ -585,12 +589,12 @@ export class Call {
 		this.#lookAtUs();
 	}
 
-	async toggleShare() {
+	async toggleShare(sound = false) {
 		const room = this.#room;
 		if (!room || this.shareChanging || (!this.sharing && (this.#screenSid || !this.mayShare))) return;
 		this.shareChanging = true;
 		try {
-			await room.localParticipant.setScreenShareEnabled(!this.sharing, captureScreen, publishScreen);
+			await room.localParticipant.setScreenShareEnabled(!this.sharing, { ...captureScreen, audio: sound && captureSound }, publishScreen);
 		} catch (e) {
 			// Closing the picker without choosing lands here too.
 			console.error(e);
@@ -611,11 +615,23 @@ export class Call {
 			this.#goOn();
 			this.#still = picture;
 			this.sharePaused = !!picture;
+			await this.#hush();
 		} catch (e) {
 			console.error(e);
 		} finally {
 			this.shareChanging = false;
 		}
+	}
+
+	muteShare() {
+		this.shareSound = !this.shareSound;
+		return this.#hush();
+	}
+
+	/** What we show is heard if we want that, and not while it is paused. */
+	async #hush() {
+		const sound = this.#room?.localParticipant.getTrackPublication(kit.Track.Source.ScreenShareAudio);
+		await (this.shareSound && !this.sharePaused ? sound?.unmute() : sound?.mute());
 	}
 
 	#goOn() {
@@ -1181,6 +1197,8 @@ export class Call {
 		}
 		this.sharing = room.localParticipant.isScreenShareEnabled;
 		if (!this.sharing) this.#goOn();
+		const sound = room.localParticipant.getTrackPublication(kit.Track.Source.ScreenShareAudio);
+		this.shareSound = sound && (this.shareSound ?? true);
 		this.screen = room.localParticipant.getTrackPublication(kit.Track.Source.ScreenShare)?.track;
 		this.talking = room.localParticipant.isSpeaking && this.micOn;
 		this.voice = loudness(room.localParticipant);

@@ -1,12 +1,13 @@
 <script lang="ts">
 	import again from '@phosphor-icons/core/assets/duotone/arrow-counter-clockwise-duotone.svg?raw';
 	import chat from '@phosphor-icons/core/assets/duotone/chat-duotone.svg?raw';
-	import share from '@phosphor-icons/core/assets/duotone/monitor-arrow-up-duotone.svg?raw';
 	import mic from '@phosphor-icons/core/assets/duotone/microphone-duotone.svg?raw';
 	import micOff from '@phosphor-icons/core/assets/duotone/microphone-slash-duotone.svg?raw';
 	import pause from '@phosphor-icons/core/assets/duotone/pause-duotone.svg?raw';
 	import play from '@phosphor-icons/core/assets/duotone/play-duotone.svg?raw';
 	import leave from '@phosphor-icons/core/assets/duotone/phone-disconnect-duotone.svg?raw';
+	import speaker from '@phosphor-icons/core/assets/duotone/speaker-high-duotone.svg?raw';
+	import speakerOff from '@phosphor-icons/core/assets/duotone/speaker-slash-duotone.svg?raw';
 	import camera from '@phosphor-icons/core/assets/duotone/video-camera-duotone.svg?raw';
 	import cameraOff from '@phosphor-icons/core/assets/duotone/video-camera-slash-duotone.svg?raw';
 	import { untrack } from 'svelte';
@@ -24,6 +25,7 @@
 	import Devices from '#lib/Devices.svelte';
 	import Invite from '#lib/Invite.svelte';
 	import Paste from '#lib/Paste.svelte';
+	import Share from '#lib/Share.svelte';
 	import Signs from '#lib/Signs.svelte';
 	import Start from '#lib/Start.svelte';
 	import Tile from '#lib/Tile.svelte';
@@ -115,14 +117,14 @@
 	const word = $derived(
 		call?.failed ??
 			call?.mismatch ??
-			(call?.sharing
-				? call.sharePaused
-					? 'paused. they still see the last picture'
-					: "you're sharing"
+			(call?.sharePaused
+				? 'paused'
 				: call?.waiting.length
 					? `${call.waiting.length === 1 ? `${call.waiting[0].name} is` : `${call.waiting.length} people are`} waiting`
 				: call?.weak
 					? 'your connection is weak'
+					: call?.sharing
+						? "you're sharing"
 					: call?.sharer
 						? `${call.sharer.name} is sharing`
 						: call?.shut
@@ -131,7 +133,7 @@
 	);
 
 	/** Whether that is to be seen elsewhere too. */
-	const shown = $derived(!call?.failed && !call?.mismatch && !call?.sharing && !call?.waiting.length && !call?.weak && !!(call?.sharer || call?.shut));
+	const shown = $derived(!call?.failed && !call?.mismatch && !call?.sharePaused && !call?.waiting.length && !call?.weak && !!(call?.sharing || call?.sharer || call?.shut));
 
 	const onMac = navigator.platform.startsWith('Mac') && navigator.maxTouchPoints === 0;
 	const inApp = $derived(`aerogel://${location.host}/r/${params.room}${hash}`);
@@ -322,12 +324,12 @@
 		<div class="bar">
 			<!-- Always here, so screen readers notice when it starts to say something. -->
 			<span class="note" role="status">
-				<!-- Everyone else sees the lock on its button, and who shares on their screen. -->
-				<span class={{ loud: call.stage.back && call.sharing && !call.failed && !call.mismatch, hidden: call.stage.back && shown }}>
+				<!-- Everyone else sees the lock and our share on their buttons, and who shares on their screen. -->
+				<span class={{ loud: call.stage.back && call.sharePaused && !call.failed && !call.mismatch, hidden: call.stage.back && shown }}>
 					{call.stage.back ? word : 'reconnecting'}
 				</span>
 				{#if call.stage.back && call.failed}<Close onclick={() => (call.failed = undefined)} />{/if}
-				{#if call.stage.back && (!word || shown) && call.mic && !call.micOn}<span class="hint">hold space to talk</span>{/if}
+				{#if call.stage.back && (!word || shown) && !call.sharing && call.mic && !call.micOn}<span class="hint">hold space to talk</span>{/if}
 			</span>
 			<div class="buttons">
 			<span class="hidden" role="status">{unread > 0 ? 'new message in the chat' : ''}</span>
@@ -336,17 +338,18 @@
 			{/if}
 			{@render switches(call)}
 			{#if call.sharing}
-				<button class={{ on: call.sharePaused }} disabled={call.shareChanging} onclick={() => call.pauseShare()}>
+				<button class={{ on: call.sharePaused }} title={call.sharePaused ? 'show it live again' : 'they keep the last picture'} disabled={call.shareChanging} onclick={() => call.pauseShare()}>
 					<Icon svg={call.sharePaused ? play : pause} />
 					{call.sharePaused ? 'go on' : 'pause'}
 				</button>
 			{/if}
-			{#if call.canShare}
-				<button class={{ off: call.sharing }} disabled={call.shareChanging || (!call.sharing && (call.remoteSharing || !call.mayShare))} title={call.mayShare ? undefined : 'the host picks who can share'} onclick={() => call.toggleShare()}>
-					<Icon svg={share} />
-					{call.sharing ? 'stop sharing' : 'share'}
+			{#if call.shareSound !== undefined}
+				<button class={{ off: !call.shareSound }} aria-label={call.shareSound ? 'mute its sound' : 'turn its sound on'} title={call.shareSound ? 'mute its sound' : 'turn its sound on'} onclick={() => call.muteShare()}>
+					<Icon svg={call.shareSound ? speaker : speakerOff} />
+					<span class="longest" data-longest="sound">sound</span>
 				</button>
 			{/if}
+			{#if call.canShare}<Share {call} within={size.w} />{/if}
 			<span class="hidden" role="status">{call.raised}</span>
 			<Signs {call} />
 			<button class={{ on: chatting }} aria-expanded={chatting} onclick={() => (chatting = !chatting)}>

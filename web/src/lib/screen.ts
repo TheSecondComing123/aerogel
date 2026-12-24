@@ -8,12 +8,17 @@ export const captureScreen: ScreenShareCaptureOptions = {
 	resolution: { width: 2560, height: 1440, frameRate: 15 }
 };
 
+/** As it is: this isn't someone talking. */
+export const captureSound = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+
 export const publishScreen: TrackPublishOptions = {
 	videoCodec: 'h264',
 	simulcast: true,
 	backupCodec: false,
 	degradationPreference: 'maintain-resolution',
-	screenShareEncoding: { maxBitrate: 3_000_000, maxFramerate: 15 }
+	screenShareEncoding: { maxBitrate: 3_000_000, maxFramerate: 15 },
+	audioPreset: { maxBitrate: 128_000 },
+	dtx: false
 };
 
 type Publication = {

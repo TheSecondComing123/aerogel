@@ -29,7 +29,7 @@
 	{#if call.waiting.length}<span class="count">{call.waiting.length}</span>{:else}<Icon svg={call.shut ? lock : invite} />{/if}
 	<span class="longest" data-longest="locked">{call.shut ? 'locked' : 'invite'}</span>
 </button>
-<div {id} class="menu" style:--within="{within}px" popover bind:this={menu} onbeforetoggle={place}>
+<div {id} class="menu panel" style:--within="{within}px" popover bind:this={menu} onbeforetoggle={place}>
 	{#if call.waiting.length}
 		<div class="door">
 			<h2>{call.waiting.length === 1 ? 'someone is waiting' : `${call.waiting.length} people are waiting`}</h2>
@@ -91,28 +91,6 @@
 		height: 0;
 		overflow: hidden;
 		font-weight: 600;
-	}
-
-	/* Over its button, and never off the screen or over the chat. */
-	.menu {
-		--wide: min(300px, 100vw - 16px);
-		inset: auto auto var(--up) clamp(8px, var(--left), var(--within) - var(--wide) - 8px);
-		width: var(--wide);
-		max-height: calc(100dvh - var(--up) - 8px);
-		overflow-y: auto;
-		padding: 12px 14px 6px;
-		text-align: left;
-	}
-
-	h2 {
-		margin: 0;
-		font-size: 15px;
-		font-weight: 600;
-	}
-
-	p {
-		margin: 2px 0 10px;
-		color: var(--quiet);
 	}
 
 	.rows {
@@ -194,54 +172,6 @@
 		margin: 4px 0 0 -10px;
 	}
 
-	label {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		padding: 6px 0;
-	}
-
-	/* A browser's own are gray before they are picked. */
-	input {
-		appearance: none;
-		flex: none;
-		display: grid;
-		place-items: center;
-		width: 16px;
-		height: 16px;
-		margin: 0;
-		border: 1px solid rgb(from var(--ink) r g b / 0.5);
-		border-radius: 3px;
-
-		&[type='radio'] {
-			border-radius: 50%;
-		}
-
-		&:checked {
-			border-color: var(--accent);
-			background: var(--accent);
-		}
-
-		&:checked::after {
-			content: '';
-			width: 4px;
-			height: 8px;
-			margin-top: -2px;
-			border: solid var(--dark);
-			border-width: 0 2px 2px 0;
-			rotate: 45deg;
-		}
-
-		&[type='radio']:checked::after {
-			width: 6px;
-			height: 6px;
-			margin: 0;
-			border: 0;
-			border-radius: 50%;
-			background: var(--dark);
-		}
-	}
-
 	.rows button {
 		width: calc(100% + 16px);
 		justify-content: start;
@@ -249,11 +179,5 @@
 		margin: 0 -8px;
 		padding: 6px 8px;
 		text-align: left;
-	}
-
-	small {
-		display: block;
-		font-size: inherit;
-		color: var(--quiet);
 	}
 </style>

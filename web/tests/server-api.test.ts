@@ -193,7 +193,7 @@ test('room service is local, lock recovery works, and host changes avoid duplica
 		assert.deepEqual(await queue(), []);
 
 		// Who shows their screen.
-		const [some, all] = [['CAMERA', 'MICROPHONE'], ['CAMERA', 'MICROPHONE', 'SCREEN_SHARE']];
+		const [some, all] = [['CAMERA', 'MICROPHONE'], ['CAMERA', 'MICROPHONE', 'SCREEN_SHARE', 'SCREEN_SHARE_AUDIO']];
 		const maySend = async (token: string) =>
 			(await new TokenVerifier('devkey', 'secret').verify(token)).video!.canPublishSources!.length;
 		assert.equal((await host({ show: 'hosts' })).status, 204);
@@ -203,7 +203,7 @@ test('room service is local, lock recovery works, and host changes avoid duplica
 		assert.equal(await maySend(await back()), 2, 'coming back is no way around it');
 		assert.equal((await host({ show: maya.id })).status, 204);
 		assert.deepEqual(permitted.splice(0).sort(), [[maya.id, all], ['owner', all]].sort());
-		assert.equal(await maySend(await back()), 3);
+		assert.equal(await maySend(await back()), 4);
 		assert.equal((await host({ stop: maya.id })).status, 204);
 		assert.deepEqual(permitted.splice(0), [[maya.id, some], [maya.id, all]], 'she may again, but has to start it');
 		assert.equal((await host({ show: 'anyone' })).status, 204);

@@ -6,7 +6,7 @@ import { readDoor } from './door.ts';
 export const rooms = new RoomServiceClient(LIVEKIT_INTERNAL_URL ?? LIVEKIT_URL.replace(/^ws/, 'http'), LIVEKIT_API_KEY, LIVEKIT_API_SECRET);
 
 /** All that both ends show. Anything else would be there without anyone knowing. */
-export const sources = (shows: boolean) => [TrackSource.CAMERA, TrackSource.MICROPHONE, ...(shows ? [TrackSource.SCREEN_SHARE] : [])];
+export const sources = (shows: boolean) => [TrackSource.CAMERA, TrackSource.MICROPHONE, ...(shows ? [TrackSource.SCREEN_SHARE, TrackSource.SCREEN_SHARE_AUDIO] : [])];
 
 /** Lets someone in the call show their screen, or takes it down. The rest has to be said again too. */
 export const permit = (room: string, id: string, shows: boolean) =>
