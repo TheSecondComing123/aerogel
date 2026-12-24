@@ -1669,3 +1669,78 @@ fn whoever_records_sees_who_it_waits_for(cx: &mut TestAppContext) {
     happens(Event::Recording(None), &stage, cx);
     assert!(stage.read_with(cx, |stage, _| stage.failed.is_none()));
 }
+
+/// Stand-in for a subscribed video stream that has no more pictures. Its
+/// reader should be released without ever resolving the pending future.
+struct PendingVideo(Arc<AtomicU64>);
+impl Drop for PendingVideo {
+    fn drop(&mut self) {
+        self.0.fetch_add(1, Relaxed);
+    }
+}
+
+fn pending_video(stage: &Entity<Stage>, cx: &mut VisualTestContext,
+                 participant: &str, track: &str, screen: bool, dropped: &Arc<AtomicU64>) {
+    let sink = PendingVideo(dropped.clone());
+    stage.update(cx, |stage, cx| {
+        stage.attach_video(participant, track, screen);
+        let task = cx.spawn(async move |_, _| {
+            std::future::pending::<()>().await;
+            drop(sink);
+        });
+        stage.videos.insert(track.into(), task);
+    });
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn unsubscribe_releases_a_reader_without_waiting_for_another_frame(cx: &mut TestAppContext) {
+    let (stage, cx) = call(false, cx);
+    let dropped = Arc::new(AtomicU64::new(0));
+    for index in 0..32 {
+        let track = format!("camera-{index}");
+        pending_video(&stage, cx, "ana", &track, false, &dropped);
+        assert_eq!(dropped.load(Relaxed), index);
+        happens(call::Event::VideoRemoved { participant: "ana".into(), track }, &stage, cx);
+        cx.run_until_parked();
+        assert_eq!(dropped.load(Relaxed), index + 1);
+        assert!(stage.read_with(cx, |stage, _| stage.videos.is_empty()));
+    }
+}
+
+#[gpui::test]
+fn replacement_and_departure_cancel_only_the_right_video_readers(cx: &mut TestAppContext) {
+    let (stage, cx) = call(false, cx);
+    let dropped = Arc::new(AtomicU64::new(0));
+    pending_video(&stage, cx, "ana", "camera-a", false, &dropped);
+    pending_video(&stage, cx, "ana", "camera-b", false, &dropped);
+    assert_eq!(dropped.load(Relaxed), 1);
+    happens(call::Event::VideoRemoved { participant: "ana".into(), track: "camera-a".into() }, &stage, cx);
+    assert!(stage.read_with(cx, |stage, _| stage.videos.contains_key("camera-b")));
+    assert_eq!(dropped.load(Relaxed), 1);
+
+    // A duplicate subscribe for the same screen SID replaces its reader,
+    // not the visible screen tile or another participant's reader.
+    pending_video(&stage, cx, "ana", "screen-a", true, &dropped);
+    pending_video(&stage, cx, "ana", "screen-a", true, &dropped);
+    assert_eq!(dropped.load(Relaxed), 2);
+    assert_eq!(stage.read_with(cx, |stage, _| stage.shares.len()), 1);
+    pending_video(&stage, cx, "ben", "camera-c", false, &dropped);
+    happens(call::Event::ParticipantLeft { id: "ana".into() }, &stage, cx);
+    cx.run_until_parked();
+    assert_eq!(dropped.load(Relaxed), 4);
+    assert!(stage.read_with(cx, |stage, _| stage.videos.len() == 1 && stage.videos.contains_key("camera-c")));
+    assert!(stage.read_with(cx, |stage, _| stage.shares.is_empty()));
+}
+
+#[gpui::test]
+fn ending_call_releases_all_pending_video_readers(cx: &mut TestAppContext) {
+    let (stage, cx) = call(false, cx);
+    let dropped = Arc::new(AtomicU64::new(0));
+    pending_video(&stage, cx, "ana", "camera-a", false, &dropped);
+    pending_video(&stage, cx, "ana", "screen-a", true, &dropped);
+    happens(call::Event::State(call::State::Ended(call::Reason::HungUp)), &stage, cx);
+    cx.run_until_parked();
+    assert_eq!(dropped.load(Relaxed), 2);
+    assert!(stage.read_with(cx, |stage, _| stage.videos.is_empty()));
+}
