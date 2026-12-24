@@ -176,7 +176,7 @@ fn prepare(selected: &SCContentFilter, ingress: &Ingress, generation: u64, fps: 
         let output = ingress.callback(generation);
         let queue = DispatchQueue::new("dev.aerogel.sck.proof", None);
         let stream = SCStream::initWithFilter_configuration_delegate(
-            SCStream::alloc(), &config, Some(ProtocolObject::from_ref(&*output)),
+            SCStream::alloc(), selected, &config, Some(ProtocolObject::from_ref(&*output)),
         );
         stream.addStreamOutput_type_sampleHandlerQueue_error(
             ProtocolObject::from_ref(&*output), SCStreamOutputType::Screen, Some(&queue),
