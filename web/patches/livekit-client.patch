@@ -2,7 +2,28 @@ diff --git a/dist/livekit-client.esm.mjs b/dist/livekit-client.esm.mjs
 index c3d05d7ecbc16937f4be4db27d2dac3a7c9b89a8..fd852005b3c36008f2fb3b87f6d4a75b426f942e 100644
 --- a/dist/livekit-client.esm.mjs
 +++ b/dist/livekit-client.esm.mjs
-@@ -24361,6 +24361,7 @@ class RTCEngine extends eventsExports.EventEmitter {
+@@ -23908,6 +23908,20 @@ class RTCEngine extends eventsExports.EventEmitter {
+       }
+       // addTransceiver for react-native is async. web is synchronous, but await won't effect it.
+       const transceiver = yield this.pcManager.addPublisherTransceiver(track.mediaStreamTrack, transceiverInit);
++      if (isVideoTrack(track)) {
++        // Chrome on a Mac has a chip for H.264 42001f only, and 42e01f it encodes in software. A screen
++        // needs the chip. A camera stays as it was: through the chip one of ours never sent a picture.
++        const profile = 'profile-level-id=' + (track.source === Track.Source.ScreenShare ? '42001f' : '42e01f');
++        const first = codec => codec.mimeType.toLowerCase() === 'video/h264' && !!codec.sdpFmtpLine && codec.sdpFmtpLine.includes(profile);
++        try {
++          const codecs = RTCRtpReceiver.getCapabilities('video').codecs;
++          transceiver.setCodecPreferences([...codecs.filter(first), ...codecs.filter(codec => !first(codec))]);
++        } catch (error) {
++          this.log.warn('could not order the codecs', {
++            error
++          });
++        }
++      }
+       return transceiver.sender;
+     });
+   }
+@@ -24361,6 +24375,7 @@ class RTCEngine extends eventsExports.EventEmitter {
            packet.value = {
              case: 'encryptedPacket',
              value: new EncryptedPacket({
