@@ -39,3 +39,47 @@ jobs:
       - run: pnpm test
       - run: pnpm build
       - run: pnpm test:server
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm install -g pnpm@12.30.1
+      - run: pnpm -C web install --frozen-lockfile
+      - name: Local LiveKit
+        run: |
+          curl --fail --location --retry 3 -o "$RUNNER_TEMP/livekit.tar.gz" https://github.com/livekit/livekit/releases/download/v1.14.1/livekit_1.14.1_linux_amd64.tar.gz
+          echo "29343c0fec9fd0ef87e68fd339eb7aae4b8c9c22217db7b5695bb0290f91eb54  $RUNNER_TEMP/livekit.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/livekit.tar.gz" -C "$RUNNER_TEMP" livekit-server
+      - name: Encrypted browser calls
+        env:
+          SITE: http://127.0.0.1:5173
+        run: |
+          cp web/.env.example web/.env
+          sed -i 's|ws://localhost:7880|ws://127.0.0.1:7880|' web/.env
+          "$RUNNER_TEMP/livekit-server" --dev --config dev/livekit.yaml --bind 127.0.0.1 > "$RUNNER_TEMP/livekit.log" 2>&1 &
+          livekit=$!
+          pnpm -C web dev --host 127.0.0.1 --port 5173 > "$RUNNER_TEMP/web.log" 2>&1 &
+          web=$!
+          trap 'kill "$livekit" "$web" 2>/dev/null || true' EXIT
+          for url in http://127.0.0.1:7880 "$SITE"; do
+            for retry in $(seq 1 60); do
+              if curl --silent --show-error --max-time 3 "$url" >/dev/null 2>&1; then break; fi
+              sleep 1
+            done
+            curl --silent --show-error --max-time 3 "$url" >/dev/null
+          done
+          google-chrome --version
+          status=0
+          pnpm -C web test:calls || status=1
+          (cd web && node --test tests/landing.test.ts) || status=1
+          (cd web && SECONDS=5 EXPECT_SIMULCAST=1 node tests/share-perf.ts) || status=1
+          if [ "$status" -ne 0 ]; then
+            tail -200 "$RUNNER_TEMP/livekit.log"
+            tail -200 "$RUNNER_TEMP/web.log"
+          fi
+          exit "$status"
