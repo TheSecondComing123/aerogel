@@ -1,5 +1,6 @@
 // The call server lets anyone in who has a token, and a token works for ten minutes, whatever
 // happened since. So a call that is locked, or that someone was removed from, is looked after here.
+import { readDoor } from './door.ts';
 import { due, starter } from './entry.ts';
 import { doorOf, rooms } from './livekit.ts';
 
@@ -44,4 +45,24 @@ export async function guard(room: string) {
 		}
 	}
 	watched.delete(room);
+}
+
+/** Recover guards after a web-process restart, even if nobody opens a join page.
+ * The SFU may start after the web server. Retry discovery without blocking HTTP startup.
+ */
+export async function recoverGuards() {
+	let delay = EVERY;
+	for (;;) {
+		try {
+			for (const room of await rooms.listRooms()) {
+				const door = readDoor(room.metadata);
+				if (door.locked || door.removed.length) void guard(room.name);
+			}
+			return;
+		} catch (e) {
+			console.error('recovering call guards:', e);
+			await new Promise((later) => setTimeout(later, delay).unref());
+			delay = Math.min(delay * 2, 30_000);
+		}
+	}
 }

@@ -43,7 +43,9 @@ test('an IPv6 connection counts as one, whichever of its addresses it uses', () 
 	assert.equal(network('2001:db8:1:2:3:4:5:6'), '2001:db8:1:2');
 	assert.equal(network('2001:db8::6'), '2001:db8:0:0');
 	assert.equal(network('::1'), '0:0:0:0');
-	assert.equal(network('::ffff:192.0.2.1'), '::ffff:192.0.2.1');
+	assert.equal(network('::ffff:192.0.2.1'), '192.0.2.1');
+	assert.equal(network('::FFFF:c000:201'), '192.0.2.1');
+	assert.equal(network('2001:0DB8:0001:0002:3:4:5:6'), '2001:db8:1:2');
 	assert.equal(network('192.0.2.1'), '192.0.2.1');
 });
 

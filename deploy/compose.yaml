@@ -32,6 +32,7 @@ services:
       PORT: 3000
       ORIGIN: https://${DOMAIN:?}
       LIVEKIT_URL: wss://${DOMAIN:?}
+      LIVEKIT_INTERNAL_URL: http://127.0.0.1:7880
       LIVEKIT_API_KEY: aerogel
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:?}
       # Caddy says who is asking. Without it everyone shares one rate limit.

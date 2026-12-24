@@ -1,7 +1,8 @@
-import { dev } from '$app/env';
+import { building, dev } from '$app/env';
 import { LIVEKIT_URL } from '$app/env/private';
 import { error } from '@sveltejs/kit';
-import type { Handle } from '@sveltejs/kit/hooks';
+import type { Handle, ServerInit } from '@sveltejs/kit/hooks';
+import { recoverGuards } from '#lib/guard.ts';
 import { limiter, network } from '#lib/limit.ts';
 
 // A school can share one address, so not too few.
@@ -13,6 +14,10 @@ const tooCurious = limiter(120, 60_000);
 const FRONT =
 	'a mac app for video calls that opens in a blink and is a fourteenth the size of zoom. your friends join from a link, with nothing to install.';
 const CALL = 'a video call. open the link to join.';
+
+export const init: ServerInit = () => {
+	if (!building && !dev) void recoverGuards();
+};
 
 export const handle: Handle = async ({ event, resolve }) => {
 	const path = event.url.pathname;
