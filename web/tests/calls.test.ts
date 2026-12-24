@@ -816,6 +816,51 @@ test('the front page scrolls freely, and a call starts from its menu', async () 
 	await plain.context().close();
 });
 
+/** Read-only diagnostics for the real multi-device call if playback stalls. */
+function tracePeers() {
+	const peers: RTCPeerConnection[] = [];
+	Reflect.set(window, 'testPeers', peers);
+	const Peer = window.RTCPeerConnection;
+	window.RTCPeerConnection = class extends Peer {
+		constructor(config?: RTCConfiguration) {
+			super(config);
+			peers.push(this);
+		}
+	};
+}
+
+async function playbackState(page: Page) {
+	return page.evaluate(async () => {
+		const peers = (Reflect.get(window, 'testPeers') ?? []) as RTCPeerConnection[];
+		return {
+			visibility: document.visibilityState,
+			videos: [...document.querySelectorAll('video')].map((video) => ({
+				mirrored: video.classList.contains('mirrored'), width: video.videoWidth,
+				time: video.currentTime, paused: video.paused, ready: video.readyState,
+				frames: video.getVideoPlaybackQuality(),
+				track: (video.srcObject as MediaStream | null)?.getVideoTracks().map((track) => ({
+					enabled: track.enabled, muted: track.muted, ready: track.readyState
+				}))
+			})),
+			peers: await Promise.all(peers.map(async (peer) => {
+				const stats = await peer.getStats();
+				return {
+					state: peer.connectionState,
+					transceivers: peer.getTransceivers().filter((t) => t.sender.track?.kind === 'video' || t.receiver.track.kind === 'video').map((t) => ({
+						direction: t.currentDirection, send: t.sender.track?.enabled, receive: t.receiver.track.muted,
+						encodings: t.sender.getParameters().encodings?.map((e) => ({ rid: e.rid, active: e.active }))
+					})),
+					media: [...stats.values()].filter((s) => s.kind === 'video' && ['media-source', 'outbound-rtp', 'inbound-rtp'].includes(s.type)).map((s) => ({
+						type: s.type, rid: s.rid, codec: stats.get(s.codecId)?.mimeType, fmtp: stats.get(s.codecId)?.sdpFmtpLine,
+						frames: s.frames, encoded: s.framesEncoded, sent: s.framesSent, received: s.framesReceived, decoded: s.framesDecoded,
+						bytesSent: s.bytesSent, bytesReceived: s.bytesReceived, packetsLost: s.packetsLost, limitation: s.qualityLimitationReason
+					}))
+				};
+			}))
+		};
+	});
+}
+
 test('a camera, microphone and speaker can be picked, before the call and in it', async () => {
 	const args = ['--mute-audio', '--use-fake-device-for-media-stream=device-count=3', '--use-fake-ui-for-media-stream'];
 	const several = await chromium.launch({ channel: 'chrome', args });
@@ -832,6 +877,7 @@ test('a camera, microphone and speaker can be picked, before the call and in it'
 			await page.fill('#name', name);
 		};
 		const page = await context.newPage();
+		await page.addInitScript(tracePeers);
 		await page.addInitScript(() => {
 			const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
 			navigator.mediaDevices.getUserMedia = async (wants) => {
@@ -879,7 +925,12 @@ test('a camera, microphone and speaker can be picked, before the call and in it'
 		await page.locator('.bar').waitFor();
 		// Ben only receives Ana's picture. Give him his own browser, not Ana's three fake
 		// devices and saved preferences; Chrome may issue different device IDs per page.
-		const viewer = (other = await join(url, 'Ben'));
+		const watcher = await browser.newContext({ viewport: { width: 1100, height: 700 }, permissions: ['camera', 'microphone'] });
+		await watcher.addInitScript(tracePeers);
+		const viewer = (other = await watcher.newPage());
+		await enter(viewer, 'Ben');
+		await viewer.keyboard.press('Enter');
+		await viewer.locator('.bar').waitFor();
 		const moves = (who: Page, selector: string) =>
 			who.waitForFunction((selector) => {
 				const video = document.querySelector<HTMLVideoElement>(selector);
@@ -892,8 +943,21 @@ test('a camera, microphone and speaker can be picked, before the call and in it'
 				video.dataset.frames = String(seen);
 				return video.currentTime > before + 0.5 && frames >= seen + 3;
 			}, selector);
+		await page.bringToFront();
 		await moves(page, 'video.mirrored');
-		const remoteMoves = () => moves(viewer, 'video:not(.mirrored)');
+		const remoteMoves = async () => {
+			// Adaptive video intentionally pauses in a hidden tab. Make this a visible viewer
+			// before requiring real rendered frames, also after every publisher device change.
+			await viewer.bringToFront();
+			await viewer.waitForFunction(() => document.visibilityState === 'visible');
+			try {
+				await moves(viewer, 'video:not(.mirrored)');
+			} catch (e) {
+				console.error('device test publisher:', JSON.stringify(await playbackState(page)));
+				console.error('device test viewer:', JSON.stringify(await playbackState(viewer)));
+				throw e;
+			}
+		};
 		await remoteMoves();
 		const again = () => viewer.evaluate(() => document.querySelectorAll('video').forEach((v) => {
 			delete v.dataset.at;
