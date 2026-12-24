@@ -1,0 +1,106 @@
+name: Opt-in synthetic direct VideoToolbox proof
+on:
+  pull_request:
+    paths:
+      - 'crates/call/**'
+      - 'Cargo.lock'
+      - 'web/tests/direct-vt-receiver*'
+      - 'web/src/lib/receiver-qoe*'
+      - 'web/pnpm-lock.yaml'
+      - 'experiments/sck-rust/**'
+      - '.github/workflows/direct-vt-benchmark.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic-encoder:
+    if: github.head_ref == 'codex-direct-vt-experiment' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Test portable fixture and fail-closed evidence parser
+        run: |
+          rustc --edition=2024 --test crates/call/examples/direct_vt_fixture/pattern.rs -o "$RUNNER_TEMP/fixture-tests"
+          "$RUNNER_TEMP/fixture-tests"
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s experiments/sck-rust -p direct_vt_score_test.py -v
+      - name: Check baseline call crate and native proof still compile
+        run: |
+          cargo check --locked -p call
+          cargo test --locked -p call --lib --features sck-proof sck_ingress -- --nocapture
+          cargo test --locked -p call --lib --features sck-proof sck_refresh -- --nocapture
+      - name: Compile and run encoder bitstream tests
+        run: cargo test --locked -p call --lib --features direct-vt direct_vt -- --nocapture
+      - name: Build and link encoder and publisher, without running application
+        run: |
+          cargo build --locked -p call --features direct-vt --release --example direct-vt-benchmark --example direct-vt-loopback
+          echo "Native benchmark and synthetic publisher compiled/linked (not executed)." >> "$GITHUB_STEP_SUMMARY"
+      - name: Test publisher contract
+        run: |
+          rustc --edition=2024 --test crates/call/examples/direct_vt_publisher/contract.rs -o "$RUNNER_TEMP/publisher-contract"
+          "$RUNNER_TEMP/publisher-contract"
+      - name: Run 10-second paced synthetic frames for both patterns
+        run: |
+          mkdir -p "$RUNNER_TEMP/direct-vt-results"
+          sw_vers > "$RUNNER_TEMP/direct-vt-results/macOS.txt"
+          uname -m >> "$RUNNER_TEMP/direct-vt-results/macOS.txt"
+          sysctl -n hw.model >> "$RUNNER_TEMP/direct-vt-results/macOS.txt"
+          git rev-parse HEAD > "$RUNNER_TEMP/direct-vt-results/revision.txt"
+          overall=0
+          for pattern in motion full_change; do
+            raw="$RUNNER_TEMP/direct-vt-results/$pattern.jsonl"
+            result="$RUNNER_TEMP/direct-vt-results/$pattern.summary.json"
+            code=0
+            target/release/examples/direct-vt-benchmark "$pattern" > "$raw" || code=$?
+            parsed=0
+            python3 experiments/sck-rust/direct_vt_score.py "$raw" > "$result" || parsed=$?
+            cat "$result"
+            printf '\n### %s hardware result\n```json\n' "$pattern" >> "$GITHUB_STEP_SUMMARY"
+            cat "$result" >> "$GITHUB_STEP_SUMMARY"
+            printf '\n```\n' >> "$GITHUB_STEP_SUMMARY"
+            if [ "$code" != "$parsed" ] || [ "$parsed" != 0 ]; then
+              overall=1
+              if [ "$code" = 77 ] && [ "$parsed" = 77 ]; then
+                echo "::warning::Verified hardware encoder unavailable for $pattern; no benchmark result."
+              else
+                echo "::error::Invalid or failed evidence for $pattern (encoder=$code, parser=$parsed)."
+              fi
+            fi
+          done
+          # Even an unsupported host cannot pass the hardware performance gate.
+          exit "$overall"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: direct-vt-synthetic-encoder
+          path: ${{ runner.temp }}/direct-vt-results
+          if-no-files-found: warn
+          retention-days: 7
+
+
+  portable-receiver:
+    if: github.head_ref == 'codex-direct-vt-experiment' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - run: npm install -g pnpm@12.30.1
+      - run: pnpm -C web install --frozen-lockfile
+      - name: Typecheck receiver integration and exercise synthetic marker probe
+        working-directory: web
+        run: |
+          pnpm check
+          node tests/direct-vt-receiver.ts --probe
+          node --test src/lib/receiver-qoe.test.ts
+          CHROME="$(command -v google-chrome)" node tests/receiver-qoe.browser.ts --direct
+          echo "Portable receiver probe passed. No native encoder, SFU transport or live E2EE claim." >> "$GITHUB_STEP_SUMMARY"

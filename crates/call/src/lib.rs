@@ -3,6 +3,10 @@ mod ask;
 pub use ask::Crowd;
 mod camera;
 mod draw;
+#[cfg(all(target_os = "macos", feature = "direct-vt"))]
+pub mod direct_vt;
+#[cfg(all(target_os = "macos", feature = "direct-vt"))]
+mod direct_vt_bitstream;
 #[cfg(feature = "fake-camera")]
 mod fake_camera;
 #[cfg(feature = "fake-camera")]
