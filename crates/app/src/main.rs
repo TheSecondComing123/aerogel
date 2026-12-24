@@ -195,6 +195,8 @@ struct Stage {
     resting: Option<Task<()>>,
     /// Follow the current call; dropped with it.
     listening: Vec<Task<()>>,
+    /// Own each remote video sink until its subscription ends. Dropping a task closes its stream.
+    videos: std::collections::HashMap<String, Task<()>>,
     /// Lets go of people who didn't come back with us.
     sweep: Option<Task<()>>,
     joined: Instant,
@@ -461,6 +463,7 @@ impl Stage {
             stirred: Instant::now(),
             resting: None,
             listening: Vec::new(),
+            videos: Default::default(),
             sweep: None,
             joined: Instant::now(),
             connected: None,
@@ -578,66 +581,107 @@ impl Stage {
                         continue;
                     }
                 };
-                let added = this.update(cx, |this, _| {
-                    let tile = this.tile(&participant);
-                    if screen {
-                        let (id, name) = (tile.id.clone(), tile.name.clone());
-                        let track = Some(track.clone());
-                        if !this.showed.contains(&id) {
-                            this.showed.push(id.clone());
+                let frame_stats = frame_stats.clone();
+                let added = this.update(cx, |this, cx| {
+                    this.attach_video(&participant, &track, screen);
+                    let sid = track.clone();
+                    let task = cx.spawn(async move |this, cx| {
+                        while let Some(frame) = stream.next().await {
+                            let Some(buffer) = call::pixel_buffer(&frame, &frame_stats) else {
+                                continue;
+                            };
+                            if frame_stats.native.load(Relaxed) == 1 {
+                                // Read now: pressing enter starts the clock again after this task began.
+                                if let Ok(joined) = this.update(cx, |this, _| this.joined) {
+                                    call::mark("first video frame", joined);
+                                }
+                                let format = CVPixelBufferGetPixelFormatType(&buffer).to_be_bytes();
+                                eprintln!(
+                                    "first frame pixel format: {}",
+                                    String::from_utf8_lossy(&format)
+                                );
+                            }
+                            let shown = this.update(cx, |this, cx| {
+                                let mut tiles = this.tiles.iter_mut().chain(&mut this.shares);
+                                let tile = tiles.find(|t| t.track.as_ref() == Some(&track))?;
+                                // A frame can trail the mute; the tile goes blank, not frozen.
+                                if !tile.camera_off {
+                                    tile.frame = Some(buffer);
+                                    cx.notify();
+                                }
+                                Some(())
+                            });
+                            if !matches!(shown, Ok(Some(()))) {
+                                return;
+                            }
                         }
-                        this.shares.push(Tile { id, name, track, screen, ..Default::default() });
-                        // Of the lines on it, only those to come would reach us.
-                        this.call.ask();
-                        return this.call.watch_shares(!this.folded && !this.covered);
-                    }
-                    tile.track = Some(track.clone());
-                    tile.view = call::View::Whole;
-                    this.watch();
+                    });
+                    this.videos.insert(sid, task);
                 });
                 if added.is_err() {
                     return;
                 }
-                let frame_stats = frame_stats.clone();
-                let this = this.clone();
-                cx.spawn(async move |cx| {
-                    while let Some(frame) = stream.next().await {
-                        let Some(buffer) = call::pixel_buffer(&frame, &frame_stats) else {
-                            continue;
-                        };
-                        if frame_stats.native.load(Relaxed) == 1 {
-                            // Read now: pressing enter starts the clock again after this task began.
-                            if let Ok(joined) = this.update(cx, |this, _| this.joined) {
-                                call::mark("first video frame", joined);
-                            }
-                            let format = CVPixelBufferGetPixelFormatType(&buffer).to_be_bytes();
-                            eprintln!(
-                                "first frame pixel format: {}",
-                                String::from_utf8_lossy(&format)
-                            );
-                        }
-                        let shown = this.update(cx, |this, cx| {
-                            let mut tiles = this.tiles.iter_mut().chain(&mut this.shares);
-                            let tile = tiles.find(|t| t.track.as_ref() == Some(&track))?;
-                            // A frame can trail the mute; the tile goes blank, not frozen.
-                            if !tile.camera_off {
-                                tile.frame = Some(buffer);
-                                cx.notify();
-                            }
-                            Some(())
-                        });
-                        // Window closed, person gone or track replaced: stop reading it.
-                        if !matches!(shown, Ok(Some(()))) {
-                            return;
-                        }
-                    }
-                })
-                .detach();
             }
         });
 
         self.listening = vec![own, events];
         self.follow_slow_join(cx);
+    }
+
+    /// A replacement stops its old listener even when no more frames will arrive.
+    fn attach_video(&mut self, participant: &str, track: &str, screen: bool) {
+        self.videos.remove(track);
+        let tile = self.tile(participant);
+        if screen {
+            let (id, name) = (tile.id.clone(), tile.name.clone());
+            if !self.showed.contains(&id) {
+                self.showed.push(id.clone());
+            }
+            if let Some(share) = self.shares.iter_mut().find(|share| share.track.as_deref() == Some(track)) {
+                share.frame = None;
+            } else {
+                self.shares.push(Tile { id, name, track: Some(track.into()), screen, ..Default::default() });
+            }
+            self.call.ask();
+            self.call.watch_shares(!self.folded && !self.covered);
+        } else {
+            let old = tile.track.replace(track.into());
+            tile.frame = None;
+            tile.view = call::View::Whole;
+            if let Some(old) = old {
+                self.videos.remove(&old);
+            }
+            self.watch();
+        }
+    }
+
+    /// Unsubscribing must cancel the pending read, not wait for a frame that may never come.
+    fn remove_video(&mut self, participant: &str, track: &str) {
+        self.videos.remove(track);
+        if let Some(tile) = self.tiles.iter_mut().find(|t| t.id == participant)
+            && tile.track.as_deref() == Some(track)
+        {
+            tile.track = None;
+            tile.frame = None;
+        }
+        if let Some(i) = self.shares.iter().position(|t| t.track.as_deref() == Some(track)) {
+            let mut share = self.shares.remove(i);
+            self.drawing.forget_screen(&share.id);
+            if let Some(motion) = &mut share.motion {
+                motion.leave();
+            }
+            self.leaving.push(share);
+        }
+    }
+
+    fn remove_participant_video(&mut self, participant: &str) {
+        // Normally TrackUnsubscribed arrives first, but do not retain a sink if it doesn't.
+        let tracks: Vec<_> = self.tiles.iter().chain(&self.shares)
+            .filter(|tile| tile.id == participant)
+            .filter_map(|tile| tile.track.clone()).collect();
+        for track in tracks {
+            self.remove_video(participant, &track);
+        }
     }
 
     /// Says "connecting" once it has taken a while. Most joins are over before it could be read.
@@ -671,6 +715,7 @@ impl Stage {
         };
         self.join.entry = entry;
         self.join.idle = self.home;
+        self.videos.clear();
         let (call, events) = call::join(self.join.clone());
         self.call = Arc::new(call);
         self.joined = Instant::now();
@@ -744,6 +789,7 @@ impl Stage {
             }
             call::Event::ParticipantLeft { id } => {
                 if self.state == call::State::Reconnecting {
+                    self.remove_participant_video(&id);
                     // Losing their tracks also marked them muted, which we can't know.
                     let was = self.drawn.iter().find(|t| t.id == id).map(|t| t.mic_off);
                     let tile = self.tile(&id);
@@ -763,20 +809,7 @@ impl Stage {
                 }
             }
             call::Event::VideoRemoved { participant, track } => {
-                if let Some(tile) = self.tiles.iter_mut().find(|t| t.id == participant)
-                    && tile.track.as_ref() == Some(&track)
-                {
-                    tile.track = None;
-                    tile.frame = None;
-                }
-                if let Some(i) = self.shares.iter().position(|t| t.track.as_ref() == Some(&track)) {
-                    let mut share = self.shares.remove(i);
-                    self.drawing.forget_screen(&share.id);
-                    if let Some(motion) = &mut share.motion {
-                        motion.leave();
-                    }
-                    self.leaving.push(share);
-                }
+                self.remove_video(&participant, &track);
             }
             call::Event::Voice { id, step } => {
                 if let Some(tile) = self.tiles.iter_mut().find(|t| t.id == id) {
@@ -907,6 +940,7 @@ impl Stage {
 
     /// Forgets everyone in the call.
     fn clear(&mut self, cx: &mut Context<Self>) {
+        self.videos.clear();
         self.sweep = None;
         self.picker = None;
         self.inviting = false;
@@ -1004,6 +1038,7 @@ impl Stage {
 
     /// Takes someone out of the call.
     fn depart(&mut self, id: &str) {
+        self.remove_participant_video(id);
         self.asked.take_if(|(asked, _)| asked == id);
         self.held.take_if(|held| held == id);
         self.tiles.retain(|t| t.id != id);

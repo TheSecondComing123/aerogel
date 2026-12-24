@@ -1,10 +1,33 @@
 //! Pure bookkeeping for the desktop capture loop; also testable without macOS.
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Spend the rest of this frame's interval waiting, rather than adding capture time
 /// to every interval. A slow frame doesn't earn a burst of catch-up captures.
 pub fn until_next_frame(period: Duration, spent: Duration) -> Duration {
     period.saturating_sub(spent)
+}
+
+/// Idle frames are cached and cheap to retry. A rejected adapter handoff
+/// must not postpone the next possible still update for a full second.
+/// At most one early retry per normal attempt; persistent rejection cannot
+/// turn the idle path back into a 15-fps sender.
+#[derive(Default)]
+pub struct StillCadence {
+    last_attempt: Option<Instant>,
+    retry: bool,
+}
+
+impl StillCadence {
+    pub fn due(&self, now: Instant, still: bool) -> bool {
+        if !still { return true; }
+        let wait = if self.retry { Duration::from_millis(150) } else { Duration::from_secs(1) };
+        self.last_attempt.is_none_or(|at| now.saturating_duration_since(at) >= wait)
+    }
+
+    pub fn attempted(&mut self, now: Instant, still: bool, forwarded: bool) {
+        self.last_attempt = Some(now);
+        self.retry = still && !forwarded && !self.retry;
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -131,6 +154,27 @@ mod tests {
         for (spent, expected) in [(0, 66), (12, 54), (65, 1), (66, 0), (90, 0)] {
             assert_eq!(until_next_frame(period, Duration::from_millis(spent)), Duration::from_millis(expected));
         }
+    }
+
+    #[test]
+    fn idle_adapter_rejection_gets_one_bounded_retry() {
+        let t = Instant::now();
+        let ms = |n| t + Duration::from_millis(n);
+        let mut cadence = StillCadence::default();
+        assert!(cadence.due(t, true));
+        cadence.attempted(t, true, false);
+        assert!(!cadence.due(ms(149),true));
+        assert!(cadence.due(ms(150),true));
+        cadence.attempted(ms(150),true,false);
+        assert!(!cadence.due(ms(300),true)); // repeated rejection stays rate-limited
+        assert!(!cadence.due(ms(1149),true));
+        assert!(cadence.due(ms(1150),true));
+        cadence.attempted(ms(1150),true,true);
+        assert!(!cadence.due(ms(1300),true)); // no retry needed on forwarded frame
+        assert!(cadence.due(ms(2150),true));
+        assert!(cadence.due(ms(1151),false)); // moving/new source bypasses idle pacing
+        cadence.attempted(ms(1151),false,false);
+        assert!(!cadence.due(ms(1301),true)); // moving attempts do not arm idle retry
     }
 
     #[test]

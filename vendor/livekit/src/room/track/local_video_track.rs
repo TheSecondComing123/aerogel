@@ -219,6 +219,10 @@ impl LocalVideoTrack {
         self.inner.rtc_track.set_enabled(false);
     }
 
+    pub(crate) fn reconcile_enabled(&self) -> bool {
+        super::reconcile_enabled(&self.inner)
+    }
+
     pub fn is_muted(&self) -> bool {
         self.inner.info.read().muted
     }

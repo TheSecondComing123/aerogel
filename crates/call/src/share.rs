@@ -14,7 +14,7 @@ use livekit::webrtc::video_source::VideoResolution;
 use livekit::webrtc::video_source::native::NativeVideoSource;
 use tokio::sync::{mpsc, oneshot};
 
-use crate::share_policy::{Admission, Layout, SourceStatus, Sources, until_next_frame};
+use crate::share_policy::{Admission, Layout, SourceStatus, Sources, StillCadence, until_next_frame};
 
 /// Sharp text matters more than smooth motion.
 pub const FPS: f64 = 15.;
@@ -172,7 +172,7 @@ struct Screen {
     layout: Option<Layout>,
     prepared: Option<VideoFrame<I420Buffer>>,
     changed: Instant,
-    sent: Option<Instant>,
+    cadence: StillCadence,
     sources: Sources,
     stopped: Arc<AtomicBool>,
 }
@@ -181,7 +181,7 @@ impl Screen {
     fn new(tx: mpsc::UnboundedSender<NativeVideoSource>, stopped: Arc<AtomicBool>) -> Self {
         Self {
             tx: Some(tx), source: None, last: Vec::new(), layout: None, prepared: None,
-            changed: Instant::now(), sent: None, sources: Sources::new(), stopped,
+            changed: Instant::now(), cadence: StillCadence::default(), sources: Sources::new(), stopped,
         }
     }
 
@@ -224,7 +224,7 @@ impl Screen {
         // whoever joins later.
         let second = Duration::from_secs(1);
         let still = now - self.changed > second;
-        if still && self.sent.is_some_and(|at| now - at < second) {
+        if !self.cadence.due(now, still) {
             return;
         }
         let (width, height) = layout.input();
@@ -251,8 +251,8 @@ impl Screen {
         let source = self.source.get_or_insert_with(|| NativeVideoSource::new(
             VideoResolution { width: out_width, height: out_height }, true,
         ));
-        source.capture_frame(frame);
-        self.sent = Some(now);
+        let forwarded = source.capture_frame(frame);
+        self.cadence.attempted(Instant::now(), still, forwarded);
         if new {
             self.announce();
         }

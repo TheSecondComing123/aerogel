@@ -604,6 +604,9 @@ async fn run(
     tx: mpsc::UnboundedSender<Event>,
     mut commands: mpsc::UnboundedReceiver<Command>,
 ) -> Result<Reason, &'static str> {
+    // This also closes on early returns, before any microphone track exists.
+    let mic_lifetime = MicLifetime::new();
+    let mic_live = mic_lifetime.0.clone();
     // Playout needs no permission, so remote audio plays from the start; recording
     // starts only with a published track. Opened before connect because opening the
     // output device holds libwebrtc's worker thread, which would delay the first frame.
@@ -634,10 +637,11 @@ async fn run(
     if audio.is_some() {
         let answer = camera::request_access(unsafe { AVMediaTypeAudio }.unwrap());
         let tx = tx.clone();
+        let live = mic_live.clone();
         tokio::spawn(async move {
             let granted = answer.await.unwrap_or(false);
             if !granted {
-                tx.send(Event::MicUnavailable).ok();
+                live.emit(&tx,Event::MicUnavailable);
             }
             allow.send(granted).ok();
         });
@@ -737,14 +741,14 @@ async fn run(
     });
 
     let mic = audio.map(|audio| {
-        publish_mic(&room, audio.rtc_source(), access, join.mic, &tx)
+        publish_mic(&room, audio.rtc_source(), access, join.mic, mic_live.clone(), &tx)
     });
     #[cfg(feature = "fake-camera")]
     let mic = mic.or_else(|| {
         std::env::var_os("AEROGEL_FAKE_MIC")?;
         let (allow, access) = tokio::sync::oneshot::channel();
         allow.send(true).ok();
-        Some(publish_mic(&room, fake_mic::start(), access, join.mic, &tx))
+        Some(publish_mic(&room, fake_mic::start(), access, join.mic, mic_live.clone(), &tx))
     });
 
     // The SDK keeps trying for about 60 s; a call stuck that long is worse than an end.
@@ -908,6 +912,7 @@ async fn run(
                 Some(Command::Enter(_) | Command::Look(..)) => continue,
                 // A closed channel means the Call was dropped, which also leaves.
                 Some(Command::Leave) | None => {
+                    stop_mic(mic.as_ref(),&mic_live);
                     // ponytail: close can await many tasks during a reconnect; bounded so
                     // leaving always finishes.
                     let unlock = async {
@@ -938,10 +943,12 @@ async fn run(
                 if sleep.so_far() < TOO_LONG_ASLEEP {
                     continue;
                 }
+                stop_mic(mic.as_ref(),&mic_live);
                 tokio::time::timeout(Duration::from_secs(5), room.close()).await.ok();
                 Input::Slept
             }
             _ = tokio::time::sleep_until(give_up), if state == State::Reconnecting => {
+                stop_mic(mic.as_ref(),&mic_live);
                 tokio::time::timeout(Duration::from_secs(5), room.close()).await.ok();
                 Input::GaveUp
             }
@@ -956,6 +963,7 @@ async fn run(
         }
         // The call thread sends Ended itself, once, after the room is gone.
         if let State::Ended(reason) = state {
+            stop_mic(mic.as_ref(),&mic_live);
             return Ok(reason);
         }
         tx.send(Event::State(state.clone())).ok();
@@ -1084,6 +1092,41 @@ fn publish_share(
     stop
 }
 
+/// Gate only call-lifetime admission and synchronous event enqueue. It is
+/// never held across a native SDK operation, await, or application callback.
+struct MicGate(std::sync::Mutex<bool>);
+
+impl MicGate {
+    fn active(&self) -> bool { *self.0.lock().unwrap() }
+    fn close(&self) { *self.0.lock().unwrap() = false; }
+
+    fn emit(&self, tx: &mpsc::UnboundedSender<Event>, event: Event) -> bool {
+        let active = self.0.lock().unwrap();
+        *active && tx.send(event).is_ok()
+    }
+}
+
+struct MicLifetime(std::sync::Arc<MicGate>);
+
+impl MicLifetime {
+    fn new() -> Self { Self(std::sync::Arc::new(MicGate(std::sync::Mutex::new(true)))) }
+}
+
+impl Drop for MicLifetime {
+    fn drop(&mut self) { self.0.close(); }
+}
+
+/// Revoke event admission before room close begins; immediately mute the
+/// actual native track. Previously admitted publish futures may finish;
+/// the SDK's serialized sender restore must preserve this latest mute.
+fn stop_mic(mic: Option<&LocalAudioTrack>, live: &MicGate) {
+    live.close();
+    if let Some(mic) = mic {
+        mic.mute();
+        mic.disable();
+    }
+}
+
 /// Publishes the microphone once access is granted. The track is returned at once and can be
 /// muted before that.
 fn publish_mic(
@@ -1091,18 +1134,23 @@ fn publish_mic(
     source: RtcAudioSource,
     access: tokio::sync::oneshot::Receiver<bool>,
     on: bool,
+    live: std::sync::Arc<MicGate>,
     tx: &mpsc::UnboundedSender<Event>,
 ) -> LocalAudioTrack {
     let room = room.clone();
     let mic = LocalAudioTrack::create_audio_track("microphone", source);
-    if !on {
+    if !on || !live.active() {
         mic.mute();
     }
     let mic_track = mic.clone();
     let tx = tx.clone();
     tokio::spawn(async move {
         if !access.await.unwrap_or(false) {
-            eprintln!("microphone access denied, not publishing audio");
+            if live.active() { eprintln!("microphone access denied, not publishing audio"); }
+            return;
+        }
+        if !live.active() {
+            stop_mic(Some(&mic_track),&live);
             return;
         }
         let options = TrackPublishOptions {
@@ -1113,15 +1161,22 @@ fn publish_mic(
             .local_participant()
             .publish_track(LocalTrack::Audio(mic_track.clone()), options)
             .await;
+        if !live.active() {
+            // A publish admitted just before close may finish late. Keep it
+            // muted and let room-close clean it up; do not start metering.
+            stop_mic(Some(&mic_track),&live);
+            return;
+        }
         if let Err(e) = published {
-            eprintln!("publish microphone: {e}");
-            tx.send(Event::MicUnavailable).ok();
+            if live.emit(&tx,Event::MicUnavailable) {
+                eprintln!("publish microphone: {e}");
+            }
             return;
         }
         // Numbers only a test reads.
         #[cfg(feature = "fake-camera")]
-        tokio::spawn(log_audio(room, mic_track.clone()));
-        hear_ourselves(mic_track, tx).await;
+        tokio::spawn(log_audio(room, mic_track.clone(),live.clone()));
+        hear_ourselves(mic_track,live,tx).await;
     });
     mic
 }
@@ -1346,7 +1401,7 @@ async fn listen(id: String, track: RtcAudioTrack, tx: mpsc::UnboundedSender<Even
 }
 
 /// Follows how loud our own microphone is, from the numbers libwebrtc keeps on what it sends.
-async fn hear_ourselves(mic: LocalAudioTrack, tx: mpsc::UnboundedSender<Event>) {
+async fn hear_ourselves(mic: LocalAudioTrack, live: std::sync::Arc<MicGate>, tx: mpsc::UnboundedSender<Event>) {
     // As often as libwebrtc updates the level.
     const EVERY: Duration = Duration::from_millis(100);
     // The level is the highest peak, where others are measured by their average. This
@@ -1356,6 +1411,7 @@ async fn hear_ourselves(mic: LocalAudioTrack, tx: mpsc::UnboundedSender<Event>) 
     let mut voice = Voice::default();
     loop {
         tokio::time::sleep(EVERY).await;
+        if !live.active() { return; }
         let level = match mic.is_muted() {
             true => 0.,
             false => mic
@@ -1369,8 +1425,9 @@ async fn hear_ourselves(mic: LocalAudioTrack, tx: mpsc::UnboundedSender<Event>) 
                 })
                 .unwrap_or(0.),
         };
+        if !live.active() { return; }
         if let Some(step) = voice.hear(level / PEAK, EVERY)
-            && tx.send(Event::OwnVoice { step }).is_err()
+            && !live.emit(&tx,Event::OwnVoice { step })
         {
             return;
         }
@@ -1405,9 +1462,10 @@ fn muted(participant: &RemoteParticipant, tx: &mpsc::UnboundedSender<Event>) {
 /// Every 2 s: bytes the mic sent, and per remote audio track the samples played and how
 /// many of them were concealment (lost or late audio filled in).
 #[cfg(feature = "fake-camera")]
-async fn log_audio(room: std::sync::Arc<Room>, mic: LocalAudioTrack) {
+async fn log_audio(room: std::sync::Arc<Room>, mic: LocalAudioTrack, live: std::sync::Arc<MicGate>) {
     loop {
         tokio::time::sleep(Duration::from_secs(2)).await;
+        if !live.active() { return; }
         let sent: u64 = mic
             .get_stats()
             .await
@@ -1424,6 +1482,7 @@ async fn log_audio(room: std::sync::Arc<Room>, mic: LocalAudioTrack) {
                 let Some(RemoteTrack::Audio(track)) = publication.track() else {
                     continue;
                 };
+                if !live.active() { return; }
                 for stat in track.get_stats().await.unwrap_or_default() {
                     if let RtcStats::InboundRtp(i) = stat {
                         line += &format!(
@@ -1436,6 +1495,7 @@ async fn log_audio(room: std::sync::Arc<Room>, mic: LocalAudioTrack) {
                 }
             }
         }
+        if !live.active() { return; }
         eprintln!("{line}");
     }
 }
@@ -1445,21 +1505,121 @@ pub fn pixel_buffer(
     frame: &BoxVideoFrame,
     stats: &FrameStats,
 ) -> Option<CFRetained<CVPixelBuffer>> {
-    let Some(native) = frame.buffer.as_native() else {
-        stats.needs_copy.fetch_add(1, Relaxed);
-        return None;
-    };
-    let Some(buffer) = NonNull::new(native.get_cv_pixel_buffer().cast()) else {
-        stats.needs_copy.fetch_add(1, Relaxed);
-        return None;
-    };
-    stats.native.fetch_add(1, Relaxed);
-    Some(unsafe { CFRetained::retain(buffer) })
+    // webrtc-sys 0.4.1 returns an autoreleased Objective-C wrapper from
+    // get_cv_pixel_buffer (LiveKit #1763). Tokio/Rust workers need a local
+    // pool, not one that drains only upon thread exit. Explicitly retain
+    // the underlying pixel buffer *before* the temporary pool drains;
+    // the returned CF owner may outlive both this call and the native frame.
+    objc2::rc::autoreleasepool(|_| {
+        let Some(native) = frame.buffer.as_native() else {
+            stats.needs_copy.fetch_add(1, Relaxed);
+            return None;
+        };
+        let Some(buffer) = NonNull::new(native.get_cv_pixel_buffer().cast()) else {
+            stats.needs_copy.fetch_add(1, Relaxed);
+            return None;
+        };
+        let owned = unsafe { CFRetained::retain(buffer) };
+        stats.native.fetch_add(1, Relaxed);
+        Some(owned)
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn repeated_microphone_mute_repairs_an_enabled_native_track() {
+        use livekit::webrtc::audio_source::{AudioSourceOptions, native::NativeAudioSource};
+        let source = NativeAudioSource::new(AudioSourceOptions::default(), 48_000, 1, 100);
+        let mic = LocalAudioTrack::create_audio_track("synthetic", RtcAudioSource::Native(source));
+        mic.mute();
+        mic.enable(); // simulate physical enable left by an older publication completion
+        assert!(mic.is_muted() && mic.is_enabled());
+        mic.mute();
+        assert!(mic.is_muted() && !mic.is_enabled());
+        mic.unmute();
+        assert!(!mic.is_muted() && mic.is_enabled());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn leaving_revokes_native_microphone_and_event_admission() {
+        use livekit::webrtc::audio_source::{AudioSourceOptions, native::NativeAudioSource};
+        let source = NativeAudioSource::new(AudioSourceOptions::default(), 48_000, 1, 100);
+        let mic = LocalAudioTrack::create_audio_track("synthetic", RtcAudioSource::Native(source));
+        let lifetime = MicLifetime::new();
+        let live = lifetime.0.clone();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        assert!(mic.is_enabled() && live.active());
+        stop_mic(Some(&mic),&live);
+        assert!(mic.is_muted() && !mic.is_enabled() && !live.active());
+        assert!(!live.emit(&tx,Event::MicUnavailable)); // late permission or publication result
+        assert!(rx.try_recv().is_err());
+        // Idempotent stop repairs accidental physical enable despite muted intent.
+        mic.enable();
+        stop_mic(Some(&mic),&live);
+        assert!(!mic.is_enabled());
+        // No metering polls/events for a publication that completed after stop.
+        tokio::time::timeout(Duration::from_secs(1),hear_ourselves(mic,live,tx)).await.unwrap();
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn early_call_end_closes_gate_shared_with_permission_task() {
+        let lifetime = MicLifetime::new();
+        let live = lifetime.0.clone();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        drop(lifetime);
+        assert!(!live.active());
+        assert!(!live.emit(&tx,Event::MicUnavailable));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn receiver_buffer_owner_outlives_frame_then_releases_without_thread_exit() {
+        use std::ffi::c_void;
+        use std::sync::Arc;
+        use std::sync::atomic::Ordering::SeqCst;
+        use livekit::webrtc::video_frame::{VideoBuffer, VideoFrame, VideoRotation, native::NativeBuffer};
+        use objc2_core_video::{CVPixelBufferCreateWithBytes, CVPixelBufferGetWidth,
+            CVPixelBufferGetHeight, kCVPixelFormatType_32BGRA, kCVReturnSuccess};
+
+        struct TestPixels {
+            bytes: [u8; 16*8*4],
+            release_count: Arc<AtomicU64>,
+        }
+        unsafe extern "C-unwind" fn released(context: *mut c_void, _: *const c_void) {
+            let pixels = unsafe { Box::from_raw(context.cast::<TestPixels>()) };
+            pixels.release_count.fetch_add(1, SeqCst);
+        }
+
+        std::thread::spawn(|| {
+            let release_count = Arc::new(AtomicU64::new(0));
+            let stats = FrameStats::default();
+            for expected in 1..=64 {
+                let mut pixels = Box::new(TestPixels { bytes: [0; 16*8*4], release_count: release_count.clone() });
+                let base = NonNull::from(&mut pixels.bytes[0]).cast();
+                let context = Box::into_raw(pixels).cast();
+                let mut ptr = std::ptr::null_mut();
+                assert_eq!(unsafe {
+                    CVPixelBufferCreateWithBytes(None,16,8,kCVPixelFormatType_32BGRA,base,16*4,
+                        Some(released),context,None,NonNull::from(&mut ptr))
+                }, kCVReturnSuccess);
+                let native = unsafe { NativeBuffer::from_cv_pixel_buffer(ptr.cast()) };
+                let frame = VideoFrame::new(VideoRotation::VideoRotation0, Box::new(native) as Box<dyn VideoBuffer>);
+                let owned = pixel_buffer(&frame, &stats).unwrap();
+                assert_eq!(CFRetained::as_ptr(&owned).as_ptr(), ptr);
+                drop(frame);
+                assert_eq!(release_count.load(SeqCst),expected-1);
+                assert_eq!((CVPixelBufferGetWidth(&owned),CVPixelBufferGetHeight(&owned)),(16,8));
+                drop(owned);
+                assert_eq!(release_count.load(SeqCst),expected, "temporary native wrapper retained a released frame");
+            }
+            assert_eq!(stats.native.load(Relaxed),64);
+            assert_eq!(stats.needs_copy.load(Relaxed),0);
+        }).join().unwrap();
+    }
 
     #[test]
     fn an_audio_device_is_found_by_id_then_name() {
