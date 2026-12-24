@@ -1,6 +1,7 @@
 /** What people do in a call, in the order they do it. Needs the two servers in ../README.md and Chrome. */
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
 import { RoomServiceClient } from 'livekit-server-sdk';
 import { type Browser, chromium, type Page } from 'playwright-core';
@@ -581,7 +582,7 @@ test('whoever starts a call in the browser can lock it and remove people', async
 	await ben.keyboard.press('Enter');
 	const { token: pass } = await (await given).json();
 	await ben.locator('.bar').waitFor();
-	assert.equal(await ben.locator('.rows').count(), 0, 'a guest has no lock');
+	assert.equal(await ben.locator('.rows button', { hasText: 'lock' }).count(), 0, 'a guest has no lock');
 	assert.equal(await ben.locator('button.name').count(), 0, 'nor anyone to remove');
 
 	await click(ana, 'invite');
@@ -920,4 +921,16 @@ test('a camera, microphone and speaker can be picked, before the call and in it'
 	} finally {
 		await several.close();
 	}
+});
+
+test('a call goes into a calendar with its whole link', async () => {
+	const url = link();
+	const ana = await join(url, 'Ana');
+	await click(ana, 'invite');
+	if (process.env.SHOTS) await ana.screenshot({ path: `${process.env.SHOTS}/invite.png` });
+	const [file] = await Promise.all([ana.waitForEvent('download'), click(ana, 'add to calendar')]);
+	assert.equal(file.suggestedFilename(), 'aerogel-call.ics');
+	assert.ok((await readFile(await file.path(), 'utf8')).includes(`\r\nLOCATION:${url}\r\n`));
+	assert.equal(await ana.locator('.bar').count(), 1, 'still in the call');
+	await ana.context().close();
 });

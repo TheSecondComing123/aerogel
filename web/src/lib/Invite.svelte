@@ -1,7 +1,9 @@
 <script lang="ts">
+	import calendar from '@phosphor-icons/core/assets/duotone/calendar-plus-duotone.svg?raw';
 	import lock from '@phosphor-icons/core/assets/duotone/lock-simple-duotone.svg?raw';
 	import unlock from '@phosphor-icons/core/assets/duotone/lock-simple-open-duotone.svg?raw';
 	import invite from '@phosphor-icons/core/assets/duotone/user-plus-duotone.svg?raw';
+	import { save } from './calendar.ts';
 	import type { Call } from './call.svelte.ts';
 	import Icon from './Icon.svelte';
 	import Link from './Link.svelte';
@@ -29,14 +31,18 @@
 	<h2>invite people</h2>
 	<p>{call.shut ? 'the call is locked, so nobody new can join.' : 'anyone with the link can join.'}</p>
 	<Link link={location.href} />
-	{#if call.hosting}
-		<div class="rows">
+	<div class="rows">
+		<button type="button" onclick={() => save(location.href)}>
+			<Icon svg={calendar} />
+			<span>add to calendar<small>whoever can see the event can join</small></span>
+		</button>
+		{#if call.hosting}
 			<button type="button" onclick={() => call.lock(!call.shut)}>
 				<Icon svg={call.shut ? unlock : lock} />
 				{call.shut ? 'let new people in' : 'lock the call'}
 			</button>
-		</div>
-	{/if}
+		{/if}
+	</div>
 </div>
 
 <style>
@@ -57,7 +63,7 @@
 		--wide: min(300px, 100vw - 16px);
 		inset: auto auto var(--up) clamp(8px, var(--left), var(--within) - var(--wide) - 8px);
 		width: var(--wide);
-		padding: 12px 14px;
+		padding: 12px 14px 6px;
 		text-align: left;
 	}
 
@@ -82,7 +88,14 @@
 		width: calc(100% + 16px);
 		justify-content: start;
 		gap: 8px;
-		margin: 0 -8px -6px;
+		margin: 0 -8px;
 		padding: 6px 8px;
+		text-align: left;
+	}
+
+	small {
+		display: block;
+		font-size: inherit;
+		color: var(--quiet);
 	}
 </style>

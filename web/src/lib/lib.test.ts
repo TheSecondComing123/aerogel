@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { event } from './calendar.ts';
 import { describe, type Look, read, shape, understand, write } from './draw.ts';
 import { scene } from './land/film.ts';
 import { beside, forward, people, withShare } from './layout.ts';
@@ -129,4 +130,14 @@ test('the call on the front page is of whoever talks', () => {
 	assert.ok(everyone.length === 3 && everyone.every((p) => p.w >= 400), 'never thin strips');
 	assert.ok(scene(25, 1000, 625).shared && scene(25, 1000, 625).people.every((p) => p.small));
 	assert.equal(new Set(Object.values(wide(12, true))).size, 1, 'or a grid again, when asked');
+});
+
+// The same cases as in crates/app/src/calendar.rs.
+test('a call as an event', () => {
+	const link = 'https://call.example.com/r/2bb80d537b1da3e38bd3#abcdefghijklmnopqrst-_';
+	assert.equal(
+		event(link, 1798035005000),
+		`BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//aerogel//call//EN\r\nBEGIN:VEVENT\r\nUID:1798035005000@call.example.com\r\nDTSTAMP:20261223T141005Z\r\nDTSTART:20261223T150000Z\r\nDTEND:20261223T153000Z\r\nSUMMARY:aerogel call\r\nLOCATION:${link}\r\nURL:${link}\r\nDESCRIPTION:${link}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n`
+	);
+	assert.match(event(link, 1798759800000), /DTSTART:20270101T000000Z/);
 });
