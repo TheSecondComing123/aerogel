@@ -1,11 +1,11 @@
 import { LIVEKIT_API_KEY, LIVEKIT_API_SECRET, LIVEKIT_URL } from '$app/env/private';
 import { error, json } from '@sveltejs/kit';
-import { AccessToken, TokenVerifier, TrackSource } from 'livekit-server-sdk';
+import { AccessToken, TokenVerifier } from 'livekit-server-sdk';
 import { guard, needed } from '#lib/guard.ts';
-import { readDoor } from '#lib/door.ts';
+import { readDoor, shows } from '#lib/door.ts';
 import { hosts, refusal } from '#lib/entry.ts';
 import { ROOM } from '#lib/link.ts';
-import { callOf } from '#lib/livekit.ts';
+import { callOf, sources } from '#lib/livekit.ts';
 import { hear, knock } from '#lib/queue.ts';
 import type { RequestHandler } from './$types';
 
@@ -48,8 +48,9 @@ export const POST: RequestHandler = async ({ request }) => {
 	// Someone coming back takes their own place.
 	if (!admitted && call?.full && !(before && call.here.includes(before))) error(409, 'the call is full');
 
+	const identity = admitted ?? before ?? crypto.randomUUID();
 	const token = new AccessToken(LIVEKIT_API_KEY, LIVEKIT_API_SECRET, {
-		identity: admitted ?? before ?? crypto.randomUUID(),
+		identity,
 		name,
 		// For all to see, and nobody can say it of themselves.
 		attributes: host ? { host: 'yes' } : {},
@@ -59,8 +60,7 @@ export const POST: RequestHandler = async ({ request }) => {
 	token.addGrant({
 		roomJoin: true,
 		room,
-		// All that both ends show. Anything else would be there without anyone knowing.
-		canPublishSources: [TrackSource.CAMERA, TrackSource.MICROPHONE, TrackSource.SCREEN_SHARE],
+		canPublishSources: sources(shows(door, identity, host)),
 		// For the chat. Both ends drop what isn't encrypted.
 		canPublishData: true
 	});

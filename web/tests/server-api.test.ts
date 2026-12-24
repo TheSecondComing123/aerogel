@@ -48,6 +48,7 @@ test('room service is local, lock recovery works, and host changes avoid duplica
 	]);
 	const calls: { method: string, room?: string }[] = [];
 	const removed: string[] = [];
+	const permitted: [string, string[]][] = [];
 	const mock = createServer(async (req, res) => {
 		try {
 			let data = '';
@@ -75,6 +76,11 @@ test('room service is local, lock recovery works, and host changes avoid duplica
 					const changed = body.room === room ? call : waits;
 					changed.metadata = body.metadata;
 					return respond(changed);
+				case 'UpdateParticipant':
+					// Whatever isn't said here is taken away.
+					assert.deepEqual([body.permission.canSubscribe, body.permission.canPublish, body.permission.canPublishData], [true, true, true]);
+					permitted.push([body.identity, body.permission.canPublishSources]);
+					return respond({ identity: body.identity });
 				case 'RemoveParticipant':
 					removed.push(body.identity);
 					people.set(body.room, (people.get(body.room) ?? []).filter((p) => p.identity !== body.identity));
@@ -185,6 +191,24 @@ test('room service is local, lock recovery works, and host changes avoid duplica
 		assert.equal((await host({ waits: false })).status, 204);
 		assert.equal((await post('/api/token', { room: lesson, name: 'Dana' })).status, 200);
 		assert.deepEqual(await queue(), []);
+
+		// Who shows their screen.
+		const [some, all] = [['CAMERA', 'MICROPHONE'], ['CAMERA', 'MICROPHONE', 'SCREEN_SHARE']];
+		const maySend = async (token: string) =>
+			(await new TokenVerifier('devkey', 'secret').verify(token)).video!.canPublishSources!.length;
+		assert.equal((await host({ show: 'hosts' })).status, 204);
+		assert.deepEqual(permitted.splice(0).sort(), [[maya.id, some], ['owner', all]].sort());
+		assert.equal(JSON.parse(waits.metadata).show, 'hosts');
+		const back = async () => (await (await post('/api/token', { room: lesson, name: 'Maya', again })).json()).token;
+		assert.equal(await maySend(await back()), 2, 'coming back is no way around it');
+		assert.equal((await host({ show: maya.id })).status, 204);
+		assert.deepEqual(permitted.splice(0).sort(), [[maya.id, all], ['owner', all]].sort());
+		assert.equal(await maySend(await back()), 3);
+		assert.equal((await host({ stop: maya.id })).status, 204);
+		assert.deepEqual(permitted.splice(0), [[maya.id, some], [maya.id, all]], 'she may again, but has to start it');
+		assert.equal((await host({ show: 'anyone' })).status, 204);
+		assert.equal('show' in JSON.parse(waits.metadata), false);
+		assert.equal((await host({ stop: maya.id }, 'another secret')).status, 403);
 
 		assert.deepEqual(await (await fetch(site + '/api/room/' + vanished)).json(), { here: 0, locked: false, full: false });
 		assert.equal((await fetch(site + '/api/room/' + broken)).status, 503);

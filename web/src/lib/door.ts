@@ -8,6 +8,8 @@ export type Door = {
 	waits?: boolean;
 	/** Who was let in, or was there when waiting was turned on. */
 	admitted: string[];
+	/** Who may show their screen besides the host, if not anyone: nobody (`hosts`), or one person. */
+	show?: string;
 	/** Another number whenever the queue changes, so the host looks. */
 	knocks: number;
 };
@@ -15,6 +17,9 @@ export type Door = {
 /** Whether people wait to be let in. A call can say so before it exists only by its name, and no
  * other room starts with a w. */
 export const waits = (room: string, door: Door) => door.waits ?? room.startsWith('w');
+
+/** Whether someone may show their screen. */
+export const shows = (door: Door, id: string, host: boolean) => host || !door.show || door.show === id;
 
 /** What someone about to join is told. */
 export function crowd({ here, full }: { here: number; full: boolean }) {
@@ -34,6 +39,7 @@ export function readDoor(metadata?: string): Door {
 			inside: list(door.inside),
 			...(typeof door.waits === 'boolean' && { waits: door.waits }),
 			admitted: list(door.admitted),
+			...(typeof door.show === 'string' && door.show && { show: door.show }),
 			knocks: Number(door.knocks) || 0
 		};
 	} catch {

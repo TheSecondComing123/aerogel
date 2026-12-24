@@ -1,14 +1,14 @@
 import { error, json } from '@sveltejs/kit';
-import { waits } from '#lib/door.ts';
-import { hosts, roomOf } from '#lib/entry.ts';
+import { shows, waits } from '#lib/door.ts';
+import { hosts, roomOf, starter } from '#lib/entry.ts';
 import { guard, inTurn } from '#lib/guard.ts';
-import { callOf, doorOf, rooms } from '#lib/livekit.ts';
+import { callOf, doorOf, permit, rooms } from '#lib/livekit.ts';
 import { answer, waiting } from '#lib/queue.ts';
 import type { RequestHandler } from './$types';
 
 /**
- * What only whoever started a call can do: lock it, remove someone, which locks it too, and let
- * in those who wait.
+ * What only whoever started a call can do: lock it, remove someone, which locks it too, let in
+ * those who wait, and say who shows their screen.
  */
 export const POST: RequestHandler = async ({ request }) => {
 	const body = await request.json().catch(() => null);
@@ -37,15 +37,21 @@ async function admit(room: string, who: string) {
 	for (const id of ids) answer(room, id, 'in');
 }
 
-type Change = { locked?: unknown; remove?: unknown; waits?: unknown };
+type Change = { locked?: unknown; remove?: unknown; waits?: unknown; show?: unknown; stop?: unknown };
 
-async function change(room: string, { locked, remove, waits: wait }: Change) {
+async function change(room: string, { locked, remove, waits: wait, show, stop }: Change) {
 	const door = await doorOf(room);
 	if (!door) error(404, 'no such call');
+	if (typeof stop === 'string') {
+		await permit(room, stop, false);
+		if (shows(door, stop, false)) await permit(room, stop, true);
+		return;
+	}
 
 	const was = { locked: door.locked, waits: waits(room, door) };
 	if (typeof locked === 'boolean') door.locked = locked;
 	if (typeof wait === 'boolean') door.waits = wait;
+	if (typeof show === 'string') door.show = show === 'anyone' ? undefined : show;
 	if (typeof remove === 'string') {
 		// Otherwise they'd walk back in with the link they still have.
 		door.locked = true;
@@ -62,6 +68,11 @@ async function change(room: string, { locked, remove, waits: wait }: Change) {
 	await rooms.updateRoomMetadata(room, JSON.stringify(door));
 	if (typeof remove === 'string')
 		await rooms.removeParticipant(room, remove).catch((e) => console.error(e));
+	if (typeof show === 'string') {
+		const here = await rooms.listParticipants(room);
+		// Someone may be leaving just now.
+		await Promise.all(here.map((person) => permit(room, person.identity, shows(door, person.identity, starter(person))).catch((e) => console.error(e))));
+	}
 	// Nobody has to wait any more.
 	if (was.waits && !waits(room, door) && !door.locked) for (const { id } of waiting(room)) answer(room, id, 'in');
 }
