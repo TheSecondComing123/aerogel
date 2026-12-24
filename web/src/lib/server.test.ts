@@ -75,6 +75,8 @@ test('people wait in turn until they hear, and are forgotten once they left', as
 	assert.notEqual(turnOf('q'), turn);
 	assert.deepEqual(waiting('q').map(({ name }) => name), ['Theo']);
 	assert.equal(await hear('q', 'nonsense', 1), undefined);
+	// Hangs on no longer than their line.
+	assert.ok(await hear('cut', knock('cut', 'Cy')!, 60_000, AbortSignal.timeout(1)));
 	assert.deepEqual(waiting('q', now + 60_000), []);
 	for (let i = 0; i < 20; i++) assert.ok(knock('full', 'x'));
 	assert.equal(knock('full', 'x'), undefined);

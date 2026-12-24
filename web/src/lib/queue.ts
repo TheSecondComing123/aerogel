@@ -59,8 +59,11 @@ export function knock(room: string, name: string, now = Date.now()) {
 	return ticket;
 }
 
-/** What the host said, which can take a while, or nothing if nobody waits with this ticket. */
-export async function hear(room: string, ticket: string, patience: number) {
+/**
+ * What the host said, which can take a while, or nothing if nobody waits with this ticket.
+ * `cut` says when their line is gone.
+ */
+export async function hear(room: string, ticket: string, patience: number, cut?: AbortSignal) {
 	const guest = queue(room).get(ticket);
 	if (!guest) return;
 	if (!guest.answer) {
@@ -68,6 +71,7 @@ export async function hear(room: string, ticket: string, patience: number) {
 		const woken = new Promise<void>((done) => (wake = done));
 		guest.wake = wake;
 		const timer = setTimeout(wake, patience);
+		cut?.addEventListener('abort', wake);
 		await woken;
 		clearTimeout(timer);
 		// They may have asked again meanwhile, on a new connection.

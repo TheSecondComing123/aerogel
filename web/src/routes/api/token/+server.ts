@@ -36,7 +36,7 @@ export const POST: RequestHandler = async ({ request }) => {
 	if (refused?.status === 202) {
 		// An older app can't wait. Locked is the nearest it knows.
 		if (body.wait !== true) error(423, refused.message);
-		const heard = typeof body.ticket === 'string' ? await hear(room, body.ticket, PATIENCE) : undefined;
+		const heard = typeof body.ticket === 'string' ? await hear(room, body.ticket, PATIENCE, request.signal) : undefined;
 		if (heard?.answer === 'no') error(410, 'the host said no');
 		if (heard?.answer === 'in') admitted = heard.id;
 		else {

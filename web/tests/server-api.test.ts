@@ -153,6 +153,10 @@ test('room service is local, lock recovery works, and host changes avoid duplica
 		assert.equal(maya.name, 'Maya');
 		// The host's app hears that the queue changed.
 		await until(async () => JSON.parse(waits.metadata).knocks > 0);
+		const look = async (secret: string) =>
+			(await fetch(`${site}/api/room/${lesson}`, { headers: { authorization: `Bearer ${secret}` } })).json();
+		assert.deepEqual(await look(secret), { here: 1, locked: false, full: false, waits: true, waiting: 1 });
+		assert.deepEqual(await look('another secret'), { here: 0, locked: false, full: false, waits: true });
 		const held = knock('Maya', ticket);
 		await wait(200);
 		assert.equal((await host({ admit: maya.id })).status, 204);
