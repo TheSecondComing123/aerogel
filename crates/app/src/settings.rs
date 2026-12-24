@@ -97,6 +97,8 @@ impl Stage {
         let theme = &self.theme;
         let mark = div()
             .flex_none()
+            // As wide as an icon with this, so the words line up with those of other rows.
+            .m(px(1.))
             .size(px(theme.text + 3.))
             .flex()
             .items_center()

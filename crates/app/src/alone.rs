@@ -5,9 +5,10 @@ use crate::tools::tip;
 use crate::{Stage, icon, stay};
 
 impl Stage {
-    /// Nobody else is here, and we want to be told. Not before we know who is.
+    /// Nobody else is here, and we want to be told. Not before we know who is, nor when the
+    /// invite panel says the same, or someone waits to come in.
     pub fn alone(&self) -> bool {
-        self.state == call::State::Connected && self.looked && self.tiles.is_empty() && !self.alone_closed
+        self.state == call::State::Connected && self.looked && self.tiles.is_empty() && !self.alone_closed && !self.inviting && self.queue.is_empty()
     }
 
     /// Says so over our own picture, low enough to leave our face alone.

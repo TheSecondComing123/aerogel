@@ -75,7 +75,7 @@ impl Stage {
             .border_t_1()
             .border_color(line)
             .child({
-                let words = div().child("add to calendar").child(div().text_color(theme.quiet).child(if self.holds { "whoever can see the event can ask to join" } else { "whoever can see the event can join" }));
+                let words = div().child("add to calendar").child(div().text_color(theme.quiet).child(if self.holds { "whoever sees the event can ask to join" } else { "whoever sees the event can join" }));
                 self.row("calendar", icon::CALENDAR, words).on_click(cx.listener(|this, _, _, cx| this.add_to_calendar(cx)))
             })
             .when(self.hosting(), |rows| {

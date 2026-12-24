@@ -511,6 +511,11 @@ fn alone_there_is_a_link_to_send(cx: &mut TestAppContext) {
     happens(ana(), &stage, cx);
     happens(Event::ParticipantLeft { id: "ana".into() }, &stage, cx);
     assert!(shown(cx), "someone was here since");
+    stage.update(cx, |stage, _| stage.inviting = true);
+    assert!(!shown(cx), "the panel has the same link");
+    stage.update(cx, |stage, _| stage.inviting = false);
+    happens(Event::Queue(vec![("maya".into(), "Maya".into())]), &stage, cx);
+    assert!(!shown(cx), "someone is at the door");
 }
 
 #[gpui::test]
