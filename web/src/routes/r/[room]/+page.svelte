@@ -25,6 +25,7 @@
 	import Devices from '#lib/Devices.svelte';
 	import Invite from '#lib/Invite.svelte';
 	import Paste from '#lib/Paste.svelte';
+	import Record from '#lib/Record.svelte';
 	import Share from '#lib/Share.svelte';
 	import Signs from '#lib/Signs.svelte';
 	import Start from '#lib/Start.svelte';
@@ -239,6 +240,7 @@
 	</Front>
 {:else if call.stage.at === 'call'}
 	<main class="call">
+		<Record {call} />
 		<div class="middle">
 		<div class="stage" bind:clientWidth={size.w} bind:clientHeight={size.h}>
 			{#if call.shown}
@@ -321,6 +323,7 @@
 		</div>
 		{#if chatting}<Chat bind:draft messages={call.messages} ready={call.stage.back} say={(text) => call.say(text)} />{/if}
 		</div>
+		<Record {call} ask />
 		<div class="bar">
 			<!-- Always here, so screen readers notice when it starts to say something. -->
 			<span class="note" role="status">

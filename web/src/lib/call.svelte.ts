@@ -5,6 +5,7 @@ import { forward, SHOWN } from './layout.ts';
 import { visited } from './recent.ts';
 import { COLORS, type Cut, Desk, DRAW, hear, isShape, type Look, type Mark, type Pen, type Point, type Said, type Tool, TOOLS } from './draw.ts';
 import { EVERY, Patience } from './patience.ts';
+import { Consent, read as readRec, REC, type Rec, write as writeRec } from './rec.ts';
 import { captureScreen, captureSound, publishScreen, subscriptions } from './screen.ts';
 import joined from './assets/join.m4a';
 import { address, mine, secretOf } from './link.ts';
@@ -278,6 +279,13 @@ export class Call {
 	#checking = new Set<string>();
 	#patience = new WeakMap<Track, Patience>();
 	#listening?: ReturnType<typeof setInterval>;
+	/** Someone's Mac records the call, or wants to. */
+	rec = $state.raw<Rec>();
+	/** When that last changed. */
+	recSince = 0;
+	/** Which one we said no to, or took back our yes for. */
+	#no = $state<number>();
+	#consent?: Consent;
 	/** What people say, as text. */
 	said = $state.raw<Line[]>([]);
 	#sweeping?: ReturnType<typeof setTimeout>;
@@ -795,6 +803,30 @@ export class Call {
 		if (this.#show(this.#room!, this.#room!.localParticipant.identity, react)) this.#sign(react);
 	}
 
+	/** Who we are to the others. */
+	get us() {
+		return this.#room?.localParticipant.identity ?? '';
+	}
+
+	/** Whether we still have to say if we may be recorded. */
+	get asked() {
+		return !!this.rec && this.rec.n !== this.#no && !this.rec.yes.includes(this.us);
+	}
+
+	/** Says whether we may be recorded, also after having said the other. */
+	agree(yes: boolean) {
+		this.#no = yes ? undefined : this.rec?.n;
+		this.#answer(this.#consent?.answer(yes));
+	}
+
+	/** Tells the others, if there is something to, and takes over what changed. */
+	#answer(word?: ReturnType<Consent['hear']>) {
+		const [before, rec] = [this.rec, this.#consent?.rec];
+		if (before?.n !== rec?.n || before?.at !== rec?.at || before?.ms !== rec?.ms) this.recSince = Date.now();
+		this.rec = rec;
+		if (word) this.#room!.localParticipant.sendText(writeRec(word), { topic: REC }).catch(console.error);
+	}
+
 	#sign(sign: Sign, to?: string) {
 		const only = to ? { destinationIdentities: [to] } : {};
 		this.#room!.localParticipant.sendText(writeSign(sign), { topic: SIGN, ...only }).catch(console.error);
@@ -967,6 +999,10 @@ export class Call {
 				// Not when it was us who dropped.
 				if (this.stage.at === 'call' && this.stage.back) new Audio(joined).play().catch(console.error);
 			})
+			.on(kit.RoomEvent.ParticipantDisconnected, ({ identity }) => {
+				this.#consent?.left(identity);
+				this.#answer();
+			})
 			.on(kit.RoomEvent.TrackSubscribed, (track) => {
 				if (track.kind === kit.Track.Kind.Audio) this.#speakers.append(track.attach());
 				look();
@@ -1001,6 +1037,8 @@ export class Call {
 				this.strokes = this.strokes.filter((stroke) => stroke.by === room.localParticipant.identity);
 				this.#again();
 				this.#desk?.ask();
+				this.#consent?.away();
+				this.#answer();
 				this.#hands.clear();
 				if (this.hand) this.#sign({ up: this.hand });
 				this.#sign('ask');
@@ -1040,6 +1078,13 @@ export class Call {
 			this.said = add(this.said, { id, phrase, at: Date.now() });
 			this.#sweep();
 		});
+		listen(REC, (text, from) => {
+			const word = readRec(text);
+			if (!word) return;
+			const known = this.rec?.n;
+			this.#answer(this.#consent?.hear(from.identity, 'host' in from.attributes, word));
+			if (this.asked && this.rec?.n !== known) new Audio(joined).play().catch(console.error);
+		});
 		listen(SIGN, (text, { identity }) => {
 			const sign = readSign(text);
 			if (sign) this.#see(room, identity, sign);
@@ -1053,6 +1098,7 @@ export class Call {
 		// We pick what to take ourselves, see #take.
 		await room.connect(url, token, { autoSubscribe: false });
 		if (this.#gone) return void room.disconnect();
+		this.#consent = new Consent(room.localParticipant.identity);
 		this.stage = { at: 'call', back: true };
 		this.#rules(room);
 		look();
@@ -1281,6 +1327,7 @@ export class Call {
 		clearInterval(this.#listening);
 		clearTimeout(this.#sweeping);
 		this.said = [];
+		this.rec = this.#consent = this.#no = undefined;
 		clearTimeout(this.#floor?.timer);
 		this.#floor = this.hand = undefined;
 		this.#talked = 0;

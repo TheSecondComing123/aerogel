@@ -8,7 +8,8 @@ export const REC = 'rec';
 export type Word =
 	| { say: 'ask'; n: number; keep: string }
 	/** With who says so, as nothing else in it is sealed with it. */
-	| { say: 'yes' | 'no'; n: number; id: string }
+	| { say: 'yes'; n: number; id: string }
+	| { say: 'no'; n: number; id: string }
 	/** `turn` counts these, as they may arrive in another order. `ms` is how much there is so far. */
 	| { say: 'on' | 'paused'; n: number; turn: number; ms: number }
 	| { say: 'off'; n: number };
@@ -96,4 +97,18 @@ export class Consent {
 		if (this.rec?.by === id) this.rec = undefined;
 		else if (this.rec) this.#count(id, false);
 	}
+}
+
+/** What is kept besides the picture and the sound, in words. */
+export const extras = (keep: string) =>
+	Object.entries({ c: 'the chat', w: 'the captions', d: 'what people draw' }).flatMap(([letter, words]) => (keep.includes(letter) ? [words] : []));
+
+/** British, or there would be one more comma. */
+export const list = (words: string[]) => new Intl.ListFormat('en-GB').format(words);
+
+export function clock(ms: number) {
+	const seconds = Math.floor(ms / 1000);
+	const two = (n: number) => String(n % 60).padStart(2, '0');
+	const [hours, minutes] = [Math.floor(seconds / 3600), Math.floor(seconds / 60)];
+	return hours ? `${hours}:${two(minutes)}:${two(seconds)}` : `${minutes}:${two(seconds)}`;
 }

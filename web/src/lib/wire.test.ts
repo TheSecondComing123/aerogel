@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import type { TextStreamReader } from 'livekit-client';
 import { read as drawPoints, hear, understand } from './draw.ts';
 import { Patience } from './patience.ts';
-import { Consent, read as readRec, write as writeRec } from './rec.ts';
+import { clock, Consent, extras, list, read as readRec, write as writeRec } from './rec.ts';
 import { read as readSign, write as writeSign } from './sign.ts';
 import { read as readWords } from './words.ts';
 import { CHAT, WORDS, maxText, validSize, validText, readText } from './wire.ts';
@@ -43,6 +43,11 @@ test('shared drawing point contract', () => {
 test('shared drawing metadata contract', () => {
 	for (const [said, by, want] of cases.drawMetadata)
 		assert.deepEqual(understand(said, by) ?? null, want, JSON.stringify(said));
+});
+
+test('a recording is told in words', () => {
+	assert.deepEqual([0, 7000, 724_900, 3_753_000].map(clock), ['0:00', '0:07', '12:04', '1:02:33']);
+	assert.deepEqual(['cwd', 'c', '-'].map((keep) => list(extras(keep))), ['the chat, the captions and what people draw', 'the chat', '']);
 });
 
 test('shared loss recovery contract', () => {

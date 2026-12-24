@@ -2,9 +2,11 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { after, before, test } from 'node:test';
-import { RoomServiceClient, TrackSource } from 'livekit-server-sdk';
+import { AccessToken, RoomServiceClient, TrackSource } from 'livekit-server-sdk';
 import { type Browser, chromium, type Page } from 'playwright-core';
 
 const SITE = process.env.SITE ?? 'http://localhost:5173';
@@ -1310,4 +1312,65 @@ test('what a Mac writes down can be read along, and never covers a shared screen
 		guests.kill('SIGINT');
 	}
 	await ana.context().close();
+});
+
+/** HOST is the headless example of crates/call, built with fake-camera. It records as a Mac does. */
+test('a Mac records once everyone said yes, and stops when one takes it back', { skip: !process.env.HOST }, async () => {
+	const room = randomBytes(8).toString('hex');
+	const shot = async (page: Page, name: string) => process.env.SHOTS && page.screenshot({ path: `${process.env.SHOTS}/${name}.png` });
+	const ana = await join(link(room), 'Ana');
+	const ben = await join(link(room), 'Ben');
+	const token = new AccessToken('devkey', 'secret', { identity: 'maya', name: 'Maya', attributes: { host: '1' } });
+	token.addGrant({ roomJoin: true, room });
+	const folder = await mkdtemp(path.join(tmpdir(), 'aerogel-'));
+	const host = spawn(process.env.HOST!, {
+		env: {
+			...process.env,
+			AEROGEL_TOKEN: await token.toJwt(),
+			AEROGEL_KEY: KEY,
+			AEROGEL_RECORD: path.join(folder, 'recording.mp4'),
+			AEROGEL_NO_AUDIO: '1',
+			AEROGEL_FAKE_MIC: '1',
+			AEROGEL_FAKE_CAMERA: '1'
+		}
+	});
+	try {
+		const ask = ana.locator('.ask');
+		await ask.waitFor({ timeout: 20_000 });
+		assert.match(await ask.innerText(), /Maya wants to record this call\s+the picture, the sound and the chat would be saved on Maya's mac/);
+		assert.equal(await ana.locator('.recorded').count(), 0, 'the dot waits for our answer');
+		await ana.waitForTimeout(400);
+		await shot(ana, 'rec-asked');
+		await click(ana, "yes, that's fine");
+		await ana.locator('.recorded', { hasText: 'Maya is asking to record' }).waitFor();
+		await ask.waitFor({ state: 'detached' });
+
+		await ben.setViewportSize({ width: 375, height: 700 });
+		await ben.waitForTimeout(400);
+		await shot(ben, 'rec-asked-phone');
+		assert.equal(await ben.evaluate(() => document.documentElement.scrollWidth), 375);
+		await click(ben, "yes, that's fine");
+		for (const page of [ana, ben]) await page.locator('.recorded', { hasText: /0:0\d\s*Maya is recording/ }).waitFor();
+		await shot(ben, 'rec-on-phone');
+		await click(ana, 'Maya is recording');
+		assert.match(await ana.locator('.panel:popover-open').innerText(), /it's saved on Maya's mac, with the chat\.[^]*you\s+said yes/);
+		await ana.waitForTimeout(400);
+		await shot(ana, 'rec-on');
+
+		// Someone new has to say yes too.
+		const theo = await join(link(room), 'Theo');
+		await theo.locator('.ask', { hasText: 'Maya is recording this call' }).waitFor();
+		await ben.locator('.recorded', { hasText: 'recording is paused' }).waitFor();
+		await theo.waitForTimeout(400);
+		await shot(theo, 'rec-late');
+		await theo.context().close();
+		await ben.locator('.recorded', { hasText: 'Maya is recording' }).waitFor({ timeout: 20_000 });
+
+		await click(ana, 'take back my yes');
+		for (const page of [ana, ben]) await page.locator('.recorded').waitFor({ state: 'detached' });
+		assert.equal(await ana.locator('.ask').count(), 0);
+	} finally {
+		host.kill();
+	}
+	for (const page of [ana, ben]) await page.context().close();
 });
