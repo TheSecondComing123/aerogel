@@ -1033,7 +1033,7 @@ fn large_text_fits_in_the_smallest_window(cx: &mut TestAppContext) {
     fits(cx, ["mic", "leave"]);
     // As small as it gets with every word.
     for text in [13., 15.] {
-        let width = px(text * 72.);
+        let width = px(text * 82.);
         stage.update(cx, |stage, _| stage.theme = theme::Style { text: Some(text), ..Default::default() }.theme());
         cx.simulate_resize(size(width, px(480.)));
         assert!(place("mic", cx).x > px(0.) && place("leave", cx).x < width);
@@ -1070,6 +1070,129 @@ fn the_blocks_at_home_look_at_the_mouse(cx: &mut TestAppContext) {
     assert!(stage.read_with(cx, |stage, _| stage.gazed.is_none()), "at rest, nothing is drawn");
     cx.update(|_, cx| cx.set_reduce_motion(true));
     assert_eq!(gaze(cx), None);
+}
+
+fn signs(id: &str, sign: call::Sign, stage: &Entity<Stage>, cx: &mut VisualTestContext) {
+    happens(call::Event::Signed { id: id.into(), sign }, stage, cx);
+}
+
+/// Whose turn someone's tag says it is. None without a hand up.
+fn turn(id: &str, stage: &Entity<Stage>, cx: &mut VisualTestContext) -> Option<Option<usize>> {
+    stage.read_with(cx, |stage, _| {
+        let tile = stage.tiles.iter().chain([&stage.me]).find(|tile| tile.id == id)?;
+        stage.sign_of(tile).map(|(_, turn)| turn)
+    })
+}
+
+#[gpui::test]
+fn hands_go_up_and_keep_their_place(cx: &mut TestAppContext) {
+    use call::Sign::{Down, Up};
+    let (stage, cx) = call(false, cx);
+    happens(call::Event::ParticipantJoined { id: "ben".into(), name: "Ben".into(), host: false }, &stage, cx);
+    happens(call::Event::Us("me".into()), &stage, cx);
+    signs("ana", Up(7), &stage, cx);
+    assert!(place_of("sign ana", cx).is_some() && place_of("sign ben", cx).is_none());
+    assert_eq!(turn("ana", &stage, cx), Some(None), "alone it needs no number");
+    signs("ben", Up(5), &stage, cx);
+    assert_eq!((turn("ana", &stage, cx), turn("ben", &stage, cx)), (Some(Some(2)), Some(Some(1))), "whoever was first");
+
+    let spots = |cx: &mut VisualTestContext| ["mic", "camera", "share", "chat", "leave"].map(|id| place(id, cx));
+    let before = spots(cx);
+    click("hand", cx);
+    assert_eq!(turn("", &stage, cx), Some(Some(3)));
+    assert!(stage.read_with(cx, |stage, _| stage.busy()), "our own isn't forgotten");
+    assert_eq!(spots(cx), before, "the bar holds still");
+
+    // Cut off and back, the others may have changed theirs.
+    happens(call::Event::State(call::State::Reconnecting), &stage, cx);
+    happens(call::Event::State(call::State::Connected), &stage, cx);
+    assert_eq!((turn("ana", &stage, cx), turn("", &stage, cx)), (None, Some(None)));
+
+    signs("ana", Up(7), &stage, cx);
+    signs("ana", Down, &stage, cx);
+    assert!(place_of("sign ana", cx).is_none());
+    signs("ana", Up(7), &stage, cx);
+    happens(call::Event::ParticipantLeft { id: "ana".into() }, &stage, cx);
+    assert_eq!(turn("", &stage, cx), Some(None), "it left with them");
+    signs("nobody", Up(7), &stage, cx);
+    assert_eq!(stage.read_with(cx, |stage, _| stage.tiles.len()), 1);
+}
+
+#[gpui::test]
+fn our_hand_goes_down_once_we_had_our_turn(cx: &mut TestAppContext) {
+    let (stage, cx) = call(false, cx);
+    let now = Instant::now();
+    stage.update(cx, |stage, _| {
+        stage.toggle_hand();
+        for _ in 0..29 {
+            stage.tend(now, true);
+            stage.tend(now, false);
+        }
+        assert!(stage.me.hand.is_some());
+        assert!(stage.tend(now, true));
+        assert!(stage.me.hand.is_none());
+        stage.toggle_hand();
+        stage.tend(now, true);
+        assert!(stage.me.hand.is_some(), "it counts from the start again");
+    });
+}
+
+#[gpui::test]
+fn reactions_show_for_a_moment(cx: &mut TestAppContext) {
+    use call::{React, Sign};
+    let (stage, cx) = call(false, cx);
+    let now = Instant::now();
+    let shown = |stage: &Stage| stage.tiles[0].react.map(|(react, _)| react);
+    stage.update(cx, |stage, _| {
+        let at = |ms| now + Duration::from_millis(ms);
+        stage.signed("ana".into(), Sign::React(React::Heart), now);
+        stage.signed("ana".into(), Sign::React(React::Yes), at(500));
+        assert_eq!(shown(stage), Some(React::Heart), "not so fast");
+        stage.signed("ana".into(), Sign::React(React::Yes), at(1000));
+        assert_eq!(shown(stage), Some(React::Yes));
+        assert!(!stage.tend(at(4900), false) && stage.tend(at(5000), false));
+        assert_eq!(shown(stage), None);
+    });
+    let leave = place("leave", cx);
+    click("react", cx);
+    assert_eq!(place("leave", cx), leave);
+    click("react heart", cx);
+    assert!(stage.read_with(cx, |stage, _| stage.me.react.is_some() && !stage.reacting));
+    assert!(place_of("sign ", cx).is_some());
+}
+
+#[gpui::test]
+fn the_whole_bar_fits_the_smallest_window(cx: &mut TestAppContext) {
+    let (stage, cx) = call(false, cx);
+    happens(call::Event::ParticipantJoined { id: "ben".into(), name: "Ben".into(), host: false }, &stage, cx);
+    stage.update(cx, |stage, _| {
+        stage.invite = Some(Link::fresh("localhost:1"));
+        stage.toggle_mic();
+    });
+    happens(call::Event::Told { id: "ben".into(), phrase: call::Phrase { text: "hello there".into(), ..Default::default() } }, &stage, cx);
+    for sharing in [false, true] {
+        happens(call::Event::Sharing(sharing), &stage, cx);
+        for width in (720..1300).step_by(20) {
+            cx.simulate_resize(size(px(width as f32), px(600.)));
+            place("leave", cx);
+            let (mic, leave) = (cx.debug_bounds("mic").unwrap(), cx.debug_bounds("leave").unwrap());
+            assert!(mic.left() >= px(6.) && leave.right() <= px(width as f32 - 6.), "{width} {sharing}: {mic:?} {leave:?}");
+        }
+    }
+}
+
+#[gpui::test]
+fn whoever_wants_to_talk_has_a_tile(cx: &mut TestAppContext) {
+    let (stage, cx) = call(false, cx);
+    for i in 1..=12 {
+        happens(call::Event::ParticipantJoined { id: i.to_string(), name: i.to_string(), host: false }, &stage, cx);
+    }
+    signs("12", call::Sign::Up(1), &stage, cx);
+    for i in 1..=11 {
+        happens(call::Event::Voice { id: i.to_string(), step: TALKING }, &stage, cx);
+        let first = stage.read_with(cx, |stage, _| stage.tiles[..stage.shown()].iter().any(|tile| tile.id == "12"));
+        assert!(first, "after {i} talked");
+    }
 }
 
 #[gpui::test]

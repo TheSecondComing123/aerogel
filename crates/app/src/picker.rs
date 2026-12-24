@@ -90,6 +90,19 @@ impl Stage {
         }
     }
 
+    pub fn arrow(&self, id: &'static str) -> Stateful<Div> {
+        let theme = &self.theme;
+        div()
+            .id(id)
+            .debug_selector(|| id.into())
+            .px(px(5.))
+            .py(px(8.))
+            .rounded(px(5.))
+            .cursor_pointer()
+            .hover(|arrow| arrow.bg(Rgba { a: 0.08, ..theme.ink })).active(|arrow| arrow.bg(Rgba { a: 0.16, ..theme.ink }))
+            .child(icon(icon::CARET, theme.text - 1., theme.ink))
+    }
+
     /// The button with an arrow after it that opens the list.
     pub fn with_picker(
         &self,
@@ -103,15 +116,7 @@ impl Stage {
             Kind::Mic | Kind::Speaker => "pick mic",
             Kind::Camera => "pick camera",
         };
-        let arrow = div()
-            .id(id)
-            .px(px(5.))
-            .py(px(8.))
-            .rounded(px(5.))
-            .cursor_pointer()
-            .hover(|arrow| arrow.bg(Rgba { a: 0.08, ..theme.ink })).active(|arrow| arrow.bg(Rgba { a: 0.16, ..theme.ink }))
-            .child(icon(icon::CARET, theme.text - 1., theme.ink))
-            .on_click(cx.listener(move |this, _, _, cx| {
+        let arrow = self.arrow(id).on_click(cx.listener(move |this, _, _, cx| {
                 this.picker = Some(Picker::new(kind));
                 this.call.list_devices();
                 cx.notify();
@@ -147,6 +152,7 @@ impl Stage {
         let close = |this: &mut Self, cx: &mut Context<Self>| {
             this.picker = None;
             this.inviting = false;
+            this.reacting = false;
             this.missing = false;
             this.asked = None;
             this.drawing.inking = false;

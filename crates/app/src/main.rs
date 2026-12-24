@@ -41,6 +41,7 @@ mod notes;
 mod picker;
 mod recent;
 mod settings;
+mod sign;
 mod strip;
 #[cfg(test)]
 mod tests;
@@ -87,6 +88,14 @@ mod icon {
     pub const UNDO: &[u8] = include_bytes!("../icons/arrow-u-up-left-duotone.svg");
     pub const CLEAR: &[u8] = include_bytes!("../icons/trash-duotone.svg");
     pub const CALENDAR: &[u8] = include_bytes!("../icons/calendar-plus-duotone.svg");
+    pub const HAND: &[u8] = include_bytes!("../icons/hand-duotone.svg");
+    pub const YES: &[u8] = include_bytes!("../icons/thumbs-up-duotone.svg");
+    pub const HEART: &[u8] = include_bytes!("../icons/heart-duotone.svg");
+    pub const LAUGH: &[u8] = include_bytes!("../icons/smiley-duotone.svg");
+    pub const HAND_SMALL: &[u8] = include_bytes!("../icons/hand-fill.svg");
+    pub const YES_SMALL: &[u8] = include_bytes!("../icons/thumbs-up-fill.svg");
+    pub const HEART_SMALL: &[u8] = include_bytes!("../icons/heart-fill.svg");
+    pub const LAUGH_SMALL: &[u8] = include_bytes!("../icons/smiley-fill.svg");
     pub const LEAVE: &[u8] = include_bytes!("../icons/phone-disconnect-duotone.svg");
 }
 
@@ -138,6 +147,14 @@ struct Stage {
     picker: Option<picker::Picker>,
     /// The link is on show.
     inviting: bool,
+    /// The reactions are on show.
+    reacting: bool,
+    /// For how many ticks we have talked with our hand up.
+    talked: u32,
+    /// When we last told someone that it is.
+    told: std::collections::HashMap<String, Instant>,
+    /// macOS is set to reduce motion.
+    still: bool,
     /// The calls of others we were in, newest first, and who is in them now, by room.
     recent: Vec<recent::Recent>,
     there: std::collections::HashMap<String, call::Crowd>,
@@ -316,6 +333,9 @@ struct Tile {
     track: Option<String>,
     /// How large we asked the server to send it.
     view: call::View,
+    /// When their hand went up, in ms since 1970, and what they show for a moment.
+    hand: Option<u64>,
+    react: Option<(call::React, Instant)>,
     /// When they last talked.
     spoke: Option<Instant>,
     frame: Option<CFRetained<CVPixelBuffer>>,
@@ -405,6 +425,10 @@ impl Stage {
             copied: None,
             this: cx.weak_entity(),
             inviting: false,
+            reacting: false,
+            talked: 0,
+            told: Default::default(),
+            still: false,
             recent: recent::load(),
             there: std::collections::HashMap::new(),
             picker: None,
@@ -652,9 +676,11 @@ impl Stage {
                     call::State::Connected => {
                         self.connected.get_or_insert_with(Instant::now);
                         self.roll(cx);
-                        if self.state == call::State::Reconnecting {
+                        let again = self.state == call::State::Reconnecting;
+                        if again {
                             self.catch_up();
                         }
+                        self.ask_hands(again);
                         self.sweep = Some(cx.spawn(async move |this, cx| {
                             cx.background_executor().timer(COME_BACK).await;
                             this.update(cx, |this, cx| {
@@ -815,6 +841,7 @@ impl Stage {
             }
             call::Event::Unsaid(text) => self.chat.add(None, text, true, &self.theme, cx),
             call::Event::Told { id, phrase } => self.told(&id, phrase, Instant::now()),
+            call::Event::Signed { id, sign } => self.signed(id, sign, Instant::now()),
             call::Event::VideoAdded { .. } => unreachable!("handled by the event loop"),
         }
         if self.shares.first().is_none_or(|share| share.frame.is_none()) {
@@ -859,6 +886,11 @@ impl Stage {
         self.sweep = None;
         self.picker = None;
         self.inviting = false;
+        self.reacting = false;
+        self.talked = 0;
+        self.told.clear();
+        self.me.hand = None;
+        self.me.react = None;
         self.asked = None;
         self.failed = None;
         self.shut = false;
@@ -928,7 +960,7 @@ impl Stage {
             return;
         };
         let shot = self.shot().unwrap_or_default();
-        let others = (0..shown).rev().filter(|i| !shot.contains(&self.tiles[*i].id));
+        let others = (0..shown).rev().filter(|i| !shot.contains(&self.tiles[*i].id) && self.tiles[*i].hand.is_none());
         if let Some(quiet) = others.min_by_key(|i| self.tiles[*i].spoke) {
             self.tiles.swap(at, quiet);
         }
@@ -1039,7 +1071,7 @@ impl Stage {
     }
 
     /// Whether the bars have something to say: talking with space held, an open list, waiting for
-    /// people, a message, or a word about the connection. Being muted or sharing too, which we'd forget.
+    /// people, our hand up, a message, or a word about the connection. Being muted or sharing too, which we'd forget.
     fn busy(&self) -> bool {
         self.alone()
             || self.mic == Device::Off
@@ -1048,6 +1080,8 @@ impl Stage {
             || self.held_open
             || self.picker.is_some()
             || self.inviting
+            || self.reacting
+            || self.me.hand.is_some()
             || self.asked.is_some()
             || self.drawing.inking
             || self.state != call::State::Connected
@@ -1245,6 +1279,7 @@ fn stay(_: &MouseDownEvent, window: &mut Window, _: &mut App) {
 
 impl Render for Stage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.still = cx.reduce_motion();
         self.renders.fetch_add(1, Relaxed);
         if self.folded {
             // Nobody sees it.
@@ -1440,7 +1475,8 @@ impl Render for Stage {
             .child(div().absolute().left(px(6.)).children(self.wiper(cx)))
             .children(self.hint(window))
             .children(self.switches(window, cx))
-            .child(self.share_button(cx))
+            .child(self.share_button(Some(window), cx))
+            .child(self.hand_button(window, cx))
             .children(self.everyone_button(window, cx))
             .children(self.missed_button(window, cx))
             .child(self.chat_button(window, cx))
@@ -1543,7 +1579,9 @@ impl Stage {
         };
         let rest = if large && letters > theme.name { theme.light } else { theme.weight };
         let weight = rest + (theme.loud - rest) * loudness;
-        let talking = voice >= TALKING;
+        let sign = self.sign(tile, letters, theme.dark);
+        // Whoever wants to talk looks like whoever does.
+        let talking = voice >= TALKING || sign.is_some();
         let color = theme.person(tile.tint);
         let ink = match (talking, large && !small) {
             (true, true) => color,
@@ -1581,6 +1619,7 @@ impl Stage {
             })
             .text_color(ink)
             .font_weight(FontWeight(weight))
+            .children(sign)
             .when(mic_off, |label| {
                 label.child(icon(icon::MIC_OFF_SMALL, (letters * 0.7).max(theme.name + 2.), ink))
             })
@@ -1684,12 +1723,16 @@ impl Stage {
     }
 
     /// Of no use while someone else shares: there is room for one.
-    fn share_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// The bar over other apps has room for its word, and no `bar`.
+    fn share_button(&self, bar: Option<&Window>, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (word, look) = match self.sharing {
             true => ("stop sharing", Look::Off),
             false => ("share", Look::Plain),
         };
-        let button = self.button("share", icon::SHARE, word, look);
+        let button = match bar {
+            Some(window) => self.short("share", icon::SHARE, word, look, window),
+            None => self.button("share", icon::SHARE, word, look),
+        };
         match self.can_share() {
             true => button.on_click(cx.listener(|this, _, _, cx| this.toggle_share(cx))),
             false => button.opacity(0.45).cursor_default(),
@@ -1769,7 +1812,7 @@ impl Stage {
 
     /// Only its picture, where the bar has no room for every word.
     fn short(&self, id: &'static str, svg: &[u8], word: &'static str, look: Look, window: &Window) -> Stateful<Div> {
-        match self.in_call() && window.viewport_size().width < px(self.theme.text * 72.) {
+        match self.in_call() && window.viewport_size().width < px(self.theme.text * 82.) {
             true => self.button(id, svg, "", look).py(px(8.)).tooltip(tools::tip(word, &self.theme)),
             false => self.button(id, svg, word, look),
         }
@@ -1812,7 +1855,7 @@ impl Stage {
             })
             .map(|button| match id {
                 // As wide as when they are open, so the bar holds still.
-                "chat" | "invite" => button.child(
+                "chat" | "invite" | "hand" if !word.is_empty() => button.child(
                     div()
                         .relative()
                         .child(div().invisible().font_weight(FontWeight(600.)).child(word))
@@ -2368,7 +2411,8 @@ fn main() {
             let still = cfg!(feature = "shot") && std::env::var_os("AEROGEL_REDUCE_MOTION").is_some();
             let asked = NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion();
             cx.set_reduce_motion(still || asked);
-            let bounds = Bounds::centered(None, size(px(960.), px(600.)), cx);
+            // Wide enough for every word in the bar.
+            let bounds = Bounds::centered(None, size(px(1080.), px(675.)), cx);
             cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),

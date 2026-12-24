@@ -45,7 +45,7 @@ pub struct Drawing {
     /// The colors are open.
     pub inking: bool,
     /// Our id in the call.
-    us: String,
+    pub us: String,
     /// Whom we last sent our lines, and when.
     answered: HashMap<String, Instant>,
     /// Who gets them once our line is done.

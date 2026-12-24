@@ -78,6 +78,7 @@ impl Stage {
         self.folded = fold;
         self.picker = None;
         self.inviting = false;
+        self.reacting = false;
         self.asked = None;
         self.grab = None;
         self.watch();
@@ -103,6 +104,8 @@ impl Stage {
         let more = self.tiles.len().saturating_sub(MOST);
         if self.state == call::State::Reconnecting {
             Some("reconnecting".into())
+        } else if let hands @ [first, ..] = &self.hands()[..] {
+            Some(if hands.len() > 1 { format!("{} hands up", hands.len()) } else { format!("hand up: {first}") })
         } else if let Some(share) = self.shares.first() {
             Some(format!("{} is sharing", share.name))
         } else {

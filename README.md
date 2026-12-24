@@ -12,9 +12,10 @@ The world's fastest and lightest video call platform. Open it and you're in: no 
 - Blur or change what's behind you, with macOS's own effects (in the app, on Macs that have them)
 - Get back to the last few calls you were in, and see how many people are there now; the list stays on your device
 - Share a screen or a window, sharp enough to read, with a small bar over your other apps to mute, change it or stop, and draw on it together: pen, highlighter, arrows and boxes that fade by themselves, or stay until you clear them
+- Raise a hand, and everyone sees who was first; it goes down once you've had your turn. Or react: a thumb, a heart, a laugh
 - Put a call in your calendar. The event holds the whole link, so whoever can see it can join
 - Chat that lasts as long as the call, with LaTeX
-- What people say as text, next to whoever said it. Each Mac writes down only its own microphone, without sending the sound anywhere, and only if you turn it on. The last two minutes can be read again; nothing is saved (in the app, on macOS 26 and Apple silicon)
+- What people say as text, next to whoever said it. Each Mac writes down only its own microphone, without sending the sound anywhere, and only if you turn it on. The last two minutes can be read again; nothing is saved (in the app, on macOS 26 and Apple silicon; guests in a browser can read along)
 - When someone is waiting at your link, they show at the edge of your screen
 - Whoever starts a call can lock it and remove people
 - Four color themes to pick from, or bring your own: colors live in a config file, reloaded the moment you save
@@ -28,13 +29,13 @@ Under the hood: a Rust client built on GPUI, media through LiveKit, and a small 
 
 ## What the server can see
 
-Audio, video, shared screens, drawings, chat and what is said as text are encrypted between the people in a call. The key is in the part of the link after `#`, which browsers and the app never send.
+Audio, video, shared screens, drawings, chat, raised hands, reactions and what is said as text are encrypted between the people in a call. The key is in the part of the link after `#`, which browsers and the app never send.
 
 | Who | Sees and hears the call | Knows anyway |
 | --- | --- | --- |
 | Anyone with the whole link | yes | everything |
 | Anyone with the part before `#`, like a chat app making a preview | no | how many people are in the call, and whether it's locked. By joining, also who is in it, but then everyone sees them there |
-| Whoever runs the server | no | who is in which call and when, names, addresses, who is talking, muted or sharing, and when someone writes, draws or has a sentence written down. Also how often the app looks whether someone is at your link |
+| Whoever runs the server | no | who is in which call and when, names, addresses, who is talking, muted or sharing, and when someone writes, draws, raises a hand, reacts or has a sentence written down. Also how often the app looks whether someone is at your link |
 | Someone watching the network | no | that there is a call, and how big it is |
 
 Two limits. A guest in a browser trusts the site to send an honest page, since that page holds the key; the app doesn't have that problem. And removing someone keeps them out while the call is locked, but doesn't change its key: once you unlock it, they can come back as someone new. Your own link stays the same from call to call, so anyone who ever had it can come by; get a new one if it got around. A link that lasts also lets whoever runs the server see which calls were in the same room.

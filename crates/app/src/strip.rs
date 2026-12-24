@@ -1,7 +1,7 @@
 //! While we share and another app is in front, a small bar over everything: what is there to do
 //! about the sharing, without coming back here for it.
 use gpui::{
-    Bounds, Context, Entity, MouseButton, Pixels, Window, WindowBackgroundAppearance, WindowBounds, WindowKind,
+    Bounds, Context, Entity, FontWeight, MouseButton, Pixels, Window, WindowBackgroundAppearance, WindowBounds, WindowKind,
     WindowOptions, div, point, prelude::*, px, size,
 };
 use objc2_app_kit::NSWindowSharingType;
@@ -13,6 +13,7 @@ use crate::{Stage, hidden};
 const HEIGHT: Pixels = px(44.);
 /// From the edge of the screen, at first.
 const INSET: Pixels = px(16.);
+const SHARING: &str = "you're sharing";
 
 pub struct Strip(pub Entity<Stage>);
 
@@ -89,7 +90,7 @@ async fn open(stage: Entity<Stage>, cx: &mut gpui::AsyncApp) -> gpui::Result<()>
 
 impl Render for Strip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (buttons, theme) = self.0.update(cx, |stage, cx| {
+        let (buttons, theme, hands) = self.0.update(cx, |stage, cx| {
             let buttons = div()
                 .flex()
                 .items_center()
@@ -101,13 +102,16 @@ impl Render for Strip {
                 .child(div().w(stage.mic_slack(window)))
                 .child(stage.camera_button(cx))
                 .child(stage.change_button(cx))
-                .child(stage.share_button(cx))
+                .child(stage.share_button(None, cx))
                 .child(stage.close_button("close bar", "close").debug_selector(|| "close bar".into()).on_click(cx.listener(|stage, _, _, cx| {
                     stage.strip_closed = true;
                     stage.strip(cx);
                 })));
-            (buttons, stage.theme.clone())
+            (buttons, stage.theme.clone(), stage.hands().len())
         });
+        // As wide whatever it says, so the bar holds still.
+        let wide = div().invisible().h_0().font_weight(FontWeight(600.)).child(SHARING);
+        let word = div().font_weight(FontWeight(if hands > 0 { 600. } else { theme.weight })).child(wide);
         let row = div()
             .flex_none()
             .h_full()
@@ -117,7 +121,11 @@ impl Render for Strip {
             .items_center()
             .gap(px(12.))
             .whitespace_nowrap()
-            .child(div().text_color(theme.quiet).child("you're sharing"))
+            .child(match hands {
+                0 => word.text_color(theme.quiet).child(SHARING),
+                1 => word.child("a hand is up"),
+                _ => word.child(format!("{hands} hands up")),
+            })
             .child(buttons);
         let root = div()
             .size_full()

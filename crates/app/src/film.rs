@@ -51,7 +51,7 @@ impl Stage {
         if self.noting {
             self.notes.get_or_insert_with(|| Notes::new(now)).tick(now, &here, sharing, self.director.shot());
         }
-        if self.words.tick(now, &self.tiles) {
+        if self.words.tick(now, &self.tiles) | self.tend(now, us) {
             cx.notify();
         }
         if changed && self.filming() {
@@ -72,7 +72,7 @@ impl Stage {
                 Some(i) => (large[i], false),
                 None => {
                     standing += 1;
-                    let up = !tile.mic_off && tile.voice >= TALKING || self.director.raised(&tile.id);
+                    let up = !tile.mic_off && tile.voice >= TALKING || tile.hand.is_some() || self.director.raised(&tile.id);
                     (layout::small(Some(standing - 1), up, self.room.0), true)
                 }
             };
