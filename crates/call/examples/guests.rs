@@ -2,7 +2,8 @@
 // pattern over H.264. With --talk they also take turns talking for 1 s, more or less; run whatever
 // listens with AEROGEL_NO_AUDIO=1 or it is audible. --talk=4000 makes it 4 s.
 // With --words each also sends what it "said" as text when its turn ends, as a Mac that writes it down would.
-// Usage: cargo run -p call --release --example guests -- <count> [width height] [room] [prefix] [--talk[=ms]] [--words]
+// --key=<key> encrypts everything, for calls with a browser in them.
+// Usage: cargo run -p call --release --example guests -- <count> [width height] [room] [prefix] [--talk[=ms]] [--words] [--key=<key>]
 // Identities are <prefix>-<i>, guest by default; a second process needs another prefix.
 // Width 0 joins with no camera and prints when others publish, mute or unmute a track.
 // Guests never open an audio device, so nothing here makes sound.
@@ -11,6 +12,8 @@
 // Ctrl-C (SIGINT) leaves the room properly, so the others see the guests go at once.
 use std::time::Duration;
 
+use livekit::e2ee::key_provider::{KeyProvider, KeyProviderOptions};
+use livekit::e2ee::{E2eeOptions, EncryptionType};
 use livekit::options::{TrackPublishOptions, VideoCodec};
 use livekit::prelude::*;
 use livekit::webrtc::audio_frame::AudioFrame;
@@ -42,6 +45,7 @@ async fn main() {
         std::env::args().skip(1).partition(|arg| arg.starts_with("--"));
     let talk = flags.iter().find_map(|flag| flag.strip_prefix("--talk"));
     let words = flags.iter().any(|flag| flag == "--words");
+    let key = flags.iter().find_map(|flag| flag.strip_prefix("--key=")).map(str::to_string);
     let turn = talk.map(|ms| ms.strip_prefix('=').map_or(1000, |ms| ms.parse().unwrap()));
     let count: usize = args.first().map_or(1, |n| n.parse().unwrap());
     let width: u32 = args.get(1).map_or(640, |n| n.parse().unwrap());
@@ -60,6 +64,7 @@ async fn main() {
             i,
             quitting.clone(),
             turn.map(|turn| (count, turn, words)),
+            key.clone(),
         )));
     }
     tokio::spawn(async move {
@@ -79,6 +84,7 @@ async fn guest(
     seed: usize,
     mut quit: tokio::sync::watch::Receiver<()>,
     talkers: Option<(usize, usize, bool)>,
+    key: Option<String>,
 ) {
     let token = AccessToken::with_api_key("devkey", "secret")
         .with_identity(&identity)
@@ -94,7 +100,12 @@ async fn guest(
         })
         .to_jwt()
         .unwrap();
-    let (room, mut events) = Room::connect("ws://localhost:7880", &token, RoomOptions::default())
+    let mut options = RoomOptions::default();
+    options.encryption = key.map(|key| E2eeOptions {
+        encryption_type: EncryptionType::Gcm,
+        key_provider: KeyProvider::with_shared_key(KeyProviderOptions::default(), key.into_bytes()),
+    });
+    let (room, mut events) = Room::connect("ws://localhost:7880", &token, options)
         .await
         .expect("connect");
     if width == 0 {

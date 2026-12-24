@@ -43,12 +43,14 @@
 		under?: Snippet;
 		/** Whose screen it is. */
 		sharer?: string;
+		/** What people say. It goes beside what is under the picture, or above the picture, and never on it. */
+		words?: Snippet;
 		/** What they show in front of their name. */
 		sign?: 'hand' | React;
 		/** Whose turn it is. */
 		rank?: number;
 	};
-	let { name, video, off = false, mirrored = false, muted = false, talking = false, tint = 0, host = false, eyes, voice = 1, remove, locks = false, over, under, sharer, sign, rank }: Props = $props();
+	let { name, video, off = false, mirrored = false, muted = false, talking = false, tint = 0, host = false, eyes, voice = 1, remove, locks = false, over, under, sharer, words, sign, rank }: Props = $props();
 
 	let picture = $state({ w: 0, h: 0 });
 	let tile = $state({ w: 0, h: 0 });
@@ -65,6 +67,10 @@
 		// Too narrow to read a name in.
 		return { x: w < NARROWEST ? 0 : (tile.w - w) / 2, y: (tile.h - picture.h * scale) / 2 };
 	});
+
+	const top = $derived((room - picture.h * scale) / 2);
+	/** The tools take 300 px in the middle, and two lines of words 40. */
+	const beside = $derived(tile.w >= 620);
 
 	let menu = $state<HTMLElement>();
 	function offer(x: number, y: number) {
@@ -124,13 +130,16 @@
 			onresize={(e) => (picture = { w: e.currentTarget.videoWidth, h: e.currentTarget.videoHeight })}
 		></video>
 		{#if over && picture.w}
-			<div class="over" style:width="{picture.w * scale}px" style:height="{picture.h * scale}px" style:top="{(room - picture.h * scale) / 2}px">
+			<div class="over" style:width="{picture.w * scale}px" style:height="{picture.h * scale}px" style:top="{top}px">
 				{@render over(picture.w * scale, picture.h * scale)}
 				{#if sharer}<span class="name shared"><Icon svg={share} /><span class="text">{sharer}</span></span>{/if}
 			</div>
 		{/if}
 		{#if under}
 			<div class="under" style:top="{(room + picture.h * scale) / 2}px" bind:clientHeight={foot}>{@render under()}</div>
+			{#if words && picture.w && (beside || top >= 56)}
+				<div class={['words', { beside }]} style:--edge="{beside ? top + picture.h * scale : tile.h - top}px">{@render words()}</div>
+			{/if}
 		{/if}
 	{/if}
 	{#if name && off && !track}<Block hat={host} {...eyes} />{/if}
@@ -189,6 +198,21 @@
 		display: flex;
 		justify-content: center;
 		padding: 8px;
+	}
+
+	.words {
+		position: absolute;
+		left: 8px;
+		right: 8px;
+		bottom: calc(var(--edge) + 4px);
+		max-height: 2lh;
+		overflow: hidden;
+	}
+
+	.words.beside {
+		inset: calc(var(--edge) + 4px) auto auto 8px;
+		width: calc((100cqw - 300px) / 2 - 16px);
+		max-height: 44px;
 	}
 
 	.sign {

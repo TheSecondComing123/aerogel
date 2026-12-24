@@ -9,6 +9,7 @@ import { address, mine, secretOf } from './link.ts';
 import { rank, read as readSign, type React, SIGN, type Sign, write as writeSign } from './sign.ts';
 import type { Scene } from './Picture.svelte';
 import { pieces, type Piece } from './math.ts';
+import { add, end, type Line, read as readWords, split, sweep } from './words.ts';
 import E2EEWorker from 'livekit-client/e2ee-worker?worker';
 
 /** As the weight of their name shows it. Someone who talks quietly is at 0.05 or so. */
@@ -89,6 +90,7 @@ const AGAIN = 5000;
 
 /** What the chat's text streams are called, in the app too. */
 const CHAT = 'chat';
+const WORDS = 'words';
 /** The longest message, as in the app. */
 export const LONGEST = 500;
 /** More than anyone scrolls back, and a limit on what someone can fill our memory with. */
@@ -242,6 +244,9 @@ export class Call {
 	#ready = Promise.resolve();
 	#locked = new SvelteSet<string>();
 	#checking = new Set<string>();
+	/** What people say, as text. */
+	said = $state.raw<Line[]>([]);
+	#sweeping?: ReturnType<typeof setTimeout>;
 	/** When our hand went up. */
 	hand = $state<number>();
 	/** What we show in front of our own name. */
@@ -696,6 +701,13 @@ export class Call {
 		}
 	}
 
+	#sweep() {
+		clearTimeout(this.#sweeping);
+		this.said = sweep(this.said, Date.now());
+		if (this.said.length)
+			this.#sweeping = setTimeout(() => this.#sweep(), Math.min(...this.said.map(({ id }) => end(this.said, id))) - Date.now());
+	}
+
 	#add(message: Message) {
 		this.written++;
 		const link = address(message.text);
@@ -838,6 +850,14 @@ export class Call {
 			});
 		listen(CHAT, LONGEST, (text, { identity: id, name }) => {
 			if (text.trim()) this.#add({ id, name: name || 'someone', tint: this.#tint(id), text });
+		});
+		listen(WORDS, 3 * LONGEST, (text, { identity: id }) => {
+			const phrase = readWords(text);
+			if (!phrase || phrase.late) return;
+			// A word or two said under someone else isn't worth reading.
+			if (split(phrase.text).length <= 2 && this.others.some((person) => person.talking && person.id !== id)) return;
+			this.said = add(this.said, { id, phrase, at: Date.now() });
+			this.#sweep();
 		});
 		listen(SIGN, 32, (text, { identity }) => {
 			const sign = readSign(text);
@@ -1040,6 +1060,8 @@ export class Call {
 		this.keep = false;
 		this.#shared.clear();
 		this.#answered.clear();
+		clearTimeout(this.#sweeping);
+		this.said = [];
 		clearTimeout(this.#floor?.timer);
 		this.#floor = this.hand = undefined;
 		this.#talked = 0;

@@ -8,6 +8,7 @@ import { address, keyIn } from './link.ts';
 import { pieces } from './math.ts';
 import { ago, names } from './recent.ts';
 import { rank, read as readSign, write as writeSign } from './sign.ts';
+import { add, end, type Line, pages, read as readWords, sweep } from './words.ts';
 
 test('one other person fills the stage with us in the corner', () => {
 	assert.deepEqual(people(1, 960, 520, 1), [
@@ -131,6 +132,25 @@ test('the call on the front page is of whoever talks', () => {
 	assert.ok(everyone.length === 3 && everyone.every((p) => p.w >= 400), 'never thin strips');
 	assert.ok(scene(25, 1000, 625).shared && scene(25, 1000, 625).people.every((p) => p.small));
 	assert.equal(new Set(Object.values(wide(12, true))).size, 1, 'or a grid again, when asked');
+});
+
+test('reads what a Mac wrote down, and nothing else', () => {
+	assert.deepEqual(readWords('{"text":"can you hear me"}'), { text: 'can you hear me', unsure: [], late: false });
+	assert.deepEqual(readWords('{"text":"a b","unsure":[1,"x"],"late":true}'), { text: 'a b', unsure: [1], late: true });
+	for (const bad of ['', 'hi', '[]', '3', 'null', '{"text":""}', '{"text":4}', JSON.stringify({ text: 'a '.repeat(81) })])
+		assert.equal(readWords(bad), undefined, bad);
+});
+
+test('words stay as long as it takes to read them', () => {
+	const line = (id: string, text: string, at: number): Line => ({ id, phrase: { text, unsure: [], late: false }, at });
+	const two = add(add([], line('ana', 'one two', 0)), line('ana', 'a b c d e f g h i j', 1000));
+	assert.equal(end(two, 'ana'), 1000 + 1000 + 3300, 'all of it goes with the last of it');
+	assert.equal(sweep(two, 5299).length, 2);
+	assert.equal(sweep(two, 5300).length, 0);
+	assert.deepEqual(add(two, line('ana', 'new', 2000)).map(({ phrase }) => phrase.text), ['new'], 'a third starts over');
+	const three = [line('ana', 'x', 0), line('ben', 'y', 1), line('cay', 'z', 2)];
+	assert.deepEqual(pages(three, 2).map(({ id }) => id), ['ben', 'cay']);
+	assert.deepEqual(pages(three, 1).map(({ id }) => id), ['cay']);
 });
 
 // The same cases as in crates/call/src/sign.rs.

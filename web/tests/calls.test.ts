@@ -1,5 +1,6 @@
 /** What people do in a call, in the order they do it. Needs the two servers in ../README.md and Chrome. */
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
@@ -972,5 +973,35 @@ test('a call goes into a calendar with its whole link', async () => {
 	assert.equal(file.suggestedFilename(), 'aerogel-call.ics');
 	assert.ok((await readFile(await file.path(), 'utf8')).includes(`\r\nLOCATION:${url}\r\n`));
 	assert.equal(await ana.locator('.bar').count(), 1, 'still in the call');
+	await ana.context().close();
+});
+
+/** GUESTS is the guests example of crates/call, built. They send words as a Mac does. */
+test('what a Mac writes down can be read along, and never covers a shared screen', { skip: !process.env.GUESTS }, async () => {
+	const room = randomBytes(8).toString('hex');
+	const ana = await join(link(room), 'Ana');
+	const guests = spawn(process.env.GUESTS!, ['2', '640', '360', room, '--talk=2500', '--words', `--key=${KEY}`]);
+	try {
+		const words = ana.locator('.words p');
+		await words.first().waitFor({ timeout: 20_000 });
+		assert.match(await words.first().innerText(), /^(Maya|Theo) \w+/);
+		await ana.waitForTimeout(400);
+		if (process.env.SHOTS) await ana.screenshot({ path: `${process.env.SHOTS}/words.png` });
+		await share(ana);
+		await ana.locator('.over').waitFor();
+		for (const [width, height] of [[1100, 600], [375, 700]]) {
+			await ana.setViewportSize({ width, height });
+			await words.first().waitFor({ state: 'detached', timeout: 20_000 });
+			await words.first().waitFor({ timeout: 20_000 });
+			await ana.waitForTimeout(400);
+			const [said, picture, tools] = await Promise.all(['.tile .words', '.over', '.tools'].map(async (at) => (await ana.locator(at).first().boundingBox())!));
+			if (process.env.SHOTS) await ana.screenshot({ path: `${process.env.SHOTS}/words-${width}.png` });
+			const apart = (a: typeof said, b: typeof said) => a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
+			assert.ok(apart(said, picture), `the picture at ${width}`);
+			assert.ok(apart(said, tools), `the tools at ${width}`);
+		}
+	} finally {
+		guests.kill('SIGINT');
+	}
 	await ana.context().close();
 });

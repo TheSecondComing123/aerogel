@@ -25,6 +25,7 @@
 	import Start from '#lib/Start.svelte';
 	import Tile from '#lib/Tile.svelte';
 	import Tools from '#lib/Tools.svelte';
+	import Words from '#lib/Words.svelte';
 	import type { PageProps } from './$types';
 
 	let { params }: PageProps = $props();
@@ -240,6 +241,7 @@
 							{/key}
 						{/snippet}
 						{#snippet under()}<Tools {call} />{/snippet}
+						{#snippet words()}<Words {call} most={1} />{/snippet}
 					</Tile>
 				</div>
 			{/if}
@@ -283,6 +285,9 @@
 					{/if}
 				</div>
 			{/each}
+			{#if !call.shown}
+				<div class={['said', { higher: seats.length === 2 && size.w < 900 }]}><Words {call} most={2} /></div>
+			{/if}
 			{#if call.stage.back && !call.others.length && !call.aloneClosed}
 				<div class={['alone', { higher: call.shown }]}>
 					<div>
@@ -529,6 +534,31 @@
 	.place.corner {
 		z-index: 1;
 		outline: 1px solid var(--base);
+	}
+
+	/* Clear of the names. */
+	.said {
+		position: absolute;
+		inset: auto 12px 44px;
+		z-index: 2;
+		width: fit-content;
+		max-width: 520px;
+		margin-inline: auto;
+		padding: 5px 8px;
+		border-radius: 4px;
+		background: var(--label);
+		font-size: 16px;
+		line-height: 1.35;
+		pointer-events: none;
+	}
+
+	.said:not(:has(p)) {
+		padding: 0;
+	}
+
+	/* And of our own picture. */
+	.said.higher {
+		bottom: 114px;
 	}
 
 	/* Low enough to leave our face alone, and clear of our name. */
