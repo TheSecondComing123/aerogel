@@ -755,6 +755,7 @@ async fn run(
     let sleep = sleep::Sleep::start();
     let mut each_second = tokio::time::interval(Duration::from_secs(1));
     let mut tasks: HashMap<String, Vec<AbortHandle>> = HashMap::new();
+    let mut patience = patience::Sessions::default();
     let mut share: Option<share::Share> = None;
     let mut desk = draw::Desk::new(room.local_participant(), tx.clone());
     loop {
@@ -789,12 +790,16 @@ async fn run(
                     }
                     continue;
                 }
-                Some(event) => match handle(event, &tx, &mut tasks, sealed, started) {
+                Some(event) => match handle(event, &tx, &mut tasks, &mut patience, sealed, started) {
                     Some(input) => input,
                     None => continue,
                 },
                 None => Input::Disconnected(livekit::DisconnectReason::UnknownReason),
             },
+            report = patience.next_report() => {
+                if let Some(report)=report { patience.apply(report); }
+                continue;
+            }
             command = commands.recv() => match command {
                 // Muting before the mic is published holds: it is then published muted.
                 Some(Command::Mic(on)) => {
@@ -908,6 +913,7 @@ async fn run(
                 Some(Command::Enter(_) | Command::Look(..)) => continue,
                 // A closed channel means the Call was dropped, which also leaves.
                 Some(Command::Leave) | None => {
+                    patience.clear();
                     // ponytail: close can await many tasks during a reconnect; bounded so
                     // leaving always finishes.
                     let unlock = async {
@@ -938,10 +944,12 @@ async fn run(
                 if sleep.so_far() < TOO_LONG_ASLEEP {
                     continue;
                 }
+                patience.clear();
                 tokio::time::timeout(Duration::from_secs(5), room.close()).await.ok();
                 Input::Slept
             }
             _ = tokio::time::sleep_until(give_up), if state == State::Reconnecting => {
+                patience.clear();
                 tokio::time::timeout(Duration::from_secs(5), room.close()).await.ok();
                 Input::GaveUp
             }
@@ -956,6 +964,7 @@ async fn run(
         }
         // The call thread sends Ended itself, once, after the room is gone.
         if let State::Ended(reason) = state {
+            patience.clear();
             return Ok(reason);
         }
         tx.send(Event::State(state.clone())).ok();
@@ -1132,6 +1141,7 @@ fn handle(
     tx: &mpsc::UnboundedSender<Event>,
     // By track.
     tasks: &mut HashMap<String, Vec<AbortHandle>>,
+    patience: &mut patience::Sessions,
     sealed: bool,
     started: Instant,
 ) -> Option<Input> {
@@ -1142,6 +1152,7 @@ fn handle(
             participant,
         } => {
             mark("video subscribed", started);
+            patience.subscribed(&participant, RemoteTrack::Video(track.clone()));
             if sealed {
                 let id = participant.identity().to_string();
                 let task = tokio::spawn(check_key(id, RemoteTrack::Video(track.clone()), tx.clone()));
@@ -1177,6 +1188,7 @@ fn handle(
             take(&participant, sealed, tx);
         }
         RoomEvent::ParticipantDisconnected(participant) => {
+            patience.left(&participant);
             tx.send(Event::ParticipantLeft {
                 id: participant.identity().to_string(),
             })
@@ -1206,7 +1218,9 @@ fn handle(
             if publication.source() == TrackSource::Microphone {
                 let task = tokio::spawn(listen(id.clone(), track.rtc_track(), tx.clone()));
                 mine.push(task.abort_handle());
-                mine.push(tokio::spawn(patience::wait(participant.clone(), track.clone())).abort_handle());
+                patience.start(participant.clone(), track.clone());
+            } else {
+                patience.subscribed(&participant, RemoteTrack::Audio(track.clone()));
             }
             if sealed {
                 let task = tokio::spawn(check_key(id, RemoteTrack::Audio(track), tx.clone()));
@@ -1218,6 +1232,7 @@ fn handle(
             participant,
             ..
         } => {
+            patience.stop_mic(&participant,&track);
             if let Some(mine) = tasks.remove(track.sid().as_str()) {
                 mine.iter().for_each(AbortHandle::abort);
                 tx.send(Event::Voice {
