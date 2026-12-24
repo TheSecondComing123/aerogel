@@ -251,6 +251,28 @@ impl Stage {
         let (id, spot) = self.asked.clone()?;
         let stop = self.shares.iter().find(|share| share.id == id).map(|share| div().px(px(12.)).child(self.stop_row(share, cx)));
         let tile = self.tiles.iter().find(|tile| tile.id == id)?;
+        let (it, helps) = (id.clone(), tile.helps);
+        let help = div()
+            .id("cohost")
+            .debug_selector(|| "cohost".into())
+            .max_w(px(260.))
+            .px(px(12.))
+            .py(px(5.))
+            .rounded(px(4.))
+            .cursor_pointer()
+            .hover(|row| row.bg(Rgba { a: 0.08, ..theme.ink })).active(|row| row.bg(Rgba { a: 0.16, ..theme.ink }))
+            .map(|row| match helps {
+                true => row.child(div().truncate().child(format!("{} is a co-host", tile.name))).child(div().text_color(theme.quiet).child("take that back")),
+                false => row
+                    .child(div().truncate().child(format!("make {} a co-host", tile.name)))
+                    .child(div().text_color(theme.quiet).child("they can let people in, too")),
+            })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.failed = None;
+                this.call.cohost(it.clone(), !helps);
+                this.asked = None;
+                cx.notify();
+            }));
         let row = div()
             .id("remove")
             .max_w(px(260.))
@@ -269,7 +291,7 @@ impl Stage {
                 this.asked = None;
                 cx.notify();
             }));
-        let menu = anchored().position(spot).snap_to_window_with_margin(px(8.)).child(self.panel().children(stop).child(row));
+        let menu = anchored().position(spot).snap_to_window_with_margin(px(8.)).child(self.panel().children(stop).child(help).child(row));
         Some(div().absolute().child(deferred(self.backdrop(window, cx))).child(deferred(menu).priority(1)))
     }
 

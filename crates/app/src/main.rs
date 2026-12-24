@@ -186,6 +186,10 @@ struct Stage {
     there: std::collections::HashMap<String, call::Crowd>,
     /// Who was right-clicked and where, to offer to remove them.
     asked: Option<(String, Point<Pixels>)>,
+    /// The host made us a co-host: we can let people in, share, and end what someone shows.
+    helps: bool,
+    /// Set while the header says so.
+    promoted: Option<Task<()>>,
     /// Nobody new gets in.
     shut: bool,
     /// People wait until the host lets them in.
@@ -377,6 +381,8 @@ struct Tile {
     lock: Option<call::Lock>,
     /// They started the call.
     host: bool,
+    /// The host made them a co-host.
+    helps: bool,
     /// It is what they share, not them.
     screen: bool,
     /// They stand in front of the large picture.
@@ -495,6 +501,8 @@ impl Stage {
             using: None,
             audible: false,
             asked: None,
+            helps: false,
+            promoted: None,
             failed: None,
             weak: false,
             seats: Default::default(),
@@ -813,6 +821,29 @@ impl Stage {
                 self.choose_bubbles();
                 eprintln!("tiles {}", self.tiles.len());
             }
+            call::Event::Cohost { id, on } if id == self.drawing.us => {
+                if on && !self.helps {
+                    self.promoted = Some(cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(Duration::from_secs(10)).await;
+                        this.update(cx, |this, cx| {
+                            this.promoted = None;
+                            cx.notify();
+                        })
+                        .ok();
+                    }));
+                }
+                self.helps = on;
+                if !on {
+                    self.promoted = None;
+                    self.queue.clear();
+                }
+                self.stir(cx);
+            }
+            call::Event::Cohost { id, on } => {
+                if let Some(tile) = self.tiles.iter_mut().find(|tile| tile.id == id) {
+                    tile.helps = on;
+                }
+            }
             call::Event::ParticipantLeft { id } => {
                 if self.state == call::State::Reconnecting {
                     // Losing their tracks also marked them muted, which we can't know.
@@ -1014,6 +1045,8 @@ impl Stage {
         self.me.hand = None;
         self.me.react = None;
         self.asked = None;
+        self.helps = false;
+        self.promoted = None;
         self.failed = None;
         self.weak = false;
         self.shut = false;
@@ -1221,6 +1254,7 @@ impl Stage {
             || self.reacting
             || self.me.hand.is_some()
             || self.asked.is_some()
+            || self.promoted.is_some()
             || self.drawing.inking
             || self.state != call::State::Connected
     }
@@ -1295,6 +1329,11 @@ impl Stage {
     /// In a call we started.
     fn hosting(&self) -> bool {
         self.in_call() && self.invite.as_ref().is_some_and(|link| link.secret.is_some())
+    }
+
+    /// We let people in, as the host or a co-host.
+    fn leads(&self) -> bool {
+        self.hosting() || self.helps
     }
 
     fn copy_icon(&self, color: Rgba) -> Svg {
@@ -1897,6 +1936,8 @@ impl Stage {
             false => ("share", Look::Plain),
         };
         let button = match bar {
+            // Why they can't is said below, and a button has one hint.
+            Some(window) if self.cramped(window) && !self.may_share() => self.button("share", icon::SHARE, "", look).py(px(8.)),
             Some(window) => self.short("share", icon::SHARE, word, look, window),
             None => self.button("share", icon::SHARE, word, look),
         };
@@ -1915,7 +1956,7 @@ impl Stage {
     }
 
     fn may_share(&self) -> bool {
-        self.hosting() || self.show == "anyone" || self.show == self.drawing.us
+        self.leads() || self.show == "anyone" || self.show == self.drawing.us
     }
 
     fn toggle_share(&mut self, cx: &mut Context<Self>) {
@@ -2102,6 +2143,7 @@ impl Stage {
                     }));
                 Some(word.child(who).into_any_element())
             }
+            _ if self.promoted.is_some() => Some(word.text_color(self.theme.ink).child("you're a co-host now").into_any_element()),
             _ if self.weak => Some(word.child("your connection is weak").into_any_element()),
             _ if self.unshown && self.filming() => Some(word.child(self.show_me(cx)).into_any_element()),
             _ if self.tiles.len() > self.shown() => {

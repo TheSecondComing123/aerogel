@@ -63,7 +63,7 @@ impl Stage {
         let line = Rgba { a: 0.14, ..theme.ink };
         let who = match (self.shut, self.holds) {
             (true, _) => "the call is locked, so nobody new can join.",
-            (_, true) if self.hosting() => "people with the link wait until you let them in.",
+            (_, true) if self.leads() => "people with the link wait until you let them in.",
             (_, true) => "people with the link wait until the host lets them in.",
             _ => "anyone with the link can join, from a browser too.",
         };
@@ -95,6 +95,7 @@ impl Stage {
                 .children(self.shares.first().map(|share| self.stop_row(share, cx)))
                 .child(self.show_rows(cx))
             })
+            .when(self.helps, |rows| rows.children(self.shares.first().filter(|share| !self.hosts(&share.id)).map(|share| self.stop_row(share, cx))))
             .when(renews, |rows| {
                 rows.child(self.row("renew", icon::RENEW, "get a new link").on_click(cx.listener(|this, _, window, cx| {
                     this.inviting = false;
@@ -113,8 +114,13 @@ impl Stage {
             .children((!self.queue.is_empty()).then(|| self.queue_box(cx).mb(px(12.)).pb(px(12.)).border_b_1().border_color(line)))
             .child(div().text_size(px(theme.text + 2.)).font_weight(FontWeight(600.)).child("invite people"))
             .child(div().mt(px(2.)).text_color(theme.quiet).child(who))
+            .children(self.helps.then(|| div().mt(px(6.)).child("you're a co-host. you can also stop someone's sharing.")))
             .child(link)
             .child(rows)
+    }
+
+    fn hosts(&self, id: &str) -> bool {
+        self.tiles.iter().any(|tile| tile.id == id && tile.host)
     }
 
     /// Takes down what someone shows.
@@ -135,6 +141,7 @@ impl Stage {
         let now = match picked {
             Some(tile) => format!("only you and {} can share", tile.name),
             None if self.show == "anyone" => "anyone can share".into(),
+            None if self.tiles.iter().any(|tile| tile.helps) => "only you and co-hosts can share".into(),
             None => "only you can share".into(),
         };
         let words = div()

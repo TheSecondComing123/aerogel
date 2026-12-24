@@ -50,6 +50,7 @@ fn main() {
             call::Event::VideoRemoved { participant, track } => {
                 println!("video removed {participant} {track}")
             }
+            call::Event::Cohost { id, on } => println!("cohost {id} {on}"),
             call::Event::ParticipantJoined { id, name, host } => println!("joined {id} {name:?} host {host}"),
             call::Event::Voice { id, step } => {
                 let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis();

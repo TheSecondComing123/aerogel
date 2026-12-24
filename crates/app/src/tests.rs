@@ -653,6 +653,43 @@ fn the_host_sees_who_waits(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_co_host_lets_people_in_and_nothing_more(cx: &mut TestAppContext) {
+    use call::Event;
+    let (stage, cx) = call(false, cx);
+    let cohost = |id: &str, on| Event::Cohost { id: id.into(), on };
+    let mut link = Link::fresh("localhost:1").held();
+    link.secret = None;
+    stage.update(cx, |stage, _| stage.invite = Some(link));
+    happens(Event::Us("us".into()), &stage, cx);
+    happens(Event::Held(true), &stage, cx);
+    happens(Event::Show("hosts".into()), &stage, cx);
+    assert!(!stage.read_with(cx, |stage, _| stage.can_share()));
+    happens(cohost("us", true), &stage, cx);
+    assert!(stage.read_with(cx, |stage, _| stage.can_share() && stage.promoted.is_some() && stage.busy()));
+    happens(Event::Queue(vec![("ben".into(), "Ben".into())]), &stage, cx);
+    click("who waits", cx);
+    assert!(place_of("admit 0", cx).is_some());
+    assert!(["lock", "hold", "show"].iter().all(|id| place_of(id, cx).is_none()));
+    assert!(place_of("options", cx).is_none(), "nor can they remove anyone");
+    happens(cohost("us", false), &stage, cx);
+    assert!(place_of("admit 0", cx).is_none());
+    assert!(!stage.read_with(cx, |stage, _| stage.can_share() || stage.promoted.is_some()));
+
+    // The host's side.
+    stage.update(cx, |stage, _| {
+        stage.inviting = false;
+        stage.invite = Some(Link::fresh("localhost:1"));
+    });
+    for on in [true, false] {
+        happens(cohost("ana", on), &stage, cx);
+        assert_eq!(stage.read_with(cx, |stage, _| stage.tiles[0].helps), on);
+    }
+    click("options", cx);
+    click("cohost", cx);
+    assert!(stage.read_with(cx, |stage, _| stage.asked.is_none()));
+}
+
+#[gpui::test]
 fn the_host_says_who_shares(cx: &mut TestAppContext) {
     use call::Event;
     let (stage, cx) = call(false, cx);

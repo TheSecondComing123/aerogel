@@ -104,6 +104,8 @@ pub enum Event {
     /// someone the `host`, who started the call.
     ParticipantJoined { id: String, name: String, host: bool },
     ParticipantLeft { id: String },
+    /// Whether the host made someone a co-host, or us.
+    Cohost { id: String, on: bool },
     /// Our own microphone or camera can't be used: access denied, or none there.
     MicUnavailable,
     CameraUnavailable,
@@ -130,7 +132,7 @@ pub enum Event {
     Held(bool),
     /// Who may show their screen besides the host, as for `Call::let_share`.
     Show(String),
-    /// Who waits for that, if we are the host: the id and the name of each.
+    /// Who waits for that, if we can let them in: the id and the name of each.
     Queue(Vec<(String, String)>),
     /// What we asked for as the host and didn't get.
     Failed(&'static str),
@@ -308,6 +310,11 @@ impl Call {
         self.commands.send(Command::StopShare(id)).ok();
     }
 
+    /// Makes someone a co-host until they leave, or takes that back.
+    pub fn cohost(&self, id: String, on: bool) {
+        self.commands.send(Command::Cohost(id, on)).ok();
+    }
+
     /// Lets in someone who waits, or `all` of them.
     pub fn admit(&self, id: String) {
         self.commands.send(Command::Admit(id)).ok();
@@ -411,6 +418,7 @@ enum Command {
     Hold(bool),
     LetShare(String),
     StopShare(String),
+    Cohost(String, bool),
     Admit(String),
     Deny(String),
     Remove(String),
@@ -802,10 +810,12 @@ async fn run(
     let sealed = entry.key.is_some();
     let host = match &entry.door {
         Door::Ask { site, room, secret: Some(secret), .. } => {
-            Some(ask::Host { web: web.clone(), site: site.clone(), room: room.clone(), secret: secret.clone() })
+            Some(ask::Host { web: web.clone(), site: site.clone(), room: room.clone(), proof: ("host", secret.clone()) })
         }
         _ => None,
     };
+    // What we would be as a co-host.
+    let mut helper = None;
     options.auto_subscribe = !sealed;
     // With one connection for both ways, someone's video sometimes froze on its first frame:
     // libwebrtc logs "Receive stream for SSRC already exists". Two cost about 90 ms at the start.
@@ -867,6 +877,7 @@ async fn run(
                 ticket = Some(last_ticket.1);
             };
             mark("token", started);
+            helper = Some(ask::Host { web: web.clone(), site, room, proof: ("again", pass.token.clone()) });
             *last.lock().unwrap() = Some(pass.token.clone());
             (pass.url, pass.token)
         }
@@ -897,6 +908,8 @@ async fn run(
     tx.send(Event::Us(room.local_participant().identity().to_string())).ok();
     // People already in the room come with the join, not as events. Oldest first, as for those to come.
     let mut rules = Rules::read(&room.metadata());
+    // Who lets people in and ends what someone shows: the host, and us while we are a co-host.
+    let mut front = host.clone();
     let mut here: Vec<_> = room.remote_participants().into_values().collect();
     here.sort_by_key(|participant| participant.joined_at());
     for participant in &here {
@@ -911,7 +924,7 @@ async fn run(
     tx.send(Event::Held(rules.held(&named))).ok();
     tx.send(Event::Show(rules.show())).ok();
     if rules.held(&named) {
-        look_at_queue(&host, &tx);
+        look_at_queue(&front, &tx);
     }
     let camera = LocalVideoTrack::create_video_track("camera", RtcVideoSource::Native(source));
     if !join.camera {
@@ -974,8 +987,17 @@ async fn run(
                     tx.send(Event::Held(rules.held(&named))).ok();
                     tx.send(Event::Show(rules.show())).ok();
                     if rules.knocks != knocks {
-                        look_at_queue(&host, &tx);
+                        look_at_queue(&front, &tx);
                     }
+                    continue;
+                }
+                Some(RoomEvent::ParticipantAttributesChanged { participant, .. }) => {
+                    let on = cohost(&participant.attributes());
+                    if let (Participant::Local(_), None) = (&participant, &host) {
+                        front = helper.clone().filter(|_| on);
+                        look_at_queue(&front, &tx);
+                    }
+                    tx.send(Event::Cohost { id: participant.identity().to_string(), on }).ok();
                     continue;
                 }
                 Some(RoomEvent::ParticipantConnected(p))
@@ -1161,15 +1183,19 @@ async fn run(
                     continue;
                 }
                 Some(Command::StopShare(id)) => {
-                    order(&host, Order::Stop(id), &tx);
+                    order(&front, Order::Stop(id), &tx);
+                    continue;
+                }
+                Some(Command::Cohost(id, on)) => {
+                    order(&host, Order::Cohost(id, on), &tx);
                     continue;
                 }
                 Some(Command::Admit(id)) => {
-                    order(&host, Order::Admit(id), &tx);
+                    order(&front, Order::Admit(id), &tx);
                     continue;
                 }
                 Some(Command::Deny(id)) => {
-                    order(&host, Order::Deny(id), &tx);
+                    order(&front, Order::Deny(id), &tx);
                     continue;
                 }
                 Some(Command::Remove(id)) => {
@@ -1280,11 +1306,12 @@ enum Order {
     Hold(bool),
     Show(String),
     Stop(String),
+    Cohost(String, bool),
     Admit(String),
     Deny(String),
 }
 
-/// Tells the server, if we are the host. The room's metadata says when it's done.
+/// Tells the server, if we may. The room's metadata says when it's done.
 fn order(host: &Option<ask::Host>, order: Order, tx: &mpsc::UnboundedSender<Event>) {
     let Some(host) = host.clone() else {
         return;
@@ -1299,6 +1326,8 @@ fn order(host: &Option<ask::Host>, order: Order, tx: &mpsc::UnboundedSender<Even
             Order::Hold(on) => (host.hold(on).await, "couldn't change who has to wait. try again."),
             Order::Show(who) => (host.show(&who).await, "couldn't change who can share. try again."),
             Order::Stop(id) => (host.stop(&id).await, "couldn't stop their sharing. try again."),
+            Order::Cohost(id, true) => (host.cohost(&id, true).await, "couldn't make them a co-host. try again."),
+            Order::Cohost(id, false) => (host.cohost(&id, false).await, "couldn't take that back. try again."),
             Order::Admit(id) => match host.admit(&id).await {
                 Ok(()) => (Ok(()), ""),
                 Err(e) => (Err(e), e),
@@ -1315,7 +1344,7 @@ fn order(host: &Option<ask::Host>, order: Order, tx: &mpsc::UnboundedSender<Even
     });
 }
 
-/// Asks who waits, if we are the host.
+/// Asks who waits, if we may let them in.
 fn look_at_queue(host: &Option<ask::Host>, tx: &mpsc::UnboundedSender<Event>) {
     let Some(host) = host.clone() else { return };
     let tx = tx.clone();
@@ -1347,7 +1376,7 @@ fn early(command: Option<Command>, join: &mut Join, devices: &mut Devices, web: 
             join.camera = on;
         }
         Some(Command::Device(command)) => devices.handle(command),
-        Some(Command::Draw(..) | Command::Lift | Command::Cut(..) | Command::Ask | Command::Again(..) | Command::Watch(..) | Command::WatchShares(_) | Command::Share(..) | Command::ShareSound(_) | Command::ShareOther | Command::PauseShare(_) | Command::Record(..) | Command::StopRecording | Command::Still(..) | Command::Answer(_) | Command::Lock(_) | Command::Hold(_) | Command::LetShare(_) | Command::StopShare(_) | Command::Admit(_) | Command::Deny(_) | Command::Remove(_) | Command::Say(_) | Command::Tell(_) | Command::Sign(..)) => {}
+        Some(Command::Draw(..) | Command::Lift | Command::Cut(..) | Command::Ask | Command::Again(..) | Command::Watch(..) | Command::WatchShares(_) | Command::Share(..) | Command::ShareSound(_) | Command::ShareOther | Command::PauseShare(_) | Command::Record(..) | Command::StopRecording | Command::Still(..) | Command::Answer(_) | Command::Lock(_) | Command::Hold(_) | Command::LetShare(_) | Command::StopShare(_) | Command::Cohost(..) | Command::Admit(_) | Command::Deny(_) | Command::Remove(_) | Command::Say(_) | Command::Tell(_) | Command::Sign(..)) => {}
         Some(Command::Leave) | None => return false,
     }
     true
@@ -1837,7 +1866,13 @@ fn joined(participant: &RemoteParticipant, tx: &mpsc::UnboundedSender<Event>) {
         host: participant.attributes().contains_key("host"),
     })
     .ok();
+    tx.send(Event::Cohost { id: participant.identity().to_string(), on: cohost(&participant.attributes()) }).ok();
     muted(participant, tx);
+}
+
+/// The site takes it back by leaving it empty.
+fn cohost(attributes: &HashMap<String, String>) -> bool {
+    attributes.get("cohost").is_some_and(|yes| yes == "yes")
 }
 
 fn muted(participant: &RemoteParticipant, tx: &mpsc::UnboundedSender<Event>) {

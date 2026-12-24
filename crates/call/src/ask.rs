@@ -79,18 +79,19 @@ pub async fn crowd(web: &Client, site: &str, room: &str, secret: Option<String>)
     look.send().await?.error_for_status()?.json().await
 }
 
-/// A call we started.
+/// A call we started, or are a co-host of.
 #[derive(Clone)]
 pub struct Host {
     pub web: Client,
     pub site: String,
     pub room: String,
-    pub secret: String,
+    /// What says so: our secret as `host`, or as `again` the token we came with.
+    pub proof: (&'static str, String),
 }
 
 impl Host {
     async fn order(&self, mut order: Value) -> Result<reqwest::Response, &'static str> {
-        order["host"] = json!(self.secret);
+        order[self.proof.0] = json!(self.proof.1);
         order["room"] = json!(self.room);
         post(&self.web, &self.site, "host", order).await
     }
@@ -117,6 +118,11 @@ impl Host {
     /// Ends what someone shows.
     pub async fn stop(&self, id: &str) -> Result<(), &'static str> {
         self.order(json!({ "stop": id })).await.map(drop)
+    }
+
+    /// Makes someone a co-host until they leave, or takes that back.
+    pub async fn cohost(&self, id: &str, on: bool) -> Result<(), &'static str> {
+        self.order(json!({ "cohost": id, "on": on })).await.map(drop)
     }
 
     /// Lets in someone who waits, or `all` of them. What went wrong is for the host.
