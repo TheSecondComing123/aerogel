@@ -31,7 +31,7 @@ def add(name: str, file: Path):
 
 
 bare = []
-for p in sorted((packages[i] for i in used if packages[i]["source"]), key=lambda p: p["name"]):
+for p in sorted((packages[i] for i in used if packages[i]["name"] not in ("aerogel", "call")), key=lambda p: p["name"]):
     name = f"{p['name']} {p['version']}"
     files = [f for f in Path(p["manifest_path"]).parent.iterdir() if re.match(r"(?i)(licen[sc]e|copying|notice|unlicense)", f.name) and f.is_file()]
     # Where there is a choice, it is MIT.
