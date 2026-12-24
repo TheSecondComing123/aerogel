@@ -1,0 +1,32 @@
+name: typed native SCK ingress proof
+on:
+  pull_request:
+    paths:
+      - 'crates/call/**'
+      - 'Cargo.lock'
+      - 'experiments/sck-rust/**'
+      - '.github/workflows/sck-ingress-benchmark.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic-ingress:
+    if: github.head_ref == 'codex-sck-ingress-experiment' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: app-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - name: Compile and run synthetic retained-IOSurface ingress test
+        run: cargo test --locked -p call --features sck-proof --lib sck_ingress -- --nocapture
+      - name: Check default call crate still compiles without proof feature
+        run: cargo check --locked -p call

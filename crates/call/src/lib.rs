@@ -11,6 +11,8 @@ mod patience;
 mod place;
 mod share;
 mod share_policy;
+#[cfg(feature = "sck-proof")]
+mod sck_ingress;
 mod sign;
 mod sleep;
 mod speech;
