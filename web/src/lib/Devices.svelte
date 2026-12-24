@@ -6,6 +6,11 @@
 
 	const NAMES = { audioinput: 'microphone', audiooutput: 'speaker', videoinput: 'camera' };
 
+	const SOUNDS = [
+		{ name: 'voice', about: 'clears up noise and echo. best for talking.', original: false },
+		{ name: 'original sound', about: 'nothing is changed, so a piano sounds like one. use headphones.', original: true }
+	];
+
 	type Props = { call: Call; label: string; kinds: MediaDeviceKind[] };
 	let { call, label, kinds }: Props = $props();
 
@@ -49,6 +54,25 @@
 					</button>
 				{/each}
 			</div>
+			{#if list[0].kind === 'audioinput'}
+				<div role="group" aria-label="how you sound">
+					<p aria-hidden="true">how you sound</p>
+					{#each SOUNDS as { name, about, original } (name)}
+						<button
+							type="button"
+							class="sound"
+							aria-pressed={!!call.used.original === original}
+							onclick={() => {
+								menu?.hidePopover();
+								call.soundAs(original);
+							}}
+						>
+							<span class="check">{#if !!call.used.original === original}<Icon svg={check} />{/if}</span>
+							<span>{name}<small>{about}</small></span>
+						</button>
+					{/each}
+				</div>
+			{/if}
 		{/each}
 	</div>
 {/if}
@@ -91,6 +115,22 @@
 		display: inline-flex;
 		flex: none;
 		width: 1em;
+	}
+
+	.menu .sound {
+		align-items: start;
+		text-align: start;
+		white-space: normal;
+	}
+
+	.sound .check {
+		margin-top: 0.3em;
+	}
+
+	small {
+		display: block;
+		font-size: inherit;
+		color: var(--quiet);
 	}
 
 	.text {

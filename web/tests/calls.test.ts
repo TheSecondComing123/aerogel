@@ -31,6 +31,7 @@ async function open(url: string, height = 600) {
 	const page = await context.newPage();
 	page.setDefaultTimeout(9000);
 	page.on('pageerror', (e) => errors.push(String(e)));
+	await page.addInitScript(tracePeers);
 	await page.goto(url);
 	await page.locator('.mic', { hasText: 'mute' }).waitFor();
 	return page;
@@ -489,6 +490,43 @@ test('the door hears us', async () => {
 	await page.getByRole('button', { name: 'mute', exact: true }).click();
 	await page.getByText("you're muted").waitFor();
 	assert.equal(await page.locator('.meter').count(), 0);
+});
+
+test('original sound changes nothing about the microphone', async () => {
+	const url = link();
+	const ana = await join(url, 'Ana');
+	const ben = await join(url, 'Ben');
+	const sent = () =>
+		ana.evaluate(() => {
+			const peers = Reflect.get(window, 'testPeers') as RTCPeerConnection[];
+			const [track] = peers.flatMap((peer) => peer.getSenders()).flatMap(({ track }) => (track?.kind === 'audio' ? [track] : []));
+			const { echoCancellation, noiseSuppression, autoGainControl } = track.getSettings();
+			return [echoCancellation, noiseSuppression, autoGainControl];
+		});
+	/** Which sound arrives, once more of it has than `before`. */
+	const heard = (before = '') =>
+		ben.evaluate(async (before) => {
+			for (let tries = 0; tries < 80; tries++) {
+				const peers = Reflect.get(window, 'testPeers') as RTCPeerConnection[];
+				const stats = (await Promise.all(peers.map((peer) => peer.getStats()))).flatMap((all) => [...all.values()]);
+				const sound = stats.find((s) => s.type === 'inbound-rtp' && s.kind === 'audio' && s.packetsReceived > 20 && String(s.ssrc) !== before);
+				if (sound) return String(sound.ssrc);
+				await new Promise((done) => setTimeout(done, 100));
+			}
+			throw new Error('nothing heard');
+		}, before);
+	const voice = await heard();
+	assert.deepEqual(await sent(), [true, true, true]);
+
+	const menu = ana.getByLabel('choose microphone and speaker');
+	await menu.click();
+	if (process.env.SHOTS) await ana.screenshot({ path: `${process.env.SHOTS}/sound-web.png` });
+	await ana.locator('.sound', { hasText: 'original sound' }).click();
+	await heard(voice);
+	assert.deepEqual(await sent(), [false, false, false]);
+	await says(ana, 'mute');
+	await menu.click();
+	await ana.locator('.sound[aria-pressed=true]', { hasText: 'original sound' }).waitFor();
 });
 
 test('the door says who is there', async () => {

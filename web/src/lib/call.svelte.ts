@@ -1,4 +1,4 @@
-import type { DisconnectReason, LocalAudioTrack, LocalTrack, LocalVideoTrack, Participant, Room, Track } from 'livekit-client';
+import type { AudioCaptureOptions, DisconnectReason, LocalAudioTrack, LocalTrack, LocalVideoTrack, Participant, Room, Track } from 'livekit-client';
 import { SvelteSet } from 'svelte/reactivity';
 import { crowd, readDoor } from './door.ts';
 import { forward, SHOWN } from './layout.ts';
@@ -74,7 +74,7 @@ export type Stroke = Mark & {
 };
 
 /** What we see and hear with, by the browser's names, and the id of each. */
-type Used = { [kind in MediaDeviceKind]?: string };
+type Used = { [kind in MediaDeviceKind]?: string } & { original?: boolean };
 
 /** What we draw with. */
 type Pick = {
@@ -355,7 +355,7 @@ export class Call {
 		this.starting = true;
 		await loaded;
 		// Or whatever else there is, if that one is gone.
-		const audio = !this.mic && { deviceId: this.used.audioinput };
+		const audio = !this.mic && this.#sound(this.used.audioinput);
 		const video = !this.camera && { deviceId: this.used.videoinput, resolution: kit.VideoPresets.h720.resolution };
 		// Together, so the browser asks once. One of them missing must not cost us the other.
 		const tracks = await kit.createLocalTracks({ audio, video }).catch(async () => {
@@ -405,6 +405,31 @@ export class Call {
 		this.used = { ...this.used, [kind]: id };
 	}
 
+	/** What we ask of the microphone. Music isn't cleaned up. */
+	#sound(deviceId?: AudioCaptureOptions['deviceId']) {
+		const clean = !this.used.original;
+		return { deviceId, echoCancellation: clean, noiseSuppression: clean, autoGainControl: clean, voiceIsolation: clean };
+	}
+
+	/** Sends the microphone as it is, for the next call too, or cleaned up for talking. */
+	async soundAs(original: boolean) {
+		this.used = { ...this.used, original };
+		localStorage.setItem('devices', JSON.stringify(this.used));
+		const { mic } = this;
+		if (!mic) return;
+		try {
+			await mic.restartTrack(this.#sound(this.used.audioinput && { exact: this.used.audioinput }));
+			// How it is sent is settled when it is published.
+			if (!this.#room?.localParticipant.getTrackPublication(kit.Track.Source.Microphone)) return;
+			await this.#room.localParticipant.unpublishTrack(mic, false);
+			await this.#publish(mic);
+		} catch (e) {
+			console.error(e);
+			this.#drop(mic);
+		}
+		this.#lookAtUs();
+	}
+
 	/** Changes to another camera, microphone or speaker, for the next call too. */
 	async change({ kind, deviceId: id }: MediaDeviceInfo) {
 		this.failed = undefined;
@@ -420,7 +445,7 @@ export class Call {
 					await track.setDeviceId({ exact: id });
 				} else {
 					const video = { deviceId: id, resolution: kit.VideoPresets.h720.resolution };
-					const [made] = await kit.createLocalTracks(kind === 'audioinput' ? { audio: { deviceId: id } } : { video });
+					const [made] = await kit.createLocalTracks(kind === 'audioinput' ? { audio: this.#sound(id) } : { video });
 					if (turn !== this.#turn) return made.stop();
 					this.#own(made);
 					this.#lookForMissing();
@@ -771,7 +796,9 @@ export class Call {
 		const room = this.#room;
 		if (!track || !room || this.stage.at !== 'call') return;
 		try {
-			await room.localParticipant.publishTrack(track);
+			// The pauses in music are part of it.
+			const music = track === this.mic && this.used.original && { dtx: false, audioPreset: kit.AudioPresets.musicHighQuality };
+			await room.localParticipant.publishTrack(track, music || undefined);
 		} catch (e) {
 			console.error(e);
 			// Better to say there is none than to look live while nobody hears us.
