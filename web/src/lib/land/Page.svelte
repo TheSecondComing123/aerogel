@@ -39,14 +39,14 @@
 	}
 
 	/* A page taller than the window sticks by its bottom edge, which needs its height. */
-	@media (min-width: 761px) and (min-height: 650px) and (prefers-reduced-motion: no-preference) {
-		section {
+	@media (prefers-reduced-motion: no-preference) {
+		:global(.js) section {
 			position: sticky;
 			top: min(0px, calc(100svh - var(--h, 100svh)));
 			margin-bottom: 24svh;
 		}
 
-		section:last-child {
+		:global(.js) section:last-child {
 			margin-bottom: 0;
 		}
 	}
