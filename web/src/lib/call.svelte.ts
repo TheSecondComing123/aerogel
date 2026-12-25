@@ -6,6 +6,7 @@ import { visited } from './recent.ts';
 import { COLORS, type Cut, Desk, DRAW, hear, isShape, type Look, type Mark, type Pen, type Point, type Said, type Tool, TOOLS } from './draw.ts';
 import { EVERY, hearing, Patience } from './patience.ts';
 import { Consent, read as readRec, REC, type Rec, write as writeRec } from './rec.ts';
+import { settledRoomUpdate, Speakers, visiblePicture } from './room-events.ts';
 import { captureScreen, captureSound, publishScreen, subscriptions } from './screen.ts';
 import joined from './assets/join.m4a';
 import { address, mine, secretOf } from './link.ts';
@@ -283,7 +284,7 @@ export class Call {
 	#turn = 0;
 	#ready = Promise.resolve();
 	#locked = new SvelteSet<string>();
-	#checking = new Set<string>();
+	#checking = new WeakSet<Participant>();
 	#patience = new WeakMap<Track, Patience>();
 	#listening?: ReturnType<typeof setInterval>;
 	#waitingForStats = false;
@@ -311,7 +312,7 @@ export class Call {
 	/** How long we have talked with our hand up, and since when we do. */
 	#talked = 0;
 	#floor?: { since: number; timer: ReturnType<typeof setTimeout> };
-	#speakers = document.createElement('div');
+	#speakers = new Speakers(document.createElement('div'));
 
 	constructor(
 		readonly id: string,
@@ -904,7 +905,12 @@ export class Call {
 			await this.#connect(name);
 		} catch (e) {
 			console.error(e);
-			this.#room?.disconnect();
+			const room = this.#room;
+			this.#room = undefined;
+			this.#desk = undefined;
+			this.#speakers.clear();
+			room?.disconnect();
+			if (this.#gone) return;
 			const stopped = e instanceof DOMException && e.name === 'AbortError';
 			const problem = e instanceof Refused ? e.message : "couldn't get in. try again in a moment.";
 			this.stage = { at: 'door', problem: stopped ? undefined : problem };
@@ -977,6 +983,7 @@ export class Call {
 		const keyProvider = new kit.ExternalE2EEKeyProvider();
 		// The app reads the key as text too; bytes would be stretched another way.
 		await keyProvider.setKey(this.key);
+		if (this.#gone) return;
 		const room = new kit.Room({
 			encryption: { keyProvider, worker: new E2EEWorker() },
 			adaptiveStream: true,
@@ -989,10 +996,12 @@ export class Call {
 		this.#room = room;
 		this.#desk = new Desk(room.localParticipant);
 		await room.setE2EEEnabled(true);
+		const current = () => this.#room === room && !this.#gone;
+		if (!current()) return void room.disconnect();
 		this.#locked.clear();
 		this.weak = false;
 
-		const look = () => this.#look(room);
+		const look = settledRoomUpdate(current, () => this.#look(room));
 		for (const event of [
 			kit.RoomEvent.ParticipantConnected,
 			kit.RoomEvent.ParticipantDisconnected,
@@ -1011,25 +1020,25 @@ export class Call {
 		room
 			.on(kit.RoomEvent.ParticipantConnected, () => {
 				// Not when it was us who dropped.
-				if (this.stage.at === 'call' && this.stage.back) new Audio(joined).play().catch(console.error);
+				if (current() && this.stage.at === 'call' && this.stage.back) new Audio(joined).play().catch(console.error);
 			})
 			.on(kit.RoomEvent.ParticipantDisconnected, ({ identity }) => {
+				if (!current()) return;
+				this.#locked.delete(identity);
 				this.#consent?.left(identity);
 				this.#answer();
 			})
-			.on(kit.RoomEvent.TrackSubscribed, (track) => {
-				if (track.kind === kit.Track.Kind.Audio) this.#speakers.append(track.attach());
-				look();
-			})
+			.on(kit.RoomEvent.TrackSubscribed, look)
 			.on(kit.RoomEvent.TrackUnsubscribed, (track) => {
-				for (const el of track.detach()) if (track.kind === kit.Track.Kind.Audio) el.remove();
+				if (!current()) return;
+				if (track.kind === kit.Track.Kind.Audio) this.#speakers.remove(track);
 				look();
 			})
 			.on(kit.RoomEvent.EncryptionError, (e, who) => {
 				console.error(e);
-				if (who) this.#check(room, who);
+				if (current() && who) this.#check(room, who).catch(console.error);
 			})
-			.on(kit.RoomEvent.AudioPlaybackStatusChanged, () => (this.silent = !room.canPlaybackAudio))
+			.on(kit.RoomEvent.AudioPlaybackStatusChanged, () => { if (current()) this.silent = !room.canPlaybackAudio; })
 			.on(kit.RoomEvent.LocalTrackUnpublished, ({ source }) => {
 				if (source === kit.Track.Source.ScreenShare && !this.shareChanging) this.#unshared = Date.now();
 			})
@@ -1039,17 +1048,18 @@ export class Call {
 				if (who !== room.localParticipant || !could(before?.canPublishSources) || could(who.permissions?.canPublishSources)) return;
 				if (this.sharing || this.shareChanging || Date.now() - this.#unshared < 1000) this.failed = 'the host stopped your sharing.';
 			})
-			.on(kit.RoomEvent.RoomMetadataChanged, () => this.#rules(room))
+			.on(kit.RoomEvent.RoomMetadataChanged, () => { if (current()) this.#rules(room); })
 			.on(kit.RoomEvent.ParticipantAttributesChanged, (_, who) => {
 				if (who === room.localParticipant) this.#helps(room);
 			})
 			.on(kit.RoomEvent.ConnectionQualityChanged, (quality, who) => {
-				if (who === room.localParticipant) this.weak = quality === kit.ConnectionQuality.Poor;
+				if (current() && who === room.localParticipant) this.weak = quality === kit.ConnectionQuality.Poor;
 			})
-			.on(kit.RoomEvent.Reconnecting, () => (this.stage = { at: 'call', back: false }))
+			.on(kit.RoomEvent.Reconnecting, () => { if (current()) this.stage = { at: 'call', back: false }; })
 			.on(kit.RoomEvent.Reconnected, () => {
+				if (!current()) return;
 				this.stage = { at: 'call', back: true };
-				look();
+				this.#look(room);
 				// We may have missed lines, and others may have missed ours.
 				this.strokes = this.strokes.filter((stroke) => stroke.by === room.localParticipant.identity);
 				this.#again();
@@ -1060,7 +1070,7 @@ export class Call {
 				if (this.hand) this.#sign({ up: this.hand });
 				this.#sign('ask');
 			})
-			.on(kit.RoomEvent.Disconnected, (reason) => this.#over(reason));
+			.on(kit.RoomEvent.Disconnected, (reason) => { if (current()) this.#over(reason); });
 
 		/** Someone, once we know them: what they say first can be here before the news that they are. */
 		const met = (id: string) =>
@@ -1114,12 +1124,12 @@ export class Call {
 		if (this.#gone) return;
 		// We pick what to take ourselves, see #take.
 		await room.connect(url, token, { autoSubscribe: false });
-		if (this.#gone) return void room.disconnect();
+		if (!current()) return void room.disconnect();
 		this.#consent = new Consent(room.localParticipant.identity);
 		this.stage = { at: 'call', back: true };
 		this.#helps(room);
 		this.#rules(room);
-		look();
+		this.#look(room);
 		this.#sign('ask');
 		clearInterval(this.#listening);
 		this.#listening = setInterval(() => this.#wait(room).catch(console.error), EVERY);
@@ -1177,19 +1187,25 @@ export class Call {
 	 */
 	async #check(room: Room, who: Participant) {
 		const id = who.identity;
-		if (this.#checking.has(id)) return;
-		this.#checking.add(id);
-		while (room.remoteParticipants.get(id) === who) {
-			await new Promise((done) => setTimeout(done, 1000));
-			const tracks = [...who.trackPublications.values()].map(({ track }) => track?.getRTCStatsReport());
-			const stats = (await Promise.all(tracks)).flatMap((report) => [...(report?.values() ?? [])]);
-			if (stats.some(decoded)) {
-				this.#locked.delete(id);
-				break;
+		const current = () => this.#room === room && !this.#gone && room.remoteParticipants.get(id) === who;
+		if (this.#checking.has(who)) return;
+		this.#checking.add(who);
+		try {
+			while (current()) {
+				await new Promise((done) => setTimeout(done, 1000));
+				if (!current()) return;
+				const tracks = [...who.trackPublications.values()].map(({ track }) => track?.getRTCStatsReport());
+				const stats = (await Promise.all(tracks)).flatMap((report) => [...(report?.values() ?? [])]);
+				if (!current()) return;
+				if (stats.some(decoded)) {
+					this.#locked.delete(id);
+					break;
+				}
+				this.#locked.add(id);
 			}
-			this.#locked.add(id);
+		} finally {
+			this.#checking.delete(who);
 		}
-		this.#checking.delete(id);
 	}
 
 	/** Gives those without a place theirs, in turn. */
@@ -1208,7 +1224,13 @@ export class Call {
 		this.#screenSid = plan.screen;
 		// Release the previous screen before subscribing to the next.
 		for (const track of tracks) if (track.isDesired && !plan.wants(track)) track.setSubscribed(false);
-		for (const track of tracks) if (!track.isDesired && plan.wants(track)) track.setSubscribed(true);
+		const audio = new Set<Track>();
+		for (const track of tracks) {
+			if (!plan.wants(track)) continue;
+			if (!track.isDesired) track.setSubscribed(true);
+			if (track.isSubscribed && track.track?.kind === kit.Track.Kind.Audio) audio.add(track.track);
+		}
+		this.#speakers.sync(audio);
 	}
 
 	/** The lowest nobody here has, as in the app. */
@@ -1223,6 +1245,7 @@ export class Call {
 	}
 
 	#look(room: Room) {
+		if (this.#room !== room || this.#gone) return;
 		for (const id of this.#tints.keys()) if (!room.remoteParticipants.has(id)) this.#tints.delete(id);
 		this.#take(room);
 		this.#lookAtUs();
@@ -1244,9 +1267,9 @@ export class Call {
 			return {
 				id: p.identity,
 				name: p.name || 'someone',
-				video: camera?.isMuted ? undefined : camera?.track,
+				video: visiblePicture(camera),
 				off: !camera || camera.isMuted,
-				screen: screen?.track,
+				screen: visiblePicture(screen),
 				muted: !p.isMicrophoneEnabled,
 				talking: p.isSpeaking && p.isMicrophoneEnabled,
 				voice: loudness(p),
@@ -1372,5 +1395,8 @@ export class Call {
 		this.others = [];
 		this.met = false;
 		this.aloneClosed = false;
+		this.#speakers.clear();
+		this.#room = undefined;
+		this.#desk = undefined;
 	}
 }
