@@ -138,6 +138,8 @@ button.leave {
 	border-radius: 6px;
 	background: var(--base);
 	color: inherit;
+	/* The bar it opens from centers its words when it is narrow. */
+	text-align: left;
 }
 
 /* Over its button, and never off the screen or over the chat. */
