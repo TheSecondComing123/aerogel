@@ -258,7 +258,12 @@ impl PeerTransport {
         let mut inner = self.inner.lock().await;
         inner.max_send_bitrate_bps = bps;
         inner.max_send_bitrate_is_screen_share = is_screen_share;
+        // The estimate a camera left behind is far too low for a screen, and climbs for seconds.
+        inner.start_bitrate_applied &= !is_screen_share;
     }
+
+    /// Where a screen share starts (kbps). A slow line is found out in about a second either way.
+    const SCREEN_START_BITRATE_KBPS: u32 = 4000;
 
     /// Maximum x-google-start-bitrate (kbps).
     /// 1 Mbps is a reasonable ceiling that prevents BWE from starting too aggressively.
@@ -290,8 +295,9 @@ impl PeerTransport {
     /// 90% of the target leaves ~10% headroom for the estimator to settle. The same
     /// multiplier is used for every codec because the target already reflects the codec's
     /// efficiency. Camera is capped at [`Self::MAX_START_BITRATE_KBPS`] so the estimator does
-    /// not open too aggressively on a high-bitrate track; screen share is exempt, because its
-    /// content needs the bitrate immediately to stay legible.
+    /// not open too aggressively on a high-bitrate track; screen share is capped at
+    /// [`Self::SCREEN_START_BITRATE_KBPS`] instead, because its content needs the bitrate
+    /// immediately to stay legible.
     ///
     /// Connection setup time (signaling join plus ICE/DTLS) is the only network signal there
     /// is before the first video offer, since libwebrtc cannot probe the path until a video
@@ -329,7 +335,7 @@ impl PeerTransport {
 
         let start_kbps = ((target_kbps as f64 * 0.9).round() as u32).min(target_kbps);
         if is_screen_share {
-            Some(start_kbps)
+            Some(start_kbps.min(Self::SCREEN_START_BITRATE_KBPS))
         } else {
             Some(start_kbps.min(cap_kbps))
         }
@@ -881,6 +887,12 @@ mod tests {
 
         transport.set_remote_description(answer).await.unwrap();
         assert!(transport.inner.lock().await.start_bitrate_applied);
+
+        // A camera that follows keeps the estimate there is, a screen starts from its own.
+        transport.set_max_send_bitrate_bps(Some(2_000_000), false).await;
+        assert!(transport.inner.lock().await.start_bitrate_applied);
+        transport.set_max_send_bitrate_bps(Some(10_800_000), true).await;
+        assert!(!transport.inner.lock().await.start_bitrate_applied);
     }
 
     /// The two counters are the whole basis on which a resume decides a transport recovered,
@@ -956,7 +968,12 @@ a=fmtp:111 minptime=10;useinbandfec=1\n";
         assert_eq!(
             PeerTransport::compute_start_bitrate_kbps(Some(3_000_000), true, None),
             Some(2700),
-            "screen share should not be capped; its content needs the bitrate to stay legible"
+            "screen share is not held to the camera's cap; its content needs the bitrate to stay legible"
+        );
+        assert_eq!(
+            PeerTransport::compute_start_bitrate_kbps(Some(10_800_000), true, None),
+            Some(PeerTransport::SCREEN_START_BITRATE_KBPS),
+            "a screen has a cap of its own"
         );
     }
 
