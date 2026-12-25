@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { RemoteParticipant, Track, type RemoteVideoTrack } from 'livekit-client';
-import { captureScreen, publishScreen, subscriptions } from './screen.ts';
+import { captureScreen, publishScreen, subscriptions, wakeChip } from './screen.ts';
 
 const screen = (trackSid: string, isEncrypted = true, isMuted = false) => ({
 	trackSid, isEncrypted, isMuted, source: 'screen_share'
@@ -75,6 +75,43 @@ test('a shared screen is asked for at twice its tile at least, without changing 
 			assert.deepEqual(original, { pixelDensity: 1, pauseVideoInBackground: false });
 		} finally {
 			publication.track.stop();
+		}
+	}
+});
+
+
+test('encoder warm-up releases its frame and encoder on every failure path', async () => {
+	const originals = ['VideoEncoder', 'VideoFrame'].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+	let fail: 'configure' | 'encode' | 'flush' | undefined;
+	let encoders = 0, frames = 0;
+	class Encoder {
+		state = 'unconfigured';
+		constructor() { encoders++; }
+		configure() {
+			if (fail === 'configure') throw new Error('configure');
+			this.state = 'configured';
+		}
+		encode() { if (fail === 'encode') throw new Error('encode'); }
+		async flush() { if (fail === 'flush') throw new Error('flush'); }
+		close() { assert.notEqual(this.state, 'closed'); this.state = 'closed'; encoders--; }
+	}
+	class Frame {
+		constructor() { frames++; }
+		close() { frames--; }
+	}
+	try {
+		Object.defineProperty(globalThis, 'VideoEncoder', { configurable: true, value: Encoder });
+		Object.defineProperty(globalThis, 'VideoFrame', { configurable: true, value: Frame });
+		for (const stage of ['configure', 'encode', 'flush', undefined] as const) {
+			fail = stage;
+			if (stage) await assert.rejects(wakeChip(), new RegExp(stage));
+			else await wakeChip();
+			assert.deepEqual([encoders, frames], [0, 0], `cleanup after ${stage ?? 'success'}`);
+		}
+	} finally {
+		for (const [key, descriptor] of originals) {
+			if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+			else Reflect.deleteProperty(globalThis, key);
 		}
 	}
 });

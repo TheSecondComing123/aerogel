@@ -25,12 +25,14 @@ export const publishScreen: TrackPublishOptions = {
  * send waits for it, the camera's too. So it starts at the door, where nobody sees us yet. */
 export async function wakeChip() {
 	const encoder = new VideoEncoder({ output() {}, error() {} });
-	encoder.configure({ codec: 'avc1.42001f', width: 640, height: 400, hardwareAcceleration: 'prefer-hardware', latencyMode: 'realtime' });
-	const frame = new VideoFrame(new Uint8Array(640 * 400 * 1.5), { format: 'I420', codedWidth: 640, codedHeight: 400, timestamp: 0 });
-	encoder.encode(frame);
-	frame.close();
-	await encoder.flush();
-	encoder.close();
+	try {
+		encoder.configure({ codec: 'avc1.42001f', width: 640, height: 400, hardwareAcceleration: 'prefer-hardware', latencyMode: 'realtime' });
+		const frame = new VideoFrame(new Uint8Array(640 * 400 * 1.5), { format: 'I420', codedWidth: 640, codedHeight: 400, timestamp: 0 });
+		try { encoder.encode(frame); } finally { frame.close(); }
+		await encoder.flush();
+	} finally {
+		if (encoder.state !== 'closed') encoder.close();
+	}
 }
 
 type Publication = {
