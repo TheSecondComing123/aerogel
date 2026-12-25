@@ -17,12 +17,16 @@ The world's fastest and lightest video call platform. Open it and you're in: no 
 - Chat that lasts as long as the call, with LaTeX
 - What people say as text, next to whoever said it. Each Mac writes down only its own microphone, without sending the sound anywhere, and only if you turn it on. The last two minutes can be read again; nothing is saved, unless everyone says yes to a recording that keeps it (in the app, on macOS 26 and Apple silicon; guests in a browser can read along)
 - When someone is waiting at your link, they show at the edge of your screen
-- Whoever starts a call can lock it and remove people
+- Whoever starts a call can lock it, remove people, say who may share a screen, and make someone a co-host
+- Spaces: calls that come back, each with its own link and a time for your calendar. People can wait there until you let them in
+- Share what a window or a tab sounds like too, or pause what others see of your screen
+- Original sound, for music
+- Record a call to a folder on the host's Mac, once everyone in it has said yes. It pauses when someone new comes in, and one no ends it
 - Four color themes to pick from, or bring your own: colors live in a config file, reloaded the moment you save
 - Made for bad wifi too: when someone's sound has gaps it waits a little longer for what got lost, and it says so when the weak connection is yours
 - Fast by design: it only receives the people it has room to show, and small pictures for the bubbles
 
-It leaves out whiteboards and recording.
+It leaves out whiteboards, and recording anyone who hasn't said yes.
 
 On an M5 MacBook the window is on screen 0.20 seconds after you open the app (FaceTime takes 0.50 and Zoom 2.12; `scripts/bench.swift` measures them all), and a call on a local server connects about 0.35 seconds after you press join.
 
@@ -36,10 +40,12 @@ Audio, video, shared screens, drawings, chat, raised hands, reactions and what i
 | --- | --- | --- |
 | Anyone with the whole link | yes | everything |
 | Anyone with the part before `#`, like a chat app making a preview | no | how many people are in the call, and whether it's locked. By joining, also who is in it, but then everyone sees them there |
-| Whoever runs the server | no | who is in which call and when, names, addresses, who is talking, muted or sharing, and when someone writes, draws, raises a hand, reacts or has a sentence written down. Also how often the app looks whether someone is at your link |
+| Whoever runs the server | no | who is in which call and when, names, addresses, who is talking, muted or sharing, and when someone writes, draws, raises a hand, reacts, has a sentence written down or is asked about a recording. Also how often the app looks whether someone is at your link |
 | Someone watching the network | no | that there is a call, and how big it is |
 
-Two limits. A guest in a browser trusts the site to send an honest page, since that page holds the key; the app doesn't have that problem. And removing someone keeps them out while the call is locked, but doesn't change its key: once you unlock it, they can come back as someone new. Your own link stays the same from call to call, so anyone who ever had it can come by; get a new one if it got around. A link that lasts also lets whoever runs the server see which calls were in the same room.
+Three limits. A guest in a browser trusts the site to send an honest page, since that page holds the key; the app doesn't have that problem. And removing someone keeps them out while the call is locked, but doesn't change its key: once you unlock it, they can come back as someone new. Your own link stays the same from call to call, so anyone who ever had it can come by; get a new one if it got around. A link that lasts also lets whoever runs the server see which calls were in the same room.
+
+The third: everyone in a call has the same key, so nothing sent with it proves who sent it. Whoever runs the server can't read or make up a message, but could send an old one again or say it came from someone else in the call.
 
 To run your own server, see [deploy](deploy/README.md).
 
