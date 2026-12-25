@@ -15,7 +15,7 @@ actions!(
     [
         Backspace, Delete, DeleteWord, DeleteLine, Left, Right, WordLeft, WordRight, Home, End,
         SelectLeft, SelectRight, SelectWordLeft, SelectWordRight, SelectHome, SelectEnd, SelectAll,
-        Paste, Cut, Copy, Submit
+        Paste, Cut, Copy, Submit, Bold, Italic, Link
     ]
 );
 
@@ -45,6 +45,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-x", Cut, on),
         KeyBinding::new("cmd-c", Copy, on),
         KeyBinding::new("enter", Submit, on),
+        KeyBinding::new("cmd-b", Bold, Some("Chat")),
+        KeyBinding::new("cmd-i", Italic, Some("Chat")),
+        KeyBinding::new("cmd-k", Link, Some("Chat")),
     ]);
 }
 
@@ -94,6 +97,39 @@ impl Field {
     pub fn take(&mut self) -> String {
         (self.anchor, self.cursor, self.marked) = (0, 0, None);
         std::mem::take(&mut self.text)
+    }
+
+    /// Wrap a draft selection without cutting the markers in half at the message limit.
+    /// Used only by chat; name and scheduling fields retain their original editing behavior.
+    pub fn decorate(&mut self, before: &str, after: &str, cursor_after: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.marked.is_some() { return; }
+        let range = self.selection();
+        if let Some(selection) = decorate_selection(&mut self.text, range, before, after, cursor_after, self.most) {
+            (self.anchor, self.cursor) = (selection.start, selection.end);
+            window.notify_text_input_changed(&self.focus);
+            window.notify_text_selection_changed(&self.focus);
+            cx.notify();
+        }
+    }
+
+    pub fn decorated(&self, marker: &str) -> bool {
+        if marker == "- " { self.text.starts_with(marker) } else { surrounding(&self.text, &self.selection(), marker) }
+    }
+
+    pub fn bullet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.marked.is_some() { return; }
+        if self.text.starts_with("- ") {
+            self.text.drain(..2);
+            self.anchor = self.anchor.saturating_sub(2);
+            self.cursor = self.cursor.saturating_sub(2);
+        } else if self.text.encode_utf16().count() + 2 <= self.most {
+            self.text.insert_str(0, "- ");
+            self.anchor += 2;
+            self.cursor += 2;
+        }
+        window.notify_text_input_changed(&self.focus);
+        window.notify_text_selection_changed(&self.focus);
+        cx.notify();
     }
 
     fn selection(&self) -> Range<usize> {
@@ -201,6 +237,57 @@ impl Field {
         let end = range.start + new.len();
         (self.anchor, self.cursor) = (end, end);
         range.start..end
+    }
+}
+
+fn surrounding(text: &str, range: &Range<usize>, marker: &str) -> bool {
+    let before = &text[..range.start];
+    let after = &text[range.end..];
+    before.ends_with(marker) && after.starts_with(marker)
+        && (marker != "*" || !before.ends_with("**") && !after.starts_with("**"))
+}
+
+fn decorate_selection(text: &mut String, range: Range<usize>, before: &str, after: &str, cursor_after: bool, most: usize) -> Option<Range<usize>> {
+    if !cursor_after && before == after && surrounding(text, &range, before) {
+        text.drain(range.end..range.end + after.len());
+        text.drain(range.start - before.len()..range.start);
+        return Some(range.start - before.len()..range.end - before.len());
+    }
+    let label = if cursor_after && range.is_empty() { "link" } else { "" };
+    if text.encode_utf16().count() + before.encode_utf16().count() + after.encode_utf16().count() + label.len() > most { return None; }
+    text.insert_str(range.end, after);
+    text.insert_str(range.start, label);
+    text.insert_str(range.start, before);
+    if cursor_after {
+        let end = range.end + before.len() + label.len() + after.len().saturating_sub(1);
+        Some(end..end)
+    } else { Some(range.start + before.len()..range.end + before.len()) }
+}
+
+#[cfg(test)]
+mod chat_format_tests {
+    use super::*;
+
+    #[test]
+    fn wraps_and_unwraps_unicode_without_truncating() {
+        let mut text = "🙂 hi".to_string();
+        let selected = decorate_selection(&mut text, 0..4, "**", "**", false, 500).unwrap();
+        assert_eq!(&text, "**🙂** hi");
+        assert_eq!(selected, 2..6);
+        assert!(surrounding(&text, &selected, "**"));
+        assert_eq!(decorate_selection(&mut text, selected, "**", "**", false, 500), Some(0..4));
+        assert_eq!(&text, "🙂 hi");
+        let mut limit = "x".repeat(500);
+        assert_eq!(decorate_selection(&mut limit, 0..1, "**", "**", false, 500), None);
+        assert_eq!(limit.len(), 500);
+    }
+
+    #[test]
+    fn link_placeholder_has_a_label() {
+        let mut text = String::new();
+        let cursor = decorate_selection(&mut text, 0..0, "[", "](https://)", true, 500).unwrap();
+        assert_eq!(&text, "[link](https://)");
+        assert_eq!(cursor.start, text.len() - 1);
     }
 }
 
