@@ -244,6 +244,7 @@ try {
 		viewers = await Promise.all([join(fast, 'Fast viewer', link), join(slow, 'Slow viewer', link)]);
 		start = Date.now();
 		await publisher.getByRole('button', { name: 'share', exact: true }).click();
+		await publisher.getByRole('button', { name: 'choose what to show' }).click();
 	}
 	console.log(JSON.stringify({ mode: probe ? 'capture-probe-fixture' : 'livekit', browser: browser.version(), seconds: SECONDS,
 		slow: { kbps: SLOW_KBPS, delayMs: SLOW_DELAY, lossPercent: SLOW_LOSS } }));
