@@ -693,6 +693,32 @@ test('the join button is on the screen, however a phone is held', async () => {
 	await page.context().close();
 });
 
+test('whoever is inside stands on your picture before you join', async () => {
+	const url = link();
+	const [ana, ben] = await Promise.all([join(url, 'Ana'), join(url, 'Ben')]);
+	const page = await open(url);
+	await page.locator('.inside', { hasText: '2 people are here' }).waitFor();
+	assert.equal(await page.locator('.inside .one').count(), 2);
+	await page.waitForTimeout(600);
+	const [one, mirror] = await Promise.all(['.one', '.mirror'].map(async (at) => (await page.locator(at).first().boundingBox())!));
+	assert.ok(one.y < mirror.y && one.y + one.height >= mirror.y, 'they stand on it');
+	await Promise.all([ana, ben, page].map((page) => page.context().close()));
+});
+
+test('the chat leaves everyone in sight on a phone', async () => {
+	const url = link();
+	const [ana, ben] = await Promise.all([join(url, 'Ana'), join(url, 'Ben')]);
+	await ana.setViewportSize({ width: 375, height: 700 });
+	await click(ana, 'chat');
+	await ana.locator('.place .name', { hasText: 'Ben' }).waitFor();
+	await ana.waitForTimeout(400);
+	const chat = (await ana.locator('aside').boundingBox())!;
+	const places = await ana.locator('.place').evaluateAll((all) => all.map((place) => place.getBoundingClientRect().toJSON()));
+	assert.equal(places.length, 2);
+	assert.ok(places.every(({ bottom, width }) => bottom <= chat.y + 1 && width < 200), 'side by side above it');
+	await Promise.all([ana, ben].map((page) => page.context().close()));
+});
+
 test('whoever starts a call in the browser can lock it and remove people', async () => {
 	const secret = randomBytes(16).toString('hex');
 	const room = createHash('sha256').update(secret).digest('hex').slice(0, 20);

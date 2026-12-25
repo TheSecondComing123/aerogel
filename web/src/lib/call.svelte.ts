@@ -245,6 +245,8 @@ export class Call {
 	aloneClosed = $state(false);
 	/** Who is in it, before we are. */
 	crowd = $state<string>();
+	/** And how many, if we may know. */
+	inside = $state(0);
 	/** Set if we started this call: we can lock it and take people out. */
 	readonly #secret: string | undefined;
 	/** How many of the others there is room for. */
@@ -427,6 +429,7 @@ export class Call {
 			if (found) this.waits = !!found.waits;
 			// Whoever waits doesn't get to know who is there.
 			this.crowd = found && !out && !this.waits ? crowd(found) : '';
+			this.inside = this.crowd ? found!.here : 0;
 			// What kept us out may be over.
 			const over = [found?.locked === false && REFUSED[423], found?.full === false && REFUSED[409]];
 			if (this.stage.at === 'door' && this.stage.problem && over.includes(this.stage.problem)) this.stage = { at: 'door' };
@@ -435,6 +438,7 @@ export class Call {
 		} catch (e) {
 			console.error(e);
 			this.crowd = '';
+			this.inside = 0;
 		}
 	}
 

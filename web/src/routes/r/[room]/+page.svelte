@@ -12,9 +12,11 @@
 	import cameraOff from '@phosphor-icons/core/assets/duotone/video-camera-slash-duotone.svg?raw';
 	import { untrack } from 'svelte';
 	import { Call } from '#lib/call.svelte.ts';
+	import Block from '#lib/Block.svelte';
 	import Brand from '#lib/Brand.svelte';
 	import Chat from '#lib/Chat.svelte';
 	import Close from '#lib/Close.svelte';
+	import { color } from '#lib/color.ts';
 	import Drawing from '#lib/Drawing.svelte';
 	import Front from '#lib/Front.svelte';
 	import Icon from '#lib/Icon.svelte';
@@ -375,8 +377,12 @@
 {:else}
 	<main class="door">
 		<header><Brand /></header>
-		<div class="title">
-			<h1>{waiting ? 'waiting to be let in' : call.hosting ? 'start a call' : 'join the call'}</h1>
+		<h1>{waiting ? 'waiting to be let in' : call.hosting ? 'start a call' : 'join the call'}</h1>
+		<!-- Whoever is inside stands on our picture and looks at us. We only know how many. -->
+		<div class="inside">
+			{#each { length: Math.min(call.inside, 5) }, i}
+				<div class="one" style:--color={color(i + 1)} style:--i={i}><Block x={0.6 - i * 0.2} y={0.7} /></div>
+			{/each}
 			<p class="quiet" role="status">{#if call.crowd}<span>{call.crowd}</span>{/if}</p>
 		</div>
 		<div class="mirror">
@@ -434,23 +440,50 @@
 		padding: 16px 24px;
 	}
 
-	.title {
-		display: flex;
-		align-items: baseline;
-		justify-content: space-between;
-		gap: 12px;
-	}
-
-	.title h1 {
+	.door h1 {
 		font-size: clamp(26px, 8.5vw, 34px);
 		white-space: nowrap;
 	}
 
-	.title p {
+	/* As tall with nobody in it, so nothing moves when someone comes. */
+	.inside {
+		display: flex;
+		align-items: end;
+		gap: 4px;
+		height: 34px;
+		margin-top: -2px;
+	}
+
+	.inside p {
 		white-space: nowrap;
 	}
 
-	.title span {
+	.one {
+		align-self: start;
+		height: 44px;
+		overflow: hidden;
+	}
+
+	.one :global(svg) {
+		height: 48px;
+		transition: translate 420ms cubic-bezier(0.23, 1, 0.32, 1) calc(var(--i) * 50ms);
+
+		@starting-style {
+			translate: 0 100%;
+		}
+	}
+
+	.one + p {
+		margin-left: 8px;
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.one :global(svg) {
+			transition: none;
+		}
+	}
+
+	.inside span {
 		display: block;
 		transition: opacity 200ms;
 
@@ -459,7 +492,9 @@
 		}
 	}
 
+	/* In front of whoever stands on it. */
 	.mirror {
+		position: relative;
 		aspect-ratio: 16 / 9;
 		overflow: hidden;
 	}
@@ -549,12 +584,26 @@
 		}
 
 		.mirror {
-			grid-area: 1 / 1 / span 5;
+			grid-area: 1 / 1 / span 6;
 			align-self: center;
 		}
 
 		.door > :not(.mirror, header) {
 			grid-column: 2;
+		}
+
+		/* Our picture isn't under them. */
+		.one {
+			display: none;
+		}
+
+		.inside {
+			height: auto;
+			margin: 0;
+
+			& p {
+				margin: 0;
+			}
 		}
 	}
 
