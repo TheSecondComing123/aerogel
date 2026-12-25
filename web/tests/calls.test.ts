@@ -1529,3 +1529,42 @@ test('a Mac records once everyone said yes, and stops when one takes it back', {
 	}
 	for (const page of [ana, ben]) await page.context().close();
 });
+
+test('chat files wait for send and an explicit download, save intact, and expire', async () => {
+	const url = link();
+	const [ana, ben, eve] = await Promise.all([
+		join(url, 'Ana'), join(url, 'Ben'), join(url.replace(/#.*/, `#${'x'.repeat(22)}`), 'Eve')
+	]);
+	try {
+		for (const page of [ana, ben, eve]) await click(page, 'chat');
+		const filename = 'workshop-plan.txt';
+		const bytes = Buffer.from('Aerogel file sharing\n'.repeat(4096));
+		const paperclip = ana.locator('aside input[type=file]');
+		await paperclip.setInputFiles({ name: filename, mimeType: 'text/plain', buffer: bytes });
+		await ana.locator('aside').getByText(filename, {exact: true}).waitFor();
+		assert.equal(await ben.locator('aside').getByText(filename, {exact: true}).count(), 0, 'a draft stays local');
+		await ana.locator('aside').getByRole('button', {name: 'send', exact: true}).click();
+		await ben.locator('aside').getByText(filename, {exact: true}).waitFor();
+		const downloads: string[] = [];
+		ben.on('download', (file) => downloads.push(file.suggestedFilename()));
+		assert.equal(await ben.locator('aside').getByRole('button', {name: 'save file', exact: true}).count(), 0);
+		assert.equal(await eve.locator('aside').getByText(filename, {exact: true}).count(), 0, 'different key cannot read the offer');
+		assert.equal(downloads.length, 0, 'nothing is saved on entry or on receiving an offer');
+		await ben.locator('aside').getByRole('button', {name: 'download', exact: true}).click();
+		const save = ben.locator('aside').getByRole('button', {name: 'save file', exact: true});
+		await save.waitFor({ timeout: 30_000 });
+		assert.equal(downloads.length, 0, 'requesting bytes does not save automatically');
+		const [download] = await Promise.all([ben.waitForEvent('download'), save.click()]);
+		assert.equal(download.suggestedFilename(), filename);
+		assert.deepEqual(await readFile((await download.path())!), bytes);
+		await paperclip.setInputFiles({ name: 'later.txt', mimeType: 'text/plain', buffer: Buffer.from('not yet requested') });
+		await ana.locator('aside').getByRole('button', {name: 'send', exact: true}).click();
+		await ben.locator('aside').getByText('later.txt', {exact: true}).waitFor();
+		await click(ana, 'leave');
+		await ben.locator('aside').getByText(/expired|no longer available|left the call/i).waitFor();
+		assert.equal(await ben.locator('aside').getByRole('button', {name: 'download', exact: true}).count(), 0);
+		assert.equal((downloads.length), 1);
+	} finally {
+		await Promise.all([ana, ben, eve].map((page) => page.context().close()));
+	}
+});

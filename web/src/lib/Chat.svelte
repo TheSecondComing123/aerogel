@@ -8,18 +8,30 @@
 	import code from '@phosphor-icons/core/assets/duotone/code-duotone.svg?raw';
 	import bullets from '@phosphor-icons/core/assets/duotone/list-bullets-duotone.svg?raw';
 	import link from '@phosphor-icons/core/assets/duotone/link-simple-duotone.svg?raw';
+	import clip from '@phosphor-icons/core/assets/duotone/paperclip-duotone.svg?raw';
 	import plane from '@phosphor-icons/core/assets/duotone/paper-plane-tilt-duotone.svg?raw';
 	import cross from '@phosphor-icons/core/assets/duotone/x-duotone.svg?raw';
+	import fileIcon from '@phosphor-icons/core/assets/duotone/file-duotone.svg?raw';
+	import pdfIcon from '@phosphor-icons/core/assets/duotone/file-pdf-duotone.svg?raw';
+	import down from '@phosphor-icons/core/assets/duotone/download-simple-duotone.svg?raw';
 	import { chatBlocks, editMark, editList, editLink, markActive, safeChatLink, type Run, type Edit } from './chat-format.ts';
 
 	let {
 		messages,
 		draft = $bindable(),
+		staged = $bindable(),
+		offering = $bindable(false),
 		ready,
 		say,
+		attachmentsReady,
+		offer,
+		download,
+		cancel,
 		close
 	}: {
-		messages: Message[]; draft: string; ready: boolean; say: (text: string) => void; close: () => void;
+		messages: Message[]; draft: string; staged: File | undefined; offering: boolean; ready: boolean; say: (text: string) => void;
+		attachmentsReady: boolean; offer: (file: File) => Promise<boolean>; download: (message: Message) => void;
+		cancel: (message: Message) => void; close: () => void;
 	} = $props();
 
 	/** What the people keep, however wide the chat is made. As in the app. */
@@ -81,8 +93,10 @@
 	}
 
 	let field: HTMLTextAreaElement;
+	let picker: HTMLInputElement;
 	let selection = $state({ start: 0, end: 0 });
-	const canSend = $derived(ready && draft.length <= LONGEST && !!draft.trim());
+	let problem = $state('');
+	const canSend = $derived(ready && !offering && draft.length <= LONGEST && (!staged || attachmentsReady) && (!!draft.trim() || !!staged));
 	const formats = [
 		{ icon: bold, title: 'bold', shortcut: 'Ctrl+B / ⌘B', mark: '**' },
 		{ icon: italic, title: 'italic', shortcut: 'Ctrl+I / ⌘I', mark: '*' },
@@ -130,12 +144,45 @@
 		void (mark ? apply((text, start, end) => editMark(text, start, end, mark)) : apply(editLink));
 	}
 
-	function send(event?: SubmitEvent) {
+	function stage(files: FileList | null) {
+		problem = '';
+		if (!attachmentsReady || offering || !files?.length) return;
+		if (files.length !== 1) { problem = 'choose one file at a time.'; return; }
+		const file = files[0];
+		if (!file.size || file.size > 10 * 1024 * 1024) { problem = 'choose a file between 1 byte and 10 MiB.'; return; }
+		staged = file;
+	}
+
+	function drop(event: DragEvent) {
+		event.preventDefault();
+		stage(event.dataTransfer?.files ?? null);
+	}
+
+	function size(bytes: number) {
+		return bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KiB` : `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+	}
+
+	async function send(event?: SubmitEvent) {
 		event?.preventDefault();
+		// Rather than lose it: it waits here until we are back.
 		if (!canSend) return;
-		say(draft.trim());
+		if (draft.trim()) say(draft.trim());
 		draft = '';
+		problem = '';
 		selection = { start: 0, end: 0 };
+		const file = staged;
+		if (!file) return;
+		offering = true;
+		try {
+			const sent = await offer(file);
+			if (staged !== file) return;
+			if (sent) staged = undefined;
+			else problem = 'file could not be offered. try again.';
+		} catch {
+			if (staged === file) problem = 'file could not be offered. try again.';
+		} finally {
+			if (!staged || staged === file) offering = false;
+		}
 	}
 
 </script>
@@ -168,33 +215,58 @@
 			<!-- Theirs on the left under their name, said once for all they write in a row. Ours on the right. -->
 			<div class={['said', { first: first(i), ours: !message.id }]}>
 				{#if first(i)}<p class={['name', { hidden: !message.id }]} style:color="{color(message.tint)}">{message.name}</p>{/if}
-				<div class={['text', { lost: message.lost }]}>
-					{#if message.link && safeChatLink(message.link)}
-						<a href={safeChatLink(message.link)} target="_blank" rel="noopener noreferrer">{message.text}</a>
-					{:else if message.pieces}
-						<!-- Fetched with the first formula: few calls have one. -->
-						{#await import('./Formulas.svelte')}
-							{message.text}
-						{:then { default: Formulas }}
-							<Formulas text={message.text} pieces={message.pieces} />
-						{:catch}
-							{message.text}
-						{/await}
-					{:else}
-						{#each chatBlocks(message.text) as block}
-							{#if block.kind === 'list'}
-								<ul>{#each block.items as item}<li>{@render formatted(item)}</li>{/each}</ul>
-							{:else}<div>{@render formatted(block.runs)}</div>{/if}
-						{/each}
-					{/if}
-				</div>
+				{#if message.file}
+					<div class="file-card">
+						<div class="file-row">
+							<Icon svg={message.file.name.toLowerCase().endsWith('.pdf') ? pdfIcon : fileIcon} />
+							<div class="file-meta"><strong>{message.file.name}</strong><span>{size(message.file.size)}</span></div>
+							{#if message.file.state === 'receiving'}
+								<button type="button" aria-label="cancel download" title="cancel download" onclick={() => cancel(message)}><Icon svg={cross} /></button>
+							{:else if message.id && ['available', 'received', 'failed'].includes(message.file.state)}
+								<button type="button" class="file-action" disabled={!attachmentsReady} onclick={() => download(message)}><Icon svg={down} />{message.file.state === 'received' ? 'save file' : message.file.state === 'failed' ? 'retry' : 'download'}</button>
+							{/if}
+						</div>
+						{#if message.file.state === 'receiving'}
+							<progress max="1" value={message.file.progress ?? 0} aria-label="file download progress"></progress>
+						{/if}
+						<small>{message.file.state === 'receiving' ? `${Math.round((message.file.progress ?? 0) * 100)}% downloaded` : message.file.state === 'received' ? 'ready to save' : message.file.state === 'failed' ? 'transfer failed' : message.file.state === 'expired' ? 'no longer available' : 'available in this call'}</small>
+					</div>
+				{:else}
+					<div class={['text', { lost: message.lost }]}>
+						{#if message.link && safeChatLink(message.link)}
+							<a href={safeChatLink(message.link)} target="_blank" rel="noopener noreferrer">{message.text}</a>
+						{:else if message.pieces}
+							<!-- Fetched with the first formula: few calls have one. -->
+							{#await import('./Formulas.svelte')}
+								{message.text}
+							{:then { default: Formulas }}
+								<Formulas text={message.text} pieces={message.pieces} />
+							{:catch}
+								{message.text}
+							{/await}
+						{:else}
+							{#each chatBlocks(message.text) as block}
+								{#if block.kind === 'list'}
+									<ul>{#each block.items as item}<li>{@render formatted(item)}</li>{/each}</ul>
+								{:else}<div>{@render formatted(block.runs)}</div>{/if}
+							{/each}
+						{/if}
+					</div>
+				{/if}
 				{#if message.lost}<p class="lost">didn't send</p>{/if}
 			</div>
 		{/each}
 		</div>
 	</div>
-	<form onsubmit={send}>
+	<form onsubmit={send} ondragover={(event) => event.preventDefault()} ondrop={drop}>
 		<div class="composer">
+			{#if staged}
+				<div class="file-card staged"><div class="file-row">
+					<Icon svg={staged.name.toLowerCase().endsWith('.pdf') ? pdfIcon : fileIcon} />
+					<div class="file-meta"><strong>{staged.name}</strong><span>{size(staged.size)}</span></div>
+					<button type="button" aria-label="remove attachment" title="remove attachment" disabled={offering} onclick={() => (staged = undefined)}><Icon svg={cross} /></button>
+				</div></div>
+			{/if}
 			<textarea
 				bind:this={field}
 				bind:value={draft}
@@ -209,14 +281,18 @@
 				oninput={() => { selected(); stretch(); }}
 			></textarea>
 			<div class="toolbar">
+				<input type="file" hidden bind:this={picker} onchange={() => { stage(picker.files); picker.value = ''; }} />
+				<button type="button" title={attachmentsReady ? 'attach a file (up to 10 MiB)' : 'file sharing needs an encrypted connected call'} aria-label="attach a file" disabled={!attachmentsReady || offering} onclick={() => picker.click()}><Icon svg={clip} /></button>
+				<span class="divider"></span>
 				{#each formats as format}
 					<button type="button" class={{ on: markActive(draft, selection.start, selection.end, format.mark) }} aria-pressed={markActive(draft, selection.start, selection.end, format.mark)} title={format.shortcut ? `${format.title} (${format.shortcut})` : format.title} aria-label={format.title} onclick={() => apply((text, start, end) => editMark(text, start, end, format.mark))}><Icon svg={format.icon} /></button>
 				{/each}
 				<button type="button" title="bullet list" aria-label="bullet list" onclick={() => apply(editList)}><Icon svg={bullets} /></button>
 				<button type="button" title="link (Ctrl+K / ⌘K)" aria-label="link" onclick={() => apply(editLink)}><Icon svg={link} /></button>
-				<button type="submit" class="main send" disabled={!canSend}><Icon svg={plane} />send</button>
+				<button type="submit" class="main send" disabled={!canSend}><Icon svg={plane} />{offering ? 'sending' : 'send'}</button>
 			</div>
 		</div>
+		{#if problem}<small class="problem" role="status">{problem}</small>{/if}
 		<small class="hint">Enter sends · Shift-Enter adds a line</small>
 	</form>
 </aside>
@@ -366,10 +442,22 @@
 	.toolbar button:not(.send) { background: rgb(from var(--ink) r g b / 0.09); }
 	.toolbar button.on { background: var(--accent); color: var(--dark); }
 	.toolbar .send { margin-left: auto; gap: 5px; padding: 4px 8px; background: var(--accent); }
-	.hint { color: var(--quiet); font-size: 11px; }
+	.divider { align-self: stretch; width: 1px; background: rgb(from var(--ink) r g b / 0.2); margin: 3px 1px; }
+	.hint, small { color: var(--quiet); font-size: 11px; }
+	.problem { color: var(--leave); }
+	.file-card { width: 100%; padding: 8px; background: rgb(from var(--ink) r g b / 0.08); border: 1px solid rgb(from var(--ink) r g b / 0.2); border-radius: 6px; display: flex; flex-direction: column; gap: 4px; }
+	.file-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+	.file-row > :global(span:first-child) { color: var(--accent); font-size: 19px; }
+	.file-meta { display: flex; flex-direction: column; flex: 1; min-width: 0; gap: 2px; }
+	.file-meta strong { overflow-wrap: anywhere; font-size: 14px; }
+	.file-meta span { color: var(--quiet); font-size: 12px; }
+	.file-action { font-size: 12px; padding: 5px; gap: 4px; background: var(--ink); color: var(--dark); }
+	.file-action:disabled { color: var(--quiet); }
+	.staged { width: auto; margin: 6px 6px 0; }
+	progress { width: 100%; accent-color: var(--accent); }
 	@media (pointer: coarse), (max-width: 640px) {
 		textarea { font-size: 16px; }
-		header button, .toolbar button { min-width: 44px; min-height: 44px; }
+		header button, .toolbar button, .file-row button { min-width: 44px; min-height: 44px; }
 		.hint { display: none; }
 	}
 
