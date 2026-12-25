@@ -43,7 +43,7 @@ use livekit::webrtc::stats::RtcStats;
 
 use livekit::{PlatformAudio, PlayoutDeviceId, RecordingDeviceId};
 use livekit::options::audio::{MUSIC_HIGH_QUALITY, MUSIC_HIGH_QUALITY_STEREO};
-use livekit::options::{TrackPublishOptions, VideoCodec, VideoEncoding};
+use livekit::options::{TrackPublishOptions, VideoCodec, VideoEncoding, VideoPreset};
 use livekit::prelude::*;
 use livekit::rtc_engine::EngineError;
 use livekit::webrtc::audio_stream::native::NativeAudioStream;
@@ -1416,13 +1416,20 @@ fn publish_share(
     let (stop, stopped) = tokio::sync::oneshot::channel();
     let room = room.clone();
     tokio::spawn(async move {
+        let size = source.video_resolution();
+        // At most 960 on the longest side.
+        let small = |side: u32| (side * 960 / size.width.max(size.height).max(960)).max(2);
         let track = LocalVideoTrack::create_video_track("screen", RtcVideoSource::Native(source));
         let options = TrackPublishOptions {
             source: TrackSource::Screenshare,
             video_codec: VideoCodec::H264,
-            // Small text is lost in anything smaller.
-            simulcast: false,
-            video_encoding: Some(VideoEncoding { max_bitrate: 3_000_000, max_framerate: share::FPS }),
+            // The server gives each viewer the best their line carries. Small text is lost in
+            // anything smaller, so pictures go first and size last.
+            simulcast_layers: Some(vec![
+                VideoPreset::new(small(size.width), small(size.height), 300_000, 10.),
+                VideoPreset::new(size.width, size.height, 1_500_000, 15.),
+            ]),
+            video_encoding: Some(VideoEncoding { max_bitrate: 10_000_000, max_framerate: share::FPS }),
             ..Default::default()
         };
         let us = room.local_participant();

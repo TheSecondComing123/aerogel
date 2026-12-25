@@ -48,9 +48,9 @@ index c3d05d7ecbc16937f4be4db27d2dac3a7c9b89a8..a4e1c1743a6b843868afd35b25889a81
      const isVideo = mediaTrack.kind === 'video';
      let track;
      if (isVideo) {
-+      // Text benefits from actual display pixels; keep the SDK's cheaper camera tile defaults.
++      // A shared screen has a small version for small tiles, with few pictures a second. Only those get it, whatever the display.
 +      if (adaptiveStreamSettings && publication.source === Track.Source.ScreenShare) {
-+        adaptiveStreamSettings = Object.assign({}, adaptiveStreamSettings, { pixelDensity: 'screen' });
++        adaptiveStreamSettings = Object.assign({}, adaptiveStreamSettings, { pixelDensity: Math.max(2, window.devicePixelRatio) });
 +      }
        track = new RemoteVideoTrack(mediaTrack, sid, receiver, adaptiveStreamSettings);
      } else {
