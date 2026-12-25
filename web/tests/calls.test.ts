@@ -937,6 +937,28 @@ test('people wait at the door until the host lets them in', async () => {
 	await Promise.all([ana, ben, eve, dan].map((page) => page.context().close()));
 });
 
+test('changing the link abandons the previous waiting request', async () => {
+	const page = await open(link(`w${randomBytes(8).toString('hex')}`));
+	let requests = 0;
+	await page.route('**/api/token', async (route) => {
+		requests++;
+		await route.fulfill({ status: 202, json: { ticket: 'old-ticket' } });
+	});
+	try {
+		await page.fill('#name', 'Ben');
+		await page.locator('button', { hasText: 'ask to join' }).click();
+		await page.locator('h1', { hasText: 'waiting to be let in' }).waitFor();
+		// The fragment changes without reloading the document; the old Call is closed.
+		await page.evaluate(() => (location.hash = 'z'.repeat(22)));
+		await page.locator('h1', { hasText: 'join the call' }).waitFor();
+		const before = requests;
+		await page.waitForTimeout(2500);
+		assert.equal(requests, before, 'the retired Call must stop polling');
+	} finally {
+		await page.context().close();
+	}
+});
+
 test('a co-host lets people in until that is taken back', async () => {
 	const secret = randomBytes(16).toString('hex');
 	const room = `w${createHash('sha256').update(secret).digest('hex').slice(0, 20)}`;

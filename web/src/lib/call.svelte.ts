@@ -924,6 +924,7 @@ export class Call {
 		}
 		// The prompt may still be waiting for an answer.
 		await this.#ready;
+		if (this.#gone) return;
 		await Promise.all([this.#publish(this.mic), this.#publish(this.camera)]);
 		if (this.#blocked) this.failed = this.missing;
 	}
@@ -957,15 +958,20 @@ export class Call {
 				if (!ticket || signal.aborted) throw e;
 				console.error(e);
 			});
+			signal.throwIfAborted();
 			const refused = REFUSED[response?.status ?? 0];
 			if (refused) throw new Refused(refused);
 			if (response?.status === 202) {
 				const first = !ticket;
 				({ ticket } = await response.json());
+				signal.throwIfAborted();
 				this.stage = { at: 'waiting' };
 				if (first) continue;
-			} else if (response?.ok) return response.json();
-			else if (!ticket) throw new Error(`token: ${response?.status}`);
+			} else if (response?.ok) {
+				const pass = await response.json();
+				signal.throwIfAborted();
+				return pass;
+			} else if (!ticket) throw new Error(`token: ${response?.status}`);
 			// However quickly the server answers.
 			await new Promise((later) => setTimeout(later, 1000));
 			signal.throwIfAborted();
@@ -978,7 +984,10 @@ export class Call {
 
 	async #connect(name: string) {
 		await loaded;
+		if (this.#gone) return;
 		const { url, token } = await this.#pass(name);
+		if (this.#gone) return;
+		this.#knocking?.signal.throwIfAborted();
 		if (this.stage.at === 'waiting') {
 			// They may be looking at something else by now.
 			new Audio(joined).play().catch(console.error);
@@ -1370,6 +1379,7 @@ export class Call {
 	/** The page is going away. */
 	close() {
 		this.#gone = true;
+		this.stopWaiting();
 		this.#unlock();
 		this.#room?.disconnect();
 		this.#stop();
