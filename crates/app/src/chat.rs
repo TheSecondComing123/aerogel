@@ -1,8 +1,9 @@
 //! What people write during a call. It is still here when we come back to the same one.
-use std::time::{Duration, Instant};
+use std::{time::{Duration, Instant}};
 
-use gpui::{App, Canvas, Context, Div, Entity, FontWeight, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Rgba, ScrollHandle, SharedString, Window, canvas, div, prelude::*, px};
+use gpui::{App, Canvas, Context, Div, Entity, FontStyle, FontWeight, HighlightStyle, InteractiveText, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Rgba, ScrollHandle, SharedString, StyledText, UnderlineStyle, Window, canvas, div, prelude::*, px};
 
+mod rich;
 use crate::field::{self, Field, field};
 use crate::math::{self, Typeset};
 use crate::motion::Fade;
@@ -15,7 +16,6 @@ const PEOPLE: Pixels = px(360.);
 const SLIDE: Duration = Duration::from_millis(220);
 /// More than anyone scrolls back, and a limit on what someone can fill our memory with.
 const KEPT: usize = 500;
-
 struct Message {
     /// Who wrote it. None for our own.
     from: Option<String>,
@@ -49,10 +49,12 @@ pub struct Chat {
 
 impl Chat {
     pub fn new(cx: &mut Context<Stage>) -> Self {
+        let field = cx.new(|cx| Field::new(String::new(), call::LONGEST, cx));
+        cx.observe(&field, |_, _, cx| cx.notify()).detach();
         Self {
             room: None,
             messages: Vec::new(),
-            field: cx.new(|cx| Field::new(String::new(), call::LONGEST, cx)),
+            field,
             open: false,
             width: WIDTH,
             pulled: None,
@@ -83,8 +85,8 @@ impl Chat {
     /// `from` is their id, name and tint.
     pub fn add(&mut self, from: Option<(String, SharedString, usize)>, text: String, lost: bool, theme: &Theme, cx: &mut App) {
         let ours = from.is_none();
-        // One line, as in the browser.
-        let text = text.replace('\n', " ");
+        // Older clients flatten newlines; this one preserves list and paragraph boundaries.
+        let text = text.replace('\r', "");
         // Whoever reads back stays where they are.
         let below = self.scroll.max_offset().y + self.scroll.offset().y;
         let (from, name, tint) = from.map_or((None, "you".into(), 0), |(id, name, tint)| (Some(id), name, tint));
@@ -165,8 +167,54 @@ fn fit(width: Pixels, window: Pixels) -> Pixels {
 /// The address, if a message is one and nothing else.
 fn address(text: &str) -> Option<&str> {
     let text = text.trim();
-    let web = text.starts_with("https://") || text.starts_with("http://");
-    (web && !text.contains(char::is_whitespace)).then_some(text)
+    rich::web_url(text).then_some(text)
+}
+
+#[derive(Clone, Copy)]
+enum Format { Bold, Italic, Code, List, Link }
+const FORMATS: [(Format, &[u8], &str); 5] = [
+    (Format::Bold, include_bytes!("../icons/text-b-duotone.svg"), "bold (⌘B)"),
+    (Format::Italic, include_bytes!("../icons/text-italic-duotone.svg"), "italic (⌘I)"),
+    (Format::Code, include_bytes!("../icons/code-duotone.svg"), "code"),
+    (Format::List, include_bytes!("../icons/list-bullets-duotone.svg"), "bullet"),
+    (Format::Link, include_bytes!("../icons/link-simple-duotone.svg"), "link (⌘K)"),
+];
+impl Format {
+    fn active(self, field: &Field) -> bool {
+        match self {
+            Self::Bold => field.decorated("**"), Self::Italic => field.decorated("*"),
+            Self::Code => field.decorated("`"), Self::List => field.decorated("- "), Self::Link => false,
+        }
+    }
+}
+const SEND: &[u8] = include_bytes!("../icons/paper-plane-tilt-duotone.svg");
+
+fn rich_text(i: usize, text: &str, theme: &Theme) -> impl IntoElement + use<> {
+    let rich = rich::parse(text);
+    let mut highlights = Vec::new();
+    let mut code = Vec::new();
+    let mut links = Vec::new();
+    let mut urls = Vec::new();
+    for (range, mark) in rich.marks {
+        let style = match mark {
+            rich::Mark::Bold => HighlightStyle { font_weight: Some(FontWeight(650.)), ..Default::default() },
+            rich::Mark::Italic => HighlightStyle { font_style: Some(FontStyle::Italic), ..Default::default() },
+            rich::Mark::Code => {
+                code.push((range.clone(), "Menlo".into()));
+                HighlightStyle { color: Some(theme.accent.into()), background_color: Some(theme.base.into()), ..Default::default() }
+            }
+            rich::Mark::Link(url) => {
+                links.push(range.clone());
+                urls.push(url);
+                HighlightStyle { color: Some(theme.accent.into()), underline: Some(UnderlineStyle { color: Some(theme.accent.into()), thickness: px(1.), wavy: false }), ..Default::default() }
+            }
+        };
+        highlights.push((range, style));
+    }
+    let styled = StyledText::new(rich.text).with_highlights(highlights).with_font_family_overrides(code);
+    InteractiveText::new(("rich message", i), styled).on_click(links, move |index, _, cx| {
+        if let Some(url) = urls.get(index) { cx.open_url(url); }
+    })
 }
 
 impl Stage {
@@ -234,6 +282,20 @@ impl Stage {
         }
     }
 
+    fn format_chat(&mut self, format: Format, window: &mut Window, cx: &mut Context<Self>) {
+        self.chat.field.update(cx, |field, cx| {
+            window.focus(&field.focus.clone(), cx);
+            match format {
+                Format::Bold => field.decorate("**", "**", false, window, cx),
+                Format::Italic => field.decorate("*", "*", false, window, cx),
+                Format::Code => field.decorate("`", "`", false, window, cx),
+                Format::List => field.bullet(window, cx),
+                Format::Link => field.decorate("[", "](https://)", true, window, cx),
+            }
+        });
+        cx.notify();
+    }
+
     fn say(&mut self, cx: &mut Context<Self>) {
         // Rather than lose it: it waits in the field until we are back.
         if self.state != call::State::Connected {
@@ -277,9 +339,12 @@ impl Stage {
                 })
                 .text_size(px(words.text))
                 .when(message.lost, |text| text.text_color(theme.leave))
-                .map(|line| match &message.math {
-                    Some(math) => line.child(math.show(i, width - px(44.), &words, window)),
-                    None => line.child(message.text.clone()),
+                .map(|line| {
+                    match &message.math {
+                        Some(math) => line.child(math.show(i, width - px(44.), &words, window)),
+                        None if address.is_some() => line.child(message.text.clone()),
+                        None => line.child(rich_text(i, &message.text, &words)),
+                    }
                 })
                 .when_some(address, |text, address| {
                     text.text_color(theme.accent).cursor_pointer().on_click(move |_, _, cx| cx.open_url(&address))
@@ -297,6 +362,7 @@ impl Stage {
                 .when(message.lost, |line| line.child(div().text_color(theme.leave).child("didn't send")))
         });
         let empty = chat.field.read(cx).text().is_empty();
+        let send = self.state == call::State::Connected && !chat.field.read(cx).text().trim().is_empty();
         Some(
             div()
                 .absolute()
@@ -309,7 +375,15 @@ impl Stage {
                 .occlude()
                 .on_mouse_down(MouseButton::Left, crate::stay)
                 .bg(theme.base)
+                .key_context("Chat")
                 .on_action(cx.listener(|this, _: &field::Submit, _, cx| this.say(cx)))
+                .on_action(cx.listener(|this, _: &field::Bold, window, cx| this.format_chat(Format::Bold, window, cx)))
+                .on_action(cx.listener(|this, _: &field::Italic, window, cx| this.format_chat(Format::Italic, window, cx)))
+                .on_action(cx.listener(|this, _: &field::Link, window, cx| this.format_chat(Format::Link, window, cx)))
+                .child(div().flex().items_center().gap(px(8.)).px(px(12.)).py(px(8.)).border_b_1().border_color(Rgba { a: 0.2, ..theme.ink })
+                    .child(div().font_weight(FontWeight(650.)).child("chat"))
+                    .child(div().flex_1().text_color(theme.quiet).child("everyone"))
+                    .child(self.close_button("close chat", "close chat").on_click(cx.listener(|this, _, window, cx| this.toggle_chat(window, cx)))))
                 .child(
                     div()
                         .id("messages")
@@ -332,10 +406,30 @@ impl Stage {
                         .border_1()
                         .border_color(Rgba { a: 0.4, ..theme.ink })
                         .text_size(px(words.text))
-                        .when(empty, |line| {
-                            line.child(div().absolute().text_color(theme.quiet).child("message everyone"))
-                        })
-                        .child(field(&chat.field, theme.accent, window, cx)),
+                        .flex().flex_col().gap(px(8.))
+                        .child(div().relative().py(px(3.))
+                            .when(empty, |line| line.child(div().absolute().text_color(theme.quiet).child("message everyone")))
+                            .child(field(&chat.field, theme.accent, window, cx)))
+                        .child(div().flex().items_center().flex_wrap().gap(px(3.))
+                            .children(FORMATS.into_iter().map(|(format, svg, tip)| {
+                                let active = format.active(chat.field.read(cx));
+                                div().id(tip).size(px(26.)).flex_none().rounded(px(4.))
+                                    .flex().items_center().justify_center().cursor_pointer()
+                                    .bg(if active { theme.accent } else { Rgba { a: 0.1, ..theme.ink } })
+                                    .hover(|button| if active { button.opacity(0.9) } else { button.bg(Rgba { a: 0.2, ..theme.ink }) })
+                                    .tooltip(crate::tools::tip(tip, theme))
+                                    .child(crate::icon(svg, 16., if active { theme.dark } else { theme.ink }))
+                                    .on_click(cx.listener(move |this, _, window, cx| this.format_chat(format, window, cx)))
+                            }))
+                            .child(div().flex_1())
+                            .child(div().id("send chat").debug_selector(|| "send chat".into()).flex_none().flex().items_center().gap(px(4.))
+                                .px(px(6.)).h(px(26.)).rounded(px(4.))
+                                .bg(if send { theme.accent } else { Rgba { a: 0.1, ..theme.ink } })
+                                .text_color(if send { theme.dark } else { theme.quiet })
+                                .tooltip(crate::tools::tip("send message (enter)", theme))
+                                .child(crate::icon(SEND, 16., if send { theme.dark } else { theme.quiet }))
+                                .when(width >= px(280.), |button| button.child("send"))
+                                .when(send, |button| button.cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.say(cx)))))),
                 )
                 .child(
                     div()
