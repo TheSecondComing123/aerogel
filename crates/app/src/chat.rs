@@ -317,6 +317,9 @@ impl Stage {
                         .min_h_0()
                         .overflow_y_scroll()
                         .track_scroll(&chat.scroll)
+                        .when(chat.messages.is_empty(), |list| {
+                            list.child(div().px(px(12.)).pt(px(14.)).text_color(theme.quiet).child("what you write here goes to everyone in the call."))
+                        })
                         .children(messages),
                 )
                 .child(
