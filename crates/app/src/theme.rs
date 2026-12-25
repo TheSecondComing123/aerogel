@@ -160,7 +160,7 @@ impl Default for Theme {
             header: 36.,
             bar: 44.,
             bar_at: Edge::Bottom,
-            rest: 0.35,
+            rest: 0.6,
             gap: 1.,
         }
     }
