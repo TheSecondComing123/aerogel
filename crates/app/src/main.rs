@@ -1588,7 +1588,7 @@ impl Render for Stage {
             if self.advance(cx.reduce_motion()) {
                 window.request_animation_frame();
             }
-            let ended = self.grown(window, 0, |this| this.ended(&reason, window, cx).into_any_element());
+            let ended = self.grown(ended::fit(window.viewport_size(), 0).words, |this| this.ended(&reason, window, cx).into_any_element());
             return root.child(ended);
         }
         if matches!(self.state, call::State::Waiting | call::State::Knocking) {
@@ -1608,8 +1608,12 @@ impl Render for Stage {
             }
             return match (self.home, self.space) {
                 (true, Some(i)) => root.child(self.space_page(i, window, cx)),
-                (true, None) => root.child(self.grown(window, self.spaces.len(), |this| this.home(window, cx))),
-                (false, _) => root.child(self.door(window, cx)),
+                (true, None) => root.child(self.grown(ended::fit(window.viewport_size(), self.spaces.len()).words, |this| this.home(window, cx))),
+                (false, _) => {
+                    let seen = window.viewport_size();
+                    let by = layout::grown(size(seen.width, seen.height - px(self.theme.header)));
+                    root.child(self.grown(by, |this| this.door(window, cx).into_any_element()))
+                }
             };
         }
         let viewport = window.viewport_size();
@@ -2110,10 +2114,10 @@ impl Stage {
             .debug_selector(|| id.into())
             .flex()
             .items_center()
-            .gap(px(6.))
-            .px(px(10.))
-            .py(px(5.))
-            .rounded(px(5.))
+            .gap(theme.px(6.))
+            .px(theme.px(10.))
+            .py(theme.px(5.))
+            .rounded(theme.px(5.))
             .cursor_pointer()
             // The tint sets a device that is off apart from leave, which is coral too.
             .map(|button| match look {
@@ -2131,7 +2135,7 @@ impl Stage {
                 // In place of the icon, so nothing beside it moves.
                 ("chat", 1..) => chat::count(self.chat.unread, theme).w(px(theme.text + 5.)).px_0().into_any_element(),
                 ("invite", _) if !self.queue.is_empty() => chat::count(self.queue.len(), theme).w(px(theme.text + 5.)).px_0().into_any_element(),
-                _ => icon(svg, theme.text + 5., picture).into_any_element(),
+                _ => icon(svg, theme.text + 5. * theme.size, picture).into_any_element(),
             })
             .map(|button| match id {
                 // As wide as when they are open, so the bar holds still.
@@ -2200,9 +2204,9 @@ impl Stage {
         }
     }
 
-    /// What `draw` makes, as large as suits the window.
-    fn grown<T>(&mut self, window: &Window, spaces: usize, draw: impl FnOnce(&Self) -> T) -> T {
-        let grown = self.theme.grown(ended::fit(window.viewport_size(), spaces).words);
+    /// What `draw` makes, `by` times as large.
+    fn grown<T>(&mut self, by: f32, draw: impl FnOnce(&Self) -> T) -> T {
+        let grown = self.theme.grown(by);
         let usual = std::mem::replace(&mut self.theme, grown);
         let drawn = draw(self);
         self.theme = usual;

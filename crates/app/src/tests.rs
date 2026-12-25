@@ -1250,6 +1250,21 @@ fn home_grows_with_the_window(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_door_grows_with_the_window(cx: &mut TestAppContext) {
+    let (stage, cx) = door(cx);
+    let (mut wide, mut seen) = (px(0.), px(0.));
+    for (width, height) in [(720., 480.), (1144., 715.), (1470., 900.)] {
+        cx.simulate_resize(size(px(width), px(height)));
+        cx.run_until_parked();
+        let mirror = layout::mirror(size(px(width), px(height - stage.read_with(cx, |stage, _| stage.theme.header))));
+        let enter = cx.debug_bounds("enter").unwrap();
+        assert!(mirror.size.width > wide && enter.size.width >= seen, "{width}: {mirror:?} {enter:?}");
+        assert!(enter.left() > mirror.right() && enter.right() < px(width) && enter.bottom() < px(height), "{width}: {enter:?}");
+        (wide, seen) = (mirror.size.width, enter.size.width);
+    }
+}
+
+#[gpui::test]
 fn the_calendar_form_fits_in_the_smallest_window(cx: &mut TestAppContext) {
     let (stage, cx) = door(cx);
     cx.simulate_resize(size(px(720.), px(480.)));

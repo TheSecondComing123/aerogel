@@ -67,11 +67,11 @@ impl Stage {
             (_, true) => "people with the link wait until the host lets them in.",
             _ => "anyone with the link can join, from a browser too.",
         };
-        let link = self.link_box(cx).mt(px(10.));
+        let link = self.link_box(cx).mt(theme.px(10.));
         let renews = !self.in_call() && self.at_ours();
         let rows = div()
-            .mt(px(12.))
-            .pt(px(6.))
+            .mt(theme.px(12.))
+            .pt(theme.px(6.))
             .border_t_1()
             .border_color(line)
             .child({
@@ -107,14 +107,14 @@ impl Stage {
             .id("invitation")
             .max_h(room)
             .overflow_y_scroll()
-            .w(px(300.))
-            .px(px(14.))
-            .pt(px(12.))
-            .pb(px(8.))
-            .children((!self.queue.is_empty()).then(|| self.queue_box(cx).mb(px(12.)).pb(px(12.)).border_b_1().border_color(line)))
+            .w(theme.px(300.))
+            .px(theme.px(14.))
+            .pt(theme.px(12.))
+            .pb(theme.px(8.))
+            .children((!self.queue.is_empty()).then(|| self.queue_box(cx).mb(px(12.)).pb(theme.px(12.)).border_b_1().border_color(line)))
             .child(div().text_size(px(theme.text + 2.)).font_weight(FontWeight(600.)).child("invite people"))
-            .child(div().mt(px(2.)).text_color(theme.quiet).child(who))
-            .children(self.helps.then(|| div().mt(px(6.)).child("you're a co-host. you can also stop someone's sharing.")))
+            .child(div().mt(theme.px(2.)).text_color(theme.quiet).child(who))
+            .children(self.helps.then(|| div().mt(theme.px(6.)).child("you're a co-host. you can also stop someone's sharing.")))
             .child(link)
             .child(rows)
     }
@@ -240,13 +240,13 @@ impl Stage {
         div()
             .id(id)
             .debug_selector(|| id.into())
-            .mx(px(-8.))
-            .px(px(8.))
-            .py(px(6.))
+            .mx(theme.px(-8.))
+            .px(theme.px(8.))
+            .py(theme.px(6.))
             .flex()
             .items_center()
-            .gap(px(8.))
-            .rounded(px(4.))
+            .gap(theme.px(8.))
+            .rounded(theme.px(4.))
             .cursor_pointer()
             .hover(|row| row.bg(Rgba { a: 0.08, ..theme.ink })).active(|row| row.bg(Rgba { a: 0.16, ..theme.ink }))
             .text_color(color)

@@ -53,13 +53,20 @@ pub const TITLE: Pixels = px(54.);
 /// The room the drawing tools have under a shared screen.
 pub const TOOLS: Pixels = px(52.);
 
+/// How much larger than in a small window the words before a call are, in `stage`.
+pub fn grown(stage: Size<Pixels>) -> f32 {
+    (stage.width / px(1144.)).min(stage.height / px(671.)).clamp(1., 1.6)
+}
+
 /// Our own picture before a call, so that it and what is around it are centered in `stage`.
 pub fn mirror(stage: Size<Pixels>) -> Bounds<Pixels> {
-    let tallest = (stage.height - TITLE - CONTROLS).max(px(90.));
-    let beside = CHECK_GAP + CHECK;
-    let width = MIRROR.min(stage.width - beside - px(48.)).min(tallest * ASPECT);
+    let by = grown(stage);
+    let (title, controls, beside) = (TITLE * by, CONTROLS * by, (CHECK_GAP + CHECK) * by);
+    let tallest = (stage.height - title - controls).max(px(90.));
+    let most = MIRROR.max((stage.width * 0.8 - beside).min(stage.height * 0.5 * ASPECT));
+    let width = most.min(stage.width - beside - px(48.)).min(tallest * ASPECT);
     let height = width / ASPECT;
-    let top = TITLE + ((stage.height - TITLE - (height + CONTROLS).max(CHECK_TALL)) / 2.).max(px(0.));
+    let top = title + ((stage.height - title - (height + controls).max(CHECK_TALL * by)) / 2.).max(px(0.));
     Bounds::new(point((stage.width - width - beside) / 2., top), size(width, height))
 }
 
