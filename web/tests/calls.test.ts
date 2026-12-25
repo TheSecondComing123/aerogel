@@ -1,7 +1,8 @@
 /** What people do in a call, in the order they do it. Needs the two servers in ../README.md and Chrome. */
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -1396,17 +1397,21 @@ test('a Mac records once everyone said yes, and stops when one takes it back', {
 	const ben = await join(link(room), 'Ben');
 	const token = new AccessToken('devkey', 'secret', { identity: 'maya', name: 'Maya', attributes: { host: '1' } });
 	token.addGrant({ roomJoin: true, room });
-	const folder = await mkdtemp(path.join(tmpdir(), 'aerogel-'));
+	const file = path.join(await mkdtemp(path.join(tmpdir(), 'aerogel-')), 'recording.mp4');
 	const host = spawn(process.env.HOST!, {
 		env: {
 			...process.env,
 			AEROGEL_TOKEN: await token.toJwt(),
 			AEROGEL_KEY: KEY,
-			AEROGEL_RECORD: path.join(folder, 'recording.mp4'),
+			AEROGEL_RECORD: file,
 			AEROGEL_NO_AUDIO: '1',
 			AEROGEL_FAKE_MIC: '1',
 			AEROGEL_FAKE_CAMERA: '1'
 		}
+	});
+	const recorded = new Promise<string>((done) => {
+		let said = '';
+		host.stdout.on('data', (text) => /^recorded .+\n/m.test((said += text)) && done(said.match(/^recorded .+/m)![0]));
 	});
 	try {
 		const ask = ana.locator('.ask');
@@ -1423,6 +1428,8 @@ test('a Mac records once everyone said yes, and stops when one takes it back', {
 		await ben.waitForTimeout(400);
 		await shot(ben, 'rec-asked-phone');
 		assert.equal(await ben.evaluate(() => document.documentElement.scrollWidth), 375);
+		assert.ok(!existsSync(file), 'nothing is saved before the last yes');
+		const began = Date.now();
 		await click(ben, "yes, that's fine");
 		for (const page of [ana, ben]) await page.locator('.recorded', { hasText: /0:0\d\s*Maya is recording/ }).waitFor();
 		await shot(ben, 'rec-on-phone');
@@ -1435,14 +1442,26 @@ test('a Mac records once everyone said yes, and stops when one takes it back', {
 		const theo = await join(link(room), 'Theo');
 		await theo.locator('.ask', { hasText: 'Maya is recording this call' }).waitFor();
 		await ben.locator('.recorded', { hasText: 'recording is paused' }).waitFor();
+		const paused = Date.now();
 		await theo.waitForTimeout(400);
 		await shot(theo, 'rec-late');
+		const pause = Date.now() - paused;
 		await theo.context().close();
 		await ben.locator('.recorded', { hasText: 'Maya is recording' }).waitFor({ timeout: 20_000 });
 
 		await click(ana, 'take back my yes');
 		for (const page of [ana, ben]) await page.locator('.recorded').waitFor({ state: 'detached' });
 		assert.equal(await ana.locator('.ask').count(), 0);
+
+		// The movie plays from start to end, with a picture and sound, and without the pause.
+		const ms = Number((await recorded).match(/^recorded (\d+) ms None$/)?.[1]);
+		assert.ok(ms > 1000 && ms < Date.now() - began - pause, `${ms} ms`);
+		const { status, stderr } = spawnSync('ffmpeg', ['-nostdin', '-xerror', '-i', file, '-af', 'volumedetect', '-f', 'null', '-'], { encoding: 'utf8' });
+		assert.equal(status, 0, stderr);
+		assert.match(stderr, /Video: h264[^]*Audio: aac/);
+		const [, minutes, seconds] = stderr.match(/Duration: 00:(\d+):([\d.]+)/)!.map(Number);
+		assert.ok(Math.abs(minutes * 60_000 + seconds * 1000 - ms) < 500, `${seconds} s of ${ms} ms`);
+		assert.ok(Number(stderr.match(/max_volume: (\S+) dB/)![1]) > -45, 'it has sound');
 	} finally {
 		host.kill();
 	}
