@@ -926,6 +926,55 @@ test('the host stops a share and says who can', async () => {
 	await Promise.all([ana, ben].map((page) => page.context().close()));
 });
 
+test('a restored grant cannot revive a revoked pending screen picker', async () => {
+	const secret = randomBytes(16).toString('hex');
+	const room = createHash('sha256').update(secret).digest('hex').slice(0, 20);
+	const ana = await open(link(room));
+	await ana.evaluate((kept) => localStorage.setItem('hosted', JSON.stringify([kept])), [room, secret]);
+	await ana.reload();
+	await ana.fill('#name', 'Ana');
+	await ana.keyboard.press('Enter');
+	await ana.locator('.bar').waitFor();
+	const ben = await join(link(room), 'Ben');
+	try {
+		await ben.evaluate(() => {
+			const gate = new Promise<void>((resolve) => Reflect.set(window, 'releasePicker', resolve));
+			navigator.mediaDevices.getDisplayMedia = async () => {
+				document.body.dataset.picker = 'open';
+				await gate;
+				const canvas = Object.assign(document.createElement('canvas'), { width: 1600, height: 500 });
+				const stream = canvas.captureStream(5);
+				canvas.getContext('2d')!.fillRect(0, 0, 1600, 500);
+				Reflect.set(window, 'revokedDisplay', stream.getVideoTracks()[0]);
+				return stream;
+			};
+		});
+		await click(ben, 'share');
+		await click(ben, 'choose what to show');
+		await ben.locator('body[data-picker=open]').waitFor();
+
+		await click(ana, 'invite');
+		const panel = ana.locator('.menu:popover-open');
+		await panel.locator('summary').click();
+		await panel.getByLabel('only you', { exact: true }).click();
+		await ben.getByText('the host stopped your sharing.').waitFor();
+		const restored = ana.waitForResponse((response) => response.url().endsWith('/api/host') && response.request().postDataJSON()?.show && response.status() === 204);
+		await panel.getByLabel('you and Ben').click();
+		await restored;
+		await ben.evaluate(() => Reflect.get(window, 'releasePicker')());
+		await ben.waitForFunction(() => Reflect.get(window, 'revokedDisplay')?.readyState === 'ended');
+		await ben.locator('.bar button:enabled').and(ben.getByRole('button', { name: 'share', exact: true })).waitFor();
+		const guest = async () => (await rooms.listParticipants(room)).find(({ name }) => name === 'Ben');
+		assert.ok((await guest())?.permission?.canPublishSources.includes(TrackSource.SCREEN_SHARE), 'permission really was restored');
+		for (let tries = 0; tries < 30 && (await guest())?.tracks.some(({ source }) => source === TrackSource.SCREEN_SHARE); tries++) await new Promise(done => setTimeout(done, 100));
+		assert.ok(!(await guest())?.tracks.some(({ source }) => source === TrackSource.SCREEN_SHARE), 'revoked screen is not published');
+		await share(ben);
+		await ben.getByRole('button', { name: 'stop sharing', exact: true }).waitFor();
+	} finally {
+		await Promise.all([ana, ben].map((page) => page.context().close()));
+	}
+});
+
 test('people wait at the door until the host lets them in', async () => {
 	const secret = randomBytes(16).toString('hex');
 	const room = `w${createHash('sha256').update(secret).digest('hex').slice(0, 20)}`;

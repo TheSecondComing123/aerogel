@@ -198,6 +198,7 @@ export class Call {
 	/** We share our screen. */
 	sharing = $state(false);
 	shareChanging = $state(false);
+	#shareRevoked = false;
 	/** Others keep the last picture of it. */
 	sharePaused = $state(false);
 	/** Whether others hear what we show, if we send its sound at all. */
@@ -627,7 +628,35 @@ export class Call {
 			// Closing the picker without choosing lands here too.
 			console.error(e);
 		} finally {
-			if (this.#room === room) this.shareChanging = false;
+			await this.#finishShare(room);
+		}
+	}
+
+	/** A grant restored while the picker is open must not resurrect the revoked share. */
+	#revokeShare(room: Room) {
+		this.#shareRevoked = true;
+		if (this.shareChanging) return;
+		this.shareChanging = true;
+		void this.#finishShare(room);
+	}
+
+	async #finishShare(room: Room) {
+		try {
+			while (this.#room === room && this.#shareRevoked) {
+				this.#shareRevoked = false;
+				this.#goOn();
+				await room.localParticipant.setScreenShareEnabled(false);
+				const audio = room.localParticipant.getTrackPublication(kit.Track.Source.ScreenShareAudio)?.track;
+				if (audio) await room.localParticipant.unpublishTrack(audio);
+			}
+		} catch (e) {
+			console.error(e);
+		} finally {
+			if (this.#room === room) {
+				this.#shareRevoked = false;
+				this.shareChanging = false;
+				this.#look(room);
+			}
 		}
 	}
 
@@ -655,7 +684,7 @@ export class Call {
 			console.error(e);
 		} finally {
 			picture?.stop();
-			if (this.#room === room) this.shareChanging = false;
+			await this.#finishShare(room);
 		}
 	}
 
@@ -1069,8 +1098,9 @@ export class Call {
 			// The host stops a share by taking away what allows it. The two come in any order.
 			.on(kit.RoomEvent.ParticipantPermissionsChanged, (before, who) => {
 				const could = (sources: number[] = []) => sources.includes(SCREEN_SHARE);
-				if (who !== room.localParticipant || !could(before?.canPublishSources) || could(who.permissions?.canPublishSources)) return;
+				if (!current() || who !== room.localParticipant || !could(before?.canPublishSources) || could(who.permissions?.canPublishSources)) return;
 				if (this.sharing || this.shareChanging || Date.now() - this.#unshared < 1000) this.failed = 'the host stopped your sharing.';
+				if (this.sharing || this.shareChanging) this.#revokeShare(room);
 			})
 			.on(kit.RoomEvent.RoomMetadataChanged, () => { if (current()) this.#rules(room); })
 			.on(kit.RoomEvent.ParticipantAttributesChanged, (_, who) => {
@@ -1202,7 +1232,9 @@ export class Call {
 		this.shut = door.locked;
 		this.waits = waits(this.id, door);
 		this.show = door.show ?? 'anyone';
-		this.mayShare = shows(door, room.localParticipant.identity, this.leads);
+		const allowed = shows(door, room.localParticipant.identity, this.leads);
+		if (!allowed && this.mayShare && (this.sharing || this.shareChanging)) this.#revokeShare(room);
+		this.mayShare = allowed;
 		if (!this.leads || (door.knocks === this.#knocks && this.waits)) return;
 		this.#knocks = door.knocks;
 		if (this.waits) this.#queue();
@@ -1405,7 +1437,7 @@ export class Call {
 		this.lift();
 		this.screen = undefined;
 		this.#screenSid = undefined;
-		this.shareChanging = false;
+		this.shareChanging = this.#shareRevoked = false;
 		this.#goOn();
 		this.strokes = [];
 		this.keep = false;
