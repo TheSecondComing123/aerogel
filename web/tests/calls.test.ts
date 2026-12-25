@@ -51,7 +51,7 @@ async function join(url: string, name: string, height?: number) {
 const click = (page: Page, name: string) => page.locator('button', { hasText: name }).click();
 const word = (page: Page) => page.locator('.mic > button:first-child').innerText();
 const says = (page: Page, text: string) => page.locator('.mic > button:first-child', { hasText: new RegExp(`^\\s*${text}\\s*$`) }).waitFor();
-const draft = (page: Page) => page.inputValue('aside input');
+const draft = (page: Page) => page.inputValue('aside textarea');
 
 /** Shares a wide picture, not the real screen. */
 async function share(page: Page, sound = false) {
@@ -130,11 +130,38 @@ test('clicking a button leaves the message alone', async () => {
 	await type(page, ' ok');
 	assert.equal(await draft(page), 'see you at noon ok');
 	await page.keyboard.press('Enter');
+	await page.locator('aside textarea').evaluate((field) => (field as HTMLTextAreaElement).blur());
 	await page.keyboard.down('Space');
 	await says(page, 'talking');
 	await page.keyboard.up('Space');
 	await says(page, 'unmute');
 	await page.context().close();
+});
+
+test('chat formatting, multiline input and explicit safe links', async () => {
+	const url = link();
+	const [ana, ben] = await Promise.all([join(url, 'Ana'), join(url, 'Ben')]);
+	try {
+		await Promise.all([click(ana, 'chat'), click(ben, 'chat')]);
+		const field = ana.locator('aside textarea');
+		await field.fill('bold');
+		await field.evaluate((element) => (element as HTMLTextAreaElement).select());
+		await ana.keyboard.press('Control+b');
+		assert.equal(await field.inputValue(), '**bold**');
+		await field.evaluate((element) => { const text = element as HTMLTextAreaElement; text.setSelectionRange(text.value.length, text.value.length); });
+		await ana.keyboard.press('Shift+Enter');
+		await ana.keyboard.type('- item');
+		await ana.keyboard.press('Shift+Enter');
+		await ana.keyboard.type('[site](https://example.com) [unsafe](javascript:evil)');
+		await ana.keyboard.press('Enter');
+		await ben.locator('aside .text strong', { hasText: 'bold' }).waitFor();
+		await ben.locator('aside .text li', { hasText: 'item' }).waitFor();
+		assert.equal(await ben.locator('aside .text a', { hasText: 'site' }).getAttribute('href'), 'https://example.com/');
+		assert.equal(await ben.locator('aside .text a', { hasText: 'unsafe' }).count(), 0);
+		await ben.locator('aside .text', { hasText: '[unsafe](javascript:evil)' }).waitFor();
+	} finally {
+		await Promise.all([ana, ben].map((page) => page.context().close()));
+	}
 });
 
 test('a picture stays up while others mute', async () => {
@@ -216,7 +243,7 @@ test('with a different link, what arrives stays unreadable', async () => {
 	await ben.waitForFunction(() => document.querySelector<HTMLVideoElement>('.tile.screen video')?.videoWidth);
 	const before = await got(eve);
 	for (const page of [ana, ben, eve]) await click(page, 'chat');
-	await ana.fill('aside input', 'only for ben');
+	await ana.fill('aside textarea', 'only for ben');
 	await ana.keyboard.press('Enter');
 	await ben.getByText('only for ben', { exact: true }).waitFor();
 	await eve.waitForTimeout(3000);

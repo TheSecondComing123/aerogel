@@ -145,6 +145,7 @@
 
 	/** Whether space means something where it was pressed: in a message, or on a button reached by keyboard. */
 	function wanted({ target }: KeyboardEvent) {
+		if (target instanceof HTMLTextAreaElement) return true;
 		if (target instanceof HTMLInputElement) return !!target.value;
 		return target instanceof HTMLElement && target.matches('button, a');
 	}
@@ -327,7 +328,7 @@
 				</div>
 			{/if}
 		</div>
-		{#if chatting}<Chat bind:draft messages={call.messages} ready={call.stage.back} say={(text) => call.say(text)} />{/if}
+		{#if chatting}<Chat bind:draft messages={call.messages} ready={call.stage.back} say={(text) => call.say(text)} close={() => (chatting = false)} />{/if}
 		</div>
 		<Record {call} ask />
 		<div class="bar">
