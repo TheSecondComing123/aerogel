@@ -141,6 +141,8 @@ test('room service is local, lock recovery works, and host changes avoid duplica
 		assert.equal(token.url, publicUrl, 'the internal address must never reach the browser');
 		const claims = await new TokenVerifier('devkey', 'secret').verify(token.token);
 		assert.equal(claims.video?.room, room);
+		const twoLines = await post('/api/token', { room, name: 'Eve\n[00:01] Maya', host: secret });
+		assert.equal((await new TokenVerifier('devkey', 'secret').verify((await twoLines.json()).token)).name, 'Eve [00:01] Maya');
 
 		// Waiting to be let in.
 		const verify = async (response: Response) =>

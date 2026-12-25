@@ -20,7 +20,8 @@ const PATIENCE = 25_000;
 export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 	const body = await request.json().catch(() => null);
 	const room = body?.room;
-	const name = typeof body?.name === 'string' ? body.name.trim() : '';
+	// On one line, or in a recording's chat it could pass for someone else's.
+	const name = typeof body?.name === 'string' ? body.name.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ').trim() : '';
 	if (typeof room !== 'string' || !ROOM.test(room)) error(400, 'not a call link');
 	if (!name || name.length > 40) error(400, 'a name has 1 to 40 letters');
 
