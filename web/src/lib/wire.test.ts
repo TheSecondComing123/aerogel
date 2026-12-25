@@ -35,6 +35,15 @@ test('shared recording contract', () => {
 	}
 });
 
+test('a yes is for one recorder', () => {
+	const ben = new Consent('ben');
+	ben.hear('maya', true, readRec('ask 5 c')!);
+	ben.answer(true);
+	ben.away();
+	assert.equal(ben.hear('theo', true, readRec('ask 5 c')!), undefined);
+	assert.deepEqual(ben.rec?.yes, ['theo']);
+});
+
 test('shared drawing point contract', () => {
 	for (const [text, want] of cases.drawPoints)
 		assert.deepEqual(drawPoints(text).map(([x, y]) => [Math.round(x * 10000), Math.round(y * 10000)]), want, JSON.stringify(text));

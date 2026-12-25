@@ -80,7 +80,7 @@ pub struct Consent {
     us: String,
     pub rec: Option<Rec>,
     /// What we said, to say it again without being asked again.
-    said: Option<(u64, bool)>,
+    said: Option<(String, u64, Keep, bool)>,
 }
 
 impl Consent {
@@ -141,7 +141,7 @@ impl Consent {
     /// Says yes or no, also after having said the other.
     pub fn answer(&mut self, yes: bool) -> Option<Word> {
         let rec = self.rec.as_mut().filter(|rec| rec.by != self.us)?;
-        self.said = Some((rec.n, yes));
+        self.said = Some((rec.by.clone(), rec.n, rec.keep, yes));
         if !yes {
             rec.yes.retain(|id| *id != self.us);
         } else if !rec.yes.contains(&self.us) {
@@ -156,13 +156,13 @@ impl Consent {
             Word::Ask { n, keep } => {
                 match &self.rec {
                     // One at a time, unless the same Mac starts over.
-                    Some(rec) if rec.by != from || n < rec.n => return None,
+                    Some(rec) if rec.by != from || n < rec.n || (rec.n == n && rec.keep != keep) => return None,
                     Some(rec) if rec.n == n => {}
                     _ if !host || from == self.us => return None,
                     _ => self.rec = Some(Rec { by: from.into(), n, keep, at: At::Asking, ms: 0, yes: vec![from.into()], turn: 0 }),
                 }
-                let (_, yes) = self.said.filter(|said| said.0 == n)?;
-                return self.answer(yes);
+                let (_, _, _, yes) = self.said.as_ref().filter(|(by, at, extras, _)| by == from && *at == n && *extras == keep)?;
+                return self.answer(*yes);
             }
             Word::Answer { n, yes, id } => {
                 let ours = self.ours().is_some();
@@ -181,6 +181,7 @@ impl Consent {
                 (rec.at, rec.ms, rec.turn) = (if on { At::On } else { At::Paused }, ms, turn);
             }
             Word::Off { n } => {
+                self.said.take_if(|(by, at, _, _)| *at == n && by == from);
                 self.rec.take_if(|rec| rec.n == n && rec.by == from);
             }
         }
@@ -246,6 +247,17 @@ mod tests {
                 assert_eq!(sees.as_deref(), said(3), "{step}");
             }
         }
+    }
+
+    #[test]
+    fn a_yes_is_for_one_recorder() {
+        let mut ben = Consent::new("ben".into());
+        let ask = Word::Ask { n: 5, keep: Keep::default() };
+        ben.hear("maya", true, ask.clone());
+        ben.answer(true).unwrap();
+        ben.away();
+        assert_eq!(ben.hear("theo", true, ask), None);
+        assert_eq!(ben.rec.unwrap().yes, ["theo"]);
     }
 
     #[test]

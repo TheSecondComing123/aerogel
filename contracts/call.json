@@ -166,6 +166,17 @@
       ["ben","yes","yes 5 ben","Asking 0 maya,ben"],
       ["left","maya",null,null],
       ["maya","ask 5 c","yes 5 ben","Asking 0 maya,ben"]
+    ],
+    [
+      ["maya","ask 5 c",null,"Asking 0 maya"],
+      ["ben","yes","yes 5 ben","Asking 0 maya,ben"],
+      ["away","",null,null],
+      ["maya","ask 5 cw",null,"Asking 0 maya"],
+      ["maya","ask 5 c",null,"Asking 0 maya"],
+      ["ben","yes","yes 5 ben","Asking 0 maya,ben"],
+      ["away","",null,null],
+      ["maya","off 5",null,null],
+      ["maya","ask 5 cw",null,"Asking 0 maya"]
     ]
   ]
 }

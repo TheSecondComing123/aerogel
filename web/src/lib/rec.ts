@@ -46,7 +46,7 @@ export type Rec = {
 export class Consent {
 	rec?: Rec;
 	/** What we said, to say it again without being asked again. */
-	#said?: { n: number; yes: boolean };
+	#said?: { by: string; n: number; keep: string; yes: boolean };
 	#us: string;
 
 	constructor(us: string) {
@@ -56,8 +56,8 @@ export class Consent {
 	/** Says yes or no, also after having said the other. */
 	answer(yes: boolean): Word | undefined {
 		if (!this.rec) return;
-		const { n } = this.rec;
-		this.#said = { n, yes };
+		const { by, n, keep } = this.rec;
+		this.#said = { by, n, keep, yes };
 		this.#count(this.#us, yes);
 		return { say: yes ? 'yes' : 'no', n, id: this.#us };
 	}
@@ -72,18 +72,23 @@ export class Consent {
 		const rec = this.rec;
 		if (word.say === 'ask') {
 			// One at a time, unless the same Mac starts over.
-			if (rec && (rec.by !== from || word.n < rec.n)) return;
+			if (rec && (rec.by !== from || word.n < rec.n || (rec.n === word.n && rec.keep !== word.keep))) return;
 			if (rec?.n !== word.n) {
 				if (!host || from === this.#us) return;
 				this.rec = { by: from, n: word.n, keep: word.keep, at: 'asking', ms: 0, yes: [from], turn: 0 };
 			}
-			return this.#said?.n === word.n ? this.answer(this.#said.yes) : undefined;
+			const said = this.#said;
+			return said?.by === from && said.n === word.n && said.keep === word.keep ? this.answer(said.yes) : undefined;
+		}
+		if (word.say === 'off') {
+			if (this.#said?.by === from && this.#said.n === word.n) this.#said = undefined;
+			if (rec?.by === from && rec.n === word.n) this.rec = undefined;
+			return;
 		}
 		if (rec?.n !== word.n) return;
 		if (word.say === 'yes' || word.say === 'no') {
 			if (word.id === from && rec.by !== from) this.#count(from, word.say === 'yes');
 		} else if (rec.by !== from) return;
-		else if (word.say === 'off') this.rec = undefined;
 		else if (word.turn > rec.turn) this.rec = { ...rec, at: word.say, ms: word.ms, turn: word.turn };
 	}
 
