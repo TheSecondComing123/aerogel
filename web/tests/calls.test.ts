@@ -876,11 +876,13 @@ test('the host stops a share and says who can', async () => {
 	if (process.env.SHOTS) await ana.screenshot({ path: `${process.env.SHOTS}/show.png` });
 	await panel.locator('button', { hasText: "stop Ben's sharing" }).click();
 	await ben.getByText('the host stopped your sharing.').waitFor();
-	await button.and(ben.getByText('share', { exact: true })).waitFor();
+	// The share label changes when the local publication disappears, before SDK cleanup settles.
+	await button.and(ben.getByRole('button', { name: 'share', exact: true })).and(ben.locator('.bar button:enabled')).waitFor();
 	assert.ok(await button.isEnabled(), 'he can start again');
 	await panel.locator('button', { hasText: "stop Ben's sharing" }).waitFor({ state: 'detached' });
 
 	await share(ben);
+	await panel.locator('button', { hasText: "stop Ben's sharing" }).waitFor();
 	const changes: { show: string; status?: number }[] = [];
 	const requested = new Map<import('playwright-core').Request, { show: string; status?: number }>();
 	ana.on('request', (request) => {
@@ -923,6 +925,7 @@ test('the host stops a share and says who can', async () => {
 	}
 	await panel.locator('summary', { hasText: 'only you and Ben can share' }).waitFor();
 	await share(ben);
+	await ben.getByRole('button', { name: 'stop sharing', exact: true }).waitFor();
 	await Promise.all([ana, ben].map((page) => page.context().close()));
 });
 
