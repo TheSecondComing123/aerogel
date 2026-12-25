@@ -58,7 +58,7 @@ What is marked *next* is built and in this repository, but not in the download y
 </p>
 
 <p align="center">
-  <img src=".github/readme/phone-door.png" width="250" alt="Joining from a phone: your picture, a sound check, your name and a join button">
+  <img src=".github/readme/phone-door.png" width="250" alt="Joining from a phone: the three people already in the call stand on your picture as blocks, above a sound check, your name and a join button">
   <img src=".github/readme/phone-share.png" width="250" alt="The same call on a phone, with the shared map on top and everyone in a row below">
 </p>
 
