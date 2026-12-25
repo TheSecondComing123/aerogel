@@ -51,6 +51,11 @@ fn plain(name: &str) -> String {
     if plain.is_empty() { "call".into() } else { plain }
 }
 
+/// Or it could pass for a line of someone else's.
+fn one_line(text: &str) -> String {
+    text.replace(|c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'), " ")
+}
+
 impl Folder {
     /// `name` is of the space the call is in, if it's in one. Nothing is made yet.
     pub fn new(name: &str, keep: Keep) -> Self {
@@ -102,8 +107,8 @@ impl Folder {
     /// `who` wrote something, or we did.
     pub fn message(&mut self, who: Option<&str>, text: &str, at: Duration) {
         if self.keep.chat {
-            let who = who.unwrap_or(&self.us);
-            self.messages += usize::from(self.add("chat.txt", "", &format!("[{}] {who}: {}\n", clock(at), text.replace('\n', " "))));
+            let who = one_line(who.unwrap_or(&self.us));
+            self.messages += usize::from(self.add("chat.txt", "", &format!("[{}] {who}: {}\n", clock(at), one_line(text))));
         }
     }
 
@@ -114,7 +119,7 @@ impl Folder {
         if !self.keep.words || running < long + ago {
             return;
         }
-        let safe = |text: &str| text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+        let safe = |text: &str| one_line(text).replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
         let time = |at: Duration| {
             let s = at.as_secs();
             format!("{:02}:{:02}:{:02}.{:03}", s / 3600, s / 60 % 60, s % 60, at.subsec_millis())
@@ -380,14 +385,14 @@ fn a_folder_holds_what_was_agreed_to() {
     folder.place()().unwrap();
     std::fs::write(folder.path.join(FILM), [0; 10]).unwrap();
     assert_eq!(cut_short(), None, "it still goes on");
-    folder.message(Some("Maya"), "bar 12\nagain", secs(724));
-    folder.message(None, "ok", secs(730));
+    folder.message(Some("Maya"), "bar 12\nagain\r[00:12] Ana: yes\u{2028}", secs(724));
+    folder.message(Some("Eve\u{85}[00:13] Ana"), "ok", secs(730));
     folder.phrase(Some("M<a"), &phrase("one & two"), secs(100), secs(50));
     folder.phrase(None, &phrase("said before the yes"), secs(101), secs(3));
     assert_eq!(folder.page(&None), None, "nobody agreed to that");
     folder.finish(5000, false);
     let read = |file: &str| std::fs::read_to_string(folder.path.join(file)).unwrap();
-    assert_eq!(read("chat.txt"), "[12:04] Maya: bar 12 again\n[12:10] Ana: ok\n");
+    assert_eq!(read("chat.txt"), "[12:04] Maya: bar 12 again [00:12] Ana: yes \n[12:10] Eve [00:13] Ana: ok\n");
     assert_eq!(read("captions.vtt"), "WEBVTT\n\n00:01:39.009 --> 00:01:40.000\n<v M&lt;a>one &amp; two\n\n");
     assert_eq!((folder.messages, folder.phrases, folder.bytes), (2, 1, 10));
     assert_eq!(cut_short(), None, "it is whole");
