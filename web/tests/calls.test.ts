@@ -881,11 +881,46 @@ test('the host stops a share and says who can', async () => {
 	await panel.locator('button', { hasText: "stop Ben's sharing" }).waitFor({ state: 'detached' });
 
 	await share(ben);
+	const changes: { show: string; status?: number }[] = [];
+	const requested = new Map<import('playwright-core').Request, { show: string; status?: number }>();
+	ana.on('request', (request) => {
+		if (!request.url().endsWith('/api/host') || request.method() !== 'POST') return;
+		const { show } = request.postDataJSON();
+		if (typeof show !== 'string') return;
+		const change = { show };
+		requested.set(request, change);
+		changes.push(change);
+	});
+	ana.on('response', (response) => {
+		const change = requested.get(response.request());
+		if (change) change.status = response.status();
+	});
 	await panel.getByLabel('only you', { exact: true }).click();
 	await ben.locator('.bar button:disabled', { hasText: 'share' }).waitFor();
 	await panel.locator('button', { hasText: "stop Ben's sharing" }).waitFor({ state: 'detached' });
 	await panel.getByLabel('you and Ben').click();
-	await ben.locator('.bar button:enabled', { hasText: 'share' }).waitFor();
+	try {
+		await ben.locator('.bar button:enabled', { hasText: 'share' }).waitFor();
+	} catch (failure) {
+		// Keep the original assertion. Distinguish a request not sent, stale policy, a
+		// missing SFU grant, and an incorrectly disabled local control on the next failure.
+		const diagnostic = await Promise.allSettled([
+			rooms.listRooms([room]).then(([r]) => {
+				const metadata = JSON.parse(r?.metadata || '{}');
+				return { show: metadata.show };
+			}),
+			rooms.listParticipants(room).then((people) => people.map(({ name, identity, permission, tracks }) => ({
+				name, identity, sources: permission?.canPublishSources, tracks: tracks.map(({ source }) => source)
+			}))),
+			panel.locator('summary').allTextContents(),
+			ben.locator('.bar button').evaluateAll((buttons) => buttons.map((button) => ({
+				text: (button as HTMLButtonElement).innerText, disabled: (button as HTMLButtonElement).disabled, title: (button as HTMLButtonElement).title
+			}))),
+			ben.locator('.note').allTextContents()
+		]);
+		console.error('reshare diagnostic', JSON.stringify({ changes, diagnostic }));
+		throw failure;
+	}
 	await panel.locator('summary', { hasText: 'only you and Ben can share' }).waitFor();
 	await share(ben);
 	await Promise.all([ana, ben].map((page) => page.context().close()));
