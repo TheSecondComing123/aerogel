@@ -9,6 +9,7 @@ use objc2_core_foundation::{CFArray, CFDictionary, CFRetained, CFString, CGRect}
 use objc2_core_graphics::{
     CGRectMakeWithDictionaryRepresentation, CGWindowListCopyWindowInfo, CGWindowListOption, kCGWindowBounds, kCGWindowIsOnscreen,
 };
+use objc2_foundation::NSError;
 
 #[derive(Clone, Copy)]
 enum Picked {
@@ -28,6 +29,8 @@ define_class!(
         #[unsafe(method(contentSharingPicker:didUpdateWithFilter:forStream:))]
         fn picked(&self, _picker: &AnyObject, filter: &AnyObject, _stream: *mut AnyObject) {
             crate::share_sound::picked(filter.retain());
+            // SAFETY: that is what the picker hands over.
+            crate::share::answer(Some(crate::share::Filter(unsafe { Retained::cast_unchecked(filter.retain()) })));
             // SAFETY: the selectors and types are those of SCContentFilter, SCWindow and SCDisplay.
             let picked = unsafe {
                 let mut windows = None;
@@ -53,14 +56,19 @@ define_class!(
         }
 
         #[unsafe(method(contentSharingPicker:didCancelForStream:))]
-        fn cancelled(&self, _picker: &AnyObject, _stream: *mut AnyObject) {}
+        fn cancelled(&self, _picker: &AnyObject, _stream: *mut AnyObject) {
+            crate::share::answer(None);
+        }
 
         #[unsafe(method(contentSharingPickerStartDidFailWithError:))]
-        fn failed(&self, _error: &AnyObject) {}
+        fn failed(&self, error: &NSError) {
+            eprintln!("share: {}", error.localizedDescription());
+            crate::share::answer(None);
+        }
     }
 );
 
-/// Listens to what is picked, next to WebRTC, which doesn't tell.
+/// Listens to what is picked, for everyone here who wants to know.
 pub fn watch() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {

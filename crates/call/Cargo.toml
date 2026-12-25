@@ -18,10 +18,11 @@ objc2-avf-audio = { version = "=0.3.2", default-features = false, features = ["A
 objc2-core-audio = { version = "=0.3.2", default-features = false, features = ["AudioHardware"] }
 objc2-core-audio-types = { version = "=0.3.2", default-features = false, features = ["CoreAudioBaseTypes"] }
 objc2-core-foundation = { version = "=0.3.2", default-features = false, features = ["CFArray", "CFCGTypes", "CFDictionary", "CFNumber", "CFString", "objc2"] }
-objc2-core-graphics = { version = "=0.3.2", default-features = false, features = ["CGGeometry", "CGWindow"] }
+objc2-core-graphics = { version = "=0.3.2", default-features = false, features = ["CGColorSpace", "CGDisplayStream", "CGGeometry", "CGWindow"] }
 objc2-core-media = "=0.3.2"
 objc2-core-video = { version = "=0.3.2", default-features = false, features = ["CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVPixelBufferPool", "CVReturn"] }
 objc2-foundation = "=0.3.2"
+objc2-screen-capture-kit = { version = "=0.3.2", default-features = false, features = ["SCContentSharingPicker", "SCStream", "block2", "dispatch2", "objc2-core-foundation", "objc2-core-media"] }
 # The version livekit brings, with its TLS.
 reqwest = { version = "0.12", default-features = false, features = ["json"] }
 serde = { version = "1", features = ["derive"] }

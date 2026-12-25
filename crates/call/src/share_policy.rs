@@ -1,10 +1,14 @@
 //! Pure bookkeeping for the desktop capture loop; also testable without macOS.
-use std::time::Duration;
 
-/// Spend the rest of this frame's interval waiting, rather than adding capture time
-/// to every interval. A slow frame doesn't earn a burst of catch-up captures.
-pub fn until_next_frame(period: Duration, spent: Duration) -> Duration {
-    period.saturating_sub(spent)
+/// Enough to read a big screen by, and what the encoder still does easily.
+const LONGEST: f64 = 2560.;
+
+/// The sides of what is sent for something this big: no longer than `LONGEST`, and even, as the
+/// encoder wants.
+pub fn fit(width: f64, height: f64) -> (usize, usize) {
+    let scale = (LONGEST / width.max(height)).min(1.);
+    let to = |side: f64| ((side * scale) as usize & !1).max(2);
+    (to(width), to(height))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -84,54 +88,9 @@ impl Sources {
     }
 }
 
-/// The raw layout is part of the cache key: equally sized byte slices can be
-/// different images if the dimensions or padding have changed.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Layout {
-    pub width: u32,
-    pub height: u32,
-    stride: u32,
-}
-
-impl Layout {
-    pub fn new(width: u32, height: u32, stride: u32, len: usize) -> Option<Self> {
-        let row = width.checked_mul(4)?;
-        let bytes = (stride as usize).checked_mul(height as usize)?;
-        if width < 2 || height < 2 || width > i32::MAX as u32 || height > i32::MAX as u32
-            || stride < row || stride > i32::MAX as u32 || bytes > len
-        {
-            return None;
-        }
-        Some(Self { width, height, stride })
-    }
-
-    pub fn input(self) -> (u32, u32) {
-        (self.width & !1, self.height & !1)
-    }
-
-    pub fn output(self, longest: u32) -> (u32, u32) {
-        let (width, height) = self.input();
-        let largest = width.max(height);
-        if largest <= longest {
-            return (width, height);
-        }
-        // Even dimensions, including extremely narrow windows.
-        let scale = |side: u32| ((u64::from(side) * u64::from(longest) / u64::from(largest)) as u32 & !1).max(2);
-        (scale(width), scale(height))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn capture_cost_is_inside_the_frame_budget() {
-        let period = Duration::from_millis(66);
-        for (spent, expected) in [(0, 66), (12, 54), (65, 1), (66, 0), (90, 0)] {
-            assert_eq!(until_next_frame(period, Duration::from_millis(spent)), Duration::from_millis(expected));
-        }
-    }
 
     #[test]
     fn cancellation_does_not_change_the_source_and_late_frames_are_ignored() {
@@ -180,22 +139,14 @@ mod tests {
 
     #[test]
     fn scaling_uses_even_nonzero_dimensions() {
-        let layout = |width, height| Layout::new(width, height, width * 4, width as usize * height as usize * 4).unwrap();
-        assert_eq!(layout(2880, 1800).output(2560), (2560, 1600));
-        assert_eq!(layout(1800, 2880).output(2560), (1600, 2560));
-        assert_eq!(layout(101, 99).output(2560), (100, 98));
-        assert_eq!(layout(3, 5000).output(2560), (2, 2560));
-        assert_eq!(layout(5000, 3).output(2560), (2560, 2));
-    }
-
-    #[test]
-    fn layout_checks_size_stride_and_dimension_changes() {
-        assert_eq!(Layout::new(0, 24, 96, 2304), None);
-        assert_eq!(Layout::new(2, 2, 7, 16), None);
-        assert_eq!(Layout::new(2, 2, 8, 15), None);
-        assert_eq!(Layout::new(u32::MAX, 2, 8, 16), None);
-        let a = Layout::new(4, 8, 16, 128).unwrap();
-        let b = Layout::new(8, 4, 32, 128).unwrap();
-        assert_ne!(a, b);
+        for (from, to) in [
+            ((2880., 1800.), (2560, 1600)),
+            ((1800., 2880.), (1600, 2560)),
+            ((101., 99.), (100, 98)),
+            ((3., 5000.), (2, 2560)),
+            ((0., 0.), (2, 2)),
+        ] {
+            assert_eq!(fit(from.0, from.1), to);
+        }
     }
 }

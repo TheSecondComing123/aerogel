@@ -1,26 +1,43 @@
 //! Our screen, or one window, as macOS lets us pick it. It is sent once the first picture is
-//! there, so nothing is if the picker is closed again.
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{RecvTimeoutError, Sender, TryRecvError, channel};
+//! there, so nothing is if the picker is closed again. A picture stays in the buffer macOS made
+//! it in, at the size it is sent in, all the way to the encoder.
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use livekit::webrtc::desktop_capturer::{
-    CaptureError, DesktopCaptureSourceType, DesktopCapturer, DesktopCapturerOptions,
-};
-use livekit::webrtc::native::yuv_helper::argb_to_i420;
-use livekit::webrtc::video_frame::{I420Buffer, VideoFrame, VideoRotation};
+use block2::RcBlock;
+use dispatch2::{DispatchQueue, DispatchRetained};
+use livekit::webrtc::video_frame::{VideoFrame, VideoRotation, native::NativeBuffer};
 use livekit::webrtc::video_source::VideoResolution;
 use livekit::webrtc::video_source::native::NativeVideoSource;
+use objc2::rc::Retained;
+use objc2::runtime::ProtocolObject;
+use objc2::{AllocAnyThread, DefinedClass, define_class, msg_send};
+use objc2_core_foundation::{CFArray, CFDictionary, CFNumber, CFRetained, CGRect};
+use objc2_core_graphics::{
+    CGRectMakeWithDictionaryRepresentation, kCGColorSpaceSRGB, kCGDisplayStreamYCbCrMatrix_ITU_R_601_4,
+};
+use objc2_core_media::{CMSampleBuffer, CMTime};
+use objc2_core_video::{
+    CVPixelBufferGetHeight, CVPixelBufferGetWidth, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+};
+use objc2_foundation::{NSError, NSObject, NSObjectProtocol};
+use objc2_screen_capture_kit::{
+    SCContentFilter, SCContentSharingPicker, SCFrameStatus, SCStream, SCStreamConfiguration, SCStreamDelegate,
+    SCStreamFrameInfo, SCStreamFrameInfoContentRect, SCStreamFrameInfoContentScale, SCStreamFrameInfoScaleFactor,
+    SCStreamFrameInfoStatus, SCStreamOutput, SCStreamOutputType,
+};
 use tokio::sync::{mpsc, oneshot};
 
-use crate::share_policy::{Admission, Layout, SourceStatus, Sources, until_next_frame};
+use crate::camera::Picture;
+use crate::share_policy::{Admission, SourceStatus, Sources, fit};
 
-/// Sharp text matters more than smooth motion.
-pub const FPS: f64 = 15.;
+/// Scrolling and films should look like they do on our own screen.
+pub const FPS: f64 = 60.;
 
-/// Enough to read a big screen by, and what the encoder still does easily.
-const LONGEST: u32 = 2560;
+/// How often a still screen is sent again while it becomes sharp.
+const AGAIN: Duration = Duration::from_millis(66);
 
 /// Runs until dropped.
 pub struct Share {
@@ -50,48 +67,31 @@ impl Drop for Share {
 pub fn start() -> Share {
     crate::place::watch();
     let (tx, source) = mpsc::unbounded_channel();
-    let (stop, stopped) = channel();
+    let (stop, stopping) = channel();
     let (other, others) = channel();
-    let runtime = tokio::runtime::Handle::current();
-    let stop_flag = Arc::new(AtomicBool::new(false));
-    let stop_capture = stop_flag.clone();
+    let stopped = Arc::new(AtomicBool::new(false));
     let paused = Arc::new(AtomicBool::new(false));
-    let pausing = paused.clone();
-    // Own thread: the capturer can't move between threads, and each picture takes a while.
+    let screen = Arc::new(Mutex::new(Screen::new(tx, stopped.clone(), paused.clone())));
+    // Own thread: a stream can't move between threads.
     std::thread::spawn(move || {
-        // The source starts a task.
-        let _guard = runtime.enter();
-        let screen = Arc::new(Mutex::new(Screen::new(tx, stop_capture.clone(), pausing)));
-        if stop_capture.load(Ordering::Acquire) || stopped.try_recv() != Err(TryRecvError::Empty) {
-            screen.lock().unwrap().close();
-            return;
-        }
-        let Some(mut now) = Picked::ask(&screen, 0) else {
-            screen.lock().unwrap().close();
-            return eprintln!("share: can't capture the screen");
-        };
+        let status = |id| screen.lock().unwrap().sources.status(id);
+        let mut now = Picked::ask(&screen, 0);
         // Asked for, but maybe not picked yet.
         let mut next: Option<Picked> = None;
         let mut id = 0;
-        let period = Duration::from_secs_f64(1. / FPS);
-        while !stop_capture.load(Ordering::Acquire) && stopped.try_recv() == Err(TryRecvError::Empty) {
-            let started = Instant::now();
+        while stopping.recv_timeout(AGAIN) == Err(RecvTimeoutError::Timeout) {
             now.look();
-            if screen.lock().unwrap().sources.status(now.id) == SourceStatus::Ended {
+            if status(now.id) == SourceStatus::Ended {
                 break;
             }
             if others.try_iter().count() > 0 && next.is_none() {
                 id += 1;
                 screen.lock().unwrap().sources.ask(id);
-                next = Picked::ask(&screen, id);
-                if next.is_none() {
-                    screen.lock().unwrap().sources.cancel(id);
-                }
+                next = Some(Picked::ask(&screen, id));
             }
             if let Some(pending) = next.as_mut() {
                 pending.look();
-                let status = screen.lock().unwrap().sources.status(pending.id);
-                match status {
+                match status(pending.id) {
                     SourceStatus::Current => {
                         now = next.take().unwrap();
                         screen.lock().unwrap().announce();
@@ -102,14 +102,12 @@ pub fn start() -> Share {
                     SourceStatus::Ended => break,
                 }
             }
-            if stopped.recv_timeout(until_next_frame(period, started.elapsed())) != Err(RecvTimeoutError::Timeout) {
-                break;
-            }
+            screen.lock().unwrap().again();
         }
         screen.lock().unwrap().close();
         eprintln!("share: over");
     });
-    Share { source, published: None, sound: None, other, stop, paused, stopped: stop_flag }
+    Share { source, published: None, sound: None, other, stop, paused, stopped }
 }
 
 /// A screen or window, from when we ask which.
@@ -119,18 +117,17 @@ struct Picked {
 }
 
 impl Picked {
-    fn ask(screen: &Arc<Mutex<Screen>>, id: u64) -> Option<Self> {
+    fn ask(screen: &Arc<Mutex<Screen>>, id: u64) -> Self {
         let screen = screen.clone();
-        let capture = capture(move |picture| {
+        let capture = capture(Arc::new(move |picture| {
             let mut screen = screen.lock().unwrap();
             match picture {
-                Ok(picture) => screen.show(id, picture),
-                Err(CaptureError::Temporary) => {}
-                // Revoke this generation immediately; a late callback cannot send it.
-                Err(CaptureError::Permanent) => screen.sources.end(id),
+                Some(picture) => screen.show(id, picture),
+                // At once: a late callback can't send it then.
+                None => screen.sources.end(id),
             }
-        })?;
-        Some(Self { id, capture })
+        }));
+        Self { id, capture }
     }
 
     fn look(&mut self) {
@@ -138,57 +135,257 @@ impl Picked {
     }
 }
 
-/// Four bytes a pixel: blue, green, red and one unused.
-struct Picture<'a> {
-    width: u32,
-    height: u32,
-    stride: u32,
-    data: &'a [u8],
-}
+/// Gets each new picture, from any thread, and None when there won't be any more.
+type Show = Arc<dyn Fn(Option<Picture>) + Send + Sync>;
 
+/// Called now and then to hear what the picker says, and dropped to stop.
 type Capture = Box<dyn FnMut()>;
 
-/// Each call of what it returns asks for one picture.
-fn capture(mut show: impl FnMut(Result<Picture, CaptureError>) + Send + 'static) -> Option<Capture> {
+/// Opens the picker. Pictures come by themselves, and only when what they show changed.
+fn capture(show: Show) -> Capture {
     #[cfg(feature = "fake-camera")]
     if std::env::var_os("AEROGEL_FAKE_SHARE").is_some() {
-        return Some(fake(show));
+        fake(Arc::downgrade(&show));
+        // The page moves for as long as someone holds this.
+        return Box::new(move || _ = &show);
     }
-    let mut options = DesktopCapturerOptions::new(DesktopCaptureSourceType::Generic);
-    options.set_include_cursor(true);
-    let mut capturer = DesktopCapturer::new(options)?;
-    capturer.start_capture(None, move |frame| {
-        show(frame.as_ref().map_err(|e| match e {
-            CaptureError::Temporary => CaptureError::Temporary,
-            CaptureError::Permanent => CaptureError::Permanent,
-        }).map(|frame| Picture {
-            width: frame.width() as u32,
-            height: frame.height() as u32,
-            stride: frame.stride(),
-            data: frame.data(),
-        }))
-    });
-    Some(Box::new(move || capturer.capture_frame()))
+    let (tx, answers) = channel();
+    ASKED.lock().unwrap().push(tx);
+    let asking = Asking::new();
+    let mut stream: Option<Stream> = None;
+    Box::new(move || {
+        let _ = &asking;
+        for answer in answers.try_iter() {
+            match (answer, &stream) {
+                (Some(filter), None) => stream = Stream::start(&filter.0, show.clone()),
+                // Picked again from the menu bar.
+                (Some(filter), Some(stream)) => stream.change(&filter.0),
+                (None, None) => show(None),
+                // Closed again: what we had stays.
+                (None, Some(_)) => {}
+            }
+        }
+    })
+}
+
+/// What the picker says: what was picked, or None if it was closed.
+pub type Answer = Option<Filter>;
+
+pub struct Filter(pub Retained<SCContentFilter>);
+
+// SAFETY: nobody changes a filter once the picker made it.
+unsafe impl Send for Filter {}
+
+/// The picker doesn't say who it means, so it is who asked last and still listens.
+static ASKED: Mutex<Vec<Sender<Answer>>> = Mutex::new(Vec::new());
+
+pub fn answer(answer: Answer) {
+    let mut asked = ASKED.lock().unwrap();
+    let mut answer = Some(answer);
+    while let Some(last) = asked.last() {
+        match last.send(answer.take().unwrap()) {
+            Ok(()) => return,
+            Err(gone) => answer = Some(gone.0),
+        }
+        asked.pop();
+    }
+}
+
+/// How many are asking or showing. The picker is ours while any is.
+static ASKING: AtomicUsize = AtomicUsize::new(0);
+
+struct Asking;
+
+impl Asking {
+    fn new() -> Self {
+        ASKING.fetch_add(1, Ordering::Relaxed);
+        // SAFETY: plain calls, and `place` listens to what comes of them.
+        unsafe {
+            let picker = SCContentSharingPicker::sharedPicker();
+            picker.setActive(true);
+            picker.present();
+        }
+        Self
+    }
+}
+
+impl Drop for Asking {
+    fn drop(&mut self) {
+        if ASKING.fetch_sub(1, Ordering::Relaxed) == 1 {
+            // SAFETY: a plain setter.
+            unsafe { SCContentSharingPicker::sharedPicker().setActive(false) };
+        }
+    }
+}
+
+fn settings((width, height): (usize, usize)) -> Retained<SCStreamConfiguration> {
+    // SAFETY: plain setters.
+    unsafe {
+        let settings = SCStreamConfiguration::new();
+        settings.setWidth(width);
+        settings.setHeight(height);
+        // What the encoder takes as it is, in the colors it was given before.
+        settings.setPixelFormat(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange);
+        settings.setColorMatrix(kCGDisplayStreamYCbCrMatrix_ITU_R_601_4);
+        settings.setColorSpaceName(kCGColorSpaceSRGB);
+        settings.setMinimumFrameInterval(CMTime::new(1, FPS as i32));
+        settings.setShowsCursor(true);
+        // The encoder holds some while it works, and `Screen` the last one.
+        settings.setQueueDepth(6);
+        settings
+    }
+}
+
+/// How big what the filter shows is, as sent.
+fn size(filter: &SCContentFilter) -> (usize, usize) {
+    // SAFETY: plain getters.
+    let (area, scale) = unsafe { (filter.contentRect(), filter.pointPixelScale() as f64) };
+    fit(area.size.width * scale, area.size.height * scale)
+}
+
+struct Told {
+    show: Show,
+    /// The size we last asked for.
+    size: Mutex<(usize, usize)>,
+}
+
+define_class!(
+    // SAFETY: NSObject asks nothing of its subclasses.
+    #[unsafe(super(NSObject))]
+    #[name = "AerogelShareOutput"]
+    #[ivars = Told]
+    struct Output;
+
+    unsafe impl NSObjectProtocol for Output {}
+
+    unsafe impl SCStreamOutput for Output {
+        #[unsafe(method(stream:didOutputSampleBuffer:ofType:))]
+        fn output(&self, stream: &SCStream, sample: &CMSampleBuffer, _: SCStreamOutputType) {
+            // SAFETY: the list holds one dictionary, of numbers and of a rectangle as a dictionary.
+            unsafe {
+                let Some(list) = sample.sample_attachments_array(false) else { return };
+                let list: CFRetained<CFArray<CFDictionary>> = CFRetained::cast_unchecked(list);
+                let Some(info) = list.get(0) else { return };
+                let key = |key: &SCStreamFrameInfo| info.value((key as *const SCStreamFrameInfo).cast());
+                let number = |of: &SCStreamFrameInfo| key(of).cast::<CFNumber>().as_ref();
+                // Anything else is a screen that didn't change, or no picture at all.
+                let status = number(SCStreamFrameInfoStatus).and_then(CFNumber::as_i64).map(|s| SCFrameStatus(s as isize));
+                if ![Some(SCFrameStatus::Complete), Some(SCFrameStatus::Started)].contains(&status) {
+                    return;
+                }
+                // A window that was resized is scaled or padded to the size we asked for, until we ask again.
+                let mut area = CGRect::default();
+                let read = CGRectMakeWithDictionaryRepresentation(
+                    key(SCStreamFrameInfoContentRect).cast::<CFDictionary>().as_ref(),
+                    &mut area,
+                );
+                let pixels = number(SCStreamFrameInfoScaleFactor).and_then(CFNumber::as_f64);
+                let scaled = number(SCStreamFrameInfoContentScale).and_then(CFNumber::as_f64);
+                if let (true, Some(pixels), Some(scaled)) = (read, pixels, scaled.filter(|s| *s > 0.)) {
+                    let wants = fit(area.size.width * pixels / scaled, area.size.height * pixels / scaled);
+                    let mut size = self.ivars().size.lock().unwrap();
+                    // Rounding may differ by a pixel.
+                    let differs = wants.0.abs_diff(size.0) > 2 || wants.1.abs_diff(size.1) > 2;
+                    if differs && area.size.width > 0. && area.size.height > 0. {
+                        *size = wants;
+                        stream.updateConfiguration_completionHandler(&settings(wants), None);
+                    }
+                }
+                let Some(image) = sample.image_buffer() else { return };
+                (self.ivars().show)(Some(Picture(image)));
+            }
+        }
+    }
+
+    unsafe impl SCStreamDelegate for Output {
+        #[unsafe(method(stream:didStopWithError:))]
+        fn stopped(&self, _: &SCStream, error: &NSError) {
+            eprintln!("share: {}", error.localizedDescription());
+            (self.ivars().show)(None);
+        }
+    }
+);
+
+/// Stops when dropped.
+struct Stream {
+    stream: Retained<SCStream>,
+    output: Retained<Output>,
+    _queue: DispatchRetained<DispatchQueue>,
+}
+
+impl Stream {
+    /// None if it can't start, which `show` is told too.
+    fn start(filter: &SCContentFilter, show: Show) -> Option<Self> {
+        let size = size(filter);
+        let told = Told { show: show.clone(), size: Mutex::new(size) };
+        // SAFETY: the output has the methods of both protocols, and lives as long as the stream.
+        unsafe {
+            let output: Retained<Output> = msg_send![super(Output::alloc().set_ivars(told)), init];
+            let stream = SCStream::initWithFilter_configuration_delegate(
+                SCStream::alloc(),
+                filter,
+                &settings(size),
+                Some(ProtocolObject::from_ref(&*output)),
+            );
+            let to = ProtocolObject::from_ref(&*output);
+            // One after another, or an older picture could come last.
+            let queue = DispatchQueue::new("dev.aerogel.share", None);
+            if let Err(e) = stream.addStreamOutput_type_sampleHandlerQueue_error(to, SCStreamOutputType::Screen, Some(&queue)) {
+                eprintln!("share: {}", e.localizedDescription());
+                show(None);
+                return None;
+            }
+            // Where permission is missing, this is where we hear of it.
+            let started = RcBlock::new(move |error: *mut NSError| {
+                if let Some(error) = error.as_ref() {
+                    eprintln!("share: {}", error.localizedDescription());
+                    show(None);
+                }
+            });
+            stream.startCaptureWithCompletionHandler(Some(&started));
+            Some(Self { stream, output, _queue: queue })
+        }
+    }
+
+    fn change(&self, filter: &SCContentFilter) {
+        let size = size(filter);
+        *self.output.ivars().size.lock().unwrap() = size;
+        // SAFETY: both are made for this.
+        unsafe {
+            self.stream.updateContentFilter_completionHandler(filter, None);
+            self.stream.updateConfiguration_completionHandler(&settings(size), None);
+        }
+    }
+}
+
+impl Drop for Stream {
+    fn drop(&mut self) {
+        // SAFETY: stopping twice is only an error to the handler we don't pass.
+        unsafe { self.stream.stopCaptureWithCompletionHandler(None) };
+    }
 }
 
 struct Screen {
     tx: Option<mpsc::UnboundedSender<NativeVideoSource>>,
     source: Option<NativeVideoSource>,
-    last: Vec<u8>,
-    layout: Option<Layout>,
-    prepared: Option<VideoFrame<I420Buffer>>,
+    /// What others see.
+    last: Option<Picture>,
+    /// What they will once we go on.
+    held: Option<Picture>,
     changed: Instant,
     sent: Option<Instant>,
     sources: Sources,
     stopped: Arc<AtomicBool>,
     paused: Arc<AtomicBool>,
+    /// The source starts a task, and macOS calls us from its own threads.
+    runtime: tokio::runtime::Handle,
 }
 
 impl Screen {
     fn new(tx: mpsc::UnboundedSender<NativeVideoSource>, stopped: Arc<AtomicBool>, paused: Arc<AtomicBool>) -> Self {
         Self {
-            tx: Some(tx), source: None, last: Vec::new(), layout: None, prepared: None,
-            changed: Instant::now(), sent: None, sources: Sources::new(), stopped, paused,
+            tx: Some(tx), source: None, last: None, held: None, changed: Instant::now(), sent: None,
+            sources: Sources::new(), stopped, paused, runtime: tokio::runtime::Handle::current(),
         }
     }
 
@@ -203,67 +400,57 @@ impl Screen {
         self.sources.close();
         self.tx.take();
         self.source.take();
-        self.prepared.take();
-        self.last = Vec::new();
+        self.last.take();
+        self.held.take();
     }
 
     fn show(&mut self, id: u64, picture: Picture) {
+        if self.stopped.load(Ordering::Acquire) || self.sources.frame(id) == Admission::Stale {
+            return;
+        }
+        // Nothing new goes out, not even something else that was picked.
+        if self.last.is_some() && self.paused.load(Ordering::Acquire) {
+            self.held = Some(picture);
+            return;
+        }
+        self.held = None;
+        self.changed = Instant::now();
+        self.last = Some(picture);
+        self.send();
+    }
+
+    /// A still screen is sent again for a second to become sharp, then only now and then, for
+    /// whoever joins later.
+    fn again(&mut self) {
         if self.stopped.load(Ordering::Acquire) {
             return;
         }
-        let Some(layout) = Layout::new(picture.width, picture.height, picture.stride, picture.data.len()) else {
-            return;
-        };
-        let switched = match self.sources.frame(id) {
-            Admission::Current => false,
-            Admission::Switched => true,
-            Admission::Stale => return,
-        };
-        let now = Instant::now();
-        // Nothing new goes out, not even something else that was picked. What did goes on being
-        // sent, for whoever joins.
-        let paused = self.prepared.is_some() && self.paused.load(Ordering::Acquire);
-        if !paused && (switched || self.layout != Some(layout) || picture.data != self.last) {
-            self.last.clear();
-            self.last.extend_from_slice(picture.data);
-            self.layout = Some(layout);
-            self.changed = now;
-            self.prepared = None;
+        // It may not change again after we go on.
+        if !self.paused.load(Ordering::Acquire) && let Some(held) = self.held.take() {
+            self.changed = Instant::now();
+            self.last = Some(held);
+            return self.send();
         }
-        // A still screen gets a second to become sharp, then only a picture now and then, for
-        // whoever joins later.
         let second = Duration::from_secs(1);
-        let still = now - self.changed > second;
-        if still && self.sent.is_some_and(|at| now - at < second) {
-            return;
+        let wait = if self.changed.elapsed() > second { second } else { AGAIN };
+        if self.sent.is_none_or(|at| at.elapsed() >= wait) {
+            self.send();
         }
-        let (width, height) = layout.input();
-        let (out_width, out_height) = layout.output(LONGEST);
-        // Re-submit unchanged frames from the same immutable buffer. Never write to
-        // a buffer once WebRTC could still be encoding it.
-        let frame = self.prepared.get_or_insert_with(|| {
-            let mut buffer = I420Buffer::new(width, height);
-            let (stride_y, stride_u, stride_v) = buffer.strides();
-            let (y, u, v) = buffer.data_mut();
-            argb_to_i420(
-                picture.data, picture.stride, y, stride_y, u, stride_u, v, stride_v, width as i32, height as i32,
-            );
-            if (width, height) != (out_width, out_height) {
-                buffer = buffer.scale(out_width as i32, out_height as i32);
-            }
-            VideoFrame::new(VideoRotation::VideoRotation0, buffer)
-        });
-        if self.stopped.load(Ordering::Acquire) {
-            return;
-        }
-        // Advertise the actual frame dimensions after scaling, rather than the raw display size.
+    }
+
+    fn send(&mut self) {
+        let Some(picture) = &self.last else { return };
         let new = self.source.is_none();
-        let source = self.source.get_or_insert_with(|| NativeVideoSource::new(
-            VideoResolution { width: out_width, height: out_height }, true,
-        ));
-        // WebRTC drops some. A still picture that was goes again at once, not a second later.
-        if source.capture_frame(frame) {
-            self.sent = Some(now);
+        let source = self.source.get_or_insert_with(|| {
+            let _guard = self.runtime.enter();
+            let (width, height) = (CVPixelBufferGetWidth(&picture.0) as u32, CVPixelBufferGetHeight(&picture.0) as u32);
+            NativeVideoSource::new(VideoResolution { width, height }, true)
+        });
+        // SAFETY: the wrapper adopts one reference, so it gets one of ours.
+        let buffer = unsafe { NativeBuffer::from_cv_pixel_buffer(CFRetained::into_raw(picture.0.clone()).as_ptr().cast()) };
+        // WebRTC drops some. A still picture that was goes again soon, not a second later.
+        if source.capture_frame(&VideoFrame::new(VideoRotation::VideoRotation0, buffer)) {
+            self.sent = Some(Instant::now());
         }
         if new {
             self.announce();
@@ -272,90 +459,167 @@ impl Screen {
 }
 
 /// A white page with rows of small marks, like text, a red, a green and a blue square, and a
-/// black one that comes and goes.
+/// black one that comes and goes. In the same kind of buffer as a real screen's, at the size one
+/// is sent in, and only when it changed.
 #[cfg(feature = "fake-camera")]
-fn fake(mut show: impl FnMut(Result<Picture, CaptureError>) + Send + 'static) -> Capture {
-    const WIDTH: usize = 2880;
-    const HEIGHT: usize = 1800;
-    let mut data = vec![255; WIDTH * HEIGHT * 4];
-    let fill = move |data: &mut Vec<u8>, x: usize, y: usize, w: usize, h: usize, color: [u8; 3]| {
-        for row in y..y + h {
-            for pixel in x..x + w {
-                data[(row * WIDTH + pixel) * 4..][..3].copy_from_slice(&color);
+fn fake(show: std::sync::Weak<dyn Fn(Option<Picture>) + Send + Sync>) {
+    use std::ptr::NonNull;
+
+    use objc2_core_foundation::CFType;
+    use objc2_core_video::{
+        CVPixelBufferCreate, CVPixelBufferGetBaseAddressOfPlane, CVPixelBufferGetBytesPerRowOfPlane,
+        CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags, CVPixelBufferUnlockBaseAddress,
+        kCVPixelBufferIOSurfacePropertiesKey, kCVReturnSuccess,
+    };
+
+    const WIDTH: usize = 2560;
+    const HEIGHT: usize = 1600;
+    const WHITE: u8 = 235;
+    const BLACK: u8 = 16;
+    /// Brightness, then two bytes of color for every four pixels.
+    struct Page {
+        light: Vec<u8>,
+        color: Vec<u8>,
+    }
+    impl Page {
+        /// Even places and sides only.
+        fn fill(&mut self, x: usize, y: usize, w: usize, h: usize, [light, blue, red]: [u8; 3]) {
+            for row in y..y + h {
+                self.light[row * WIDTH + x..][..w].fill(light);
+            }
+            for row in y / 2..(y + h) / 2 {
+                for pair in self.color[row * WIDTH + x..][..w].chunks_exact_mut(2) {
+                    pair.copy_from_slice(&[blue, red]);
+                }
             }
         }
-    };
-    for (i, color) in [[0, 0, 255], [0, 255, 0], [255, 0, 0]].into_iter().enumerate() {
-        fill(&mut data, 200 + i * 300, 200, 240, 240, color);
+
+        /// As it is `line` rows further down, with black and white squares along the top for the
+        /// bits of `stamp`, from the lowest up.
+        fn picture(&self, line: usize, stamp: Option<u128>) -> Picture {
+            // SAFETY: both planes are as wide as the page, and the buffer is ours until it is returned.
+            unsafe {
+                // Backed by an IOSurface, like a real screen's.
+                let attributes = CFDictionary::from_slices(
+                    &[kCVPixelBufferIOSurfacePropertiesKey],
+                    &[&*CFDictionary::<CFType, CFType>::empty()],
+                );
+                let mut buffer = std::ptr::null_mut();
+                let made = CVPixelBufferCreate(
+                    None,
+                    WIDTH,
+                    HEIGHT,
+                    kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+                    Some(attributes.as_opaque()),
+                    NonNull::from(&mut buffer),
+                );
+                assert_eq!(made, kCVReturnSuccess);
+                let buffer = CFRetained::from_raw(NonNull::new(buffer).unwrap());
+                CVPixelBufferLockBaseAddress(&buffer, CVPixelBufferLockFlags::empty());
+                for (plane, (from, rows)) in [(&self.light, HEIGHT), (&self.color, HEIGHT / 2)].into_iter().enumerate() {
+                    let start = CVPixelBufferGetBaseAddressOfPlane(&buffer, plane).cast::<u8>();
+                    let stride = CVPixelBufferGetBytesPerRowOfPlane(&buffer, plane);
+                    let first = line / (plane + 1);
+                    for row in 0..rows {
+                        let to = std::slice::from_raw_parts_mut(start.add(row * stride), WIDTH);
+                        to.copy_from_slice(&from[(first + row) % rows * WIDTH..][..WIDTH]);
+                        for bit in 0..if row < 64 / (plane + 1) { stamp.map_or(0, |_| 26) } else { 0 } {
+                            let white = stamp.unwrap() >> bit & 1 == 1;
+                            to[bit * 64..][..64].fill(if plane == 1 { 128 } else if white { WHITE } else { BLACK });
+                        }
+                    }
+                }
+                CVPixelBufferUnlockBaseAddress(&buffer, CVPixelBufferLockFlags::empty());
+                Picture(buffer)
+            }
+        }
     }
-    for (row, y) in (600..1600).step_by(40).enumerate() {
-        for x in (200..2600 - row * 37 % 900).step_by(14) {
-            fill(&mut data, x, y, 2 + (x * 7 + row) % 8, 20, [40, 40, 40]);
+
+    let mut page = Page { light: vec![WHITE; WIDTH * HEIGHT], color: vec![128; WIDTH * HEIGHT / 2] };
+    for (i, color) in [[81, 90, 240], [145, 54, 34], [41, 240, 110]].into_iter().enumerate() {
+        page.fill(176 + i * 268, 176, 212, 212, color);
+    }
+    for (row, y) in (534..1422).step_by(36).enumerate() {
+        for x in (178..2310 - row * 33 % 800).step_by(12) {
+            let w = 2 + (x * 7 + row) % 8;
+            for line in y..y + 18 {
+                page.light[line * WIDTH + x..][..w].fill(49);
+            }
         }
     }
     let size = objc2_core_foundation::CGSize { width: 720., height: 450. };
-    crate::place::pretend(objc2_core_foundation::CGRect { origin: Default::default(), size });
-    let mut n = 0;
-    // "scroll" moves the page, and says when each picture was made in black and white squares along
-    // its top: a white one, the milliseconds from the lowest of 24 bits up, and a black one.
-    if std::env::var_os("AEROGEL_FAKE_SHARE").is_some_and(|how| how == "scroll") {
-        let page = data.clone();
+    crate::place::pretend(CGRect { origin: Default::default(), size });
+    // "scroll" moves the page, and says when each picture was made along its top: a white square,
+    // the milliseconds from the lowest of 24 bits up, and a black one.
+    let scroll = std::env::var_os("AEROGEL_FAKE_SHARE").is_some_and(|how| how == "scroll");
+    std::thread::spawn(move || {
         let started = Instant::now();
-        return Box::new(move || {
-            let line = started.elapsed().as_millis() as usize / 2 % HEIGHT * WIDTH * 4;
-            let (top, rest) = page.split_at(line);
-            data[..rest.len()].copy_from_slice(rest);
-            data[rest.len()..].copy_from_slice(top);
-            let now = std::time::SystemTime::UNIX_EPOCH.elapsed().unwrap().as_millis();
-            let bits = 1 | (now & 0xff_ffff) << 1;
-            for bit in 0..26 {
-                fill(&mut data, bit * 72, 0, 72, 72, [if bits >> bit & 1 == 1 { 255 } else { 0 }; 3]);
+        let mut due = started;
+        let mut black = None;
+        while let Some(show) = show.upgrade() {
+            if scroll {
+                let line = started.elapsed().as_millis() as usize * 4 / 9 % HEIGHT & !1;
+                let now = std::time::SystemTime::UNIX_EPOCH.elapsed().unwrap().as_millis();
+                show(Some(page.picture(line, Some(1 | (now & 0xff_ffff) << 1))));
+            } else {
+                let is = started.elapsed().as_secs() % 6 == 0;
+                if black.replace(is) != Some(is) {
+                    page.fill(2134, 176, 212, 212, [if is { BLACK } else { WHITE }, 128, 128]);
+                    show(Some(page.picture(0, None)));
+                }
             }
-            show(Ok(Picture { width: WIDTH as u32, height: HEIGHT as u32, stride: WIDTH as u32 * 4, data: &data }));
-        });
-    }
-    Box::new(move || {
-        fill(&mut data, 2400, 200, 240, 240, if n / 15 % 6 == 0 { [0; 3] } else { [255; 3] });
-        n += 1;
-        show(Ok(Picture { width: WIDTH as u32, height: HEIGHT as u32, stride: WIDTH as u32 * 4, data: &data }));
-    })
+            drop(show);
+            // By the clock, or the time each takes would come off the rate.
+            due = (due + Duration::from_secs_f64(1. / FPS)).max(Instant::now());
+            std::thread::sleep(due - Instant::now());
+        }
+    });
 }
 
 #[cfg(test)]
 mod capture_tests {
+    use std::ptr::NonNull;
+
+    use objc2_core_video::CVPixelBufferCreate;
+
     use super::*;
-    use livekit::webrtc::video_frame::VideoBuffer;
+
+    fn picture(width: usize, height: usize) -> Picture {
+        let mut buffer = std::ptr::null_mut();
+        // SAFETY: the buffer is ours to keep.
+        unsafe {
+            CVPixelBufferCreate(None, width, height, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, None, NonNull::from(&mut buffer));
+            Picture(CFRetained::from_raw(NonNull::new(buffer).unwrap()))
+        }
+    }
+
+    fn same(shown: &Option<Picture>, picture: &Picture) -> bool {
+        shown.as_ref().is_some_and(|shown| CFRetained::as_ptr(&shown.0) == CFRetained::as_ptr(&picture.0))
+    }
 
     #[tokio::test]
-    async fn cached_frames_respect_layout_and_the_selected_source() {
+    async fn only_what_was_picked_last_is_shown() {
         let (tx, mut rx) = mpsc::unbounded_channel();
         let mut screen = Screen::new(tx, Arc::default(), Arc::default());
-        let data = [0xff; 128];
-        let first = || Picture { width: 4, height: 8, stride: 16, data: &data };
-        screen.show(0, first());
-        assert!(rx.try_recv().is_ok(), "the first valid source is published");
-        let previous = screen.prepared.as_ref().unwrap().buffer.data().0.as_ptr();
-        screen.show(0, first());
-        assert_eq!(screen.prepared.as_ref().unwrap().buffer.data().0.as_ptr(), previous);
+        let [first, second, late] = [(4, 8), (8, 4), (4, 8)].map(|(w, h)| picture(w, h));
+        // As macOS does, from a thread of its own.
+        std::thread::scope(|s| s.spawn(|| screen.show(0, first.clone())).join().unwrap());
+        assert!(rx.try_recv().is_ok(), "the first is published");
 
         screen.sources.ask(1);
-        screen.show(1, Picture { data: &[], ..first() });
-        assert_eq!(screen.sources.status(1), SourceStatus::Pending);
         screen.sources.cancel(1);
-        screen.show(1, Picture { width: 8, height: 4, stride: 32, data: &data });
-        assert_eq!(screen.prepared.as_ref().unwrap().buffer.width(), 4);
+        screen.show(1, second.clone());
+        assert!(same(&screen.last, &first), "the picker was closed again");
 
-        // The bytes alone match, but a new layout/source must be converted.
         screen.sources.ask(2);
-        screen.show(2, Picture { width: 8, height: 4, stride: 32, data: &data });
-        let frame = &screen.prepared.as_ref().unwrap().buffer;
-        assert_eq!((frame.width(), frame.height()), (8, 4));
-        screen.show(0, first()); // Old callback after switching.
-        assert_eq!(screen.prepared.as_ref().unwrap().buffer.width(), 8);
+        screen.show(2, second.clone());
+        screen.show(0, late.clone());
+        assert!(same(&screen.last, &second));
 
         screen.close();
-        screen.show(2, first());
-        assert!(screen.prepared.is_none());
+        screen.show(2, late);
+        screen.again();
+        assert!(screen.last.is_none());
         assert!(matches!(rx.try_recv(), Err(mpsc::error::TryRecvError::Disconnected)));
     }
 
@@ -363,17 +627,39 @@ mod capture_tests {
     async fn nothing_new_is_sent_while_paused() {
         let (tx, _rx) = mpsc::unbounded_channel();
         let mut screen = Screen::new(tx, Arc::default(), Arc::default());
-        let show = |screen: &mut Screen, id, shade| {
-            screen.show(id, Picture { width: 4, height: 8, stride: 16, data: &[shade; 128] });
-            screen.prepared.as_ref().unwrap().buffer.data().0[0]
-        };
-        let before = show(&mut screen, 0, 0);
+        let [before, secret, other] = [(); 3].map(|_| picture(4, 8));
+        screen.show(0, before.clone());
         screen.paused.store(true, Ordering::Release);
-        assert_eq!(show(&mut screen, 0, 0xff), before);
+        screen.show(0, secret);
+        screen.again();
+        assert!(same(&screen.last, &before));
         screen.sources.ask(1);
-        assert_eq!(show(&mut screen, 1, 0xff), before, "nor what was picked instead");
+        screen.show(1, other.clone());
+        screen.again();
+        assert!(same(&screen.last, &before), "nor what was picked instead");
         screen.paused.store(false, Ordering::Release);
-        assert_ne!(show(&mut screen, 1, 0xff), before);
+        screen.again();
+        assert!(same(&screen.last, &other), "though it didn't change since");
+        assert!(screen.held.is_none());
+    }
+
+    #[test]
+    fn the_picker_answers_who_asked_last_and_still_listens() {
+        let ((first, hears), (second, gone)) = (channel(), channel());
+        ASKED.lock().unwrap().extend([first, second]);
+        drop(gone);
+        answer(None);
+        assert!(hears.try_recv().unwrap().is_none());
+    }
+
+    #[test]
+    fn macos_takes_our_settings() {
+        // SAFETY: plain getters.
+        unsafe {
+            let settings = settings((2560, 1600));
+            assert_eq!((settings.width(), settings.height()), (2560, 1600));
+            assert_eq!(settings.pixelFormat(), kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange);
+        }
     }
 
     #[test]

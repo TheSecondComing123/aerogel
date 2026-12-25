@@ -1,5 +1,5 @@
-//! What the window or screen we share sounds like, without the call itself. WebRTC only takes its
-//! picture, so this listens next to it, to what the same picker gave us.
+//! What the window or screen we share sounds like, without the call itself. It is taken next to its
+//! picture, from what the same picker gave us.
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
