@@ -613,7 +613,7 @@ impl Stage {
                 })
                 .child(bubble)
                 .when(message.lost, |line| line.child(div().text_color(theme.leave).child("didn't send")))
-        });
+        }).collect::<Vec<_>>();
         let empty = chat.field.read(cx).text().is_empty();
         let send = self.state == call::State::Connected && (!chat.field.read(cx).text().trim().is_empty() || self.file_enabled() && chat.staged.is_some());
         Some(
