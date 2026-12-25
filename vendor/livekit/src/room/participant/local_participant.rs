@@ -106,6 +106,13 @@ pub(crate) fn prepare_publish(
 
             encodings = video_send_encodings
                 .unwrap_or_else(|| compute_video_encodings(req.width, req.height, options));
+            if options.source == TrackSource::Screenshare && encodings.len() > 1 {
+                // A line that dips would switch the full layer off, and the server takes seconds
+                // to notice. A rougher screen beats none.
+                for encoding in &mut encodings {
+                    encoding.min_bitrate = Some(30_000);
+                }
+            }
             req.layers = video_layers_from_encodings(req.width, req.height, &encodings);
 
             // Populate simulcast_codecs so the server knows this track has
