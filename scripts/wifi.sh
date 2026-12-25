@@ -10,18 +10,18 @@ host=$ip:8443
 # The call server has to tell people where to send their video.
 livekit() {
   docker rm -f aerogel-livekit > /dev/null 2>&1 || true
-  docker run -d --name aerogel-livekit -p 7880:7880 -p 7881:7881 -p 7882:7882/udp \
+  docker run -d --name aerogel-livekit -p "$2:7880:7880" -p "$2:7881:7881" -p "$2:7882:7882/udp" \
     -e LIVEKIT_CONFIG="$(sed "s/node_ip: .*/node_ip: $1/" dev/livekit.yaml)" livekit/livekit-server \
     --dev --bind 0.0.0.0 > /dev/null
 }
 stop() {
   docker rm -f aerogel-wifi > /dev/null 2>&1 || true
-  livekit 127.0.0.1
+  livekit 127.0.0.1 127.0.0.1
 }
 
 (cd web && pnpm build > /dev/null)
 trap stop EXIT
-livekit "$ip"
+livekit "$ip" 0.0.0.0
 
 # Browsers only give a camera to https. Nobody signs an address like this one, so Caddy does.
 docker rm -f aerogel-wifi > /dev/null 2>&1 || true

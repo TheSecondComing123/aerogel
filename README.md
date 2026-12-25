@@ -52,7 +52,7 @@ To run your own server, see [deploy](deploy/README.md).
 ## Development
 
 ```bash
-docker run --rm -p 7880:7880 -p 7881:7881 -p 7882:7882/udp -v "$PWD/dev/livekit.yaml:/livekit.yaml" livekit/livekit-server --dev --config /livekit.yaml --bind 0.0.0.0
+docker run --rm -p 127.0.0.1:7880:7880 -p 127.0.0.1:7881:7881 -p 127.0.0.1:7882:7882/udp -v "$PWD/dev/livekit.yaml:/livekit.yaml" livekit/livekit-server --dev --config /livekit.yaml --bind 0.0.0.0
 ```
 
 `web` is the page guests join from. It also lets the app into calls, so it has to be running:
