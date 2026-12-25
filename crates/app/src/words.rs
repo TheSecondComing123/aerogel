@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use call::Phrase;
 use futures_channel::mpsc::UnboundedSender;
 use futures_util::StreamExt;
-use gpui::{Anchor, Context, Div, FontWeight, IntoElement, Pixels, Rgba, Window, anchored, deferred, div, prelude::*, px};
+use gpui::{Anchor, Context, Bounds, Div, FontWeight, IntoElement, Pixels, Rgba, Window, anchored, deferred, div, prelude::*, px};
 
 use crate::theme::Edge;
 use crate::{Device, Look, Stage, TALKING, Tile, icon, layout};
@@ -360,7 +360,13 @@ impl Stage {
         let theme = &self.theme;
         let size = theme.text + 3.;
         let pages = self.words.pages(now);
-        let place = |id: &str| self.tiles.iter().find(|tile| tile.id == id).and_then(|tile| Some((tile, tile.motion?.bounds())));
+        // With their picture, not with the bars a window of another shape leaves around it.
+        let place = |id: &str| {
+            let tile = self.tiles.iter().find(|tile| tile.id == id)?;
+            let at = tile.motion?.bounds();
+            let seen = self.seen(tile, at.size);
+            Some((tile, Bounds::new(at.origin + seen.origin, seen.size)))
+        };
         let large = pages.iter().any(|(id, ..)| place(id).is_some_and(|(tile, _)| !tile.small));
         let share = self.shares.first().and_then(|share| Some((share.motion?.bounds(), self.picture(share)?)));
         let mut plates = Vec::new();

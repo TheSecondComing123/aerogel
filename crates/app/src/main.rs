@@ -1772,6 +1772,21 @@ impl Stage {
         slot.right() * (1. - off / f32::from(slot.size.width * 1.5)).max(0.)
     }
 
+    /// Where someone's picture is in a tile of this size, which a name and words keep to.
+    fn seen(&self, tile: &Tile, room: Size<Pixels>) -> Bounds<Pixels> {
+        match &tile.frame {
+            Some(frame) if matches!(fit(frame, room), ObjectFit::Contain) => {
+                let seen = inside(frame, room);
+                match seen.size.width < layout::NARROWEST {
+                    // Too narrow to read a name in.
+                    true => Bounds::new(point(px(0.), seen.top()), size(room.width, seen.size.height)),
+                    false => seen,
+                }
+            }
+            _ => Bounds::new(point(px(0.), px(0.)), room),
+        }
+    }
+
     /// Someone's picture and name, at `bounds`.
     fn draw(&self, tile: &Tile, bounds: Bounds<Pixels>, mine: bool) -> Div {
         let theme = &self.theme;
@@ -1822,17 +1837,7 @@ impl Stage {
             (true, false) => theme.dark,
             (false, _) => theme.ink,
         };
-        let seen = match &tile.frame {
-            Some(frame) if matches!(fit(frame, bounds.size), ObjectFit::Contain) => {
-                let seen = inside(frame, bounds.size);
-                match seen.size.width < layout::NARROWEST {
-                    // Too narrow to read a name in.
-                    true => Bounds::new(point(px(0.), seen.top()), size(bounds.size.width, seen.size.height)),
-                    false => seen,
-                }
-            }
-            _ => Bounds::new(point(px(0.), px(0.)), bounds.size),
-        };
+        let seen = self.seen(tile, bounds.size);
         let edge = if small { px(3.) } else { px(8.) };
         let left = if mine { seen.left() } else { seen.left().max(self.aside()) } + edge;
         let label = self
