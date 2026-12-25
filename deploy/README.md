@@ -32,7 +32,9 @@ One small Linux server is enough: 1 CPU and 1 GB of memory, with Docker installe
    docker compose up -d --build
    ```
 
-The web server uses the private loopback LiveKit endpoint for room administration; clients still connect through the public domain. For other deployments, set the optional `LIVEKIT_INTERNAL_URL` only when the web server has direct access to the SFU. Leave it unset to use the public URL.
+The web server uses the private loopback LiveKit endpoint for room administration; clients still connect through the public domain. For other deployments, set `LIVEKIT_INTERNAL_URL` to where the web server can reach the SFU directly: Caddy doesn't pass `/twirp` on from the internet, so the public URL won't do.
+
+Browsers that have been to your domain only use https with it for a year after, on any port.
 
 Then point the app at it:
 

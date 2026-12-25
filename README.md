@@ -40,12 +40,12 @@ Audio, video, shared screens, drawings, chat, raised hands, reactions and what i
 | --- | --- | --- |
 | Anyone with the whole link | yes | everything |
 | Anyone with the part before `#`, like a chat app making a preview | no | how many people are in the call, and whether it's locked. By joining, also who is in it, but then everyone sees them there |
-| Whoever runs the server | no | who is in which call and when, names, addresses, who is talking, muted or sharing, and when someone writes, draws, raises a hand, reacts, has a sentence written down or is asked about a recording. Also how often the app looks whether someone is at your link |
+| Whoever runs the server | no | who is in which call and when, names, addresses, who is talking, muted or sharing, and when someone writes, draws, raises a hand, reacts, has a sentence written down or is asked about a recording, and while one is made, that it is. Also how often the app looks whether someone is at your link |
 | Someone watching the network | no | that there is a call, and how big it is |
 
-Three limits. A guest in a browser trusts the site to send an honest page, since that page holds the key; the app doesn't have that problem. And removing someone keeps them out while the call is locked, but doesn't change its key: once you unlock it, they can come back as someone new. Your own link stays the same from call to call, so anyone who ever had it can come by; get a new one if it got around. A link that lasts also lets whoever runs the server see which calls were in the same room.
+A few limits. A guest in a browser trusts the site to send an honest page, since that page holds the key; the app doesn't have that problem. And removing someone keeps them out while the call is locked, but doesn't change its key: once you unlock it, they can come back as someone new. Your own link stays the same from call to call, so anyone who ever had it can come by; get a new one if it got around. A link that lasts also lets whoever runs the server see which calls were in the same room.
 
-The third: everyone in a call has the same key, so nothing sent with it proves who sent it. Whoever runs the server can't read or make up a message, but could send an old one again or say it came from someone else in the call.
+And everyone in a call has the same key, so nothing sent with it proves who sent it. Whoever runs the server can't read or make up a message, but could send an old one again or say it came from someone else in the call.
 
 To run your own server, see [deploy](deploy/README.md).
 
