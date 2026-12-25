@@ -2045,11 +2045,14 @@ impl Stage {
 
     fn mic_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let (svg, word, look) = self.mic_face();
-        self.button("mic", svg, word, look)
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.toggle_mic();
-                cx.notify();
-            }))
+        let button = self.button("mic", svg, word, look);
+        if self.mic == Device::Unavailable {
+            return button.cursor_default().tooltip(tools::tip("check microphone access, then try rejoining", &self.theme));
+        }
+        button.on_click(cx.listener(|this, _, _, cx| {
+            this.toggle_mic();
+            cx.notify();
+        }))
     }
 
     fn mic_face(&self) -> (&'static [u8], &'static str, Look) {
@@ -2080,11 +2083,14 @@ impl Stage {
             Device::Off => (icon::CAMERA_OFF, "start camera", Look::Off),
             Device::Unavailable => (icon::CAMERA_OFF, "no camera", Look::Off),
         };
-        self.button("camera", svg, word, look)
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.toggle_camera();
-                cx.notify();
-            }))
+        let button = self.button("camera", svg, word, look);
+        if self.camera == Device::Unavailable {
+            return button.cursor_default().tooltip(tools::tip("check camera access and choose a camera", &self.theme));
+        }
+        button.on_click(cx.listener(|this, _, _, cx| {
+            this.toggle_camera();
+            cx.notify();
+        }))
     }
 
     /// The bar has no room for every word.

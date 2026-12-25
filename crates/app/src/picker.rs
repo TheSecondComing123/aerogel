@@ -131,7 +131,7 @@ impl Stage {
                 })),
             )
             .children(open.map(|sections| {
-                let list = anchored().snap_to_window_with_margin(px(8.)).child(self.list(&sections[i..=i], cx));
+                let list = anchored().snap_to_window_with_margin(px(8.)).child(self.list(&sections[i..=i], window, cx));
                 div()
                     .absolute()
                     .top_full()
@@ -212,7 +212,7 @@ impl Stage {
                 let list = anchored()
                     .anchor(corner)
                     .snap_to_window_with_margin(px(8.))
-                    .child(self.list(choices, cx));
+                    .child(self.list(choices, window, cx));
                 spot.absolute()
                     .left_0()
                     .child(deferred(backdrop))
@@ -310,13 +310,17 @@ impl Stage {
             .text_color(theme.ink)
     }
 
-    fn list(&self, sections: &[(Kind, Vec<Choice>)], cx: &mut Context<Self>) -> impl IntoElement {
+    fn list(&self, sections: &[(Kind, Vec<Choice>)], window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = &self.theme;
         let line = Rgba { a: 0.14, ..theme.ink };
         // Without a picture macOS has nothing to change.
         let effects = self.camera == Device::On
             && sections.iter().flat_map(|(_, choices)| choices).any(|choice| choice.used && choice.effects);
         self.panel()
+            .id("device list")
+            .max_w(px(420.).min(window.viewport_size().width - px(16.)))
+            .max_h(window.viewport_size().height - px(96.))
+            .overflow_y_scroll()
             .children(sections.iter().enumerate().map(|(i, (kind, choices))| {
                 div()
                     .when(i > 0, |section| section.mt(px(4.)).pt(px(4.)).border_t_1().border_color(line))
@@ -407,7 +411,7 @@ impl Stage {
                     .child(div().size(px(theme.text)).when(choice.used, |mark| {
                         mark.child(icon(icon::CHECK, theme.text, theme.ink))
                     }))
-                    .child(choice.name.clone())
+                    .child(div().min_w_0().truncate().child(choice.name.clone()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.pick(kind, id.clone(), keep.clone());
                         cx.notify();
