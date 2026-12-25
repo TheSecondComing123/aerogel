@@ -205,7 +205,7 @@ impl Stage {
         div()
             .child(div().flex().items_center().justify_between().text_color(theme.quiet).child("your spaces").child(new.text_color(theme.ink)))
             .children(naming)
-            .when(none, |list| list.child(div().mt(px(4.)).child("a call that comes back, with its own link.")))
+            .when(none, |list| list.child(div().mt(px(4.)).text_color(theme.quiet).child("a call that comes back, with its own link.")))
             .child(div().mt(px(4.)).ml(px(-8.)).children(rows))
     }
 

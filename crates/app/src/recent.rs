@@ -128,7 +128,7 @@ impl Stage {
         let title = div().pb(px(4.)).text_color(theme.quiet).child("recent calls");
         div()
             .child(title)
-            .when(self.recent.is_empty(), |list| list.child("the calls you join show up here."))
+            .when(self.recent.is_empty(), |list| list.child(div().text_color(theme.quiet).child("the calls you join show up here.")))
             // Lines the names up with the title.
             .child(div().ml(px(-8.)).children(rows))
     }
