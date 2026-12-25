@@ -11,6 +11,21 @@ pub fn fit(width: f64, height: f64) -> (usize, usize) {
     (to(width), to(height))
 }
 
+/// How many more looks at our line, two a second, before a smaller version of the screen goes out
+/// beside the full one, for viewers on thin lines. `line` is the bits a second it should carry.
+///
+/// The server takes a viewer from the small to the full one only if both arrive at once. If our own
+/// line is thin they don't, and it asks for new full pictures each second, which keep the line full.
+pub fn hold_small(looks: u32, line: f64) -> u32 {
+    if line < 2e6 {
+        20
+    } else if line > 3e6 {
+        looks.saturating_sub(1)
+    } else {
+        looks
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Admission {
     Current,
@@ -135,6 +150,18 @@ mod tests {
         assert_eq!(sources.frame(2), Admission::Switched);
         sources.end(0);
         assert_eq!(sources.frame(2), Admission::Current);
+    }
+
+    #[test]
+    fn a_thin_line_holds_the_smaller_version_back_for_a_while() {
+        assert_eq!(hold_small(0, 4e6), 0);
+        let mut looks = hold_small(0, 1.6e6);
+        for line in [5e6; 19].into_iter().chain([2.5e6; 5]) {
+            looks = hold_small(looks, line);
+            assert!(looks > 0);
+        }
+        assert_eq!(hold_small(looks, 5e6), 0);
+        assert_eq!(hold_small(looks, 1.6e6), 20);
     }
 
     #[test]

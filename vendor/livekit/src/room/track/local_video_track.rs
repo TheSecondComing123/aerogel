@@ -109,6 +109,8 @@ pub struct LocalVideoTrack {
     publish_timing_tx: Arc<Mutex<Option<broadcast::Sender<PublishTimingEvent>>>>,
     /// Last qualities requested by dynacast, re-applied after renegotiation.
     subscribed_qualities: Arc<Mutex<Option<Vec<proto::SubscribedQuality>>>>,
+    /// Whether the largest layer goes out alone.
+    alone: Arc<Mutex<bool>>,
     /// The runtime whose factory created the native track. Its threads must outlive the track,
     /// which can be created before any room exists, e.g. for `RoomOptions::publish_tracks`.
     _runtime: Arc<LkRuntime>,
@@ -167,6 +169,7 @@ impl LocalVideoTrack {
             packet_trailer_handler: Arc::new(Mutex::new(None)),
             publish_timing_tx: Arc::new(Mutex::new(None)),
             subscribed_qualities: Arc::new(Mutex::new(None)),
+            alone: Arc::new(Mutex::new(false)),
             _runtime: runtime,
         }
     }
@@ -381,8 +384,17 @@ impl LocalVideoTrack {
         &self,
         qualities: &[proto::SubscribedQuality],
     ) -> RoomResult<()> {
-        merge_qualities(self.subscribed_qualities.lock().get_or_insert_with(Vec::new), qualities);
-        self.apply_publishing_layers(qualities)
+        let mut cached = self.subscribed_qualities.lock();
+        let cached = cached.get_or_insert_with(Vec::new);
+        merge_qualities(cached, qualities);
+        self.apply_publishing_layers(cached)
+    }
+
+    /// Holds back all layers but the largest one that is wanted.
+    pub fn set_alone(&self, alone: bool) -> RoomResult<()> {
+        *self.alone.lock() = alone;
+        let qualities = self.subscribed_qualities.lock().clone().unwrap_or_default();
+        self.apply_publishing_layers(&qualities)
     }
 
     /// Re-applies the last dynacast qualities, since renegotiation re-enables paused layers.
@@ -406,21 +418,24 @@ impl LocalVideoTrack {
             return Ok(());
         }
 
+        let alone = *self.alone.lock();
+        let mut larger = false;
         let mut changed = false;
+        // The largest comes first.
         for encoding in &mut params.encodings {
             // The SFU addresses layers by spatial index (0 = Low), so a
             // single rid-less encoding is addressed as Low, not High.
             let rid = if encoding.rid.is_empty() { "q" } else { encoding.rid.as_str() };
             let quality = crate::options::video_quality_for_rid_or_default(rid);
 
-            // A quality missing from the update is left untouched.
-            let Some(subscribed) = qualities.iter().find(|q| q.quality == quality as i32) else {
-                continue;
-            };
+            // A quality the server never spoke of is wanted.
+            let subscribed = qualities.iter().find(|q| q.quality == quality as i32);
+            let active = subscribed.is_none_or(|q| q.enabled) && !(alone && larger);
+            larger |= active;
 
-            if encoding.active != subscribed.enabled {
+            if encoding.active != active {
                 changed = true;
-                encoding.active = subscribed.enabled;
+                encoding.active = active;
             }
         }
 

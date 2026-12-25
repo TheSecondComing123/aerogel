@@ -1437,7 +1437,10 @@ fn publish_share(
         let us = room.local_participant();
         match us.publish_track(LocalTrack::Video(track.clone()), options).await {
             Ok(_) => {
-                stopped.await.ok();
+                tokio::select! {
+                    _ = stopped => {}
+                    _ = fit_line(&track) => {}
+                }
                 // The track's own, which changes when the SDK sends everything again after a reconnect.
                 if let Err(e) = us.unpublish_track(&track.sid()).await {
                     eprintln!("unpublish screen: {e}");
@@ -1450,6 +1453,23 @@ fn publish_share(
         }
     });
     stop
+}
+
+/// Holds back the smaller version of our screen while our line has no room for it.
+async fn fit_line(track: &LocalVideoTrack) {
+    let mut looks = 0;
+    loop {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let line = track.get_stats().await.unwrap_or_default().iter().find_map(|stat| match stat {
+            RtcStats::CandidatePair(pair) if pair.candidate_pair.nominated => Some(pair.candidate_pair.available_outgoing_bitrate),
+            _ => None,
+        });
+        let was = looks;
+        looks = line.map_or(was, |line| share_policy::hold_small(was, line));
+        if (looks > 0) != (was > 0) {
+            track.set_alone(looks > 0).inspect_err(|e| eprintln!("screen: {e}")).ok();
+        }
+    }
 }
 
 /// Sends what we share sounds like until what this returns is dropped.
