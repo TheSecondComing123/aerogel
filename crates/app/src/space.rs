@@ -232,10 +232,10 @@ impl Stage {
         let there = self.there.get(&space.link().room).copied().and_then(recent::at_ours);
         let (color, words) = match (&there, &space.when) {
             (Some(there), _) => (theme.accent, there.clone()),
-            (None, Some(when)) => (theme.quiet, when.next_words(calendar::now()).unwrap_or_else(|| "it's over".into())),
+            (None, Some(when)) => (theme.quiet, when.here().next_words(calendar::now()).unwrap_or_else(|| "it's over".into())),
             (None, None) => (theme.quiet, "any time".into()),
         };
-        let soon = there.is_some() || space.when.as_ref().is_some_and(|when| when.soon(calendar::now()));
+        let soon = there.is_some() || space.when.as_ref().is_some_and(|when| when.here().soon(calendar::now()));
         let blocks = (0..space.who.len().min(3)).map(|i| ended::person(theme.person(i + 1), false, 18., Point::default()));
         let link = space.link();
         let here = self.there.get(&link.room).is_some_and(|crowd| crowd.here > 0);
@@ -303,7 +303,7 @@ impl Stage {
                 .children(past.folder.as_ref().and_then(|path| self.past_folder(path, cx)))
                 .child(div().text_color(theme.quiet).child(calendar::minutes_words(past.minutes)))
         }).collect();
-        let when = space.when.as_ref().map_or_else(|| "whenever you start it".into(), When::words);
+        let when = space.when.as_ref().map_or_else(|| "whenever you start it".into(), |when| when.here().words());
         let page = div()
             .w(px(560.))
             .flex_none()
@@ -348,7 +348,7 @@ impl Stage {
                         self.button("space calendar", icon::CALENDAR, "add to a calendar", Look::Plain)
                             .mr(px(-10.))
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.form = Some(Form::new(this.spaces[i].when.clone(), calendar::now()));
+                                this.form = Some(Form::new(this.spaces[i].when.as_ref().map(When::here), calendar::now()));
                                 cx.notify();
                             })),
                     ),

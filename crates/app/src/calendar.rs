@@ -3,7 +3,7 @@
 use std::time::UNIX_EPOCH;
 
 use gpui::{Context, Div, FontWeight, IntoElement, MouseButton, Rgba, ScrollHandle, Window, anchored, deferred, div, point, prelude::*, px};
-use objc2_foundation::{NSDate, NSTimeZone};
+use objc2_foundation::{NSDate, NSString, NSTimeZone};
 use serde::{Deserialize, Serialize};
 
 use crate::space::{self, Space};
@@ -34,9 +34,17 @@ pub fn civil(days: i64) -> (i64, i64, i64) {
 pub type Local = (i64, i64);
 
 pub fn local(ms: u64) -> Local {
+    day_and_minute(clock_in(&NSTimeZone::localTimeZone(), ms as i64 / 60_000))
+}
+
+/// What a clock in `zone` says then, both in minutes since 1970.
+fn clock_in(zone: &NSTimeZone, minutes: i64) -> i64 {
     // Not today's: the clock may have changed since.
-    let date = NSDate::dateWithTimeIntervalSince1970(ms as f64 / 1000.);
-    let minutes = (ms as i64 / 1000 + NSTimeZone::localTimeZone().secondsFromGMTForDate(&date) as i64).div_euclid(60);
+    let date = NSDate::dateWithTimeIntervalSince1970(minutes as f64 * 60.);
+    minutes + zone.secondsFromGMTForDate(&date) as i64 / 60
+}
+
+fn day_and_minute(minutes: i64) -> Local {
     (minutes.div_euclid(1440), minutes.rem_euclid(1440))
 }
 
@@ -82,7 +90,7 @@ enum Repeat {
     Monthly,
 }
 
-/// When a call is, on the clock here, so it stays at four when the clocks change.
+/// When a call is, on the clock where it was made, so it stays at four when the clocks change.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct When {
     /// The first day, from 1970, and the minute of it.
@@ -93,11 +101,32 @@ pub struct When {
     repeat: Repeat,
     /// The last day, if there is one.
     until: Option<i64>,
+    /// Where that clock is. We may have travelled since.
+    #[serde(default)]
+    zone: Option<String>,
 }
 
 impl When {
     pub fn new(day: i64, minute: i64) -> Self {
-        Self { day, minute, lasts: 30, repeat: Repeat::Never, until: None }
+        Self { day, minute, lasts: 30, repeat: Repeat::Never, until: None, zone: None }
+    }
+
+    /// The same, on the clock here.
+    pub fn here(&self) -> Self {
+        self.on_the_clock_in(&NSTimeZone::localTimeZone(), ms_now() as i64 / 60_000)
+    }
+
+    // ponytail: goes by the next one. Later ones are an hour off while only one of two places has changed its clocks.
+    fn on_the_clock_in(&self, here: &NSTimeZone, now: i64) -> Self {
+        let name = here.name().to_string();
+        let zone = self.zone.as_ref().filter(|&zone| *zone != name).and_then(|zone| NSTimeZone::timeZoneWithName(&NSString::from_str(zone)));
+        let Some(zone) = zone else { return self.clone() };
+        let day = self.next(day_and_minute(clock_in(&zone, now))).unwrap_or(self.day);
+        let there = day * 1440 + self.minute;
+        let ahead = clock_in(&zone, there) - there;
+        let (moved, minute) = day_and_minute(clock_in(here, there - ahead));
+        let shift = moved - day;
+        Self { day: self.day + shift, minute, until: self.until.map(|until| until + shift), zone: Some(name), ..self.clone() }
     }
 
     fn on(&self, day: i64) -> bool {
@@ -439,7 +468,8 @@ impl Stage {
     }
 
     fn space_to_calendar(&mut self, i: usize, zone: &str, cx: &mut Context<Self>) {
-        let Some(form) = self.form.take() else { return };
+        let Some(mut form) = self.form.take() else { return };
+        form.when.zone = Some(zone.into());
         let space = &mut self.spaces[i];
         space.sent += 1;
         space.when = Some(form.when.clone());
@@ -509,6 +539,19 @@ mod tests {
         assert_eq!(monthly.words(), "day 31 of every month at 12:00 am, for 30 minutes");
         // Still on, just after midnight.
         assert_eq!(When::new(DAY, 1430).next((DAY + 1, 5)), Some(DAY));
+    }
+
+    #[test]
+    fn it_stays_when_it_is_while_we_travel() {
+        let zone = |name: &str| NSTimeZone::timeZoneWithName(&NSString::from_str(name)).unwrap();
+        let weekly = When { repeat: Repeat::Weekly, until: Some(DAY + 21), zone: Some("America/New_York".into()), ..When::new(DAY, 960) };
+        let now = (DAY - 2) * 1440;
+        let words = |place: &str| weekly.on_the_clock_in(&zone(place), now).words();
+        assert_eq!(words("America/New_York"), "every thursday at 4:00 pm, for 30 minutes, until 21 january");
+        assert_eq!(words("America/Los_Angeles"), "every thursday at 1:00 pm, for 30 minutes, until 21 january");
+        assert_eq!(words("Asia/Shanghai"), "every friday at 5:00 am, for 30 minutes, until 22 january");
+        let back = weekly.on_the_clock_in(&zone("Asia/Shanghai"), now).on_the_clock_in(&zone("America/New_York"), now);
+        assert_eq!(back, weekly);
     }
 
     #[test]
