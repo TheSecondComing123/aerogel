@@ -2084,7 +2084,7 @@ impl Stage {
 
     /// The bar has no room for every word.
     fn cramped(&self, window: &Window) -> bool {
-        self.in_call() && window.viewport_size().width < px(self.theme.text * 88.)
+        self.in_call() && window.viewport_size().width < px(self.theme.wordy())
     }
 
     /// Only its picture then.
@@ -2721,7 +2721,7 @@ fn main() {
             let asked = NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion();
             cx.set_reduce_motion(still || asked);
             // Wide enough for every word in the bar.
-            let bounds = Bounds::centered(None, size(px(1080.), px(675.)), cx);
+            let bounds = Bounds::centered(None, size(px(theme.wordy()), px(theme.wordy() * 0.625)), cx);
             cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),

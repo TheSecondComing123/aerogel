@@ -207,6 +207,11 @@ impl Theme {
         self.text + 21.
     }
 
+    /// How wide a window has room for every word in the bar.
+    pub fn wordy(&self) -> f32 {
+        self.text * 88.
+    }
+
     /// For the chat, which is read rather than glanced at.
     pub fn chat(&self) -> Self {
         Self { text: self.text + 2., ..self.clone() }
