@@ -587,16 +587,12 @@ impl LocalParticipant {
 
         // The track may have been (un)muted after its AddTrackRequest was built, before the
         // publication existed to signal it.
-        let muted = track.is_muted();
-        if !muted {
-            track.enable();
-        }
+        // Reconcile the physical sender under the same transition lock as
+        // local mute/unmute; don't sample then enable or reapply a stale
+        // snapshot through publication.mute()/unmute().
+        let muted = track.reconcile_enabled();
         if muted != server_muted {
-            if muted {
-                publication.mute();
-            } else {
-                publication.unmute();
-            }
+            publication.notify_mute_state(muted);
         }
 
         publication

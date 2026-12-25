@@ -1205,6 +1205,10 @@ async fn run(
                 Some(Command::Enter(_) | Command::Look(..)) => continue,
                 // A closed channel means the Call was dropped, which also leaves.
                 Some(Command::Leave) | None => {
+                    // Closing takes a while without a connection, and nobody expects to be heard then.
+                    if let Some(mic) = &mic {
+                        mic.track.mute();
+                    }
                     // ponytail: close can await many tasks during a reconnect; bounded so
                     // leaving always finishes.
                     let unlock = async {
@@ -1241,10 +1245,16 @@ async fn run(
                     studio.tick();
                     continue;
                 }
+                if let Some(mic) = &mic {
+                    mic.track.mute();
+                }
                 tokio::time::timeout(Duration::from_secs(5), room.close()).await.ok();
                 Input::Slept
             }
             _ = tokio::time::sleep_until(give_up), if state == State::Reconnecting => {
+                if let Some(mic) = &mic {
+                    mic.track.mute();
+                }
                 tokio::time::timeout(Duration::from_secs(5), room.close()).await.ok();
                 Input::GaveUp
             }
@@ -1997,6 +2007,19 @@ mod tests {
             assert_eq!(stats.native.load(Relaxed),64);
             assert_eq!(stats.needs_copy.load(Relaxed),0);
         }).join().unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn muting_again_turns_off_a_microphone_that_came_on() {
+        let source = NativeAudioSource::new(AudioSourceOptions::default(), 48_000, 1, 100);
+        let mic = LocalAudioTrack::create_audio_track("microphone", RtcAudioSource::Native(source));
+        mic.mute();
+        // As when it was published just as we muted it.
+        mic.enable();
+        mic.mute();
+        assert!(mic.is_muted() && !mic.is_enabled());
+        mic.unmute();
+        assert!(!mic.is_muted() && mic.is_enabled());
     }
 
     #[test]

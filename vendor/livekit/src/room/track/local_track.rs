@@ -34,6 +34,7 @@ impl LocalTrack {
        [Audio, Video];
         pub fn mute(self: &Self) -> ();
         pub fn unmute(self: &Self) -> ();
+        pub(crate) fn reconcile_enabled(self: &Self) -> bool;
     );
 
     /// Test-only: reports whether the track has a sender attached, i.e. its publication has
