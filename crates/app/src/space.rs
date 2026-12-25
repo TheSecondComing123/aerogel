@@ -1,6 +1,7 @@
 //! Calls that come back: a link with a name and maybe a time, and what happened there. All of it
 //! is only on this Mac.
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::io;
 use std::time::UNIX_EPOCH;
 
 use gpui::{Context, Div, Entity, FontWeight, IntoElement, Point, PromptButton, PromptLevel, Rgba, Window, div, prelude::*, px};
@@ -50,7 +51,6 @@ struct Past {
 
 #[derive(Default, Deserialize, Serialize)]
 struct File {
-    #[serde(default)]
     space: Vec<Space>,
 }
 
@@ -58,18 +58,29 @@ fn file() -> std::path::PathBuf {
     crate::Theme::path().with_file_name("spaces.toml")
 }
 
-pub fn load() -> Vec<Space> {
-    let text = std::fs::read_to_string(file()).unwrap_or_default();
-    let file: File = toml::from_str(&text).unwrap_or_else(|e| {
-        eprintln!("spaces: {e}");
-        File::default()
-    });
-    file.space
+pub fn load() -> io::Result<Vec<Space>> {
+    load_at(&file())
+}
+
+fn load_at(path: &Path) -> io::Result<Vec<Space>> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    let file: File = toml::from_str(&text).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    Ok(file.space)
 }
 
 /// Only for us to read: they have the keys, and what makes us their host.
-pub fn save(space: &[Space]) {
-    link::keep(&file(), &toml::to_string(&File { space: space.to_vec() }).unwrap());
+fn save(space: &[Space]) -> io::Result<()> {
+    save_at(&file(), space)
+}
+
+fn save_at(path: &Path, space: &[Space]) -> io::Result<()> {
+    // Do not overwrite damaged files, even if they became damaged while Aerogel was open.
+    load_at(path)?;
+    link::write_private(path, &toml::to_string(&File { space: space.to_vec() }).map_err(io::Error::other)?)
 }
 
 impl Space {
@@ -118,6 +129,17 @@ impl Space {
 }
 
 impl Stage {
+    pub fn save_spaces(&mut self) -> bool {
+        if !self.spaces_unavailable {
+            match save(&self.spaces) {
+                Ok(()) => return true,
+                Err(e) => eprintln!("spaces: {e}"),
+            }
+        }
+        self.spaces_unavailable = true;
+        false
+    }
+
     /// The one whose link we are at.
     pub fn at_space(&self) -> Option<usize> {
         let link = self.invite.as_ref()?;
@@ -128,7 +150,7 @@ impl Stage {
     pub fn met_at_space(&mut self, name: &str) -> bool {
         let Some(i) = self.at_space() else { return false };
         self.spaces[i].met(name, !self.met);
-        save(&self.spaces);
+        self.save_spaces();
         true
     }
 
@@ -137,7 +159,7 @@ impl Stage {
             let now = UNIX_EPOCH.elapsed().unwrap().as_millis() as u64;
             let folder = self.tape.done.last().map(|folder| folder.path.clone());
             self.spaces[i].over(now, time.as_secs().div_ceil(60), folder);
-            save(&self.spaces);
+            self.save_spaces();
         }
     }
 
@@ -173,13 +195,21 @@ impl Stage {
             return cx.notify();
         }
         self.spaces.push(Space::new(&name, &host()));
-        save(&self.spaces);
-        self.open_space(self.spaces.len() - 1, cx);
+        if self.save_spaces() {
+            self.open_space(self.spaces.len() - 1, cx);
+        } else {
+            self.spaces.pop();
+            self.naming = None;
+            cx.notify();
+        }
     }
 
     /// On the first screen.
     pub fn space_list(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = &self.theme;
+        if self.spaces_unavailable {
+            return div().text_color(theme.leave).child("couldn't read or save your spaces. restart after checking the saved file.").into_any_element();
+        }
         let new = self
             .choice("new space")
             .debug_selector(|| "new space".into())
@@ -207,6 +237,7 @@ impl Stage {
             .children(naming)
             .when(none, |list| list.child(div().mt(px(4.)).text_color(theme.quiet).child("a call that comes back, with its own link.")))
             .child(div().mt(px(4.)).ml(px(-8.)).children(rows))
+            .into_any_element()
     }
 
     fn name_box(&self, naming: &Entity<Field>, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -379,6 +410,8 @@ impl Stage {
             .items_center()
             .py(px(24.))
             .on_mouse_down(gpui::MouseButton::Left, crate::stay)
+            .when(self.spaces_unavailable, |page| page.child(div().text_color(theme.leave).child("couldn't save your spaces. your saved file was not replaced.")))
+            .children(self.trouble.map(|trouble| div().text_color(theme.leave).child(trouble)))
             .child(page)
             .children(self.form.as_ref().map(|form| self.calendar_form(i, form, window, cx)))
     }
@@ -406,10 +439,15 @@ impl Stage {
             if answer.await == Ok(0) {
                 this.update(cx, |this, cx| {
                     if let Some(i) = this.spaces.iter().position(|space| space.id == id) {
+                        let old = this.spaces[i].clone();
                         this.spaces[i].waits = waits;
                         this.spaces[i].renew(&host());
-                        save(&this.spaces);
-                        this.open_space(i, cx);
+                        if this.save_spaces() {
+                            this.open_space(i, cx);
+                        } else {
+                            this.spaces[i] = old;
+                            cx.notify();
+                        }
                     }
                 })
                 .ok();
@@ -426,9 +464,14 @@ impl Stage {
         cx.spawn_in(window, async move |this, cx| {
             if answer.await == Ok(0) {
                 this.update_in(cx, |this, window, cx| {
+                    let old = this.spaces.clone();
                     this.spaces.retain(|space| space.id != id);
-                    save(&this.spaces);
-                    this.go_home(window, cx);
+                    if this.save_spaces() {
+                        this.go_home(window, cx);
+                    } else {
+                        this.spaces = old;
+                        cx.notify();
+                    }
                 })
                 .ok();
             }
@@ -440,6 +483,24 @@ impl Stage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn damaged_spaces_are_not_overwritten() {
+        let dir = std::env::temp_dir().join(format!("aerogel-space-test-{}", link::random(b"abcdefghijklmnopqrstuvwxyz234567", 20)));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("spaces.toml");
+        let space = Space::new("test", "call.example.com");
+        assert!(load_at(&path).unwrap().is_empty());
+        save_at(&path, &[space.clone()]).unwrap();
+        assert_eq!(load_at(&path).unwrap(), [space.clone()]);
+        for damaged in ["", "[[space]]\nname = \"lost\"\n"] {
+            std::fs::write(&path, damaged).unwrap();
+            assert!(load_at(&path).is_err());
+            assert!(save_at(&path, &[space.clone()]).is_err());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), damaged);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn survives_the_file() {

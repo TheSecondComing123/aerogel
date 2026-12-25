@@ -1194,7 +1194,7 @@ fn a_space_is_made_timed_and_started_from_home(cx: &mut TestAppContext) {
     happens(Event::ParticipantJoined { id: "ana".into(), name: "Ana".into(), host: false }, &stage, cx);
     happens(Event::State(State::Ended(call::Reason::HungUp)), &stage, cx);
     assert!(stage.read_with(cx, |stage, _| stage.recent.is_empty()), "it has its own place");
-    let kept = space::load();
+    let kept = space::load().unwrap();
     assert_eq!(kept, stage.read_with(cx, |stage, _| stage.spaces.clone()));
     // An event's link opens it with us as its host.
     let sent = link.web();

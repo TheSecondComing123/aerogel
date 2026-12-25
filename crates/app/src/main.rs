@@ -178,6 +178,7 @@ struct Stage {
     /// The calls of others we were in, newest first, and who is in them now, by room.
     recent: Vec<recent::Recent>,
     spaces: Vec<space::Space>,
+    spaces_unavailable: bool,
     /// Whose page is open, on the first screen.
     space: Option<usize>,
     /// A new one's name.
@@ -474,6 +475,9 @@ impl Stage {
             None => call::State::Waiting,
         };
         let (call, events) = call::join(join.clone());
+        let spaces = space::load();
+        if let Err(e) = &spaces { eprintln!("spaces: {e}"); }
+        let spaces_unavailable = spaces.is_err();
         let mut stage = Self {
             call: Arc::new(call),
             join: join.clone(),
@@ -494,7 +498,8 @@ impl Stage {
             told: Default::default(),
             still: false,
             recent: recent::load(),
-            spaces: space::load(),
+            spaces: spaces.unwrap_or_default(),
+            spaces_unavailable,
             space: None,
             naming: None,
             form: None,
