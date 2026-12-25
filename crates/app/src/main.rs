@@ -2110,8 +2110,7 @@ impl Stage {
     fn button(&self, id: &'static str, svg: &[u8], word: &'static str, look: Look) -> Stateful<Div> {
         let theme = &self.theme;
         let (words, picture) = match look {
-            Look::Plain | Look::Open => (theme.ink, theme.ink),
-            Look::Off => (theme.ink, theme.leave),
+            Look::Plain | Look::Open | Look::Off => (theme.ink, theme.ink),
             Look::Talking => (theme.accent, theme.accent),
             Look::Leave => (theme.dark, theme.dark),
         };
