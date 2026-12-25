@@ -74,6 +74,8 @@ fn main() {
             call::Event::Asked(by) => println!("asked {by}"),
             call::Event::Us(id) => println!("us {id}"),
             call::Event::Unsaid(text) => println!("unsaid {text:?}"),
+            call::Event::FileOffered { .. } | call::Event::FileReceived { .. }
+            | call::Event::FileTransferFailed { .. } | call::Event::FileExpired { .. } => {},
             call::Event::Crowd { crowd, .. } => println!("{crowd:?}"),
             call::Event::Recording(rec) => println!("recording {rec:?}"),
             call::Event::Recorded { ms, trouble } => println!("recorded {ms} ms {trouble:?}"),

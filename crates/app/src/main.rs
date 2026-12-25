@@ -1005,6 +1005,11 @@ impl Stage {
                     tile.lock = lock;
                 }
             }
+            // File actions are not exposed until the attachment UI is wired.
+            call::Event::FileOffered { .. }
+            | call::Event::FileReceived { .. }
+            | call::Event::FileTransferFailed { .. }
+            | call::Event::FileExpired { .. } => {},
             call::Event::Said { id, text } => {
                 let from = id.map(|id| {
                     let tile = self.tiles.iter().find(|tile| tile.id == id);

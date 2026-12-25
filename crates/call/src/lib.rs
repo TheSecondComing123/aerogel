@@ -10,6 +10,8 @@ mod fake_camera;
 #[cfg(feature = "fake-camera")]
 mod fake_mic;
 mod film;
+mod files;
+pub use files::FileOffer;
 mod patience;
 mod place;
 mod record;
@@ -148,6 +150,10 @@ pub enum Event {
     Us(String),
     /// What we wrote didn't get out.
     Unsaid(String),
+    FileOffered { by: String, offer: FileOffer },
+    FileReceived { by: String, id: String, request_id: String, data: Vec<u8> },
+    FileTransferFailed { id: String, request_id: Option<String>, message: String },
+    FileExpired { by: String, id: String },
     /// Something someone said aloud, as their own Mac wrote it down.
     Told { id: String, phrase: Phrase },
     /// Someone shows this in front of their name, or asks who does.
@@ -334,6 +340,19 @@ impl Call {
         self.commands.send(Command::Say(text)).ok();
     }
 
+    /// Offers immutable bytes, only sent to a peer who requests them.
+    pub fn offer_file(&self, name: String, mime: String, bytes: Vec<u8>) {
+        self.commands.send(Command::OfferFile(name, mime, bytes)).ok();
+    }
+
+    pub fn request_file(&self, by: String, id: String) {
+        self.commands.send(Command::RequestFile(by, id)).ok();
+    }
+
+    pub fn cancel_file(&self, by: String, id: String) {
+        self.commands.send(Command::CancelFile(by, id)).ok();
+    }
+
     /// Sends what we just said aloud, as text, to everyone in the call.
     pub fn tell(&self, phrase: Phrase) {
         self.commands.send(Command::Tell(phrase)).ok();
@@ -423,6 +442,9 @@ enum Command {
     Deny(String),
     Remove(String),
     Say(String),
+    OfferFile(String, String, Vec<u8>),
+    RequestFile(String, String),
+    CancelFile(String, String),
     Tell(Phrase),
     Sign(Sign, Option<String>),
 }
@@ -806,6 +828,7 @@ async fn run(
     let started = Instant::now();
     let mut options = RoomOptions::default();
     options.dynacast = true;
+    options.data_stream = options.data_stream.with_max_payload_byte_length(files::MAX_BYTES);
     // In an encrypted call we pick what to take ourselves, see `take`.
     let sealed = entry.key.is_some();
     let host = match &entry.door {
@@ -973,6 +996,7 @@ async fn run(
     let mut loud = false;
     let mut desk = draw::Desk::new(room.local_participant(), tx.clone());
     let mut studio = studio::Studio::new(room.clone(), tx.clone());
+    let mut files = files::Files::new(room.clone(), tx.clone(), sealed);
     loop {
         studio.look(state == State::Connected, || {
             (audio.is_some() && devices.heard.0 != Ear::Send)
@@ -1034,15 +1058,27 @@ async fn run(
                     }
                     continue;
                 }
+                Some(RoomEvent::TextStreamOpened { reader, topic, participant_identity }) if files::control(&topic) => {
+                    if let Some(reader) = reader.take() { files.hear(reader, topic, participant_identity.to_string()); }
+                    continue;
+                }
+                Some(RoomEvent::ByteStreamOpened { reader, topic, participant_identity }) if topic == files::BYTES => {
+                    if let Some(reader) = reader.take() { files.bytes(reader, participant_identity.to_string()); }
+                    continue;
+                }
                 Some(RoomEvent::TextStreamOpened { reader, topic, participant_identity }) if topic == consent::TOPIC => {
                     if let Some(reader) = reader.take() {
                         studio.receive(reader, participant_identity.to_string(), sealed);
                     }
                     continue;
                 }
-                Some(event) => match handle(studio.notice(event), &tx, &mut tasks, sealed, started) {
-                    Some(input) => input,
-                    None => continue,
+                Some(event) => {
+                    if let RoomEvent::ParticipantDisconnected(who) = &event { files.left(who.identity().as_str()); }
+                    if matches!(&event, RoomEvent::Reconnecting) { files.reconnecting(); }
+                    match handle(studio.notice(event), &tx, &mut tasks, sealed, started) {
+                        Some(input) => input,
+                        None => continue,
+                    }
                 },
                 None => Input::Disconnected(livekit::DisconnectReason::UnknownReason),
             },
@@ -1089,6 +1125,18 @@ async fn run(
                 }
                 Some(Command::Answer(yes)) => {
                     studio.answer(yes);
+                    continue;
+                }
+                Some(Command::OfferFile(name, mime, bytes)) => {
+                    files.offer(name, mime, bytes);
+                    continue;
+                }
+                Some(Command::RequestFile(by, id)) => {
+                    files.request(by, id);
+                    continue;
+                }
+                Some(Command::CancelFile(by, id)) => {
+                    files.cancel(by, id);
                     continue;
                 }
                 Some(Command::Say(text)) => {
@@ -1205,6 +1253,7 @@ async fn run(
                 Some(Command::Enter(_) | Command::Look(..)) => continue,
                 // A closed channel means the Call was dropped, which also leaves.
                 Some(Command::Leave) | None => {
+                    files.stop();
                     // Closing takes a while without a connection, and nobody expects to be heard then.
                     if let Some(mic) = &mic {
                         mic.track.mute();
@@ -1235,6 +1284,10 @@ async fn run(
                 }
                 continue;
             }
+            Some(done) = files.jobs.join_next() => {
+                if let Ok(done) = done { files.done(done); }
+                continue;
+            }
             Some((from, word)) = studio.words.recv() => {
                 studio.hear(from, word);
                 continue;
@@ -1242,12 +1295,14 @@ async fn run(
             // Not back in by ourselves: nobody wants to open their Mac into a call with the camera on.
             _ = each_second.tick() => {
                 if sleep.so_far() < TOO_LONG_ASLEEP {
+                    files.tick();
                     studio.tick();
                     continue;
                 }
                 if let Some(mic) = &mic {
                     mic.track.mute();
                 }
+                files.stop();
                 tokio::time::timeout(Duration::from_secs(5), room.close()).await.ok();
                 Input::Slept
             }
@@ -1255,6 +1310,7 @@ async fn run(
                 if let Some(mic) = &mic {
                     mic.track.mute();
                 }
+                files.stop();
                 tokio::time::timeout(Duration::from_secs(5), room.close()).await.ok();
                 Input::GaveUp
             }
@@ -1386,7 +1442,7 @@ fn early(command: Option<Command>, join: &mut Join, devices: &mut Devices, web: 
             join.camera = on;
         }
         Some(Command::Device(command)) => devices.handle(command),
-        Some(Command::Draw(..) | Command::Lift | Command::Cut(..) | Command::Ask | Command::Again(..) | Command::Watch(..) | Command::WatchShares(_) | Command::Share(..) | Command::ShareSound(_) | Command::ShareOther | Command::PauseShare(_) | Command::Record(..) | Command::StopRecording | Command::Still(..) | Command::Answer(_) | Command::Lock(_) | Command::Hold(_) | Command::LetShare(_) | Command::StopShare(_) | Command::Cohost(..) | Command::Admit(_) | Command::Deny(_) | Command::Remove(_) | Command::Say(_) | Command::Tell(_) | Command::Sign(..)) => {}
+        Some(Command::Draw(..) | Command::Lift | Command::Cut(..) | Command::Ask | Command::Again(..) | Command::Watch(..) | Command::WatchShares(_) | Command::Share(..) | Command::ShareSound(_) | Command::ShareOther | Command::PauseShare(_) | Command::Record(..) | Command::StopRecording | Command::Still(..) | Command::Answer(_) | Command::Lock(_) | Command::Hold(_) | Command::LetShare(_) | Command::StopShare(_) | Command::Cohost(..) | Command::Admit(_) | Command::Deny(_) | Command::Remove(_) | Command::Say(_) | Command::Tell(_) | Command::Sign(..) | Command::OfferFile(..) | Command::RequestFile(..) | Command::CancelFile(..)) => {}
         Some(Command::Leave) | None => return false,
     }
     true
