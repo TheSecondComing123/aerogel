@@ -25,7 +25,7 @@
 </p>
 
 <p align="center">
-  <img src=".github/readme/call.png" width="820" alt="A call of six with cameras off: everyone is a colored block with eyes, and whoever talked last is the largest">
+  <img src=".github/readme/share.png" width="820" alt="A call where Maya shares a map of a cabin weekend and two others draw on it, with everyone in a column on the right">
 </p>
 
 A video call app for the Mac, for friends, clubs and small teams. No account, no install for your guests, and nobody can listen in, not even the server.
@@ -37,7 +37,7 @@ On an M5 MacBook the window is there 0.20 seconds after you open the app. FaceTi
 In a call it stays out of the way. Switch to another app and the window folds into small floating bubbles, so the people stay in view.
 
 <p align="center">
-  <img src=".github/readme/home.png" width="820" alt="The home screen: start a new call, paste a link, or go back to a space or a recent call">
+  <img src=".github/readme/bubbles.png" width="240" alt="The folded window: Maya and Theo in two small pictures, with buttons for the microphone, the camera and how many people to show">
 </p>
 
 ## Everything it does
@@ -53,6 +53,15 @@ What is marked *next* is built and in this repository, but not in the download y
 - **Calendar.** Put a call in your calendar, with its link inside.
 - **Spaces.** *Next.* Calls that come back, each with its own link and time. People can wait there until you let them in.
 
+<p align="center">
+  <img src=".github/readme/home.png" width="820" alt="The home screen: start a new call, paste a link, or go back to a space or a recent call">
+</p>
+
+<p align="center">
+  <img src=".github/readme/phone-door.png" width="250" alt="Joining from a phone: your picture, a sound check, your name and a join button">
+  <img src=".github/readme/phone-share.png" width="250" alt="The same call on a phone, with the shared map on top and everyone in a row below">
+</p>
+
 ### Seeing and hearing each other
 
 - **Whoever talks is what you see.** Everyone at once is one button away.
@@ -60,6 +69,10 @@ What is marked *next* is built and in this repository, but not in the download y
 - **Backgrounds.** Blur or change what's behind you with macOS's own effects.
 - **Made for bad Wi-Fi.** When someone's sound has gaps it waits a little longer for what got lost, and it tells you when the weak connection is yours.
 - **Original sound.** *Next.* For music, without the voice cleanup.
+
+<p align="center">
+  <img src=".github/readme/call.png" width="820" alt="A call of six with cameras off: everyone is a colored block with eyes, and whoever talked last is the largest">
+</p>
 
 ### Showing things
 
@@ -73,6 +86,10 @@ What is marked *next* is built and in this repository, but not in the download y
 - **Raise a hand.** Everyone sees who was first. Or send a thumb, a heart or a laugh.
 - **Live captions.** Your Mac writes down only your own microphone, and only if you turn it on. The sound goes nowhere to do it. Needs macOS 26; guests in a browser can read along.
 
+<p align="center">
+  <img src=".github/readme/chat.png" width="820" alt="Chat next to the shared map, with a formula that works out how long the walk takes">
+</p>
+
 ### Running a call
 
 - **Lock it or remove people.** Whoever starts a call can do both, from a browser too.
@@ -82,6 +99,13 @@ What is marked *next* is built and in this repository, but not in the download y
 ### Making it yours
 
 - **Four color themes, or your own.** Colors live in a config file, and change the moment you save it.
+
+<p align="center">
+  <img src=".github/readme/theme-dusk.png" width="400" alt="The home screen in dusk">
+  <img src=".github/readme/theme-moss.png" width="400" alt="The home screen in moss">
+  <img src=".github/readme/theme-ember.png" width="400" alt="The home screen in ember">
+  <img src=".github/readme/theme-mocha.png" width="400" alt="The home screen in mocha">
+</p>
 
 It leaves out whiteboards, and recording anyone who hasn't said yes.
 
