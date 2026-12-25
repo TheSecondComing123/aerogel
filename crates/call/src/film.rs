@@ -156,7 +156,7 @@ impl Film {
         }
     }
 
-    /// Goes on from the last of it. Nothing is said about where, as it has no gaps.
+    /// Goes on from the last of it. Left out if the encoder is behind, and silent there.
     pub fn sound(&mut self, samples: &[i16]) -> Result<(), String> {
         let at = time(self.samples, RATE as i32);
         self.samples += samples.len() as u64;
@@ -215,9 +215,9 @@ impl Film {
 mod tests {
     use super::*;
 
-    #[test]
-    fn pictures_come_unevenly() {
-        let path = std::env::temp_dir().join(format!("aerogel-film-{}.mp4", std::process::id()));
+    /// Eight seconds, and what is in the file after `end`.
+    fn filmed(name: &str, end: impl FnOnce(Film)) -> impl Fn(&[u8]) -> bool {
+        let path = std::env::temp_dir().join(format!("aerogel-film-{name}-{}.mp4", std::process::id()));
         std::fs::remove_file(&path).ok();
         let mut film = Film::start(&path).unwrap();
         let picture = I420Buffer::new_black(WIDTH, HEIGHT);
@@ -227,10 +227,21 @@ mod tests {
             // The encoder leaves out what comes faster.
             std::thread::sleep(std::time::Duration::from_millis(8));
         }
-        film.finish().unwrap();
+        end(film);
         let data = std::fs::read(&path).unwrap();
         std::fs::remove_file(&path).unwrap();
-        let has = |name: &[u8]| data.windows(4).any(|x| x == name);
+        move |name| data.windows(4).any(|x| x == name)
+    }
+
+    #[test]
+    fn pictures_come_unevenly() {
+        let has = filmed("whole", |film| film.finish().unwrap());
         assert!(has(b"moov") && has(b"avc1") && has(b"mp4a"));
+    }
+
+    #[test]
+    fn a_crash_leaves_what_was_filmed_before() {
+        let has = filmed("cut", std::mem::forget);
+        assert!(has(b"moov") && has(b"avc1") && has(b"mp4a") && has(b"moof"));
     }
 }
