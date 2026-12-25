@@ -316,14 +316,12 @@ test('the buttons hold still', async () => {
 	await Promise.all([ana.context().close(), ben.context().close()]);
 });
 
-test('the video chip is woken while the picker is open', async () => {
-	const ana = await join(link(), 'Ana');
-	await ana.evaluate(() => {
+test('the video chip is woken at the door', async () => {
+	const ana = await open(link());
+	await ana.addInitScript(() => {
 		VideoEncoder.prototype.encode = () => (document.body.dataset.woken = 'yes');
-		navigator.mediaDevices.getDisplayMedia = () => new Promise(() => {});
 	});
-	await click(ana, 'share');
-	await click(ana, 'choose what to show');
+	await ana.reload();
 	await ana.locator('body[data-woken]').waitFor();
 	await ana.context().close();
 });

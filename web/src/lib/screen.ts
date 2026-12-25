@@ -22,7 +22,7 @@ export const publishScreen: TrackPublishOptions = {
 };
 
 /** Chrome on a Mac takes over a second to start the video chip the first time, and every picture we
- * send waits for it, the camera's too. So it starts while the picker is open. */
+ * send waits for it, the camera's too. So it starts at the door, where nobody sees us yet. */
 export async function wakeChip() {
 	const encoder = new VideoEncoder({ output() {}, error() {} });
 	encoder.configure({ codec: 'avc1.42001f', width: 640, height: 400, hardwareAcceleration: 'prefer-hardware', latencyMode: 'realtime' });

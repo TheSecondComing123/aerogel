@@ -462,6 +462,8 @@ export class Call {
 		this.starting = false;
 		for (const track of tracks) this.#own(track);
 		this.#lookForMissing();
+		// Not every browser can, and none needs it to share.
+		if (this.canShare) wakeChip().catch(() => {});
 		await this.findDevices();
 	}
 
@@ -619,8 +621,6 @@ export class Call {
 		const room = this.#room;
 		if (!room || this.shareChanging || (!this.sharing && (this.#screenSid || !this.mayShare))) return;
 		this.shareChanging = true;
-		// Not every browser can, and none needs it to share.
-		if (!this.sharing) wakeChip().catch(() => {});
 		try {
 			await room.localParticipant.setScreenShareEnabled(!this.sharing, { ...captureScreen, audio: sound && captureSound }, publishScreen);
 		} catch (e) {
