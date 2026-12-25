@@ -508,10 +508,19 @@
 		gap: 8px;
 	}
 
+	/* The one thing to fill in here, so it is larger than the switches. */
+	.row {
+		font-size: 15px;
+	}
+
+	.row button {
+		padding: 8px 16px;
+	}
+
 	input {
 		flex: 1;
 		min-width: 0;
-		padding: 5px 10px;
+		padding: 8px 10px;
 		border: 1px solid rgb(from var(--ink) r g b / 0.4);
 		border-radius: 5px;
 		background: none;
