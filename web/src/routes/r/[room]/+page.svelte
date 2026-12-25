@@ -332,7 +332,7 @@
 			<!-- Always here, so screen readers notice when it starts to say something. -->
 			<span class="note" role="status">
 				<!-- Everyone else sees the lock and our share on their buttons, and who shares on their screen. -->
-				<span class={{ loud: call.stage.back && call.sharePaused && !call.failed && !call.mismatch, hidden: call.stage.back && shown }}>
+				<span class={{ loud: call.stage.back && (call.sharePaused || call.waiting.length) && !call.failed && !call.mismatch, hidden: call.stage.back && shown }}>
 					{call.stage.back ? word : 'reconnecting'}
 				</span>
 				{#if call.stage.back && call.failed}<Close onclick={() => (call.failed = undefined)} />{/if}
