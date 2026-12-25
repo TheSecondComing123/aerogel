@@ -261,8 +261,10 @@ impl Screen {
         let source = self.source.get_or_insert_with(|| NativeVideoSource::new(
             VideoResolution { width: out_width, height: out_height }, true,
         ));
-        source.capture_frame(frame);
-        self.sent = Some(now);
+        // WebRTC drops some. A still picture that was goes again at once, not a second later.
+        if source.capture_frame(frame) {
+            self.sent = Some(now);
+        }
         if new {
             self.announce();
         }
