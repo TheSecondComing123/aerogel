@@ -317,6 +317,7 @@ impl Stage {
             .debug_selector(|| "enter".into())
             .mt(px(10.))
             .py(px(7.))
+            .text_size(px(theme.text + 2.))
             .flex()
             .justify_center()
             .rounded(px(5.))
@@ -395,6 +396,8 @@ impl Stage {
             .child(
                 div()
                     .mt(px(5.))
+                    // The one thing to fill in here, so it is larger than the pickers.
+                    .text_size(px(theme.text + 2.))
                     .px(px(9.))
                     .py(px(5.))
                     .rounded(px(5.))
