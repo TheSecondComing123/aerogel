@@ -21,7 +21,7 @@ The world's fastest and lightest video call platform. Open it and you're in: no 
 - Spaces: calls that come back, each with its own link and a time for your calendar. People can wait there until you let them in
 - Share what a window or a tab sounds like too, or pause what others see of your screen
 - Original sound, for music
-- Record a call to a folder on the host's Mac, once everyone in it has said yes. It pauses when someone new comes in, and one no ends it
+- Record a call to a folder on the host's Mac, once everyone in it has said yes. It pauses when someone new comes in, and one no ends it. What it saves are ordinary files: whoever can open that folder can play them
 - Four color themes to pick from, or bring your own: colors live in a config file, reloaded the moment you save
 - Made for bad wifi too: when someone's sound has gaps it waits a little longer for what got lost, and it says so when the weak connection is yours
 - Fast by design: it only receives the people it has room to show, and small pictures for the bubbles
