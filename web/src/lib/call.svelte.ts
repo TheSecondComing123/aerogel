@@ -633,21 +633,29 @@ export class Call {
 
 	/** Leaves others with the last picture of our screen, until it goes on. */
 	async pauseShare() {
-		const track = this.#room?.localParticipant.getTrackPublication(kit.Track.Source.ScreenShare)?.track;
-		if (!track?.sender || this.shareChanging) return;
+		const room = this.#room;
+		const track = room?.localParticipant.getTrackPublication(kit.Track.Source.ScreenShare)?.track;
+		const sender = track?.sender;
+		if (!room || !track || !sender || this.shareChanging) return;
+		const current = () => this.#room === room && track.sender === sender && room.localParticipant.getTrackPublication(kit.Track.Source.ScreenShare)?.track === track;
 		this.shareChanging = true;
+		let picture: MediaStreamTrack | undefined;
 		try {
 			// Not pauseUpstream, which takes the screen away from everyone.
-			const picture = this.sharePaused ? undefined : await still(track.mediaStreamTrack);
-			await track.sender.replaceTrack(picture ?? track.mediaStreamTrack);
+			picture = this.sharePaused ? undefined : await still(track.mediaStreamTrack);
+			if (!current()) return;
+			await sender.replaceTrack(picture ?? track.mediaStreamTrack);
+			if (!current()) return;
 			this.#goOn();
 			this.#still = picture;
 			this.sharePaused = !!picture;
+			picture = undefined; // #goOn now owns it.
 			await this.#hush();
 		} catch (e) {
 			console.error(e);
 		} finally {
-			this.shareChanging = false;
+			picture?.stop();
+			if (this.#room === room) this.shareChanging = false;
 		}
 	}
 
@@ -664,6 +672,7 @@ export class Call {
 
 	#goOn() {
 		this.#still?.stop();
+		this.#still = undefined;
 		this.sharePaused = false;
 	}
 
