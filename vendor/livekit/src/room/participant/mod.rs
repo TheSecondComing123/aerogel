@@ -442,9 +442,6 @@ pub(super) fn add_publication(
     participant: &Participant,
     publication: TrackPublication,
 ) {
-    let mut tracks = inner.track_publications.write();
-    tracks.insert(publication.sid(), publication.clone());
-
     publication.on_muted({
         let events = inner.events.clone();
         let participant = participant.clone();
@@ -496,7 +493,8 @@ pub(super) fn add_publication(
             }
         }
     });
-    drop(tracks);
+    // Last: once listed, anyone may subscribe to it, and what it isn't wired up for yet is lost.
+    inner.track_publications.write().insert(publication.sid(), publication.clone());
 
     // Update encryption status after adding publication
     update_encryption_status(inner, participant);

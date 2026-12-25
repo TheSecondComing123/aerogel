@@ -182,3 +182,29 @@ async fn reconnect_claim_respects_explicit_unpublish() {
     }
     room.close().await.unwrap();
 }
+
+/// Whoever sees a new track may subscribe to it at once, while the update is still being handled.
+#[tokio::test]
+async fn a_listed_track_can_be_subscribed_to() {
+    let (room, _events) = test_room().await;
+    let mut info = remote_info();
+    room.inner.handle_participant_update(vec![info.clone()]);
+    let participant = room.remote_participants().into_values().next().unwrap();
+    let done = AtomicBool::new(false);
+    let early = std::thread::scope(|s| {
+        let looking = s.spawn(|| {
+            let mut early = 0;
+            while !done.load(Ordering::Relaxed) {
+                early += participant.track_publications().values().filter(|p| !p.is_wired()).count();
+            }
+            early
+        });
+        for n in 0..5000 {
+            info.tracks[0].sid = format!("TR_{n}");
+            participant.update_info(info.clone());
+        }
+        done.store(true, Ordering::Relaxed);
+        looking.join().unwrap()
+    });
+    assert_eq!(early, 0, "listed before it was wired up");
+}

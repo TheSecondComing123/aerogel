@@ -85,6 +85,12 @@ impl RemoteTrackPublication {
         move || inner.upgrade().is_none() && remote.upgrade().is_none()
     }
 
+    /// Test-only: whether subscribing would reach the server.
+    #[cfg(feature = "__lk-e2e-test")]
+    pub fn is_wired(&self) -> bool {
+        self.remote.events.subscription_update_needed.lock().is_some()
+    }
+
     pub(crate) fn new(
         info: proto::TrackInfo,
         track: Option<RemoteTrack>,

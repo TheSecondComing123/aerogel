@@ -412,12 +412,6 @@ impl RemoteParticipant {
 
     /// Installs callbacks while the caller holds the publication mutation lock.
     fn add_publication_inner(&self, publication: TrackPublication) {
-        super::add_publication(
-            &self.inner,
-            &Participant::Remote(self.clone()),
-            publication.clone(),
-        );
-
         let TrackPublication::Remote(publication) = publication else {
             panic!("expected remote publication");
         };
@@ -574,6 +568,9 @@ impl RemoteParticipant {
                 });
             }
         });
+
+        let publication = TrackPublication::Remote(publication);
+        super::add_publication(&self.inner, &Participant::Remote(self.clone()), publication);
     }
 
     /// Removes callbacks while the caller holds the publication mutation lock.
