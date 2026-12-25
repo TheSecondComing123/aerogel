@@ -16,7 +16,10 @@
 }
 
 {$DOMAIN} {
-	@livekit path /rtc /rtc/* /twirp/*
+	# A page that came without https could read the key to a call.
+	header Strict-Transport-Security max-age=31536000
+	# Not /twirp, which runs the calls: only the site asks for that, and from here.
+	@livekit path /rtc /rtc/*
 	reverse_proxy @livekit 127.0.0.1:7880
 	reverse_proxy 127.0.0.1:3000
 }
