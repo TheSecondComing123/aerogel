@@ -4,6 +4,7 @@ import { AccessToken } from 'livekit-server-sdk';
 import { guard, needed } from '#lib/guard.ts';
 import { readDoor, shows } from '#lib/door.ts';
 import { hosts, refusal } from '#lib/entry.ts';
+import { network } from '#lib/limit.ts';
 import { ROOM } from '#lib/link.ts';
 import { callOf, identityIn, sources } from '#lib/livekit.ts';
 import { hear, knock } from '#lib/queue.ts';
@@ -16,7 +17,7 @@ const PATIENCE = 25_000;
  * `again` is the last token someone had for this call, and `host` the secret of who started it.
  * `wait` says they know what to do with a ticket, and `ticket` is the one they have.
  */
-export const POST: RequestHandler = async ({ request }) => {
+export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 	const body = await request.json().catch(() => null);
 	const room = body?.room;
 	const name = typeof body?.name === 'string' ? body.name.trim() : '';
@@ -40,7 +41,7 @@ export const POST: RequestHandler = async ({ request }) => {
 		if (heard?.answer === 'no') error(410, 'the host said no');
 		if (heard?.answer === 'in') admitted = heard.id;
 		else {
-			const ticket = heard ? body.ticket : knock(room, name);
+			const ticket = heard ? body.ticket : knock(room, name, undefined, network(getClientAddress()));
 			if (!ticket) error(409, 'too many people are waiting');
 			return json({ ticket }, { status: 202 });
 		}

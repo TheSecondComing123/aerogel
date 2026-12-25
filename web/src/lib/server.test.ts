@@ -80,6 +80,11 @@ test('people wait in turn until they hear, and are forgotten once they left', as
 	assert.deepEqual(waiting('q', now + 60_000), []);
 	for (let i = 0; i < 20; i++) assert.ok(knock('full', 'x'));
 	assert.equal(knock('full', 'x'), undefined);
+
+	const last = waiting('full').at(-1)!;
+	assert.ok(knock('full', 'Maya', undefined, 'elsewhere'), 'one address keeps nobody else out');
+	assert.deepEqual(waiting('full').at(-1)?.name, 'Maya');
+	assert.ok(waiting('full').length === 20 && !waiting('full').some(({ id }) => id === last.id), 'but gives up its last place');
 });
 
 test('nonsense in the metadata is an open door', () => {
