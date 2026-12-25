@@ -620,6 +620,8 @@
 		width: fit-content;
 		margin-inline: auto;
 		display: flex;
+		/* On a phone the buttons go under the words, which keep their width. */
+		flex-wrap: wrap;
 		align-items: center;
 		gap: 10px 24px;
 		padding: 12px 8px 12px 16px;
