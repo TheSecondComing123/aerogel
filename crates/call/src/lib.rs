@@ -441,6 +441,18 @@ enum CameraOrder {
     Use(String),
 }
 
+/// False when the call which requested the camera no longer exists.
+fn drain_camera_orders(orders: &std::sync::mpsc::Receiver<CameraOrder>, on: &mut bool, chosen: &mut Option<String>) -> bool {
+    loop {
+        match orders.try_recv() {
+            Ok(CameraOrder::On(now)) => *on = now,
+            Ok(CameraOrder::Use(id)) => *chosen = Some(id),
+            Err(std::sync::mpsc::TryRecvError::Empty) => return true,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => return false,
+        }
+    }
+}
+
 /// What we listen to the microphone for ourselves.
 #[derive(Clone, Copy, PartialEq)]
 enum Ear {
@@ -666,6 +678,20 @@ pub fn join(join: Join) -> (Call, Events) {
                         camera = None;
                         sink.own.send_replace(None);
                     } else if camera.is_none() {
+                        let allowed = camera_allowed();
+                        // Permission may take minutes. Apply every order that arrived during
+                        // the prompt before starting a physical camera.
+                        if !drain_camera_orders(&orders, &mut on, &mut chosen) {
+                            return;
+                        }
+                        if !on {
+                            sink.own.send_replace(None);
+                            continue;
+                        }
+                        if !allowed {
+                            tx.send(Event::CameraUnavailable).ok();
+                            continue;
+                        }
                         match start_camera(sink.clone(), chosen.as_deref()) {
                             Ok(started) => camera = Some(started),
                             Err(e) => {
@@ -714,6 +740,14 @@ impl Capture {
             Self::Fake(camera) => camera.gone(),
         }
     }
+}
+
+fn camera_allowed() -> bool {
+    #[cfg(feature = "fake-camera")]
+    if std::env::var_os("AEROGEL_FAKE_CAMERA").is_some() {
+        return true;
+    }
+    camera::allowed()
 }
 
 /// AEROGEL_FAKE_CAMERA swaps in a test picture. Once "unplugged" there is no other.
