@@ -15,6 +15,8 @@ type Guest = {
 
 /** How many can wait for one call. */
 const MOST = 20;
+/** From one address: no more than a call has room for, so a class behind one still fits and nobody takes all places. */
+const SAME = 11;
 /** Someone who hasn't asked again for this long has left. */
 const GONE = 15_000;
 
@@ -50,20 +52,11 @@ export function waiting(room: string, now?: number) {
 }
 
 /** Joins the queue. What comes back is needed to hear the answer, or nothing if too many wait. */
-export function knock(room: string, name: string, now = Date.now(), from = '') {
+export function knock(room: string, name: string, from: string, now = Date.now()) {
 	// Nobody else would look after a call that never starts.
 	for (const other of queues.keys()) queue(other, now);
 	const guests = queue(room, now);
-	if (guests.size >= MOST) {
-		// A class behind one address may fill it, but nobody can keep all others out: whoever takes
-		// the most places gives up their last.
-		const places = Map.groupBy([...guests].filter(([, guest]) => !guest.answer), ([, guest]) => guest.from);
-		const most = [...places.values()].reduce((a, b) => (b.length > a.length ? b : a), []);
-		if (most.length <= (places.get(from)?.length ?? 0) + 1) return;
-		const [last, guest] = most.at(-1)!;
-		guests.delete(last);
-		guest.wake?.();
-	}
+	if (guests.size >= MOST || [...guests.values()].filter((guest) => guest.from === from).length >= SAME) return;
 	const ticket: string = crypto.randomUUID();
 	queues.set(room, guests.set(ticket, { id: crypto.randomUUID(), name, from, seen: now }));
 	changed.set(room, ++changes);

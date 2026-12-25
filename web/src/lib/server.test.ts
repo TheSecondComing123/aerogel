@@ -62,8 +62,8 @@ test('only those let in come back without asking', () => {
 
 test('people wait in turn until they hear, and are forgotten once they left', async () => {
 	const now = Date.now();
-	const maya = knock('q', 'Maya', now)!;
-	const theo = knock('q', 'Theo', now)!;
+	const maya = knock('q', 'Maya', 'home', now)!;
+	const theo = knock('q', 'Theo', 'home', now)!;
 	const [first, second] = waiting('q', now);
 	assert.deepEqual([first.name, second.name], ['Maya', 'Theo']);
 	assert.ok(![maya, theo].some((ticket) => ticket === first.id), 'what the host sees lets nobody in');
@@ -76,15 +76,14 @@ test('people wait in turn until they hear, and are forgotten once they left', as
 	assert.deepEqual(waiting('q').map(({ name }) => name), ['Theo']);
 	assert.equal(await hear('q', 'nonsense', 1), undefined);
 	// Hangs on no longer than their line.
-	assert.ok(await hear('cut', knock('cut', 'Cy')!, 60_000, AbortSignal.timeout(1)));
+	assert.ok(await hear('cut', knock('cut', 'Cy', 'home')!, 60_000, AbortSignal.timeout(1)));
 	assert.deepEqual(waiting('q', now + 60_000), []);
-	for (let i = 0; i < 20; i++) assert.ok(knock('full', 'x'));
-	assert.equal(knock('full', 'x'), undefined);
-
-	const last = waiting('full').at(-1)!;
-	assert.ok(knock('full', 'Maya', undefined, 'elsewhere'), 'one address keeps nobody else out');
-	assert.deepEqual(waiting('full').at(-1)?.name, 'Maya');
-	assert.ok(waiting('full').length === 20 && !waiting('full').some(({ id }) => id === last.id), 'but gives up its last place');
+	for (let i = 0; i < 11; i++) assert.ok(knock('full', 'x', 'school'));
+	const pupils = waiting('full');
+	assert.equal(knock('full', 'x', 'school'), undefined, 'one address keeps nobody else out');
+	for (let i = 0; i < 9; i++) assert.ok(knock('full', 'y', `home ${i}`));
+	assert.equal(knock('full', 'y', 'late'), undefined);
+	assert.deepEqual(waiting('full').slice(0, 11), pupils, 'and nobody who waits loses their place');
 });
 
 test('nonsense in the metadata is an open door', () => {

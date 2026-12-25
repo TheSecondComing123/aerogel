@@ -42,8 +42,8 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 		if (heard?.answer === 'no') error(410, 'the host said no');
 		if (heard?.answer === 'in') admitted = heard.id;
 		else {
-			const ticket = heard ? body.ticket : knock(room, name, undefined, network(getClientAddress()));
-			if (!ticket) error(409, 'too many people are waiting');
+			const ticket = heard ? body.ticket : knock(room, name, network(getClientAddress()));
+			if (!ticket) error(429, 'too many people are waiting');
 			return json({ ticket }, { status: 202 });
 		}
 	} else if (refused) error(refused.status, refused.message);

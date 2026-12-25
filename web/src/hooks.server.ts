@@ -24,7 +24,7 @@ export const handle: Handle = async ({ event, resolve }) => {
 	const front = event.route.id === '/';
 	const full = path.startsWith('/api/token') ? tooMany : tooCurious;
 	if (!dev && path.startsWith('/api/') && full(network(event.getClientAddress())))
-		error(429, 'too many tries. wait a minute.');
+		error(429, 'too many people at once. try again in a minute.');
 	const response = await resolve(event, {
 		// The font too, or the page is drawn once without it.
 		preload: ({ type, path }) => type !== 'font' || path.includes('aerogel-sans'),
