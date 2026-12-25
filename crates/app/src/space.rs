@@ -183,19 +183,19 @@ impl Stage {
         let new = self
             .choice("new space")
             .debug_selector(|| "new space".into())
-            .gap(px(5.))
-            .my(px(-5.))
-            .mr(px(-8.))
-            .pr(px(8.))
+            .gap(theme.px(5.))
+            .my(theme.px(-5.))
+            .mr(theme.px(-8.))
+            .pr(theme.px(8.))
             .child(icon(icon::PLUS, theme.text - 1., theme.ink))
             .child("new space")
             .on_click(cx.listener(|this, _, window, cx| this.name_space(window, cx)));
         let naming = self.naming.as_ref().map(|naming| {
             let make = self.big_button("make space", None, "make it", true).on_click(cx.listener(|this, _, _, cx| this.make_space(cx)));
             div()
-                .mt(px(8.))
+                .mt(theme.px(8.))
                 .flex()
-                .gap(px(8.))
+                .gap(theme.px(8.))
                 .on_action(cx.listener(|this, _: &field::Submit, _, cx| this.make_space(cx)))
                 .child(self.name_box(naming, window, cx))
                 .child(make)
@@ -205,8 +205,8 @@ impl Stage {
         div()
             .child(div().flex().items_center().justify_between().text_color(theme.quiet).child("your spaces").child(new.text_color(theme.ink)))
             .children(naming)
-            .when(none, |list| list.child(div().mt(px(4.)).text_color(theme.quiet).child("a call that comes back, with its own link.")))
-            .child(div().mt(px(4.)).ml(px(-8.)).children(rows))
+            .when(none, |list| list.child(div().mt(theme.px(4.)).text_color(theme.quiet).child("a call that comes back, with its own link.")))
+            .child(div().mt(theme.px(4.)).ml(theme.px(-8.)).children(rows))
     }
 
     fn name_box(&self, naming: &Entity<Field>, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -214,9 +214,9 @@ impl Stage {
         div()
             .flex_1()
             .min_w_0()
-            .px(px(9.))
-            .py(px(7.))
-            .rounded(px(5.))
+            .px(theme.px(9.))
+            .py(theme.px(7.))
+            .rounded(theme.px(5.))
             .border_1()
             .border_color(Rgba { a: 0.4, ..theme.ink })
             .relative()
@@ -236,7 +236,7 @@ impl Stage {
             (None, None) => (theme.quiet, "any time".into()),
         };
         let soon = there.is_some() || space.when.as_ref().is_some_and(|when| when.here().soon(calendar::now()));
-        let blocks = (0..space.who.len().min(3)).map(|i| ended::person(theme.person(i + 1), false, 18., Point::default()));
+        let blocks = (0..space.who.len().min(3)).map(|i| ended::person(theme.person(i + 1), false, 18. * theme.size, Point::default()));
         let link = space.link();
         let here = self.there.get(&link.room).is_some_and(|crowd| crowd.here > 0);
         let word = if here { "join" } else { "start" };
@@ -258,7 +258,7 @@ impl Stage {
             }));
         self.choice(("space", i))
             .debug_selector(move || format!("space {i}"))
-            .pr(px(0.))
+            .pr(theme.px(0.))
             .child(
                 div()
                     .flex_1()
@@ -266,7 +266,7 @@ impl Stage {
                     .child(div().truncate().font_weight(FontWeight(600.)).child(space.name.clone()))
                     .child(div().text_color(color).child(words)),
             )
-            .child(div().flex().flex_none().gap(px(2.)).children(blocks))
+            .child(div().flex().flex_none().gap(theme.px(2.)).children(blocks))
             .child(start)
             .on_click(cx.listener(move |this, _, _, cx| this.open_space(i, cx)))
     }

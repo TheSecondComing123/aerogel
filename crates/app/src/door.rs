@@ -30,7 +30,7 @@ impl Stage {
             if from_home && !cx.reduce_motion() {
                 // The picture there becomes ours.
                 let window = window.viewport_size();
-                self.me.motion = Some(Motion::at(ended::tile(size(window.width, window.height - px(self.theme.header)), &self.theme)));
+                self.me.motion = Some(Motion::at(ended::tile(size(window.width, window.height - px(self.theme.header)), self.spaces.len(), &self.theme)));
                 self.around = Fade::still(0.);
                 self.around.go(1., Duration::from_millis(240), Instant::now());
             }

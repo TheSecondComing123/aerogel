@@ -1226,6 +1226,30 @@ fn home_fits_in_the_smallest_window(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn home_grows_with_the_window(cx: &mut TestAppContext) {
+    let (stage, cx) = door(cx);
+    stage.update(cx, |stage, _| {
+        stage.home = true;
+        stage.recent = (0..recent::CALLS).map(|_| recent::Recent::of(&Link::fresh("localhost:1"))).collect();
+        stage.spaces = (0..5).map(|_| space::Space::new("piano", "localhost:1")).collect();
+    });
+    let mut wide = px(0.);
+    for (width, height) in [(960., 600.), (1470., 900.), (1920., 1080.)] {
+        cx.simulate_resize(size(px(width), px(height)));
+        cx.run_until_parked();
+        let link = cx.debug_bounds("link").unwrap();
+        assert!(link.size.width > wide, "{width}: {link:?}");
+        wide = link.size.width;
+        let picture = cx.debug_bounds("picture").unwrap();
+        assert!(picture.left() > link.right() && picture.right() < px(width), "{width}: {picture:?}");
+        // Where ours starts from as the door opens.
+        let tile = stage.read_with(cx, |stage, _| ended::tile(size(px(width), px(height - stage.theme.header)), 5, &stage.theme));
+        assert!((picture.left() - tile.left()).abs() < px(1.), "{width}: {picture:?} {tile:?}");
+    }
+    assert_eq!(stage.read_with(cx, |stage, _| stage.theme.size), 1.);
+}
+
+#[gpui::test]
 fn the_calendar_form_fits_in_the_smallest_window(cx: &mut TestAppContext) {
     let (stage, cx) = door(cx);
     cx.simulate_resize(size(px(720.), px(480.)));

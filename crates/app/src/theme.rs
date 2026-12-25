@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use gpui::{Rgba, WindowBackgroundAppearance, rgb, rgba};
+use gpui::{Pixels, Rgba, WindowBackgroundAppearance, px, rgb, rgba};
 use serde::{Deserialize, Serialize};
 
 /// With its full weight axis, which an installed font may not have.
@@ -120,6 +120,9 @@ pub struct Theme {
     /// How visible the bars stay once the mouse rests, 0 to 1. 1 keeps them as they are.
     pub rest: f32,
     pub gap: f32,
+    /// How much larger than usual this is drawn. Not the user's: a large window sets it.
+    #[serde(skip)]
+    pub size: f32,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -162,6 +165,7 @@ impl Default for Theme {
             bar_at: Edge::Bottom,
             rest: 0.6,
             gap: 1.,
+            size: 1.,
         }
     }
 }
@@ -204,7 +208,17 @@ impl Theme {
 
     /// Size of a screen's title.
     pub fn title(&self) -> f32 {
-        self.text + 21.
+        self.text + 21. * self.size
+    }
+
+    /// For a screen that would be lost in a large window.
+    pub fn grown(&self, by: f32) -> Self {
+        Self { text: self.text * by, size: self.size * by, ..self.clone() }
+    }
+
+    /// A length that grows with the words.
+    pub fn px(&self, length: f32) -> Pixels {
+        px(length * self.size)
     }
 
     /// How wide a window has room for every word in the bar.

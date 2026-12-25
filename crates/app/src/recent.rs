@@ -125,12 +125,12 @@ impl Stage {
     pub fn recents(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = &self.theme;
         let rows = self.recent.iter().enumerate().map(|(i, call)| self.recent_row(i, call, cx));
-        let title = div().pb(px(4.)).text_color(theme.quiet).child("recent calls");
+        let title = div().pb(theme.px(4.)).text_color(theme.quiet).child("recent calls");
         div()
             .child(title)
             .when(self.recent.is_empty(), |list| list.child(div().text_color(theme.quiet).child("the calls you join show up here.")))
             // Lines the names up with the title.
-            .child(div().ml(px(-8.)).children(rows))
+            .child(div().ml(theme.px(-8.)).children(rows))
     }
 
     fn recent_row(&self, i: usize, call: &Recent, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -146,7 +146,7 @@ impl Stage {
             .debug_selector(move || format!("recent {i}"))
             .group("recent")
             .relative()
-            .pr(px(8.))
+            .pr(theme.px(8.))
             .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight(600.)).child(names(&call.who)))
             .child(div().flex_none().text_color(color).group_hover("recent", |words| words.opacity(0.)).child(words))
             .child(
@@ -154,7 +154,7 @@ impl Stage {
                     .debug_selector(move || format!("forget {i}"))
                     .absolute()
                     .right(px(2.))
-                    .py(px(5.))
+                    .py(theme.px(5.))
                     .opacity(0.)
                     .group_hover("recent", |close| close.opacity(1.))
                     .on_click(cx.listener(move |this, _, _, cx| {
