@@ -21,6 +21,18 @@ export const publishScreen: TrackPublishOptions = {
 	dtx: false
 };
 
+/** Chrome on a Mac takes over a second to start the video chip the first time, and every picture we
+ * send waits for it, the camera's too. So it starts while the picker is open. */
+export async function wakeChip() {
+	const encoder = new VideoEncoder({ output() {}, error() {} });
+	encoder.configure({ codec: 'avc1.42001f', width: 640, height: 400, hardwareAcceleration: 'prefer-hardware', latencyMode: 'realtime' });
+	const frame = new VideoFrame(new Uint8Array(640 * 400 * 1.5), { format: 'I420', codedWidth: 640, codedHeight: 400, timestamp: 0 });
+	encoder.encode(frame);
+	frame.close();
+	await encoder.flush();
+	encoder.close();
+}
+
 type Publication = {
 	trackSid: string;
 	source: string;

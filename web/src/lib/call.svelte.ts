@@ -7,7 +7,7 @@ import { COLORS, type Cut, Desk, DRAW, hear, isShape, type Look, type Mark, type
 import { EVERY, hearing, Patience } from './patience.ts';
 import { Consent, read as readRec, REC, type Rec, write as writeRec } from './rec.ts';
 import { settledRoomUpdate, Speakers, visiblePicture } from './room-events.ts';
-import { captureScreen, captureSound, publishScreen, subscriptions } from './screen.ts';
+import { captureScreen, captureSound, publishScreen, subscriptions, wakeChip } from './screen.ts';
 import joined from './assets/join.m4a';
 import { address, mine, secretOf } from './link.ts';
 import { rank, read as readSign, type React, SIGN, type Sign, write as writeSign } from './sign.ts';
@@ -619,6 +619,8 @@ export class Call {
 		const room = this.#room;
 		if (!room || this.shareChanging || (!this.sharing && (this.#screenSid || !this.mayShare))) return;
 		this.shareChanging = true;
+		// Not every browser can, and none needs it to share.
+		if (!this.sharing) wakeChip().catch(() => {});
 		try {
 			await room.localParticipant.setScreenShareEnabled(!this.sharing, { ...captureScreen, audio: sound && captureSound }, publishScreen);
 		} catch (e) {
