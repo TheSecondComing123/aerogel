@@ -201,6 +201,32 @@ test('the chat says when links are different, and only then', async () => {
 	await Promise.all([ana, ben, eve].map((page) => page.context().close()));
 });
 
+test('with a different link, what arrives stays unreadable', async () => {
+	const url = link();
+	const [ana, ben, eve] = await Promise.all([join(url, 'Ana'), join(url, 'Ben'), join(url.replace(/#.*/, `#${'x'.repeat(22)}`), 'Eve')]);
+	await share(ana);
+	/** Packets and pictures of everything seen since they joined. */
+	const got = (page: Page) =>
+		page.evaluate(async () => {
+			const peers = Reflect.get(window, 'testPeers') as RTCPeerConnection[];
+			const video = (await Promise.all(peers.map((peer) => peer.getStats()))).flatMap((all) => [...all.values()].filter((s) => s.type === 'inbound-rtp' && s.kind === 'video'));
+			return { packets: video.reduce((sum, s) => sum + s.packetsReceived, 0), pictures: video.reduce((sum, s) => sum + s.framesDecoded, 0) };
+		});
+	await ben.waitForFunction(() => document.querySelector<HTMLVideoElement>('.tile.screen video')?.videoWidth);
+	const before = await got(eve);
+	for (const page of [ana, ben, eve]) await click(page, 'chat');
+	await ana.fill('aside input', 'only for ben');
+	await ana.keyboard.press('Enter');
+	await ben.getByText('only for ben', { exact: true }).waitFor();
+	await eve.waitForTimeout(3000);
+	const after = await got(eve);
+	assert.ok((await got(ben)).pictures > 0);
+	assert.ok(after.packets > before.packets, 'the call server does send it to her');
+	assert.equal(after.pictures, 0);
+	assert.equal(await eve.getByText('only for ben').count(), 0);
+	await Promise.all([ana, ben, eve].map((page) => page.context().close()));
+});
+
 test('the buttons ask again for a camera or mic that was blocked', async () => {
 	const context = await browser.newContext({ viewport: { width: 1100, height: 600 } });
 	const page = await context.newPage();
