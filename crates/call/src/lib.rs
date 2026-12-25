@@ -1638,11 +1638,15 @@ fn handle(
         }
         RoomEvent::TrackUnsubscribed {
             track: RemoteTrack::Audio(track),
+            publication,
             participant,
-            ..
         } => {
             if let Some(mine) = tasks.remove(track.sid().as_str()) {
                 mine.iter().for_each(AbortHandle::abort);
+                if publication.source() == TrackSource::Microphone {
+                    // Their picture has nothing to wait for now.
+                    patience::set(&participant, None);
+                }
                 tx.send(Event::Voice {
                     id: participant.identity().to_string(),
                     step: 0,

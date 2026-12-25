@@ -78,13 +78,17 @@ pub async fn wait(who: RemoteParticipant, track: RemoteAudioTrack) {
         } else {
             patience.gap(now)
         };
-        // Pictures too: they freeze less, and lips stay with the words.
-        for publication in who.track_publications().values() {
-            match publication.track() {
-                Some(RemoteTrack::Audio(track)) => track.set_minimum_delay(delay),
-                Some(RemoteTrack::Video(track)) => track.set_minimum_delay(delay),
-                None => {}
-            }
+        set(&who, delay);
+    }
+}
+
+/// Pictures too: they freeze less, and lips stay with the words.
+pub fn set(who: &RemoteParticipant, delay: Option<f64>) {
+    for publication in who.track_publications().values() {
+        match publication.track() {
+            Some(RemoteTrack::Audio(track)) => track.set_minimum_delay(delay),
+            Some(RemoteTrack::Video(track)) => track.set_minimum_delay(delay),
+            None => {}
         }
     }
 }
