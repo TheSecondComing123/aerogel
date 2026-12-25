@@ -130,7 +130,6 @@ test('clicking a button leaves the message alone', async () => {
 	await type(page, ' ok');
 	assert.equal(await draft(page), 'see you at noon ok');
 	await page.keyboard.press('Enter');
-	await page.locator('aside textarea').evaluate((field) => (field as HTMLTextAreaElement).blur());
 	await page.keyboard.down('Space');
 	await says(page, 'talking');
 	await page.keyboard.up('Space');
@@ -196,7 +195,10 @@ test('space talks after clicking mute or a link', async () => {
 		await says(page, 'talking');
 		await page.keyboard.up('Space');
 		await says(page, 'unmute');
+		assert.equal(await draft(page), '', 'push-to-talk does not insert space');
 	}
+	assert.equal(await type(page, 'hello world'), false, 'a populated composer keeps typing spaces');
+	assert.equal(await draft(page), 'hello world');
 	await page.context().close();
 });
 

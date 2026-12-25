@@ -148,8 +148,8 @@
 	const inApp = $derived(`aerogel://${location.host}/r/${params.room}${hash}`);
 
 	/** Whether space means something where it was pressed: in a message, or on a button reached by keyboard. */
-	function wanted({ target }: KeyboardEvent) {
-		if (target instanceof HTMLTextAreaElement) return true;
+	function wanted({ target, isComposing, keyCode }: KeyboardEvent) {
+		if (target instanceof HTMLTextAreaElement) return !!target.value || isComposing || keyCode === 229;
 		if (target instanceof HTMLInputElement) return !!target.value;
 		return target instanceof HTMLElement && target.matches('button, a');
 	}
