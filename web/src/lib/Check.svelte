@@ -87,7 +87,12 @@
 		background: var(--accent);
 	}
 
+	/* On a line of its own it starts where the switches do. */
+	[role='status'] {
+		margin-right: auto;
+	}
+
 	button {
-		margin: 0 -10px 0 auto;
+		margin: 0 -10px;
 	}
 </style>
