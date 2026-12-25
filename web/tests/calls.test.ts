@@ -1,4 +1,4 @@
-/** What people do in a call, in the order they do it. Needs the two servers in ../README.md and Chrome. */
+/** What people do in a call, in the order they do it. Needs the two servers in ../CONTRIBUTING.md and Chrome. */
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
