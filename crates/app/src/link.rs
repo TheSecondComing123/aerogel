@@ -82,8 +82,10 @@ impl Link {
             && key.len() >= 22
             && of(key, "-_");
         let host = host.to_lowercase();
+        // Our own link may have been kept before the keys were, but its own file has one.
+        let own = std::fs::read_to_string(mine_file()).unwrap_or_default().replacen('\n', " ", 1);
         whole.then(|| Self {
-            secret: kept().lines().find_map(|line| ours(line, &host, room)),
+            secret: kept().lines().chain([&*own]).find_map(|line| ours(line, &host, room, key)),
             host,
             room: room.into(),
             key: key.into(),
@@ -93,9 +95,11 @@ impl Link {
     /// Keeps what makes us its host, or quitting would leave a call locked for good.
     pub fn remember(&self) {
         let Some(secret) = &self.secret else { return };
-        let line = format!("{} {secret}", self.host);
+        let call = format!("{} {secret}", self.host);
+        let line = format!("{call} {}", self.key);
         let kept = kept();
-        let others = kept.lines().filter(|other| *other != line).take(CALLS - 1);
+        // Also without the key, as it was kept before.
+        let others = kept.lines().filter(|other| other.split(' ').take(2).ne(call.split(' '))).take(CALLS - 1);
         let text = [&*line].into_iter().chain(others).collect::<Vec<_>>().join("\n");
         keep(&file(), &text);
     }
@@ -147,16 +151,18 @@ pub fn keep(file: &std::path::Path, text: &str) {
     }
 }
 
-/// The calls we started, newest first: the host and the secret of each.
+/// The calls we started, newest first: the host, the secret and the key of each.
 fn kept() -> String {
     std::fs::read_to_string(file()).unwrap_or_default()
 }
 
 /// The secret in `line`, if it's for this call. Never for the same room on another host, which
-/// would learn it.
-fn ours(line: &str, host: &str, room: &str) -> Option<String> {
-    let (its, secret) = line.split_once(' ')?;
-    (its == host && room_of(secret) == room.strip_prefix('w').unwrap_or(room)).then(|| secret.into())
+/// would learn it, or with another key: a server knows our rooms, and could send a link with a
+/// key of its own to hear us with.
+fn ours(line: &str, host: &str, room: &str, key: &str) -> Option<String> {
+    let mut parts = line.split(' ');
+    let (its, secret, kept) = (parts.next()?, parts.next()?, parts.next()?);
+    (its == host && kept == key && room_of(secret) == room.strip_prefix('w').unwrap_or(room)).then(|| secret.into())
 }
 
 /// The room is named after the secret, so the server knows who started a call without keeping a
@@ -206,12 +212,20 @@ mod tests {
 
     #[test]
     fn only_the_same_host_gets_the_secret() {
-        let line = "call.example.com secret";
-        assert_eq!(ours(line, "call.example.com", "2bb80d537b1da3e38bd3"), Some("secret".into()));
-        assert_eq!(ours(line, "call.example.com", "w2bb80d537b1da3e38bd3"), Some("secret".into()));
-        assert_eq!(ours(line, "evil.example.com", "2bb80d537b1da3e38bd3"), None);
-        assert_eq!(ours(line, "call.example.com", "aaaaaaaaaaaaaaaaaaaa"), None);
-        assert_eq!(ours("", "", ""), None);
+        let line = "call.example.com secret key";
+        assert_eq!(ours(line, "call.example.com", "2bb80d537b1da3e38bd3", "key"), Some("secret".into()));
+        assert_eq!(ours(line, "call.example.com", "w2bb80d537b1da3e38bd3", "key"), Some("secret".into()));
+        assert_eq!(ours(line, "evil.example.com", "2bb80d537b1da3e38bd3", "key"), None);
+        assert_eq!(ours(line, "call.example.com", "aaaaaaaaaaaaaaaaaaaa", "key"), None);
+        assert_eq!(ours("", "", "", ""), None);
+    }
+
+    #[test]
+    fn another_key_does_not_make_us_its_host() {
+        let line = "call.example.com secret key";
+        assert_eq!(ours(line, "call.example.com", "2bb80d537b1da3e38bd3", "theirs"), None);
+        // Kept without a key, there is nothing to tell by.
+        assert_eq!(ours("call.example.com secret", "call.example.com", "2bb80d537b1da3e38bd3", "key"), None);
     }
 
     /// web/src/lib/server.test.ts checks the same pair.

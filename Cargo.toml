@@ -16,7 +16,8 @@ gpui_platform = { git = "https://github.com/TheSecondComing123/gpui", rev = "549
 livekit = { version = "=0.14.0", features = ["rustls-tls-native-roots"] }
 
 # As released, plus a way to say how long to hold what someone sends before playing
-# it (`set_minimum_delay`), which they keep private.
+# it (`set_minimum_delay`), which they keep private. And livekit doesn't take the server's
+# trailer for frames that skip decryption.
 [patch.crates-io]
 livekit = { path = "vendor/livekit" }
 libwebrtc = { path = "vendor/libwebrtc" }
