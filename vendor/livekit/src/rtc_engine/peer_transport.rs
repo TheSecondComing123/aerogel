@@ -177,6 +177,7 @@ impl PeerTransport {
             }
         }
 
+        let remote_description = self.keep_paused(remote_description);
         self.peer_connection.set_remote_description(remote_description).await?;
 
         // Apply every queued candidate, even if one fails. A candidate can be rejected on its
@@ -406,6 +407,51 @@ impl PeerTransport {
         SessionDescription::parse(munged, sdp_type)
             .inspect_err(|e| log::warn!("Failed to parse munged SDP, using original: {e}"))
             .ok()
+    }
+
+    /// WebRTC turns on every simulcast layer that an answer doesn't call paused, and the server's
+    /// never do. Each new track would send all layers of all others again until the next refresh.
+    fn keep_paused(&self, description: SessionDescription) -> SessionDescription {
+        if description.sdp_type() != SdpType::Answer {
+            return description;
+        }
+        let paused: Vec<(String, Vec<String>)> = self
+            .peer_connection
+            .transceivers()
+            .iter()
+            .filter_map(|transceiver| {
+                let encodings = transceiver.sender().parameters().encodings;
+                let rids = encodings.into_iter().filter(|e| !e.active && !e.rid.is_empty());
+                Some((transceiver.mid()?, rids.map(|e| e.rid).collect()))
+            })
+            .collect();
+        Self::munge_paused(&description.to_string(), &paused)
+            .and_then(|munged| Self::parse_munged(&munged, SdpType::Answer))
+            .unwrap_or(description)
+    }
+
+    /// Marks the layers in `paused`, by mid, in an answer. Returns `None` if there are none.
+    fn munge_paused(sdp: &str, paused: &[(String, Vec<String>)]) -> Option<String> {
+        let lines: Vec<&str> = sdp.split_inclusive('\n').collect();
+        let mut munged = String::with_capacity(sdp.len());
+
+        for section in SdpSection::split(&lines) {
+            let rids = paused.iter().find(|(mid, _)| section.mid() == Some(mid));
+            for line in section.lines {
+                match (line.strip_prefix("a=simulcast:recv "), rids) {
+                    (Some(layers), Some((_, rids))) => {
+                        let (layers, eol) = layers.split_at(layers.trim_end().len());
+                        let layers = layers.split(';').map(|layer| {
+                            if rids.iter().any(|rid| rid == layer) { format!("~{layer}") } else { layer.into() }
+                        });
+                        munged.extend(["a=simulcast:recv ", &layers.collect::<Vec<_>>().join(";"), eol]);
+                    }
+                    _ => munged.push_str(line),
+                }
+            }
+        }
+
+        (munged != sdp).then_some(munged)
     }
 
     /// Adds Opus NACK to each audio section where `wants_nack` holds, since libwebrtc offers
@@ -898,6 +944,19 @@ mod tests {
     /// The two counters are the whole basis on which a resume decides a transport recovered,
     /// so each transition must land on exactly one of them, and a transport that drops and
     /// returns must leave both marks rather than looking untouched.
+    #[test]
+    fn paused_layers_stay_paused_in_an_answer() {
+        let answer = "v=0\r\nm=video 9 X 96\r\na=mid:1\r\na=simulcast:recv f;h;q\r\n\
+                      m=video 9 X 96\r\na=mid:2\r\na=simulcast:recv h;q\r\na=x\r\n";
+        let paused = |mid: &str, rids: &[&str]| (mid.into(), rids.iter().map(|r| r.to_string()).collect());
+        let munged = PeerTransport::munge_paused(answer, &[paused("1", &["f", "h"]), paused("2", &["q"])]);
+        assert_eq!(
+            munged.unwrap(),
+            answer.replace("recv f;h;q", "recv ~f;~h;q").replace("recv h;q", "recv h;~q")
+        );
+        assert_eq!(PeerTransport::munge_paused(answer, &[paused("1", &[]), paused("3", &["q"])]), None);
+    }
+
     #[test]
     fn connection_state_transitions_are_counted_separately() {
         use libwebrtc::prelude::*;
