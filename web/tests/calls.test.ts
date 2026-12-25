@@ -939,6 +939,26 @@ test('a restored grant cannot revive a revoked pending screen picker', async () 
 	try {
 		await ben.evaluate(() => {
 			const gate = new Promise<void>((resolve) => Reflect.set(window, 'releasePicker', resolve));
+			const attempts: string[] = [];
+			Reflect.set(window, 'revokedSendAttempts', attempts);
+			const observe = (track: MediaStreamTrack | string | null) => {
+				if (typeof track !== 'string' && track && track === Reflect.get(window, 'revokedDisplay')) attempts.push(track.id);
+			};
+			const transceiver = RTCPeerConnection.prototype.addTransceiver;
+			RTCPeerConnection.prototype.addTransceiver = function (...args) {
+				observe(args[0]);
+				return transceiver.apply(this, args);
+			};
+			const addTrack = RTCPeerConnection.prototype.addTrack;
+			RTCPeerConnection.prototype.addTrack = function (...args) {
+				observe(args[0]);
+				return addTrack.apply(this, args);
+			};
+			const replaceTrack = RTCRtpSender.prototype.replaceTrack;
+			RTCRtpSender.prototype.replaceTrack = function (...args) {
+				observe(args[0]);
+				return replaceTrack.apply(this, args);
+			};
 			navigator.mediaDevices.getDisplayMedia = async () => {
 				document.body.dataset.picker = 'open';
 				await gate;
@@ -963,6 +983,7 @@ test('a restored grant cannot revive a revoked pending screen picker', async () 
 		await restored;
 		await ben.evaluate(() => Reflect.get(window, 'releasePicker')());
 		await ben.waitForFunction(() => Reflect.get(window, 'revokedDisplay')?.readyState === 'ended');
+		assert.deepEqual(await ben.evaluate(() => Reflect.get(window, 'revokedSendAttempts')), [], 'revoked capture was never handed to WebRTC');
 		await ben.locator('.bar button:enabled').and(ben.getByRole('button', { name: 'share', exact: true })).waitFor();
 		const guest = async () => (await rooms.listParticipants(room)).find(({ name }) => name === 'Ben');
 		assert.ok((await guest())?.permission?.canPublishSources.includes(TrackSource.SCREEN_SHARE), 'permission really was restored');

@@ -623,7 +623,23 @@ export class Call {
 		if (!room || this.shareChanging || (!this.sharing && (this.#screenSid || !this.mayShare))) return;
 		this.shareChanging = true;
 		try {
-			await room.localParticipant.setScreenShareEnabled(!this.sharing, { ...captureScreen, audio: sound && captureSound }, publishScreen);
+			const participant = room.localParticipant;
+			if (this.sharing) await participant.setScreenShareEnabled(false);
+			else {
+				const tracks = await participant.createScreenTracks({ ...captureScreen, audio: sound && captureSound });
+				// A restored grant is for a new user action, not this old picker.
+				if (this.#room !== room || this.#gone || this.#shareRevoked || !this.mayShare) {
+					tracks.forEach(track => track.stop());
+					return;
+				}
+				const results = await Promise.allSettled(tracks.map(track => participant.publishTrack(track, publishScreen)));
+				const failed = results.find(result => result.status === 'rejected');
+				if (failed) {
+					await Promise.allSettled(tracks.map(track => participant.unpublishTrack(track)));
+					tracks.forEach(track => track.stop());
+					throw failed.reason;
+				}
+			}
 		} catch (e) {
 			// Closing the picker without choosing lands here too.
 			console.error(e);
