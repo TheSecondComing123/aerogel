@@ -16,6 +16,8 @@ import { pieces, type Piece } from './math.ts';
 import { add, end, type Line, read as readWords, split, sweep } from './words.ts';
 import { CHAT, WORDS, readText } from './wire.ts';
 import { still } from './still.ts';
+import { Files, OFFER, REQUEST, CANCEL, BYTES, MAX_FILE, type ChatFile } from './files.ts';
+export type { ChatFile } from './files.ts';
 export { LONGEST } from './wire.ts';
 import E2EEWorker from 'livekit-client/e2ee-worker?worker';
 
@@ -70,6 +72,7 @@ export type Message = {
 	pieces?: Piece[];
 	/** It didn't get out. */
 	lost?: boolean;
+	file?: ChatFile;
 };
 
 export type Stroke = Mark & {
@@ -268,6 +271,9 @@ export class Call {
 	/** Our own connection is what makes it bad. */
 	weak = $state(false);
 	#room?: Room;
+	#files?: Files;
+	#filesEncrypted = $state(false);
+	readonly attachmentsReady = $derived(this.stage.at === 'call' && this.stage.back && this.#filesEncrypted);
 	/** The last token we were given, to come back as the same person. */
 	#last?: string;
 	#gone = false;
@@ -793,6 +799,26 @@ export class Call {
 		};
 	}
 
+	async offer(file: File) {
+		const files = this.#files;
+		const offered = await files?.offer(file) ?? false;
+		if (this.#files !== files || this.#gone) return false;
+		if (!offered) this.failed = "couldn't offer file. choose a file of 1 byte to 10 MiB, up to five files and 20 MiB total.";
+		return offered;
+	}
+
+	async download(message: Message) {
+		if (!message.file || !message.id) return;
+		const files = this.#files;
+		const downloaded = await files?.download(message.id, message.file.id);
+		if (this.#files !== files || this.#gone) return;
+		if (!downloaded) this.failed = "couldn't request that file. try again when the sender is available.";
+	}
+
+	cancel(message: Message) {
+		if (message.id && message.file) this.#files?.cancel(message.id, message.file.id);
+	}
+
 	async say(text: string) {
 		try {
 			await this.#room!.localParticipant.sendText(text, { topic: CHAT });
@@ -912,6 +938,8 @@ export class Call {
 		} catch (e) {
 			console.error(e);
 			const room = this.#room;
+			this.#files?.stop();
+			this.#files = undefined;
 			this.#room = undefined;
 			this.#desk = undefined;
 			this.#speakers.clear();
@@ -992,6 +1020,7 @@ export class Call {
 		if (this.#gone) return;
 		const room = new kit.Room({
 			encryption: { keyProvider, worker: new E2EEWorker() },
+			dataStream: { maxPayloadByteLength: MAX_FILE, maxOpenStreamsPerParticipant: 24 },
 			adaptiveStream: true,
 			dynacast: true,
 			// The app uses two as well: with one, someone's picture sometimes froze at the start.
@@ -1030,9 +1059,15 @@ export class Call {
 			})
 			.on(kit.RoomEvent.ParticipantDisconnected, ({ identity }) => {
 				if (!current()) return;
+				this.#files?.left(identity);
 				this.#locked.delete(identity);
 				this.#consent?.left(identity);
 				this.#answer();
+			})
+			.on(kit.RoomEvent.ParticipantEncryptionStatusChanged, (_, who) => {
+				if (who !== room.localParticipant) return;
+				// The SDK updates its manager flag after emitting this event.
+				queueMicrotask(() => { if (current()) this.#filesEncrypted = room.engine.e2eeManager?.isDataChannelEncryptionEnabled === true; });
 			})
 			.on(kit.RoomEvent.TrackSubscribed, look)
 			.on(kit.RoomEvent.TrackUnsubscribed, (track) => {
@@ -1061,7 +1096,7 @@ export class Call {
 			.on(kit.RoomEvent.ConnectionQualityChanged, (quality, who) => {
 				if (current() && who === room.localParticipant) this.weak = quality === kit.ConnectionQuality.Poor;
 			})
-			.on(kit.RoomEvent.Reconnecting, () => { if (current()) this.stage = { at: 'call', back: false }; })
+			.on(kit.RoomEvent.Reconnecting, () => { if (current()) { this.#files?.interrupt(); this.stage = { at: 'call', back: false }; } })
 			.on(kit.RoomEvent.Reconnected, () => {
 				if (!current()) return;
 				this.stage = { at: 'call', back: true };
@@ -1123,6 +1158,22 @@ export class Call {
 			if (sign) this.#see(room, identity, sign);
 		});
 
+		const files: Files = this.#files = new Files(room, () => current() && this.stage.at === 'call' && this.stage.back,
+			(file, peer) => {
+				if (!current() || this.#files !== files) return;
+				const name = peer ? room.remoteParticipants.get(peer)?.name || 'someone' : 'you';
+				this.#add({ id: peer, name, tint: peer ? this.#tint(peer) : 0, text: '', file });
+			},
+			(peer, id, changes) => {
+				if (this.#files !== files) return;
+				this.messages = this.messages.map(message => message.id === peer && message.file?.id === id
+					? { ...message, file: { ...message.file, ...changes } } : message);
+			}
+		);
+		for (const topic of [OFFER, REQUEST, CANCEL])
+			room.registerTextStreamHandler(topic, (reader, { identity }) => { void files.control(topic, reader, identity).catch(console.error); });
+		room.registerByteStreamHandler(BYTES, (reader, { identity }) => { void files.bytes(reader, identity).catch(console.error); });
+
 		room.registerTextStreamHandler(DRAW, (reader, { identity }) =>
 			hear(reader, identity, (said) => this.#room === room && !this.#gone ? this.#hear(identity, said) : undefined).catch(console.error)
 		);
@@ -1132,6 +1183,7 @@ export class Call {
 		await room.connect(url, token, { autoSubscribe: false });
 		if (!current()) return void room.disconnect();
 		this.#consent = new Consent(room.localParticipant.identity);
+		this.#filesEncrypted = room.engine.e2eeManager?.isDataChannelEncryptionEnabled === true;
 		this.stage = { at: 'call', back: true };
 		this.#helps(room);
 		this.#rules(room);
@@ -1345,6 +1397,7 @@ export class Call {
 	}
 
 	leave() {
+		this.#files?.stop();
 		this.#unlock();
 		this.#room?.disconnect();
 	}
@@ -1376,6 +1429,9 @@ export class Call {
 	}
 
 	#stop() {
+		this.#files?.stop();
+		this.#files = undefined;
+		this.#filesEncrypted = false;
 		this.#turn++;
 		this.starting = false;
 		this.#off = { mic: !!this.mic && (!this.micOn || this.held), camera: !!this.camera && !this.cameraOn };
