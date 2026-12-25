@@ -1417,18 +1417,20 @@ fn publish_share(
     let room = room.clone();
     tokio::spawn(async move {
         let size = source.video_resolution();
-        // At most 960 on the longest side.
-        let small = |side: u32| (side * 960 / size.width.max(size.height).max(960)).max(2);
+        // At most 1280 on the longest side.
+        let small = |side: u32| (side * 1280 / size.width.max(size.height).max(1280)).max(2);
         let track = LocalVideoTrack::create_video_track("screen", RtcVideoSource::Native(source));
         let options = TrackPublishOptions {
             source: TrackSource::Screenshare,
             video_codec: VideoCodec::H264,
-            // The server gives each viewer the best their line carries. Small text is lost in
-            // anything smaller, so pictures go first and size last.
-            simulcast_layers: Some(vec![
-                VideoPreset::new(small(size.width), small(size.height), 300_000, 10.),
-                VideoPreset::new(size.width, size.height, 1_500_000, 15.),
-            ]),
+            // The server gives each viewer the best their line carries. A third version freezes
+            // everyone for seconds on an uneven line: its full pictures hold up the others.
+            simulcast_layers: Some(vec![VideoPreset::new(
+                small(size.width),
+                small(size.height),
+                800_000,
+                15.,
+            )]),
             video_encoding: Some(VideoEncoding { max_bitrate: 10_000_000, max_framerate: share::FPS }),
             ..Default::default()
         };
