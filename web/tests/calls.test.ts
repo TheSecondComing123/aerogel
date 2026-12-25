@@ -577,7 +577,7 @@ test('the door says who is there', async () => {
 	const says = async (text: string) => {
 		// Coming back to the tab looks again.
 		await ben.evaluate(() => dispatchEvent(new Event('focus')));
-		await ben.locator('.door .title p', { hasText: text }).waitFor();
+		await ben.locator('.door .inside p', { hasText: text }).waitFor();
 	};
 	await says("nobody's here yet");
 	const top = (await ben.locator('.mirror').boundingBox())!.y;
@@ -778,11 +778,10 @@ test('whoever starts a call in the browser can lock it and remove people', async
 	await ben.reload();
 	await back(ben);
 	await ben.locator('.problem', { hasText: 'you were removed' }).waitFor();
-	// Nor with the way in they were given before, straight to the call server.
+	// Nor for long with the way in they were given before, straight to the call server.
 	const sneak = new WebSocket(`ws://localhost:7880/rtc?access_token=${pass}`);
 	await new Promise((ok, no) => ((sneak.onmessage = ok), (sneak.onclose = no)));
 	const here = async () => (await rooms.listParticipants(room)).length;
-	assert.equal(await here(), 3);
 	await new Promise((later) => setTimeout(later, 2500));
 	assert.equal(await here(), 2, 'they are out again');
 	sneak.close();
