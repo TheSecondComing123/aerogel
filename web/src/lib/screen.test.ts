@@ -50,10 +50,10 @@ test('other encrypted media is unaffected even when muted, unencrypted media sta
 
 /** Focused pinned-SDK regression: construct actual remote SDK video tracks with fake
  * browser media primitives, checking the source-specific adaptive settings. */
-test('screen uses physical pixels without changing camera or disabled adaptive defaults', () => {
+test('a shared screen is asked for at twice its tile at least, without changing camera or disabled adaptive defaults', () => {
 	const original = { pixelDensity: 1, pauseVideoInBackground: false };
 	for (const [source, input, expected] of [
-		[Track.Source.ScreenShare, original, { ...original, pixelDensity: 'screen' }],
+		[Track.Source.ScreenShare, original, { ...original, pixelDensity: 2 }],
 		[Track.Source.Camera, original, original],
 		[Track.Source.ScreenShare, undefined, undefined]
 	] as const) {
