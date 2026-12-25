@@ -124,7 +124,8 @@ pub fn small(i: Option<usize>, up: bool, stage: Size<Pixels>) -> Bounds<Pixels> 
 /// How many of the others there is room for in all, if one of them is in the large picture.
 pub fn standing(stage: Size<Pixels>) -> usize {
     let room = stage.width - SMALL.width - AROUND * 2.;
-    ((room / (SMALL.width + AROUND)) as usize + 1).clamp(4, SHOWN)
+    // One of the remote tiles is large; the rest must leave space for our own tile.
+    ((room / (SMALL.width + AROUND)) as usize + 1).min(SHOWN)
 }
 
 /// How many people, with us, there is room for beside a shared screen.
@@ -276,9 +277,23 @@ mod tests {
                 }
             }
             // Those in front of it leave our place free.
-            let last = small(Some(standing(stage) - 2), false, stage);
-            assert!(last.right() <= small(None, false, stage).left(), "{stage:?}");
+            if standing(stage) > 1 {
+                let last = small(Some(standing(stage) - 2), false, stage);
+                assert!(last.right() <= small(None, false, stage).left(), "{stage:?}");
+            }
         }
+    }
+
+    #[test]
+    fn standing_tiles_never_overlap_self_with_chat_open() {
+        for wide in 360..=720 {
+            let stage = size(px(wide as f32), px(400.));
+            let own = small(None, false, stage);
+            for i in 0..standing(stage) - 1 {
+                assert!(small(Some(i), false, stage).right() <= own.left(), "{wide}px, tile {i}");
+            }
+        }
+        assert_eq!(standing(size(px(360.), px(400.))), 3);
     }
 
     #[test]
