@@ -42,8 +42,6 @@ In a call it stays out of the way. Switch to another app and the window folds in
 
 ## Everything it does
 
-What is marked *next* is built and in this repository, but not in the download yet.
-
 ### Getting people in
 
 - **Guests by link.** Anyone joins from Safari or Chrome, on a computer or a phone. They can start calls there too.
@@ -51,7 +49,7 @@ What is marked *next* is built and in this repository, but not in the download y
 - **Someone's here.** When someone waits at your link, they show at the edge of your screen.
 - **Look before you join.** See how many people are in a call first.
 - **Calendar.** Put a call in your calendar, with its link inside.
-- **Spaces.** *Next.* Calls that come back, each with its own link and time. People can wait there until you let them in.
+- **Spaces.** Calls that come back, each with its own link and time. People can wait there until you let them in.
 
 <p align="center">
   <img src=".github/readme/home.png" width="820" alt="The home screen: start a new call, paste a link, or go back to a space or a recent call">
@@ -68,7 +66,7 @@ What is marked *next* is built and in this repository, but not in the download y
 - **Names that speak.** A name gets heavier as its owner talks, instead of a ring around their face.
 - **Backgrounds.** Blur or change what's behind you with macOS's own effects.
 - **Made for bad Wi-Fi.** When someone's sound has gaps it waits a little longer for what got lost, and it tells you when the weak connection is yours.
-- **Original sound.** *Next.* For music, without the voice cleanup.
+- **Original sound.** For music, without the voice cleanup.
 
 <p align="center">
   <img src=".github/readme/call.png" width="820" alt="A call of six with cameras off: everyone is a colored block with eyes, and whoever talked last is the largest">
@@ -78,7 +76,7 @@ What is marked *next* is built and in this repository, but not in the download y
 
 - **Share a screen or a window.** Sharp enough to read, with a small bar over your other apps to mute, change it or stop.
 - **Draw on it together.** Pen, highlighter, arrows and boxes that fade by themselves, or stay until you clear them.
-- **Sound and pause.** *Next.* Share what a window sounds like too, or pause what others see.
+- **Sound and pause.** Share what a window sounds like too, or pause what others see.
 
 ### Saying things without talking
 
@@ -93,8 +91,8 @@ What is marked *next* is built and in this repository, but not in the download y
 ### Running a call
 
 - **Lock it or remove people.** Whoever starts a call can do both, from a browser too.
-- **Co-hosts.** *Next.* Pick someone to help, and say who may share a screen.
-- **Recording.** *Next.* To a folder on the host's Mac, and only once everyone has said yes. One no ends it.
+- **Co-hosts.** Pick someone to help, and say who may share a screen.
+- **Recording.** To a folder on the host's Mac, and only once everyone has said yes. One no ends it.
 
 ### Making it yours
 
