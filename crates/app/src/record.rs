@@ -43,6 +43,8 @@ pub struct Tape {
     pub exported: Option<&'static str>,
     /// Saves what is drawn on a screen, once nobody draws for a moment.
     pub pages: HashMap<Option<String>, Task<()>>,
+    /// Local identity of a recording, even if two requests have the same timestamp.
+    pub generation: u64,
 }
 
 impl Default for Tape {
@@ -61,6 +63,7 @@ impl Default for Tape {
             done: Vec::new(),
             exported: None,
             pages: HashMap::new(),
+            generation: 0,
         }
     }
 }
@@ -68,7 +71,24 @@ impl Default for Tape {
 impl Tape {
     /// The call is.
     pub fn over(&mut self) {
-        *self = Self { keep: self.keep, done: std::mem::take(&mut self.done), ..Self::default() };
+        *self = Self { keep: self.keep, done: std::mem::take(&mut self.done), generation: self.generation, ..Self::default() };
+    }
+
+    /// A fresh request gets its own identity. Pending pages cannot outlive an active period.
+    fn drawing_changed(&mut self, old: Option<&Rec>) {
+        let identity = |rec: Option<&Rec>| rec.map(|rec| (rec.by.clone(), rec.n));
+        let period = |rec: Option<&Rec>| rec.map(|rec| (rec.at, rec.turn));
+        if identity(old) != identity(self.rec.as_ref()) {
+            self.generation += 1;
+            self.pages.clear();
+        } else if period(old) != period(self.rec.as_ref()) {
+            self.pages.clear();
+        }
+    }
+
+    fn drawing_period(&self, us: &str) -> Option<(u64, u64)> {
+        let rec = self.rec.as_ref()?;
+        (rec.by == us && rec.at == At::On && rec.keep.drawings).then_some((self.generation, rec.turn))
     }
 
     /// How much is recorded.
@@ -123,6 +143,7 @@ impl Stage {
     /// What everyone sees changed.
     pub fn taped(&mut self, rec: Option<Rec>, cx: &mut Context<Self>) {
         let old = std::mem::replace(&mut self.tape.rec, rec);
+        self.tape.drawing_changed(old.as_ref());
         let turn = |rec: &Option<Rec>| rec.as_ref().map(|rec| (rec.n, rec.at, rec.ms));
         if turn(&old) != turn(&self.tape.rec) {
             self.tape.since = Instant::now();
@@ -230,6 +251,12 @@ impl Stage {
         let (at, running) = (self.tape.time(), self.tape.running()?);
         let folder = if self.ours(rec) { self.tape.folder.as_mut() } else { None };
         Some((folder?, at, running))
+    }
+
+    /// Recording identity and uninterrupted period, for drawing snapshots.
+    pub fn drawing_period(&self) -> Option<(u64, u64)> {
+        self.tape.folder.as_ref()?;
+        self.tape.drawing_period(&self.drawing.us)
     }
 
     pub fn tape_words(&mut self, who: Option<&str>, phrase: &call::Phrase) {
@@ -495,4 +522,35 @@ fn says_all_that_is_kept() {
     assert_eq!(list(&extras(keep)), "the chat, the captions and what people draw");
     assert_eq!(list(&extras(Keep { words: false, drawings: false, ..keep })), "the chat");
     assert_eq!(list(&extras(Keep::default())), "");
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drawing_periods_do_not_cross_recordings_or_pauses() {
+        let mut tape = Tape::default();
+        let rec = Rec {
+            by: "us".into(), n: 1, keep: Keep { drawings: true, ..Default::default() },
+            at: At::On, ms: 0, yes: vec!["us".into()], turn: 1,
+        };
+        let change = |tape: &mut Tape, next| {
+            let old = std::mem::replace(&mut tape.rec, next);
+            tape.drawing_changed(old.as_ref());
+        };
+        change(&mut tape, Some(rec.clone()));
+        let first = tape.drawing_period("us").unwrap();
+        assert_eq!(tape.drawing_period("guest"), None);
+        change(&mut tape, Some(Rec { at: At::Paused, turn: 2, ..rec.clone() }));
+        assert_eq!(tape.drawing_period("us"), None);
+        change(&mut tape, Some(Rec { turn: 3, ..rec.clone() }));
+        let resumed = tape.drawing_period("us").unwrap();
+        assert_eq!(resumed.0, first.0, "same recording");
+        assert_ne!(resumed, first, "old pending still cannot cross a pause");
+        change(&mut tape, None);
+        change(&mut tape, Some(rec));
+        assert_ne!(tape.drawing_period("us").unwrap().0, first.0, "new recording, even with same timestamp");
+    }
 }

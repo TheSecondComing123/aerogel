@@ -112,8 +112,8 @@ impl Drawing {
     }
 
     /// What stays on `on`'s screen, and may be kept.
-    pub fn taped(&self, on: &Option<String>) -> Vec<Line> {
-        self.lines.iter().filter(|line| line.look.keep && line.taped && line.on == *on).cloned().collect()
+    pub fn taped(&self, on: &Option<String>, recording: u64) -> Vec<Line> {
+        self.lines.iter().filter(|line| line.look.keep && line.taped == Some(recording) && line.on == *on).cloned().collect()
     }
 
     /// Something stays on our screen.
@@ -134,14 +134,19 @@ pub struct Line {
     pub points: Vec<(f32, f32)>,
     /// When it last grew.
     at: Instant,
-    /// All of it came while we recorded.
-    taped: bool,
+    /// The recording during which all of it was drawn.
+    taped: Option<u64>,
+}
+
+/// A continuation or replay can't make an old or unconsented line eligible again.
+fn still_taped(previous: Option<u64>, now: Option<u64>) -> Option<u64> {
+    previous.filter(|old| Some(*old) == now)
 }
 
 impl Line {
     #[cfg(test)]
     pub fn new(look: Look, points: Vec<(f32, f32)>) -> Self {
-        Self { id: 0, by: None, on: None, look, points, at: Instant::now(), taped: true }
+        Self { id: 0, by: None, on: None, look, points, at: Instant::now(), taped: Some(0) }
     }
 
     fn opacity(&self, now: Instant) -> f32 {
@@ -246,13 +251,16 @@ impl Stage {
     /// Someone's line got longer, or ours did.
     pub fn drawn(&mut self, mark: call::Mark, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
-        let taped = self.taping_into().is_some();
+        let taped = self.drawing_period().map(|(recording, _)| recording);
         let page = mark.look.keep.then(|| mark.on.clone());
         let lines = &mut self.drawing.lines;
         let known = lines.iter().position(|line| line.id == mark.line && line.by == mark.by);
         if mark.first {
             // Sent once more.
-            known.map(|i| lines.remove(i));
+            let taped = match known {
+                Some(i) => still_taped(lines.remove(i).taped, taped),
+                None => taped,
+            };
             let mut theirs = lines.iter().enumerate().filter(|(_, line)| line.look.keep && line.by == mark.by);
             let oldest = theirs.next().map(|(i, _)| i);
             if mark.look.keep && theirs.count() + 1 >= KEEPS {
@@ -265,7 +273,7 @@ impl Stage {
         } else if let Some(i) = known {
             let line = &mut lines[i];
             line.points.extend(mark.points);
-            line.taped &= taped;
+            line.taped = still_taped(line.taped, taped);
             line.at = now;
             if line.look.tool.is_shape() && line.points.len() > 2 {
                 line.points.drain(1..line.points.len() - 1);
@@ -319,7 +327,8 @@ impl Stage {
                     Cut::All => false,
                 }
         });
-        match (cut, self.drawing.taped(&on).is_empty()) {
+        let empty = self.drawing.taped(&on, self.tape.generation).is_empty();
+        match (cut, empty) {
             // It would show on the next page.
             (Cut::Mine | Cut::All, true) => self.turn_page(&on),
             _ => self.keep_page(&on, cx),
@@ -562,6 +571,23 @@ impl Drawing {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drawings_belong_to_one_recording() {
+        let mut drawing = Drawing::new(&Kept::default());
+        let look = Look { tool: Tool::Pen, color: 0, thick: false, keep: true };
+        let mut old = Line::new(look, vec![(0., 0.)]);
+        old.taped = Some(1);
+        let mut new = Line::new(look, vec![(1., 1.)]);
+        new.taped = Some(2);
+        drawing.lines = vec![old, new];
+        assert_eq!(drawing.taped(&None, 2).len(), 1);
+        assert_eq!(drawing.taped(&None, 2)[0].points, vec![(1., 1.)]);
+        assert_eq!(still_taped(Some(1), Some(2)), None);
+        assert_eq!(still_taped(Some(2), None), None, "continued during a pause");
+        assert_eq!(still_taped(None, Some(2)), None, "resuming cannot restore consent");
+        assert_eq!(still_taped(Some(2), Some(2)), Some(2));
+    }
 
     #[test]
     fn arrows_have_a_head() {
