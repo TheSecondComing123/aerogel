@@ -525,6 +525,10 @@ fn alone_there_is_a_link_to_send(cx: &mut TestAppContext) {
     assert!(!shown(cx), "someone may be here");
     happens(Event::Shut(false), &stage, cx);
     assert!(shown(cx));
+    click("share", cx);
+    assert!(!shown(cx), "what the bar opened is over it");
+    click("share", cx);
+    assert!(shown(cx));
     click("copy", cx);
     let copied = cx.read_from_clipboard().and_then(|item| item.text());
     assert_eq!(copied, stage.read_with(cx, |stage, _| stage.invite.as_ref().map(Link::web)));
