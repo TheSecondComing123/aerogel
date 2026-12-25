@@ -49,6 +49,9 @@ test('room service is local, lock recovery works, and host changes avoid duplica
 	const calls: { method: string, room?: string }[] = [];
 	const removed: string[] = [];
 	const permitted: [string, string[]][] = [];
+	// Hold a host revocation before the SFU commits it. A concurrent co-host
+	// action must wait for the same room turn before checking its authority.
+	let revokeGate: { id: string; paused: boolean; entered: () => void; release: Promise<void>; read: () => void } | undefined;
 	const mock = createServer(async (req, res) => {
 		try {
 			let data = '';
@@ -68,6 +71,7 @@ test('room service is local, lock recovery works, and host changes avoid duplica
 				case 'ListRooms':
 					return respond({ rooms: body.names?.length ? rooms.filter((r) => body.names.includes(r.name)) : rooms });
 				case 'ListParticipants':
+					if (body.room === lesson && revokeGate?.paused) revokeGate.read();
 					if (body.room === vanished) return rpcError(404, 'not_found');
 					if (body.room === broken) return rpcError(503, 'unavailable');
 					return respond({ participants: people.get(body.room) ?? [] });
@@ -77,6 +81,13 @@ test('room service is local, lock recovery works, and host changes avoid duplica
 					changed.metadata = body.metadata;
 					return respond(changed);
 				case 'UpdateParticipant':
+					if (revokeGate && body.room === lesson && body.identity === revokeGate.id && body.attributes?.cohost === '') {
+						const held = revokeGate;
+						held.paused = true;
+						held.entered();
+						await held.release;
+						held.paused = false;
+					}
 					// Whatever isn't said here is taken away.
 					assert.deepEqual([body.permission.canSubscribe, body.permission.canPublish, body.permission.canPublishData], [true, true, true]);
 					permitted.push([body.identity, body.permission.canPublishSources]);
@@ -244,6 +255,35 @@ test('room service is local, lock recovery works, and host changes avoid duplica
 		people.get(lesson)!.push({ identity: maya.id, attributes: {} });
 		assert.equal((await helper({ queue: true })).status, 403, 'and came back as a guest');
 		assert.equal((await host({ cohost: 'nobody', on: true })).status, 404);
+
+		// Reproduction: the host's revoke has taken its room turn but the SFU RPC
+		// has not returned. If helps() runs outside the turn, the co-host is
+		// authenticated against the old role and later admitted after revocation.
+		assert.equal((await host({ cohost: maya.id, on: true })).status, 204);
+		await knock('Racing guest');
+		const [racing] = await queue();
+		assert.equal(racing.name, 'Racing guest');
+		let entered!: () => void, release!: () => void, read!: () => void;
+		const stopped = new Promise<void>(resolve => entered = resolve);
+		const gate = new Promise<void>(resolve => release = resolve);
+		const staleRead = new Promise<void>(resolve => read = resolve);
+		revokeGate = { id: maya.id, paused: false, entered, release: gate, read };
+		try {
+			const revoking = host({ cohost: maya.id, on: false });
+			await Promise.race([stopped, wait(5_000).then(() => { throw Error('revocation never reached its held SFU RPC'); })]);
+			const admitting = helper({ admit: racing.id });
+			// The old implementation reads participants here. In the fixed one
+			// it cannot until the host's room turn completes.
+			await Promise.race([staleRead, wait(500)]);
+			release();
+			assert.equal((await revoking).status, 204);
+			assert.equal((await admitting).status, 403, 'admit must recheck role after queued revocation');
+			assert.equal(JSON.parse(waits.metadata).admitted.includes(racing.id), false);
+			assert.ok((await queue()).some(row => row.id === racing.id), 'rejected request did not answer guest');
+		} finally {
+			release();
+			revokeGate = undefined;
+		}
 
 		assert.deepEqual(await (await fetch(site + '/api/room/' + vanished)).json(), { here: 0, locked: false, full: false });
 		assert.equal((await fetch(site + '/api/room/' + broken)).status, 503);

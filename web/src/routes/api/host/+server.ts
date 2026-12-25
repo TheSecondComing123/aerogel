@@ -15,12 +15,16 @@ export const POST: RequestHandler = async ({ request }) => {
 	const body = await request.json().catch(() => null);
 	if (typeof body?.host !== 'string' && typeof body?.again !== 'string') error(400, 'no secret');
 	const room = typeof body.room === 'string' ? body.room : roomOf(String(body.host));
-	if (!hosts(body.host, room) && !(await helps(room, body))) error(403, 'not your call');
-	if (body.queue === true) return json(waiting(room), { headers: { 'cache-control': 'no-store' } });
-	if (typeof body.deny === 'string') answer(room, body.deny, 'no');
-	else await inTurn(room, () => (typeof body.admit === 'string' ? admit(room, body.admit) : change(room, body)));
-	void guard(room);
-	return new Response(null, { status: 204 });
+	return inTurn(room, async () => {
+		// Asked in turn, or someone who is no longer a co-host could still let people in.
+		if (!hosts(body.host, room) && !(await helps(room, body))) error(403, 'not your call');
+		if (body.queue === true) return json(waiting(room), { headers: { 'cache-control': 'no-store' } });
+		if (typeof body.deny === 'string') answer(room, body.deny, 'no');
+		else if (typeof body.admit === 'string') await admit(room, body.admit);
+		else await change(room, body);
+		void guard(room);
+		return new Response(null, { status: 204 });
+	});
 };
 
 /** Whether a co-host asks who is in the call right now, and for something they may do. */
