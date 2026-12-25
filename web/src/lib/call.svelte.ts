@@ -1141,7 +1141,13 @@ export class Call {
 		this.#waitingForStats = true;
 		try {
 			for (const person of room.remoteParticipants.values()) {
+				const waitFor = (delay: number | null) => {
+					for (const { track } of person.trackPublications.values())
+						if (track?.receiver && 'jitterBufferTarget' in track.receiver) track.receiver.jitterBufferTarget = delay;
+				};
 				const track = person.getTrackPublication(kit.Track.Source.Microphone)?.track;
+				// Their picture has nothing to wait for then.
+				if (!track) waitFor(null);
 				const receiver = track?.receiver;
 				if (!track || !receiver || !('jitterBufferTarget' in receiver)) continue;
 				const report = await receiver.getStats().catch(() => undefined);
@@ -1150,9 +1156,7 @@ export class Call {
 				if (track.receiver !== receiver || person.getTrackPublication(kit.Track.Source.Microphone)?.track !== track) continue;
 				const patience = this.#patience.get(track) ?? new Patience();
 				this.#patience.set(track, patience);
-				const delay = patience.next(got?.heard, got?.trip ?? 0, performance.now(), got?.id);
-				for (const { track } of person.trackPublications.values())
-					if (track?.receiver && 'jitterBufferTarget' in track.receiver) track.receiver.jitterBufferTarget = delay;
+				waitFor(patience.next(got?.heard, got?.trip ?? 0, performance.now(), got?.id));
 			}
 		} finally {
 			this.#waitingForStats = false;
