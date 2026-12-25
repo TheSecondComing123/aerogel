@@ -158,14 +158,22 @@
 	/* No room beside the people. */
 	@media (max-width: 640px) {
 		aside {
-			position: absolute;
-			inset: 0;
-			z-index: 2;
+			flex: 1;
 			width: auto;
+			min-height: 0;
 		}
 
 		.edge {
 			display: none;
+		}
+	}
+
+	/* Nor above it. */
+	@media (max-width: 640px) and (max-height: 479px) {
+		aside {
+			position: absolute;
+			inset: 0;
+			z-index: 2;
 		}
 	}
 

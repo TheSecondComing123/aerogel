@@ -245,7 +245,7 @@
 {:else if call.stage.at === 'call'}
 	<main class="call">
 		<Record {call} />
-		<div class="middle">
+		<div class={['middle', { chatting, showing: call.shown }]}>
 		<div class="stage" bind:clientWidth={size.w} bind:clientHeight={size.h}>
 			{#if call.shown}
 				<div class="place" style:width="{screen.w}px" style:height="{screen.h}px">
@@ -268,7 +268,7 @@
 			{/if}
 			{#each seats as { x, y, w, h, person }, i (person?.id ?? 'us')}
 				<div
-					class={['place', { corner: !person && seats.length === 2 && !call.shown }]}
+					class={['place', { corner: !person && seats.length === 2 && w < size.w / 2 && !call.shown }]}
 					style:width="{w}px"
 					style:height="{h}px"
 					style:translate="{x}px {y}px"
@@ -634,6 +634,27 @@
 		flex: 1;
 		min-width: 0;
 		overflow: hidden;
+	}
+
+	/* A phone: everyone stays in sight above the chat. */
+	@media (max-width: 640px) and (min-height: 480px) {
+		.chatting {
+			flex-direction: column;
+
+			& .stage {
+				flex: none;
+				height: 120px;
+			}
+
+			&.showing .stage {
+				height: 45%;
+			}
+
+			/* No room for them there. */
+			& :is(.said, .alone) {
+				display: none;
+			}
+		}
 	}
 
 	.place {

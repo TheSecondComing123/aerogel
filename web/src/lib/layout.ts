@@ -33,6 +33,8 @@ export function forward(order: string[], talking: string[], heard: Map<string, n
 
 /** Boxes for `others` people and then us. */
 export function people(others: number, w: number, h: number, gap: number): Box[] {
+	// Above the chat on a phone: side by side, as long as names can be read.
+	if (h < CORNER.h * 2) return grid(others + 1, w, h, gap, Math.min(others + 1, Math.max(Math.floor(w / 72), 1)));
 	if (others !== 1) return grid(others + 1, w, h, gap);
 	return [
 		{ x: 0, y: 0, w, h },
@@ -67,7 +69,7 @@ export function withShare(n: number, w: number, h: number, gap: number): Box[] {
 	];
 }
 
-function grid(n: number, w: number, h: number, gap: number): Box[] {
+function grid(n: number, w: number, h: number, gap: number, columns = 0): Box[] {
 	const cell = (columns: number) => {
 		const rows = Math.ceil(n / columns);
 		return { w: (w - gap * (columns - 1)) / columns, h: (h - gap * (rows - 1)) / rows };
@@ -76,8 +78,10 @@ function grid(n: number, w: number, h: number, gap: number): Box[] {
 		const { w, h } = cell(columns);
 		return Math.abs(Math.log(w / h / ASPECT));
 	};
-	let columns = n;
-	for (let c = n - 1; c >= 1; c--) if (off(c) < off(columns)) columns = c;
+	if (!columns) {
+		columns = n;
+		for (let c = n - 1; c >= 1; c--) if (off(c) < off(columns)) columns = c;
+	}
 	const size = cell(columns);
 	return Array.from({ length: n }, (_, i) => {
 		const row = Math.floor(i / columns);
