@@ -1,7 +1,7 @@
 //! What people write during a call. It is still here when we come back to the same one.
-use std::{time::{Duration, Instant}};
+use std::{io::{Read, Write}, path::PathBuf, time::{Duration, Instant}};
 
-use gpui::{App, Canvas, Context, Div, Entity, FontStyle, FontWeight, HighlightStyle, InteractiveText, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Rgba, ScrollHandle, SharedString, StyledText, UnderlineStyle, Window, canvas, div, prelude::*, px};
+use gpui::{App, Canvas, Context, Div, Entity, ExternalPaths, FontStyle, FontWeight, HighlightStyle, InteractiveText, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions, Pixels, Rgba, ScrollHandle, SharedString, StyledText, UnderlineStyle, Window, canvas, div, prelude::*, px};
 
 mod rich;
 use crate::field::{self, Field, field};
@@ -16,6 +16,46 @@ const PEOPLE: Pixels = px(360.);
 const SLIDE: Duration = Duration::from_millis(220);
 /// More than anyone scrolls back, and a limit on what someone can fill our memory with.
 const KEPT: usize = 500;
+const FILE_LIMIT: u64 = 10 * 1024 * 1024;
+const RECEIVED_LIMIT: usize = 20 * 1024 * 1024;
+const CLIP: &[u8] = include_bytes!("../icons/paperclip-duotone.svg");
+const FILE_ICON: &[u8] = include_bytes!("../icons/file-duotone.svg");
+const DOWNLOAD: &[u8] = include_bytes!("../icons/download-simple-duotone.svg");
+
+struct Staged { name: String, mime: String, bytes: Vec<u8> }
+
+struct Attachment { by: String, offer: call::FileOffer, state: FileState }
+
+enum FileState { Offered, Waiting, Ready(Vec<u8>), Saving(usize), Saved, Expired, Failed(String) }
+
+impl Attachment {
+    fn bytes(&self) -> usize {
+        match &self.state { FileState::Ready(bytes) => bytes.len(), FileState::Saving(bytes) => *bytes, _ => 0 }
+    }
+}
+
+fn file_size(size: u64) -> String {
+    if size >= 1024 * 1024 { format!("{:.1} MB", size as f64 / (1024. * 1024.)) }
+    else if size >= 1024 { format!("{:.1} KB", size as f64 / 1024.) }
+    else { format!("{size} B") }
+}
+
+fn stage_file(path: PathBuf) -> Result<Staged, &'static str> {
+    let name = path.file_name().and_then(|name| name.to_str()).ok_or("this file has no usable name")?.to_owned();
+    let meta = std::fs::metadata(&path).map_err(|_| "couldn't read this file")?;
+    if !meta.is_file() || meta.len() > FILE_LIMIT { return Err("choose a regular file up to 10 MB"); }
+    if name.len() > 255 || name.contains(|c: char| c.is_control() || c == '/' || c == '\\') { return Err("this file has an unsupported name"); }
+    let mut file = std::fs::File::open(path).map_err(|_| "couldn't open this file")?.take(FILE_LIMIT + 1);
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).map_err(|_| "couldn't read this file")?;
+    if bytes.len() as u64 > FILE_LIMIT || bytes.is_empty() { return Err("choose a nonempty file up to 10 MB"); }
+    let mime = match name.rsplit('.').next().unwrap_or_default().to_ascii_lowercase().as_str() {
+        "pdf" => "application/pdf", "png" => "image/png", "jpg" | "jpeg" => "image/jpeg", "txt" => "text/plain", _ => "application/octet-stream",
+    }.into();
+    Ok(Staged { name, mime, bytes })
+}
+
+
 struct Message {
     /// Who wrote it. None for our own.
     from: Option<String>,
@@ -26,6 +66,7 @@ struct Message {
     math: Option<Typeset>,
     /// It didn't get out.
     lost: bool,
+    file: Option<Attachment>,
 }
 
 pub struct Chat {
@@ -45,6 +86,10 @@ pub struct Chat {
     /// How many came while it was closed.
     pub unread: usize,
     scroll: ScrollHandle,
+    generation: u64,
+    staged: Option<Staged>,
+    choosing: bool,
+    file_problem: Option<String>,
 }
 
 impl Chat {
@@ -62,6 +107,7 @@ impl Chat {
             turned: false,
             unread: 0,
             scroll: ScrollHandle::new(),
+            generation: 0, staged: None, choosing: false, file_problem: None,
         }
     }
 
@@ -70,6 +116,7 @@ impl Chat {
         if self.room.as_deref() == Some(room) {
             return;
         }
+        self.reset_files();
         self.room = Some(room.into());
         self.messages.drain(..).filter_map(|message| message.math).for_each(|math| math.drop(cx));
         // Meant for the people in that call.
@@ -80,6 +127,7 @@ impl Chat {
     /// Out of the way, once the call is over.
     pub fn shut(&mut self) {
         (self.open, self.pulled, self.slide) = (false, None, Fade::still(0.));
+        self.reset_files();
     }
 
     /// `from` is their id, name and tint.
@@ -96,10 +144,61 @@ impl Chat {
             }
         }
         let math = address(&text).is_none().then(|| math::typeset(&text, &theme.chat(), cx)).flatten();
-        self.messages.push(Message { from, name, tint, text: text.into(), math, lost });
+        self.messages.push(Message { from, name, tint, text: text.into(), math, lost, file: None });
         self.unread += usize::from(!self.open);
         if ours || below < px(8.) {
             self.scroll.scroll_to_bottom();
+        }
+    }
+
+    fn reset_files(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.staged = None;
+        self.choosing = false;
+        self.file_problem = None;
+        self.messages.retain(|message| message.file.is_none());
+    }
+
+    pub fn offer(&mut self, by: String, own: bool, name: SharedString, tint: usize, offer: call::FileOffer, cx: &mut App) {
+        if self.messages.iter().any(|message| message.file.as_ref().is_some_and(|file| file.by == by && file.offer.id == offer.id)) { return; }
+        if self.messages.len() == KEPT && let Some(math) = self.messages.remove(0).math { math.drop(cx); }
+        let below = self.scroll.max_offset().y + self.scroll.offset().y;
+        self.messages.push(Message { from: (!own).then(|| by.clone()), name, tint, text: "".into(), math: None, lost: false,
+            file: Some(Attachment { by, offer, state: FileState::Offered }) });
+        self.unread += usize::from(!self.open && !own);
+        if own || below < px(8.) { self.scroll.scroll_to_bottom(); }
+    }
+
+    fn file_mut(&mut self, by: &str, id: &str) -> Option<&mut Attachment> {
+        self.messages.iter_mut().filter_map(|message| message.file.as_mut()).find(|file| file.by == by && file.offer.id == id)
+    }
+
+    pub fn received(&mut self, by: &str, id: &str, data: Vec<u8>) {
+        let held: usize = self.messages.iter().filter_map(|message| message.file.as_ref()).map(Attachment::bytes).sum();
+        if let Some(file) = self.file_mut(by, id).filter(|file| matches!(file.state, FileState::Waiting)) {
+            file.state = if data.len() as u64 == file.offer.size && data.len() <= RECEIVED_LIMIT.saturating_sub(held) {
+                FileState::Ready(data)
+            } else { FileState::Failed("not enough room for another download".into()) };
+        }
+    }
+
+    pub fn transfer_failed(&mut self, id: &str, message: String) {
+        if let Some(file) = self.messages.iter_mut().filter_map(|message| message.file.as_mut()).find(|file| file.offer.id == id && matches!(file.state, FileState::Waiting)) {
+            file.state = FileState::Failed(message);
+        } else {
+            self.file_problem = Some(message);
+        }
+    }
+
+    pub fn expire(&mut self, by: &str, id: &str) {
+        if let Some(file) = self.file_mut(by, id).filter(|file| matches!(file.state, FileState::Offered | FileState::Waiting | FileState::Failed(_))) {
+            file.state = FileState::Expired;
+        }
+    }
+
+    pub fn sender_left(&mut self, by: &str) {
+        for file in self.messages.iter_mut().filter_map(|message| message.file.as_mut()).filter(|file| file.by == by) {
+            if matches!(file.state, FileState::Offered | FileState::Waiting | FileState::Failed(_)) { file.state = FileState::Expired; }
         }
     }
 
@@ -282,6 +381,130 @@ impl Stage {
         }
     }
 
+    fn file_enabled(&self) -> bool {
+        self.state == call::State::Connected && self.join.entry.as_ref().is_some_and(|entry| entry.key.is_some())
+    }
+
+    fn choose_file(&mut self, cx: &mut Context<Self>) {
+        if !self.file_enabled() || self.chat.choosing { return; }
+        let generation = self.chat.generation;
+        self.chat.choosing = true;
+        let picker = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Attach a file".into()) });
+        cx.spawn(async move |this, cx| {
+            let pick = match picker.await { Ok(Ok(Some(paths))) => paths.into_iter().next(), _ => None };
+            let file = if let Some(path) = pick { Some(cx.background_executor().spawn(async move { stage_file(path) }).await) } else { None };
+            this.update(cx, |this, cx| {
+                if this.chat.generation != generation { return; }
+                this.chat.choosing = false;
+                if !this.file_enabled() { cx.notify(); return; }
+                match file {
+                    Some(Ok(file)) => { this.chat.staged = Some(file); this.chat.file_problem = None; }
+                    Some(Err(error)) => this.chat.file_problem = Some(error.into()),
+                    None => {},
+                }
+                cx.notify();
+            }).ok();
+        }).detach();
+        cx.notify();
+    }
+
+    fn drop_file(&mut self, paths: &ExternalPaths, cx: &mut Context<Self>) {
+        if !self.file_enabled() || self.chat.choosing { return; }
+        let [path] = paths.paths() else {
+            self.chat.file_problem = Some("attach one file at a time".into());
+            cx.notify();
+            return;
+        };
+        let path = path.clone();
+        let generation = self.chat.generation;
+        self.chat.choosing = true;
+        cx.spawn(async move |this, cx| {
+            let file = cx.background_executor().spawn(async move { stage_file(path) }).await;
+            this.update(cx, |this, cx| {
+                if this.chat.generation != generation { return; }
+                this.chat.choosing = false;
+                if this.file_enabled() {
+                    match file {
+                        Ok(file) => { this.chat.staged = Some(file); this.chat.file_problem = None; }
+                        Err(error) => this.chat.file_problem = Some(error.into()),
+                    }
+                }
+                cx.notify();
+            }).ok();
+        }).detach();
+        cx.notify();
+    }
+
+    fn save_file(&mut self, by: String, id: String, cx: &mut Context<Self>) {
+        let generation = self.chat.generation;
+        if self.chat.messages.iter().filter_map(|message| message.file.as_ref()).any(|file| matches!(file.state, FileState::Saving(_))) { return; }
+        let Some(file) = self.chat.file_mut(&by, &id) else { return };
+        let FileState::Ready(bytes) = &file.state else { return };
+        let len = bytes.len();
+        let FileState::Ready(data) = std::mem::replace(&mut file.state, FileState::Saving(len)) else { unreachable!() };
+        let name = file.offer.name.clone();
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+        let picker = cx.prompt_for_new_path(&home.join("Downloads"), Some(&name));
+        cx.spawn(async move |this, cx| {
+            let path = match picker.await { Ok(Ok(Some(path))) => Some(path), _ => None };
+            let current = this.update(cx, |this, _| this.chat.generation == generation).unwrap_or(false);
+            if !current { return; }
+            let (state, problem) = if let Some(path) = path {
+                let (data, saved) = cx.background_executor().spawn(async move {
+                    let saved = std::fs::OpenOptions::new().write(true).create_new(true).open(path).and_then(|mut out| out.write_all(&data));
+                    (data, saved.is_ok())
+                }).await;
+                if saved { (FileState::Saved, None) } else { (FileState::Ready(data), Some("couldn't save there; choose a new filename".into())) }
+            } else { (FileState::Ready(data), None) };
+            this.update(cx, |this, cx| {
+                if this.chat.generation != generation { return; }
+                if let Some(file) = this.chat.file_mut(&by, &id).filter(|file| matches!(file.state, FileState::Saving(_))) { file.state = state; }
+                this.chat.file_problem = problem;
+                cx.notify();
+            }).ok();
+        }).detach();
+        cx.notify();
+    }
+
+    fn file_card(&self, file: &Attachment, own: bool, i: usize, cx: &mut Context<Self>) -> Div {
+        let theme = &self.theme;
+        let (word, action) = match &file.state {
+            FileState::Offered if own => ("available in this call", None),
+            FileState::Offered => ("available in this call", Some("download")),
+            FileState::Waiting => ("downloading…", Some("cancel")),
+            FileState::Ready(_) => ("ready to save", Some("save")),
+            FileState::Saving(_) => ("choosing where to save…", None),
+            FileState::Saved => ("saved", None),
+            FileState::Expired => ("no longer available", None),
+            FileState::Failed(reason) => (reason.as_str(), Some("retry")),
+        };
+        let by = file.by.clone();
+        let id = file.offer.id.clone();
+        div().flex().flex_col().gap(px(5.)).max_w_full().min_w_0()
+            .child(div().flex().items_center().gap(px(6.))
+                .child(crate::icon(FILE_ICON, 19., theme.accent))
+                .child(div().min_w_0().flex_1().child(div().truncate().font_weight(FontWeight(600.)).child(file.offer.name.clone())).child(div().text_color(theme.quiet).child(file_size(file.offer.size)))))
+            .child(div().text_color(theme.quiet).child(word.to_owned()))
+            .children(action.filter(|action| *action == "save" || self.file_enabled()).map(|action| {
+                div().id(("file action", i)).flex().items_center().gap(px(5.)).rounded(px(4.)).px(px(7.)).py(px(4.))
+                    .bg(theme.ink).text_color(theme.dark).cursor_pointer()
+                    .when(action != "cancel", |button| button.child(crate::icon(DOWNLOAD, 15., theme.dark)))
+                    .child(action)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if action == "save" { this.save_file(by.clone(), id.clone(), cx); return; }
+                        if !this.file_enabled() { return; }
+                        if let Some(file) = this.chat.file_mut(&by, &id) {
+                            match action {
+                                "download" | "retry" if matches!(file.state, FileState::Offered | FileState::Failed(_)) => { file.state = FileState::Waiting; this.call.request_file(by.clone(), id.clone()); }
+                                "cancel" if matches!(file.state, FileState::Waiting) => { file.state = FileState::Offered; this.call.cancel_file(by.clone(), id.clone()); }
+                                _ => {},
+                            }
+                        }
+                        cx.notify();
+                    }))
+            }))
+    }
+
     fn format_chat(&mut self, format: Format, window: &mut Window, cx: &mut Context<Self>) {
         self.chat.field.update(cx, |field, cx| {
             window.focus(&field.focus.clone(), cx);
@@ -300,6 +523,10 @@ impl Stage {
         // Rather than lose it: it waits in the field until we are back.
         if self.state != call::State::Connected {
             return;
+        }
+        if self.file_enabled() && let Some(file) = self.chat.staged.take() {
+            self.call.offer_file(file.name, file.mime, file.bytes);
+            self.chat.file_problem = None;
         }
         let text = self.chat.field.update(cx, |field, cx| {
             cx.notify();
@@ -339,7 +566,7 @@ impl Stage {
                 })
                 .text_size(px(words.text))
                 .when(message.lost, |text| text.text_color(theme.leave))
-                .map(|line| {
+                .map(|line| if let Some(file) = &message.file { line.child(self.file_card(file, ours, i, cx)) } else {
                     match &message.math {
                         Some(math) => line.child(math.show(i, width - px(44.), &words, window)),
                         None if address.is_some() => line.child(message.text.clone()),
@@ -362,7 +589,7 @@ impl Stage {
                 .when(message.lost, |line| line.child(div().text_color(theme.leave).child("didn't send")))
         });
         let empty = chat.field.read(cx).text().is_empty();
-        let send = self.state == call::State::Connected && !chat.field.read(cx).text().trim().is_empty();
+        let send = self.state == call::State::Connected && (!chat.field.read(cx).text().trim().is_empty() || self.file_enabled() && chat.staged.is_some());
         Some(
             div()
                 .absolute()
@@ -375,6 +602,7 @@ impl Stage {
                 .occlude()
                 .on_mouse_down(MouseButton::Left, crate::stay)
                 .bg(theme.base)
+                .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.drop_file(paths, cx)))
                 .key_context("Chat")
                 .on_action(cx.listener(|this, _: &field::Submit, _, cx| this.say(cx)))
                 .on_action(cx.listener(|this, _: &field::Bold, window, cx| this.format_chat(Format::Bold, window, cx)))
@@ -407,10 +635,20 @@ impl Stage {
                         .border_color(Rgba { a: 0.4, ..theme.ink })
                         .text_size(px(words.text))
                         .flex().flex_col().gap(px(8.))
+                        .children(chat.file_problem.as_ref().map(|problem| div().text_color(theme.leave).child(problem.clone())))
+                        .children(chat.staged.as_ref().map(|file| div().flex().items_center().gap(px(6.)).p(px(5.)).rounded(px(4.)).bg(Rgba { a: 0.1, ..theme.ink })
+                            .child(crate::icon(FILE_ICON, 16., theme.accent))
+                            .child(div().flex_1().min_w_0().child(div().truncate().child(file.name.clone())).child(div().text_color(theme.quiet).child(file_size(file.bytes.len() as u64))))
+                            .child(self.close_button("remove attachment", "remove attachment").on_click(cx.listener(|this, _, _, cx| { this.chat.staged = None; cx.notify(); })))))
                         .child(div().relative().py(px(3.))
                             .when(empty, |line| line.child(div().absolute().text_color(theme.quiet).child("message everyone")))
                             .child(field(&chat.field, theme.accent, window, cx)))
                         .child(div().flex().items_center().flex_wrap().gap(px(3.))
+                            .child(div().id("attach file").debug_selector(|| "attach file".into()).size(px(26.)).flex_none().rounded(px(4.))
+                                .flex().items_center().justify_center().bg(Rgba { a: 0.1, ..theme.ink })
+                                .tooltip(crate::tools::tip(if self.file_enabled() { "attach file (up to 10 MB)" } else { "files need a connected encrypted call" }, theme))
+                                .child(crate::icon(CLIP, 16., if self.file_enabled() { theme.ink } else { theme.quiet }))
+                                .when(self.file_enabled() && !chat.choosing, |button| button.cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.choose_file(cx)))))
                             .children(FORMATS.into_iter().map(|(format, svg, tip)| {
                                 let active = format.active(chat.field.read(cx));
                                 div().id(tip).size(px(26.)).flex_none().rounded(px(4.))
