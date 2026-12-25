@@ -152,7 +152,7 @@ pub enum Event {
     Unsaid(String),
     FileOffered { by: String, offer: FileOffer },
     FileReceived { by: String, id: String, request_id: String, data: Vec<u8> },
-    FileTransferFailed { id: String, request_id: Option<String>, message: String },
+    FileTransferFailed { by: Option<String>, id: String, request_id: Option<String>, message: String },
     FileExpired { by: String, id: String },
     /// Something someone said aloud, as their own Mac wrote it down.
     Told { id: String, phrase: Phrase },

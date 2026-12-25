@@ -1014,7 +1014,7 @@ impl Stage {
                 self.stir(cx);
             }
             call::Event::FileReceived { by, id, request_id: _, data } => self.chat.received(&by, &id, data),
-            call::Event::FileTransferFailed { id, request_id: _, message } => self.chat.transfer_failed(&id, message),
+            call::Event::FileTransferFailed { by, id, request_id: _, message } => self.chat.transfer_failed(by.as_deref(), &id, message),
             call::Event::FileExpired { by, id } => self.chat.expire(&by, &id),
             call::Event::Said { id, text } => {
                 let from = id.map(|id| {

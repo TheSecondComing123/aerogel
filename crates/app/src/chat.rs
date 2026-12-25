@@ -26,9 +26,11 @@ struct Staged { name: String, mime: String, bytes: Vec<u8> }
 
 struct Attachment { by: String, offer: call::FileOffer, state: FileState }
 
-enum FileState { Offered, Waiting, Ready(Vec<u8>), Saving(usize), Saved, Expired, Failed(String) }
+enum FileState { Offered, Waiting, Cancelling, Ready(Vec<u8>), Saving(usize), Saved, Expired, Failed(String) }
 
 impl Attachment {
+    fn active(&self) -> bool { matches!(self.state, FileState::Waiting | FileState::Cancelling) }
+
     fn bytes(&self) -> usize {
         match &self.state { FileState::Ready(bytes) => bytes.len(), FileState::Saving(bytes) => *bytes, _ => 0 }
     }
@@ -55,6 +57,17 @@ fn stage_file(path: PathBuf) -> Result<Staged, &'static str> {
     Ok(Staged { name, mime, bytes })
 }
 
+
+fn save_new(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut out = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)?;
+    if let Err(error) = out.write_all(data) {
+        drop(out);
+        let _ = std::fs::remove_file(path);
+        return Err(error);
+    }
+    Ok(())
+}
 
 struct Message {
     /// Who wrote it. None for our own.
@@ -139,7 +152,7 @@ impl Chat {
         let below = self.scroll.max_offset().y + self.scroll.offset().y;
         let (from, name, tint) = from.map_or((None, "you".into(), 0), |(id, name, tint)| (Some(id), name, tint));
         if self.messages.len() == KEPT {
-            if let Some(math) = self.messages.remove(0).math {
+            if let Some(math) = self.remove_oldest().math {
                 math.drop(cx);
             }
         }
@@ -161,12 +174,21 @@ impl Chat {
 
     pub fn offer(&mut self, by: String, own: bool, name: SharedString, tint: usize, offer: call::FileOffer, cx: &mut App) {
         if self.messages.iter().any(|message| message.file.as_ref().is_some_and(|file| file.by == by && file.offer.id == offer.id)) { return; }
-        if self.messages.len() == KEPT && let Some(math) = self.messages.remove(0).math { math.drop(cx); }
+        if self.messages.len() == KEPT && let Some(math) = self.remove_oldest().math { math.drop(cx); }
         let below = self.scroll.max_offset().y + self.scroll.offset().y;
         self.messages.push(Message { from: (!own).then(|| by.clone()), name, tint, text: "".into(), math: None, lost: false,
             file: Some(Attachment { by, offer, state: FileState::Offered }) });
         self.unread += usize::from(!self.open && !own);
         if own || below < px(8.) { self.scroll.scroll_to_bottom(); }
+    }
+
+    fn remove_oldest(&mut self) -> Message {
+        let i = self.messages.iter().position(|message| !message.file.as_ref().is_some_and(Attachment::active)).unwrap_or(0);
+        self.messages.remove(i)
+    }
+
+    fn downloading(&self) -> bool {
+        self.messages.iter().filter_map(|message| message.file.as_ref()).any(Attachment::active)
     }
 
     fn file_mut(&mut self, by: &str, id: &str) -> Option<&mut Attachment> {
@@ -175,30 +197,33 @@ impl Chat {
 
     pub fn received(&mut self, by: &str, id: &str, data: Vec<u8>) {
         let held: usize = self.messages.iter().filter_map(|message| message.file.as_ref()).map(Attachment::bytes).sum();
-        if let Some(file) = self.file_mut(by, id).filter(|file| matches!(file.state, FileState::Waiting)) {
-            file.state = if data.len() as u64 == file.offer.size && data.len() <= RECEIVED_LIMIT.saturating_sub(held) {
+        if let Some(file) = self.file_mut(by, id).filter(|file| file.active()) {
+            file.state = if matches!(file.state, FileState::Cancelling) { FileState::Offered }
+            else if data.len() as u64 == file.offer.size && data.len() <= RECEIVED_LIMIT.saturating_sub(held) {
                 FileState::Ready(data)
             } else { FileState::Failed("not enough room for another download".into()) };
         }
     }
 
-    pub fn transfer_failed(&mut self, id: &str, message: String) {
-        if let Some(file) = self.messages.iter_mut().filter_map(|message| message.file.as_mut()).find(|file| file.offer.id == id && matches!(file.state, FileState::Waiting)) {
-            file.state = FileState::Failed(message);
+    pub fn transfer_failed(&mut self, by: Option<&str>, id: &str, message: String) {
+        if let Some(by) = by {
+            if let Some(file) = self.file_mut(by, id).filter(|file| file.active()) {
+                file.state = if matches!(file.state, FileState::Cancelling) { FileState::Offered } else { FileState::Failed(message) };
+            }
         } else {
             self.file_problem = Some(message);
         }
     }
 
     pub fn expire(&mut self, by: &str, id: &str) {
-        if let Some(file) = self.file_mut(by, id).filter(|file| matches!(file.state, FileState::Offered | FileState::Waiting | FileState::Failed(_))) {
+        if let Some(file) = self.file_mut(by, id).filter(|file| matches!(file.state, FileState::Offered | FileState::Waiting | FileState::Cancelling | FileState::Failed(_))) {
             file.state = FileState::Expired;
         }
     }
 
     pub fn sender_left(&mut self, by: &str) {
         for file in self.messages.iter_mut().filter_map(|message| message.file.as_mut()).filter(|file| file.by == by) {
-            if matches!(file.state, FileState::Offered | FileState::Waiting | FileState::Failed(_)) { file.state = FileState::Expired; }
+            if matches!(file.state, FileState::Offered | FileState::Waiting | FileState::Cancelling | FileState::Failed(_)) { file.state = FileState::Expired; }
         }
     }
 
@@ -451,7 +476,7 @@ impl Stage {
             if !current { return; }
             let (state, problem) = if let Some(path) = path {
                 let (data, saved) = cx.background_executor().spawn(async move {
-                    let saved = std::fs::OpenOptions::new().write(true).create_new(true).open(path).and_then(|mut out| out.write_all(&data));
+                    let saved = save_new(&path, &data);
                     (data, saved.is_ok())
                 }).await;
                 if saved { (FileState::Saved, None) } else { (FileState::Ready(data), Some("couldn't save there; choose a new filename".into())) }
@@ -472,6 +497,7 @@ impl Stage {
             FileState::Offered if own => ("available in this call", None),
             FileState::Offered => ("available in this call", Some("download")),
             FileState::Waiting => ("downloading…", Some("cancel")),
+            FileState::Cancelling => ("cancelling…", None),
             FileState::Ready(_) => ("ready to save", Some("save")),
             FileState::Saving(_) => ("choosing where to save…", None),
             FileState::Saved => ("saved", None),
@@ -485,18 +511,18 @@ impl Stage {
                 .child(crate::icon(FILE_ICON, 19., theme.accent))
                 .child(div().min_w_0().flex_1().child(div().truncate().font_weight(FontWeight(600.)).child(file.offer.name.clone())).child(div().text_color(theme.quiet).child(file_size(file.offer.size)))))
             .child(div().text_color(theme.quiet).child(word.to_owned()))
-            .children(action.filter(|action| *action == "save" || self.file_enabled()).map(|action| {
+            .children(action.filter(|action| *action == "save" || self.file_enabled() && (*action == "cancel" || !self.chat.downloading())).map(|action| {
                 div().id(("file action", i)).flex().items_center().gap(px(5.)).rounded(px(4.)).px(px(7.)).py(px(4.))
                     .bg(theme.ink).text_color(theme.dark).cursor_pointer()
                     .when(action != "cancel", |button| button.child(crate::icon(DOWNLOAD, 15., theme.dark)))
                     .child(action)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if action == "save" { this.save_file(by.clone(), id.clone(), cx); return; }
-                        if !this.file_enabled() { return; }
+                        if !this.file_enabled() || (action != "cancel" && this.chat.downloading()) { return; }
                         if let Some(file) = this.chat.file_mut(&by, &id) {
                             match action {
                                 "download" | "retry" if matches!(file.state, FileState::Offered | FileState::Failed(_)) => { file.state = FileState::Waiting; this.call.request_file(by.clone(), id.clone()); }
-                                "cancel" if matches!(file.state, FileState::Waiting) => { file.state = FileState::Offered; this.call.cancel_file(by.clone(), id.clone()); }
+                                "cancel" if matches!(file.state, FileState::Waiting) => { file.state = FileState::Cancelling; this.call.cancel_file(by.clone(), id.clone()); }
                                 _ => {},
                             }
                         }

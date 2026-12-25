@@ -1,6 +1,6 @@
 //! File contents stay with the sender until a room participant requests them.
 use std::collections::{HashMap, VecDeque};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use futures_util::StreamExt;
@@ -52,16 +52,12 @@ fn valid_id(id: &str) -> bool {
 }
 
 fn clean_name(name: &str) -> String {
-    let name: String = name.chars().filter(|ch| !ch.is_control() && !matches!(ch, '/' | '\\' | ':' | '\u{2028}' | '\u{2029}')).collect();
-    let mut used = 0;
-    name.trim().chars().take_while(|ch| {
-        used += ch.len_utf16();
-        used <= 120
-    }).collect()
+    static UNSAFE: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"[\\/:\p{Cc}\p{Cf}\p{Zl}\p{Zp}]").unwrap());
+    UNSAFE.replace_all(name, "_").trim().to_owned()
 }
 
 fn valid_name(name: &str) -> bool {
-    !matches!(name, "" | "." | "..") && clean_name(name) == name
+    !matches!(name, "" | "." | "..") && name.encode_utf16().count() <= 120 && clean_name(name) == name
 }
 
 fn default_mime() -> String { "application/octet-stream".into() }
@@ -148,8 +144,8 @@ impl Files {
         self.room.remote_participants().contains_key(&ParticipantIdentity::from(by.to_string()))
     }
 
-    fn fail(&self, id: String, request_id: Option<String>, message: &str) {
-        self.tx.send(Event::FileTransferFailed { id, request_id, message: message.into() }).ok();
+    fn fail(&self, by: Option<String>, id: String, request_id: Option<String>, message: &str) {
+        self.tx.send(Event::FileTransferFailed { by, id, request_id, message: message.into() }).ok();
     }
 
     fn expired(&self, by: String, id: String) {
@@ -162,7 +158,7 @@ impl Files {
         if !self.encrypted() || self.jobs.len() >= MAX_JOBS || self.local.len() >= MAX_OFFERS
             || !valid_name(&name) || bytes.is_empty() || bytes.len() > MAX_BYTES
             || self.local.values().map(|file| file.data.len()).sum::<usize>() + bytes.len() > MAX_OFFER_BYTES {
-            return self.fail(id, None, "couldn't offer this file. files are limited to 10 MB each and 20 MB per call.");
+            return self.fail(None, id, None, "couldn't offer this file. files are limited to 10 MB each and 20 MB per call.");
         }
         let offer = FileOffer { id: id.clone(), name, size: bytes.len() as u64, mime: if valid_mime(&mime) { mime } else { "application/octet-stream".into() }, sha256: digest(&bytes) };
         let text = serde_json::to_string(&offer).unwrap();
@@ -173,10 +169,10 @@ impl Files {
 
     pub fn request(&mut self, by: String, id: String) {
         if !self.encrypted() || !self.peer(&by) || self.receive.is_some() || self.jobs.len() >= MAX_JOBS {
-            return self.fail(id, None, "a file can't be downloaded right now.");
+            return self.fail(Some(by), id, None, "a file can't be downloaded right now.");
         }
         let Some(offer) = self.remote.get(&(by.clone(), id.clone())).cloned() else {
-            return self.fail(id, None, "this file is no longer available.");
+            return self.fail(Some(by), id, None, "this file is no longer available.");
         };
         let request = Request { id, request_id: uuid() };
         let (stop, _) = watch::channel(false);
@@ -196,7 +192,7 @@ impl Files {
         download.transfer.stop.send_replace(true);
         if pending {
             self.receive = None;
-            self.fail(id, Some(request.request_id.clone()), "download cancelled.");
+            self.fail(Some(by.clone()), id, Some(request.request_id.clone()), "download cancelled.");
         }
         self.cancel_peer(by, request);
     }
@@ -329,7 +325,7 @@ impl Files {
                     self.tx.send(Event::FileOffered { by: self.room.local_participant().identity().to_string(), offer: file.offer.clone() }).ok();
                 } else if !sent {
                     self.local.remove(&id);
-                    self.fail(id, None, "file offer didn't get out.");
+                    self.fail(None, id, None, "file offer didn't get out.");
                 }
             }
             Done::Requested(id, false) => {
@@ -337,7 +333,7 @@ impl Files {
                     download.transfer.stop.send_replace(true);
                     if !download.reading {
                         let download = self.receive.take().unwrap();
-                        self.fail(download.offer.id, Some(id), "file request didn't get out.");
+                        self.fail(Some(download.transfer.by), download.offer.id, Some(id), "file request didn't get out.");
                     }
                 }
             }
@@ -345,7 +341,8 @@ impl Files {
                 Incoming::Offer(offer) => {
                     let key = (by.clone(), offer.id.clone());
                     if self.remote.contains_key(&key) || self.remote.len() >= MAX_REMOTE
-                        || self.remote.keys().filter(|(peer, _)| peer == &by).count() >= MAX_OFFERS { return }
+                        || self.remote.keys().filter(|(peer, _)| peer == &by).count() >= MAX_OFFERS
+                        || self.remote.iter().filter(|((peer, _), _)| peer == &by).map(|(_, file)| file.size).sum::<u64>() + offer.size > MAX_OFFER_BYTES as u64 { return }
                     self.remote.insert(key, offer.clone());
                     self.tx.send(Event::FileOffered { by, offer }).ok();
                 }
@@ -358,7 +355,7 @@ impl Files {
                         download.transfer.stop.send_replace(true);
                         if !download.reading {
                             let download = self.receive.take().unwrap();
-                            self.fail(download.offer.id, Some(request.request_id), "file sender cannot send right now.");
+                            self.fail(Some(download.transfer.by), download.offer.id, Some(request.request_id), "file sender cannot send right now.");
                         }
                     }
                 }
@@ -375,7 +372,7 @@ impl Files {
                     if let Some(data) = data.filter(|_| self.peer(&download.transfer.by) && self.encrypted() && !*download.transfer.stop.borrow() && Instant::now() <= download.deadline) {
                         self.tx.send(Event::FileReceived { by: download.transfer.by, id: download.offer.id, request_id, data }).ok();
                     } else {
-                        self.fail(download.offer.id, Some(request_id), "file download didn't finish.");
+                        self.fail(Some(download.transfer.by), download.offer.id, Some(request_id), "file download didn't finish.");
                     }
                 }
             }
@@ -385,9 +382,9 @@ impl Files {
 
     pub fn tick(&mut self) {
         if let Some(d) = self.receive.as_ref().filter(|d| Instant::now() >= d.deadline && !d.reading) {
-            let (id, req) = (d.offer.id.clone(), d.transfer.request.request_id.clone());
+            let (by, id, req) = (d.transfer.by.clone(), d.offer.id.clone(), d.transfer.request.request_id.clone());
             self.receive = None;
-            self.fail(id, Some(req), "file download timed out.");
+            self.fail(Some(by), id, Some(req), "file download timed out.");
         }
     }
 
@@ -403,7 +400,7 @@ impl Files {
             download.transfer.stop.send_replace(true);
             if !download.reading {
                 let download = self.receive.take().unwrap();
-                self.fail(download.offer.id, Some(download.transfer.request.request_id), "file sender left.");
+                self.fail(Some(download.transfer.by), download.offer.id, Some(download.transfer.request.request_id), "file sender left.");
             }
         }
     }
@@ -416,7 +413,7 @@ impl Files {
             download.transfer.stop.send_replace(true);
             if !download.reading {
                 let download = self.receive.take().unwrap();
-                self.fail(download.offer.id, Some(download.transfer.request.request_id), "connection dropped during download.");
+                self.fail(Some(download.transfer.by), download.offer.id, Some(download.transfer.request.request_id), "connection dropped during download.");
             }
         }
     }
@@ -457,8 +454,11 @@ mod tests {
         assert!(!FileOffer { name: "../score".into(), ..offer.clone() }.valid());
         assert!(!FileOffer { size: (MAX_BYTES + 1) as u64, ..offer.clone() }.valid());
         assert!(!FileOffer { sha256: "x".repeat(64), ..offer.clone() }.valid());
-        assert_eq!(clean_name("path/foo\n.pdf"), "pathfoo.pdf");
-        assert_eq!(clean_name(&"🎹".repeat(100)).encode_utf16().count(), 120);
+        assert_eq!(clean_name("path/foo\n.pdf"), "path_foo_.pdf");
+        assert_eq!(clean_name("file\u{202e}exe\u{200b}.pdf"), "file_exe_.pdf");
+        assert_eq!(clean_name("line\u{2028}para\u{2029}.pdf"), "line_para_.pdf");
+        assert!(!valid_name(&"🎹".repeat(61)));
+        assert!(valid_name(&"🎹".repeat(60)));
         let request = Request { id: offer.id, request_id: uuid() };
         assert!(request.valid());
         assert!(serde_json::to_string(&request).unwrap().contains("requestId"));
