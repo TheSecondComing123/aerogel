@@ -2,7 +2,8 @@
 //! The key stays on this side of the #, so the site knows which room but can't decrypt it.
 //! web/src/lib/link.ts has the same rules.
 
-use std::io::Write;
+use std::io::{self, Write};
+use std::path::Path;
 use std::os::unix::fs::OpenOptionsExt;
 
 use sha2::Digest;
@@ -31,9 +32,24 @@ impl Link {
     }
 
     /// Our own call on `host`: the same one every time, until we want another.
-    pub fn mine(host: &str) -> Self {
-        let kept = std::fs::read_to_string(mine_file()).unwrap_or_default();
-        Self::mine_in(&kept, host).unwrap_or_else(|| Self::renew(host))
+    pub fn mine(host: &str) -> io::Result<Self> {
+        Self::mine_at(&mine_file(), host)
+    }
+
+    fn mine_at(path: &Path, host: &str) -> io::Result<Self> {
+        match std::fs::read_to_string(path) {
+            Ok(kept) => Self::mine_in(&kept, host).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid saved personal link")),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                let link = Self::fresh(host);
+                write_private(path, &link.lines())?;
+                Ok(link)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn current_mine(host: &str) -> Option<Self> {
+        Self::mine_in(&std::fs::read_to_string(mine_file()).ok()?, host)
     }
 
     /// The one these make, as kept.
@@ -55,10 +71,10 @@ impl Link {
     }
 
     /// Makes our own call another one. Whoever has the old link no longer finds us there.
-    pub fn renew(host: &str) -> Self {
+    pub fn renew(host: &str) -> io::Result<Self> {
         let link = Self::fresh(host);
-        keep(&mine_file(), &link.lines());
-        link
+        write_private(&mine_file(), &link.lines())?;
+        Ok(link)
     }
 
     fn lines(&self) -> String {
@@ -97,7 +113,14 @@ impl Link {
         let Some(secret) = &self.secret else { return };
         let call = format!("{} {secret}", self.host);
         let line = format!("{call} {}", self.key);
-        let kept = kept();
+        let kept = match std::fs::read_to_string(file()) {
+            Ok(kept) => kept,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
+            Err(e) => {
+                eprintln!("{}: {e}", file().display());
+                return;
+            }
+        };
         // Also without the key, as it was kept before.
         let others = kept.lines().filter(|other| other.split(' ').take(2).ne(call.split(' '))).take(CALLS - 1);
         let text = [&*line].into_iter().chain(others).collect::<Vec<_>>().join("\n");
@@ -142,13 +165,22 @@ fn mine_file() -> std::path::PathBuf {
 
 /// Only for us to read.
 pub fn keep(file: &std::path::Path, text: &str) {
-    let saved = std::fs::create_dir_all(file.parent().unwrap()).and_then(|_| {
-        let mut open = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(file)?;
-        open.write_all(text.as_bytes())
-    });
-    if let Err(e) = saved {
+    if let Err(e) = write_private(file, text) {
         eprintln!("{}: {e}", file.display());
     }
+}
+
+/// Keep the previous file intact if writing or syncing the new one fails.
+pub fn write_private(path: &Path, text: &str) -> io::Result<()> {
+    let parent = path.parent().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing parent directory"))?;
+    std::fs::create_dir_all(parent)?;
+    let temp = parent.join(format!(".aerogel-{}.tmp", random(b"abcdefghijklmnopqrstuvwxyz234567", 20)));
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&temp)?;
+    let result = file.write_all(text.as_bytes()).and_then(|_| file.sync_all()).and_then(|_| std::fs::rename(&temp, path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    result
 }
 
 /// The calls we started, newest first: the host, the secret and the key of each.
@@ -198,6 +230,27 @@ mod tests {
             assert_eq!(Link::read(&here), Some(sent));
         }
         assert_ne!(Link::fresh("a"), Link::fresh("a"));
+    }
+
+    #[test]
+    fn private_write_and_personal_link_preserve_existing_data() {
+        let dir = std::env::temp_dir().join(format!("aerogel-link-test-{}", random(b"abcdefghijklmnopqrstuvwxyz234567", 20)));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("mine");
+        let link = Link::mine_at(&path, "call.example.com").unwrap();
+        assert_eq!(Link::mine_at(&path, "call.example.com").unwrap(), link);
+        assert!(Link::mine_at(&path, "another.example.com").is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), link.lines());
+        write_private(&path, "invalid").unwrap();
+        assert!(Link::mine_at(&path, "call.example.com").is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "invalid");
+        // A failed rename must not leave the temporary secret behind.
+        let blocked = dir.join("directory");
+        std::fs::create_dir(&blocked).unwrap();
+        assert!(write_private(&blocked, "secret").is_err());
+        assert!(blocked.is_dir());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

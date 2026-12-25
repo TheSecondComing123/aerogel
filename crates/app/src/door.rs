@@ -64,7 +64,15 @@ impl Stage {
                 this.update_in(cx, |this, window, cx| {
                     if !this.in_call() {
                         let ours = this.at_ours();
-                        let link = Link::renew(&host());
+                        let link = match Link::renew(&host()) {
+                            Ok(link) => link,
+                            Err(e) => {
+                                eprintln!("personal link: {e}");
+                                this.trouble = Some("couldn't save a new link. your old link was not replaced.");
+                                cx.notify();
+                                return;
+                            }
+                        };
                         if this.home {
                             this.invite = Some(link);
                             cx.notify();
@@ -81,7 +89,7 @@ impl Stage {
 
     /// At the link that stays the same, and not a new call's.
     pub fn at_ours(&self) -> bool {
-        self.invite.as_ref().is_some_and(|link| link.same(&Link::mine(&host())))
+        self.invite.as_ref().is_some_and(|link| Link::current_mine(&host()).is_some_and(|mine| link.same(&mine)))
     }
 
     /// Sees who is in the call already. Ours too: anyone with the link can be there before us.

@@ -571,7 +571,7 @@ fn a_call_that_is_over_says_who_was_in_it(cx: &mut TestAppContext) {
 #[gpui::test]
 fn who_waits_at_our_link_shows_over_other_apps(cx: &mut TestAppContext) {
     let (stage, cx) = door(cx);
-    let ours = Link::mine(&host());
+    let ours = Link::mine(&host()).unwrap();
     let come = |here| call::Event::Crowd { room: ours.room.clone(), crowd: call::Crowd { here, ..Default::default() } };
     stage.update(cx, |stage, _| {
         stage.state = call::State::Waiting;
@@ -763,8 +763,8 @@ fn only_newcomers_are_greeted(cx: &mut TestAppContext) {
 #[gpui::test]
 fn our_link_lasts_until_we_want_a_new_one(cx: &mut TestAppContext) {
     let (stage, cx) = door(cx);
-    let first = Link::mine(&host());
-    assert_eq!(Link::mine(&host()), first);
+    let first = Link::mine(&host()).unwrap();
+    assert_eq!(Link::mine(&host()).unwrap(), first);
     stage.update_in(cx, |stage, window, cx| stage.wait_at(first.clone(), true, window, cx));
     let answer = |word, cx: &mut VisualTestContext| {
         stage.update_in(cx, |stage, window, cx| stage.renew(window, cx));
@@ -775,7 +775,7 @@ fn our_link_lasts_until_we_want_a_new_one(cx: &mut TestAppContext) {
     assert_eq!(answer("Cancel", cx), first);
     let second = answer("Get a New Link", cx);
     assert!(!second.same(&first));
-    assert_eq!(Link::mine(&host()), second);
+    assert_eq!(Link::mine(&host()).unwrap(), second);
 }
 
 #[gpui::test]
@@ -1144,7 +1144,7 @@ fn home_keeps_the_way_back_to_calls(cx: &mut TestAppContext) {
     let mut theirs = Link::fresh("localhost:1");
     theirs.secret = None;
     // One we started counts too, but not the link that is always ours.
-    for link in [&Link::mine(&host()), &theirs, &Link::fresh(&host())] {
+    for link in [&Link::mine(&host()).unwrap(), &theirs, &Link::fresh(&host())] {
         home(cx);
         assert!(place_of("new call", cx).is_some());
         stage.update(cx, |stage, _| stage.recent.truncate(1));
@@ -1210,8 +1210,10 @@ fn home_fits_in_the_smallest_window(cx: &mut TestAppContext) {
     let (stage, cx) = door(cx);
     cx.simulate_resize(size(px(720.), px(480.)));
     for text in [None, Some(15.)] {
-        stage.update(cx, |stage, _| {
+        stage.update_in(cx, |stage, window, cx| {
             stage.home = true;
+            stage.go_home(window, cx);
+            assert!(stage.invite.is_some(), "home has the personal link");
             stage.theme = theme::Style { text, ..Default::default() }.theme();
             stage.recent = (0..recent::CALLS).map(|_| recent::Recent::of(&Link::fresh("localhost:1"))).collect();
             // Many of them scroll.
@@ -1223,6 +1225,25 @@ fn home_fits_in_the_smallest_window(cx: &mut TestAppContext) {
             assert!(at.left() >= px(0.) && at.top() >= px(0.) && at.right() <= px(720.) && at.bottom() <= px(480.), "{id} {at:?}");
         }
     }
+}
+
+#[gpui::test]
+fn home_keeps_new_calls_available_when_the_saved_link_fails(cx: &mut TestAppContext) {
+    let (stage, cx) = door(cx);
+    stage.update_in(cx, |stage, window, cx| {
+        stage.home = true;
+        stage.go_home(window, cx);
+        assert!(stage.invite.is_some());
+        stage.use_personal_link(Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "test: damaged saved link")));
+        assert!(stage.invite.is_none() && stage.trouble.is_some());
+        cx.notify();
+    });
+    assert!(place_of("link", cx).is_none());
+    assert!(place_of("yours", cx).is_none());
+    assert!(place_of("new call", cx).is_some());
+    assert!(place_of("paste", cx).is_some());
+    click("new call", cx);
+    assert!(stage.read_with(cx, |stage, _| !stage.home && stage.invite.is_some()));
 }
 
 #[gpui::test]
