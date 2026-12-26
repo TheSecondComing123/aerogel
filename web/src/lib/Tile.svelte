@@ -282,6 +282,13 @@
 		font-weight: 400;
 	}
 
+	/* Their name matters more. */
+	@container (max-width: 240px) {
+		.away {
+			display: none;
+		}
+	}
+
 	.name.talking {
 		background: var(--color);
 		color: var(--dark);

@@ -1951,7 +1951,7 @@ impl Stage {
             })
             .when(tile.weak, |label| label.child(icon(icon::WEAK, (letters * 0.7).max(theme.name + 2.), ink)))
             .child(div().min_w_0().truncate().child(tile.name.clone()))
-            .when(tile.away && !small, |label| {
+            .when(tile.away && bounds.size.width > px(240.), |label| {
                 label.child(div().flex_none().font_weight(FontWeight(theme.weight)).opacity(0.7).child("picture paused"))
             })
             .when(filmed && self.held.as_ref() == Some(&tile.id), |label| {
