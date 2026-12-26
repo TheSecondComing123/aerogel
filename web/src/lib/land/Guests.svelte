@@ -37,36 +37,6 @@
 </div>
 
 <style>
-
-	.copy {
-		display: flex;
-		align-items: center;
-		gap: 12px;
-		width: min(100%, 520px);
-		margin-top: 28px;
-		padding: 6px 6px 6px 18px;
-		border-radius: 5px;
-		background: var(--ink);
-		font-size: clamp(17px, 1.4vw, 20px);
-		font-weight: 550;
-	}
-
-	.copy span {
-		flex: 1;
-	}
-
-	.copy button {
-		padding: 12px 18px;
-		color: var(--ink);
-		font-size: 17px;
-		font-weight: 650;
-	}
-
-	.copy button,
-	.copy button:is(:hover, :active) {
-		background: var(--dark);
-	}
-
 	.cast {
 		--u: min(38svh, 28vw);
 		justify-content: flex-start;
@@ -84,18 +54,6 @@
 
 		.cast > :global(.who + .who) {
 			margin-left: -4vw;
-		}
-	}
-
-	@media (max-width: 359px) {
-		.copy {
-			gap: 8px;
-			padding-left: 12px;
-		}
-
-		.copy button {
-			padding: 12px 10px;
-			font-size: 15px;
 		}
 	}
 </style>
