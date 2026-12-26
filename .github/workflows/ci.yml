@@ -19,7 +19,7 @@ jobs:
             ~/.cargo/git
             target
           key: app-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-      - run: cargo test --locked -p call -p aerogel
+      - run: cargo test --locked -p rules -p call -p aerogel
       - run: cargo build --locked -p aerogel --features shot
 
   web:
