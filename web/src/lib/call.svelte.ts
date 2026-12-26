@@ -1227,12 +1227,14 @@ export class Call {
 			(file, peer) => {
 				if (!current() || this.#files !== files) return;
 				const name = peer ? room.remoteParticipants.get(peer)?.name || 'someone' : 'you';
-				this.#add({ id: peer, name, tint: peer ? this.#tint(peer) : 0, text: '', file });
+				const live = $state(file);
+				this.#add({ id: peer, name, tint: peer ? this.#tint(peer) : 0, text: '', file: live });
 			},
 			(peer, id, changes) => {
 				if (this.#files !== files) return;
-				this.messages = this.messages.map(message => message.id === peer && message.file?.id === id
-					? { ...message, file: { ...message.file, ...changes } } : message);
+				// In place: a new message is a new card, and a click on its button would miss.
+				const file = this.messages.find((message) => message.id === peer && message.file?.id === id)?.file;
+				if (file) Object.assign(file, changes);
 			}
 		);
 		for (const topic of [OFFER, REQUEST, CANCEL])
