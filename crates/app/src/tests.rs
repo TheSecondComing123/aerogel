@@ -913,6 +913,19 @@ fn nobody_looks_muted_while_we_are_cut_off(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn escape_closes_one_thing_at_a_time(cx: &mut TestAppContext) {
+    let (stage, cx) = call(false, cx);
+    let open = |cx: &mut VisualTestContext| stage.read_with(cx, |stage, _| (stage.asking_share, stage.chat.takes(px(960.)) > px(0.)));
+    click("chat", cx);
+    click("share", cx);
+    assert_eq!(open(cx), (true, true));
+    cx.simulate_keystrokes("escape");
+    assert_eq!(open(cx), (false, true));
+    cx.simulate_keystrokes("escape");
+    assert_eq!(open(cx), (false, false));
+}
+
+#[gpui::test]
 fn the_chat_is_still_there_after_coming_back(cx: &mut TestAppContext) {
     let (stage, cx) = call(false, cx);
     stage.update(cx, |stage, cx| {

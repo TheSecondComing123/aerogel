@@ -1616,6 +1616,9 @@ impl Render for Stage {
             }))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" && (this.put_away(cx) || this.close_chat(window, cx)) {
+                    return cx.stop_propagation();
+                }
                 let space = event.keystroke.key == "space" && !event.keystroke.modifiers.modified();
                 if !space || !this.in_call() || !this.held_open && this.chat.writing(window, cx) {
                     return;

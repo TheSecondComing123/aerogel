@@ -220,28 +220,33 @@ impl Stage {
             }))
     }
 
+    /// Closes whatever a button opened. Whether anything was.
+    pub fn put_away(&mut self, cx: &mut Context<Self>) -> bool {
+        let picked = self.picker.take().is_some() | self.asked.take().is_some();
+        let open = [
+            &mut self.inviting,
+            &mut self.asking_share,
+            &mut self.tape.picking,
+            &mut self.tape.open,
+            &mut self.reacting,
+            &mut self.missing,
+            &mut self.drawing.inking,
+        ];
+        let open = open.into_iter().fold(picked, |any, open| any | std::mem::take(open));
+        cx.notify();
+        open
+    }
+
     /// Under an open list, over the rest: a click anywhere else only closes it.
     pub fn backdrop(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let close = |this: &mut Self, cx: &mut Context<Self>| {
-            this.picker = None;
-            this.inviting = false;
-            this.asking_share = false;
-            this.tape.picking = false;
-            this.tape.open = false;
-            this.reacting = false;
-            this.missing = false;
-            this.asked = None;
-            this.drawing.inking = false;
-            cx.notify();
-        };
         let size = window.viewport_size();
         anchored().position(point(px(0.), px(0.))).child(
             div()
                 .w(size.width)
                 .h(size.height)
                 .occlude()
-                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| close(this, cx)))
-                .on_mouse_down(MouseButton::Right, cx.listener(move |this, _, _, cx| close(this, cx))),
+                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| _ = this.put_away(cx)))
+                .on_mouse_down(MouseButton::Right, cx.listener(|this, _, _, cx| _ = this.put_away(cx))),
         )
     }
 
