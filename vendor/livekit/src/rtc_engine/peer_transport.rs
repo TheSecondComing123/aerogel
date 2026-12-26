@@ -178,6 +178,7 @@ impl PeerTransport {
         }
 
         let remote_description = self.keep_paused(remote_description);
+        let remote_description = Self::keep_kind(remote_description);
         self.peer_connection.set_remote_description(remote_description).await?;
 
         // Apply every queued candidate, even if one fails. A candidate can be rejected on its
@@ -400,6 +401,18 @@ impl PeerTransport {
             munged.push_str(eol);
         }
         munged
+    }
+
+    /// Aerogel: our server also takes H.264 42001f, for Chrome's sake, and answers with that where
+    /// we offered only 42e01f. macOS's encoder doesn't know it, so the picture was encoded in
+    /// software. What we send is the same to whoever decodes it.
+    fn keep_kind(description: SessionDescription) -> SessionDescription {
+        if description.sdp_type() != SdpType::Answer {
+            return description;
+        }
+        let sdp = description.to_string();
+        let kept = sdp.replace("profile-level-id=42001f", "profile-level-id=42e01f");
+        if kept == sdp { description } else { Self::parse_munged(&kept, SdpType::Answer).unwrap_or(description) }
     }
 
     /// Parses munged SDP, logging and returning `None` if libwebrtc rejects it.

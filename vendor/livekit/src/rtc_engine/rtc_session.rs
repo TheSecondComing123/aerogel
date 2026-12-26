@@ -2315,7 +2315,10 @@ impl SessionInner {
                 }
             }
 
-            matched.append(&mut partial_matched);
+            // Aerogel: only the kind the Mac's video chip makes, see `keep_kind`.
+            if matched.is_empty() {
+                matched.append(&mut partial_matched);
+            }
             if matched.is_empty() {
                 log::warn!(
                     "no sender capability for {requested_mime_type}; offering the codecs this sender can produce"
