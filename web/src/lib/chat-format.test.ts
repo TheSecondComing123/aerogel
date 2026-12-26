@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { chatBlocks, editLink, editList, editMark, markActive, safeChatLink } from './chat-format.ts';
+import { load } from './rules.ts';
+
+test('a message is as it was written until the rules are here', async () => {
+	assert.deepEqual(chatBlocks('**hi**'), [{ kind: 'text', runs: [{ kind: 'text', text: '**hi**' }] }]);
+	await load(await readFile(new URL('./rules.wasm', import.meta.url)));
+});
 
 test('plain messages, inline marks and contiguous list items keep their text', () => {
 	assert.deepEqual(chatBlocks('a **bold** and *italic*\n`code`\n- [site](https://example.com)\n- second\nend'), [

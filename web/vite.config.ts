@@ -18,6 +18,8 @@ export default defineConfig({
 			csp: {
 				directives: {
 					'default-src': ['self'],
+					// For rules.wasm.
+					'script-src': ['self', 'wasm-unsafe-eval'],
 					'connect-src': ['self'],
 					'worker-src': ['self', 'blob:'],
 					'media-src': ['self', 'blob:', 'mediastream:'],

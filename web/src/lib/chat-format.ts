@@ -1,3 +1,5 @@
+import { rich } from './rules.ts';
+
 /** Plain text on the wire, a small and deliberately non-nesting formatting subset. */
 export type Run = { kind: 'text' | 'bold' | 'italic' | 'code'; text: string } | { kind: 'link'; text: string; href: string };
 export type Block = { kind: 'text'; runs: Run[] } | { kind: 'list'; items: Run[][] };
@@ -12,41 +14,35 @@ export function safeChatLink(href: string): string | undefined {
 	}
 }
 
-// 2*3*4 and 2**3**4 are sums.
-function inline(text: string): Run[] {
-	const runs: Run[] = [];
-	let at = 0;
-	for (const match of text.matchAll(/`([^`\n]+)`|(?<!\d)\*\*(?!\s)([^*\n]+)(?<!\s)\*\*(?!\d)|(?<![\da-z*])\*(?!\s)([^*\n]+)(?<!\s)\*(?![\da-z*])|\[([^\]\n]+)\]\(([^)\n]+)\)/giu)) {
-		const [all, code, bold, italic, label, href] = match;
-		if (match.index > at) runs.push({ kind: 'text', text: text.slice(at, match.index) });
-		if (code !== undefined) runs.push({ kind: 'code', text: code });
-		else if (bold !== undefined) runs.push({ kind: 'bold', text: bold });
-		else if (italic !== undefined) runs.push({ kind: 'italic', text: italic });
-		else {
-			const safe = safeChatLink(href);
-			runs.push(safe ? { kind: 'link', text: label, href: safe } : { kind: 'text', text: all });
-		}
-		at = match.index + all.length;
-	}
-	if (at < text.length) runs.push({ kind: 'text', text: text.slice(at) });
-	return runs;
-}
+const KINDS = { t: 'text', b: 'bold', i: 'italic', c: 'code' } as const;
 
+/** As it was written until the rules are here, or if they can't run. */
 export function chatBlocks(text: string): Block[] {
-	const blocks: Block[] = [];
-	let plain: string[] = [];
-	const flush = () => {
-		if (plain.length) blocks.push({ kind: 'text', runs: inline(plain.join('\n')) });
-		plain = [];
-	};
-	for (const line of text.split('\n')) {
-		if (!line.startsWith('- ') || !line.slice(2).trim()) { plain.push(line); continue; }
-		flush();
-		const last = blocks.at(-1);
-		if (last?.kind === 'list') last.items.push(inline(line.slice(2)));
-		else blocks.push({ kind: 'list', items: [inline(line.slice(2))] });
+	const pieces = rich(text);
+	if (!pieces) return [{ kind: 'text', runs: [{ kind: 'text', text }] }];
+	const lines: { item: boolean; runs: Run[] }[] = [{ item: false, runs: [] }];
+	for (const [n, [kind, piece]] of pieces.entries()) {
+		const line = lines.at(-1)!;
+		if (kind === '-') line.item = true;
+		else if (kind === 'l') {
+			const href = safeChatLink(pieces[n + 1][1]);
+			line.runs.push(href ? { kind: 'link', text: piece, href } : { kind: 'text', text: piece });
+		} else if (kind in KINDS) {
+			for (const [i, part] of piece.split('\n').entries()) {
+				if (i) lines.push({ item: false, runs: [] });
+				if (part) lines.at(-1)!.runs.push({ kind: KINDS[kind as keyof typeof KINDS], text: part });
+			}
+		}
 	}
-	flush();
+	const blocks: Block[] = [];
+	for (const { item, runs } of lines) {
+		const last = blocks.at(-1);
+		if (item) {
+			if (last?.kind === 'list') last.items.push(runs);
+			else blocks.push({ kind: 'list', items: [runs] });
+		} else if (last?.kind === 'text') last.runs.push({ kind: 'text', text: '\n' }, ...runs);
+		else blocks.push({ kind: 'text', runs });
+	}
 	return blocks;
 }
 

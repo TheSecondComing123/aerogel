@@ -16,6 +16,8 @@
 	import down from '@phosphor-icons/core/assets/duotone/download-simple-duotone.svg?raw';
 	import { fileName } from './files.ts';
 	import { chatBlocks, editMark, editList, editLink, markActive, safeChatLink, type Run, type Edit } from './chat-format.ts';
+	import { load } from './rules.ts';
+	import url from './rules.wasm?url&no-inline';
 
 	let {
 		messages,
@@ -34,6 +36,10 @@
 		attachmentsReady: boolean; offer: (file: File) => Promise<boolean>; download: (message: Message) => void;
 		cancel: (message: Message) => void; close: () => void;
 	} = $props();
+
+	/** Fetched with the chat, so joining doesn't wait for them. Without them messages stay as written. */
+	let ruled = $state(false);
+	load(fetch(url)).then(() => (ruled = true), () => {});
 
 	/** What the people keep, however wide the chat is made. As in the app. */
 	const PEOPLE = 360;
@@ -247,11 +253,13 @@
 								{message.text}
 							{/await}
 						{:else}
-							{#each chatBlocks(message.text) as block}
-								{#if block.kind === 'list'}
-									<ul>{#each block.items as item}<li>{@render formatted(item)}</li>{/each}</ul>
-								{:else}<div>{@render formatted(block.runs)}</div>{/if}
-							{/each}
+							{#key ruled}
+								{#each chatBlocks(message.text) as block}
+									{#if block.kind === 'list'}
+										<ul>{#each block.items as item}<li>{@render formatted(item)}</li>{/each}</ul>
+									{:else}<div>{@render formatted(block.runs)}</div>{/if}
+								{/each}
+							{/key}
 						{/if}
 					</div>
 				{/if}

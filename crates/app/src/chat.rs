@@ -3,11 +3,11 @@ use std::{io::{Read, Write}, path::PathBuf, time::{Duration, Instant}};
 
 use gpui::{App, Canvas, Context, Div, Entity, ExternalPaths, FontStyle, FontWeight, HighlightStyle, InteractiveText, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions, Pixels, Rgba, ScrollHandle, SharedString, StyledText, UnderlineStyle, Window, canvas, div, prelude::*, px};
 
-mod rich;
 use crate::field::{self, Field, field};
 use crate::math::{self, Typeset};
 use crate::motion::Fade;
 use crate::{Look, Stage, Theme, icon};
+use rules::rich;
 
 const WIDTH: Pixels = px(280.);
 const NARROWEST: Pixels = px(200.);
@@ -327,6 +327,7 @@ fn rich_text(i: usize, text: &str, theme: &Theme) -> impl IntoElement + use<> {
     let mut urls = Vec::new();
     for (range, mark) in rich.marks {
         let style = match mark {
+            rich::Mark::Item => continue,
             rich::Mark::Bold => HighlightStyle { font_weight: Some(FontWeight(650.)), ..Default::default() },
             rich::Mark::Italic => {
                 // Ours has none in its own file. A font they picked themselves may.

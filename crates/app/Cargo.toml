@@ -18,6 +18,7 @@ ratex-parser = "=0.1.16"
 ratex-svg = { version = "=0.1.16", features = ["embed-fonts"] }
 ratex-types = "=0.1.16"
 raw-window-handle = "0.6"
+rules = { path = "../rules" }
 gpui.workspace = true
 gpui_platform.workspace = true
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["NSAccessibility", "NSAnimation", "NSApplication", "NSResponder", "NSScreen", "NSSound", "NSView", "NSWindow", "NSWorkspace"] }

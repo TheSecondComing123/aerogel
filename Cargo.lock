@@ -104,6 +104,7 @@ dependencies = [
  "ratex-svg",
  "ratex-types",
  "raw-window-handle",
+ "rules",
  "serde",
  "sha2 0.10.9",
  "toml 1.2.3+spec-1.1.0",
@@ -5710,6 +5711,10 @@ name = "rtrb"
 version = "0.3.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "342e1478a6e1c839e7405033eabfdc954d4d5dabd39f34e83420a43a95acfb04"
+
+[[package]]
+name = "rules"
+version = "0.3.0"
 
 [[package]]
 name = "rustc-demangle"
