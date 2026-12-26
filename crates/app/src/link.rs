@@ -99,6 +99,8 @@ impl Link {
         let scheme = before.rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '_').next()?.to_ascii_lowercase();
         let (host, rest) = rest.split_once("/r/")?;
         let (room, key) = rest.split_once('#')?;
+        // The end of a sentence, or of brackets.
+        let key = key.trim_end_matches(|c: char| !c.is_ascii_alphanumeric() && !"-_".contains(c));
         let of = |text: &str, more: &str| {
             text.chars().all(|c| c.is_ascii_alphanumeric() || more.contains(c))
         };
@@ -315,7 +317,7 @@ mod tests {
     fn finds_the_call_in_what_someone_pasted() {
         let link = format!("https://call.example.com/r/abcdefgh12#{KEY}");
         let shout = link.replacen("https", "HTTPS", 1);
-        for text in [format!("join me: {link} ok?"), format!("aerogel\n{link}\nat 5"), format!("加入{link}"), format!("<{link}"), shout] {
+        for text in [format!("join me: {link} ok?"), format!("aerogel\n{link}\nat 5"), format!("加入{link}"), format!("<{link}>"), format!("({link})."), format!("{link}。"), shout] {
             assert_eq!(Link::read(&text).map(|found| found.web()).as_ref(), Some(&link), "{text}");
         }
         assert_eq!(Link::read(&format!("x{link}")), None);

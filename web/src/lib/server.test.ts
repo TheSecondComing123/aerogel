@@ -128,7 +128,8 @@ test('finds the call in what someone pasted', () => {
 	const at = (text: string) => find(text, site);
 	assert.deepEqual(at(`join me: https://call.example.com${end} ok?`), { url: `https://call.example.com${end}` });
 	const link = `https://call.example.com${end}`;
-	for (const text of [`aerogel\n${link}\nat 5`, `加入${link}`, `<${link}`, link.replace('https', 'HTTPS')]) assert.deepEqual(at(text), { url: link }, text);
+	for (const text of [`aerogel\n${link}\nat 5`, `加入${link}`, `<${link}>`, `(${link}).`, `${link}。`, link.replace('https', 'HTTPS')]) assert.deepEqual(at(text), { url: link }, text);
+	assert.match((at(`${link}&x=1`) as { problem: string }).problem, /end of that link/);
 	assert.match((at(`x${link}`) as { problem: string }).problem, /isn't a call link/);
 	assert.deepEqual(at(`aerogel://localhost:5173${end}`), { url: site + end });
 	assert.deepEqual(at(`aerogel://call.example.com${end}`), { url: `https://call.example.com${end}` });

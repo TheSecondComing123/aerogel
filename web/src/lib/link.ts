@@ -31,11 +31,13 @@ export async function fresh() {
 export function find(text: string, site: string): { url: string } | { problem: string } {
 	const [, scheme, host, room, hash = ''] = /\b(aerogel|https?):\/\/([\w.:[\]-]+)\/r\/([^\s#/?]*)(#\S*)?/i.exec(text) ?? [];
 	if (!host || !ROOM.test(room)) return { problem: "that isn't a call link. it looks like https://…/r/…#…" };
-	if (!keyIn(hash)) return { problem: 'the end of that link is missing. copy the whole link and paste it again.' };
+	// Without the end of a sentence, or of brackets.
+	const end = hash.replace(/[^\w-]+$/, '');
+	if (!keyIn(end)) return { problem: 'the end of that link is missing. copy the whole link and paste it again.' };
 	const here = new URL(site);
 	const own = host.toLowerCase() === here.host;
 	const protocol = own ? here.protocol : scheme.toLowerCase() === 'http' ? 'http:' : 'https:';
-	return { url: `${protocol}//${host.toLowerCase()}/r/${room}${hash}` };
+	return { url: `${protocol}//${host.toLowerCase()}/r/${room}${end}` };
 }
 
 /** How many calls we started are kept. */
