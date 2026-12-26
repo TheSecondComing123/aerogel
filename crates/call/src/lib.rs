@@ -1022,7 +1022,7 @@ async fn run(
     // By then the server has told the others that we left.
     const TOO_LONG_ASLEEP: Duration = Duration::from_secs(60);
     let mut give_up = tokio::time::Instant::now();
-    let sleep = sleep::Sleep::start();
+    let mut sleep = sleep::Sleep::start();
     let mut each_second = tokio::time::interval(Duration::from_secs(1));
     let mut tasks: HashMap<String, Vec<AbortHandle>> = HashMap::new();
     let mut share: Option<share::Share> = None;
@@ -1330,7 +1330,7 @@ async fn run(
             }
             // Not back in by ourselves: nobody wants to open their Mac into a call with the camera on.
             _ = each_second.tick() => {
-                if sleep.so_far() < TOO_LONG_ASLEEP {
+                if sleep.lately() < TOO_LONG_ASLEEP {
                     files.tick();
                     studio.tick();
                     continue;

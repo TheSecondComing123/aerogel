@@ -29,13 +29,15 @@ impl Sleep {
         Self(asleep_since_boot())
     }
 
-    pub fn so_far(&self) -> Duration {
+    /// How long it slept since we last asked: two short naps aren't one long one.
+    pub fn lately(&mut self) -> Duration {
         // Dev only: as if it had slept this many seconds by now.
         #[cfg(feature = "fake-camera")]
         if let Some(seconds) = std::env::var("AEROGEL_FAKE_SLEEP").ok().and_then(|seconds| seconds.parse().ok()) {
             return Duration::from_secs(seconds);
         }
-        asleep_since_boot().saturating_sub(self.0)
+        let asleep = asleep_since_boot();
+        asleep.saturating_sub(std::mem::replace(&mut self.0, asleep))
     }
 }
 
