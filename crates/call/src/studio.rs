@@ -7,6 +7,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use livekit::data_stream::api::{SendTextOptions, StreamReader, TextStreamReader};
 use livekit::e2ee::EncryptionType;
 use livekit::prelude::*;
+use rules::spare::Plan;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::consent::{self, Consent, Keep, Rec, Word};
@@ -30,6 +31,9 @@ pub struct Studio {
     /// How large everyone is on show, and whether screens are.
     views: HashMap<String, View>,
     shares: bool,
+    pub spare: mpsc::UnboundedReceiver<Plan>,
+    /// What the sound needs the pictures to do for now.
+    plan: Plan,
 }
 
 impl Studio {
@@ -52,9 +56,11 @@ impl Studio {
                 }
             }
         });
+        let (tell, spare) = mpsc::unbounded_channel();
+        tokio::spawn(crate::spare::watch(room.clone(), tell));
         Self {
             room, tx, consent, told: None, place: None, recorder: None, out, heard, words, ticks: 0,
-            views: HashMap::new(), shares: true,
+            views: HashMap::new(), shares: true, spare, plan: Plan::default(),
         }
     }
 
@@ -216,6 +222,19 @@ impl Studio {
         self.watch_shares_now();
     }
 
+    pub fn spare_now(&mut self, plan: Plan) {
+        self.plan = plan;
+        self.watch_all();
+        let faces = self.room.remote_participants().into_values().filter(|person| {
+            person.track_publications().values().any(|track| track.source() == TrackSource::Camera && self.away(track))
+        });
+        self.tx.send(Event::Away(faces.map(|person| person.identity().to_string()).collect())).ok();
+    }
+
+    fn away(&self, track: &RemoteTrackPublication) -> bool {
+        self.plan.away.iter().any(|id| track.sid().as_str() == id)
+    }
+
     fn watch_all(&self) {
         self.views.iter().for_each(|(id, view)| self.watch_now(id, *view));
         self.watch_shares_now();
@@ -228,8 +247,9 @@ impl Studio {
         let filmed = self.recorder.is_some();
         for publication in publications.values() {
             if publication.source() == TrackSource::Camera {
-                publication.set_enabled(view != View::Off || filmed);
+                publication.set_enabled((view != View::Off || filmed) && !self.away(publication));
                 match view {
+                    _ if self.plan.small.iter().any(|id| publication.sid().as_str() == id) => publication.update_video_dimensions(TrackDimension(320, 180)),
                     View::Whole => publication.update_video_dimensions(TrackDimension(1280, 720)),
                     _ if filmed => publication.update_video_dimensions(TrackDimension(640, 360)),
                     View::Small => publication.update_video_dimensions(TrackDimension(320, 180)),
@@ -243,7 +263,7 @@ impl Studio {
         for person in self.room.remote_participants().values() {
             for publication in person.track_publications().values() {
                 if publication.source() == TrackSource::Screenshare {
-                    publication.set_enabled(self.shares || self.recorder.is_some());
+                    publication.set_enabled((self.shares || self.recorder.is_some()) && !self.away(publication));
                 }
             }
         }

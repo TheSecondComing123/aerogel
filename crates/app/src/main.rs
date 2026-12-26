@@ -393,6 +393,8 @@ struct Tile {
     lock: Option<call::Lock>,
     /// Their own connection is what makes them hard to see or hear.
     weak: bool,
+    /// Their picture stands still, so that the sound has the line to itself.
+    away: bool,
     /// They started the call.
     host: bool,
     /// The host made them a co-host.
@@ -1027,6 +1029,7 @@ impl Stage {
                     tile.weak = weak;
                 }
             }
+            call::Event::Away(away) => self.tiles.iter_mut().for_each(|tile| tile.away = away.contains(&tile.id)),
             call::Event::MicUnavailable => self.mic = Device::Unavailable,
             call::Event::CameraUnavailable => {
                 self.camera = Device::Unavailable;
@@ -1948,6 +1951,9 @@ impl Stage {
             })
             .when(tile.weak, |label| label.child(icon(icon::WEAK, (letters * 0.7).max(theme.name + 2.), ink)))
             .child(div().min_w_0().truncate().child(tile.name.clone()))
+            .when(tile.away && !small, |label| {
+                label.child(div().flex_none().font_weight(FontWeight(theme.weight)).opacity(0.7).child("picture paused"))
+            })
             .when(filmed && self.held.as_ref() == Some(&tile.id), |label| {
                 label.child(icon(icon::PIN, letters * 0.8, ink))
             })

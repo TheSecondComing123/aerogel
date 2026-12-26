@@ -735,6 +735,7 @@ dependencies = [
  "objc2-screen-capture-kit",
  "regex",
  "reqwest",
+ "rules",
  "serde",
  "serde_json",
  "sha2 0.10.9",

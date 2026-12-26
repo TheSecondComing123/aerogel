@@ -20,6 +20,7 @@ mod share_policy;
 mod share_sound;
 mod sign;
 mod sleep;
+mod spare;
 mod speech;
 mod wire;
 pub use wire::{LONGEST, Phrase};
@@ -115,6 +116,8 @@ pub enum Event {
     Unheard,
     /// Too much of what someone sends or gets is lost on the way, or no longer. No `id` is us.
     Weak { id: Option<String>, weak: bool },
+    /// Whose pictures stand still for now, so that the sound has the line to itself.
+    Away(Vec<String>),
     /// Sent on join and whenever either changes. A track not published counts as muted.
     Muted { id: String, mic: bool, camera: bool },
     /// How loud someone is talking, from 0 (silent) to `VOICE_STEPS`. Sent when it changes.
@@ -1350,6 +1353,10 @@ async fn run(
             }
             Some((from, word)) = studio.words.recv() => {
                 studio.hear(from, word);
+                continue;
+            }
+            Some(plan) = studio.spare.recv() => {
+                studio.spare_now(plan);
                 continue;
             }
             // Not back in by ourselves: nobody wants to open their Mac into a call with the camera on.
