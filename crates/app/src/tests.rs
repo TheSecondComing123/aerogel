@@ -1067,6 +1067,33 @@ fn a_block_stands_clear_of_those_in_front(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_picture_that_stands_still_for_long_makes_way(cx: &mut TestAppContext) {
+    let (stage, cx) = call(false, cx);
+    // Asks macOS which app is in front.
+    stage.update(cx, |stage, _| stage.looking = None);
+    let away = |who: &[&str]| call::Event::Away(who.iter().map(|id| id.to_string()).collect());
+    let wait = |seconds, cx: &mut VisualTestContext| {
+        cx.executor().advance_clock(Duration::from_secs(seconds));
+        cx.run_until_parked();
+    };
+    let covered = |cx: &mut VisualTestContext| stage.read_with(cx, |stage, _| stage.tiles[0].gone.is_some_and(|gone| gone.at(Instant::now() + FADE_BLOCK) == 1.));
+    happens(away(&["ana", ""]), &stage, cx);
+    assert!(stage.read_with(cx, |stage, _| stage.me.away.is_some()), "ours says so too");
+    wait(9, cx);
+    assert!(!covered(cx));
+    // It came back for a moment, so the time starts anew.
+    happens(away(&[""]), &stage, cx);
+    happens(away(&["ana", ""]), &stage, cx);
+    wait(9, cx);
+    assert!(!covered(cx));
+    wait(1, cx);
+    assert!(covered(cx));
+    assert!(stage.read_with(cx, |stage, _| stage.me.gone.is_none()), "ours goes on moving");
+    happens(away(&[]), &stage, cx);
+    assert!(!covered(cx));
+}
+
+#[gpui::test]
 fn a_film_shows_whoever_talks(cx: &mut TestAppContext) {
     let (stage, cx, mut talk) = film(cx);
     assert_eq!(large(&stage, cx), ["ana", "ben", "priya"], "nobody has said anything");

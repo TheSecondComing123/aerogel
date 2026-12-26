@@ -31,7 +31,7 @@ pub struct Studio {
     /// How large everyone is on show, and whether screens are.
     views: HashMap<String, View>,
     shares: bool,
-    pub spare: mpsc::UnboundedReceiver<Plan>,
+    pub spare: mpsc::UnboundedReceiver<(Plan, Vec<String>)>,
     /// What the sound needs the pictures to do for now.
     plan: Plan,
 }
@@ -222,11 +222,13 @@ impl Studio {
         self.watch_shares_now();
     }
 
-    pub fn spare_now(&mut self, plan: Plan) {
+    pub fn spare_now(&mut self, plan: Plan, stopped: &[String]) {
         self.plan = plan;
         self.watch_all();
         let faces = self.room.remote_participants().into_values().filter(|person| {
-            person.track_publications().values().any(|track| track.source() == TrackSource::Camera && self.away(track))
+            person.track_publications().values().any(|track| {
+                track.source() == TrackSource::Camera && (self.away(track) || stopped.iter().any(|id| track.sid().as_str() == id))
+            })
         });
         let mut faces: Vec<_> = faces.map(|person| person.identity().to_string()).collect();
         let ours = self.room.local_participant().track_publications().into_values()

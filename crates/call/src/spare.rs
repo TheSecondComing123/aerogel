@@ -9,10 +9,15 @@ use livekit::webrtc::stats::{InboundRtpStats, RtcStats};
 use rules::spare::{EVERY, Picture, Plan, Sound, Spare};
 use tokio::sync::mpsc::UnboundedSender;
 
-/// Says which when that changes, until nobody asks.
-pub async fn watch(room: Arc<Room>, tell: UnboundedSender<Plan>) {
+/// How long nothing of a camera comes before it has stopped, in ms. It may be held back over there. As on the site.
+const STOPPED: f64 = 2_000.;
+
+/// Says which, and which cameras stopped, when that changes, until nobody asks.
+pub async fn watch(room: Arc<Room>, tell: UnboundedSender<(Plan, Vec<String>)>) {
     let (mut spare, mut ours) = (Spare::default(), Ours::default());
-    let (start, mut talks, mut told) = (Instant::now(), String::new(), Plan::default());
+    let (start, mut talks, mut told) = (Instant::now(), String::new(), <(Plan, Vec<String>)>::default());
+    // How much of each camera has come, and when that last grew.
+    let mut came = HashMap::<String, (u64, f64)>::new();
     while !tell.is_closed() {
         tokio::time::sleep(Duration::from_millis(EVERY as u64)).await;
         let Ok(stats) = room.get_stats().await else { continue };
@@ -26,6 +31,7 @@ pub async fn watch(room: Arc<Room>, tell: UnboundedSender<Plan>) {
             talks = person.identity().to_string();
         }
         let (mut sounds, mut pictures) = (vec![], vec![]);
+        let mut stopped = vec![];
         for person in people {
             let who = person.identity().to_string();
             for publication in person.track_publications().into_values() {
@@ -33,7 +39,18 @@ pub async fn watch(room: Arc<Room>, tell: UnboundedSender<Plan>) {
                 let got = got.get(track.rtc_track().id().as_str()).copied();
                 match publication.source() {
                     TrackSource::Microphone => sounds.extend(got.map(|got| sound(who.clone(), got))),
-                    TrackSource::Camera => pictures.push(picture(&publication, who.clone(), (who == talks) as u8, got)),
+                    TrackSource::Camera => {
+                        pictures.push(picture(&publication, who.clone(), (who == talks) as u8, got));
+                        let (id, frames) = (publication.sid().to_string(), got.map_or(0, |got| got.inbound.frames_received));
+                        // One we don't ask for as it isn't on show hasn't stopped.
+                        let hidden = publication.is_muted() || !publication.is_enabled() && !told.0.away.contains(&id);
+                        let last = came.entry(id.clone()).or_insert((frames, now));
+                        if hidden || frames == 0 || frames != last.0 {
+                            *last = (frames, now);
+                        } else if now - last.1 >= STOPPED {
+                            stopped.push(id);
+                        }
+                    }
                     TrackSource::Screenshare => pictures.push(picture(&publication, who.clone(), 2, got)),
                     _ => {}
                 }
@@ -42,9 +59,12 @@ pub async fn watch(room: Arc<Room>, tell: UnboundedSender<Plan>) {
         let line = got.values().map(|got| got.inbound.bytes_received + got.inbound.header_bytes_received).sum::<u64>();
         let mut plan = spare.next(now, Some(line as f64), &sounds, &pictures);
         plan.away.extend(ours.hold(now, &room, &stats.publisher_stats));
-        if plan != told {
-            tell.send(plan.clone()).ok();
-            told = plan;
+        // They come in any order.
+        stopped.sort();
+        let news = (plan, stopped);
+        if news != told {
+            tell.send(news.clone()).ok();
+            told = news;
         }
     }
 }

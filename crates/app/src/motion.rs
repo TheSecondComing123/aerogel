@@ -129,6 +129,7 @@ fn small(slot: Bounds<Pixels>) -> Bounds<Pixels> {
 }
 
 /// An opacity on its way from one value to another.
+#[derive(Clone, Copy)]
 pub struct Fade {
     from: f32,
     to: f32,

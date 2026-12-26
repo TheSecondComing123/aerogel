@@ -132,6 +132,9 @@ const REST: Duration = Duration::from_secs(3);
 /// A camera that takes this long gets a word about it.
 const SLOW_CAMERA: Duration = Duration::from_millis(1500);
 const FADE_OUT: Duration = Duration::from_millis(600);
+/// How long a picture may stand still before it looks like a camera that is off. As on the site.
+const STANDS: Duration = Duration::from_secs(10);
+const FADE_BLOCK: Duration = Duration::from_millis(400);
 const FADE_IN: Duration = Duration::from_millis(160);
 
 /// How often we see who is in the calls on the screen before one.
@@ -393,8 +396,10 @@ struct Tile {
     lock: Option<call::Lock>,
     /// Their own connection is what makes them hard to see or hear.
     weak: bool,
-    /// Their picture stands still, so that the sound has the line to itself.
-    away: bool,
+    /// Since when their picture stands still, so that the sound has the line to itself. And how far it is gone, once
+    /// that took long.
+    away: Option<Instant>,
+    gone: Option<Fade>,
     /// They started the call.
     host: bool,
     /// The host made them a co-host.
@@ -1029,7 +1034,7 @@ impl Stage {
                     tile.weak = weak;
                 }
             }
-            call::Event::Away(away) => self.tiles.iter_mut().for_each(|tile| tile.away = away.contains(&tile.id)),
+            call::Event::Away(away) => self.stand_still(&away, cx),
             call::Event::MicUnavailable => self.mic = Device::Unavailable,
             call::Event::CameraUnavailable => {
                 self.camera = Device::Unavailable;
@@ -1316,6 +1321,40 @@ impl Stage {
         }
     }
 
+    /// The pictures of those stand still now. One that does for long makes way for a block.
+    fn stand_still(&mut self, away: &[String], cx: &mut Context<Self>) {
+        let (now, fade) = (Instant::now(), if self.still { Duration::ZERO } else { FADE_BLOCK });
+        let mut news = false;
+        for tile in self.tiles.iter_mut().chain([&mut self.me]) {
+            if away.contains(&tile.id) == tile.away.is_some() {
+                continue;
+            }
+            // Our own goes on moving.
+            news |= tile.away.is_none() && !tile.id.is_empty();
+            tile.away = tile.away.is_none().then_some(now);
+            if let Some(gone) = &mut tile.gone {
+                gone.go(0., fade, now);
+            }
+        }
+        if !news {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(STANDS).await;
+            this.update(cx, |this, cx| {
+                for tile in this.tiles.iter_mut().filter(|tile| tile.away == Some(now)) {
+                    tile.gone.get_or_insert(Fade::still(0.)).go(1., fade, Instant::now());
+                }
+                cx.notify();
+            })
+            .ok();
+            // The small windows draw only when asked.
+            cx.background_executor().timer(fade).await;
+            this.update(cx, |_, cx| cx.notify()).ok();
+        })
+        .detach();
+    }
+
     /// Moves every tile on by the time since the last frame. Returns whether any are still moving.
     fn advance(&mut self, jump: bool) -> bool {
         // Time spent at rest doesn't count, or the first step would skip the whole move.
@@ -1330,6 +1369,8 @@ impl Stage {
             motion.step(dt);
             moving |= !motion.settled();
         }
+        let now = Instant::now();
+        moving |= self.tiles.iter().any(|tile| tile.gone.is_some_and(|gone| !gone.settled(now)));
         self.leaving
             .retain(|tile| tile.motion.is_some_and(|motion| !motion.settled()));
         self.drawn = self.tiles.clone();
@@ -1891,6 +1932,14 @@ impl Stage {
                 surface(frame).object_fit(ObjectFit::Contain).w_full().h(bounds.size.height - layout::TOOLS)
             }));
         }
+        let gone = tile.gone.filter(|_| tile.frame.is_some()).map_or(0., |gone| gone.at(Instant::now()));
+        if gone > 0. {
+            let inside = Bounds::new(Point::default(), bounds.size);
+            let picture = Tile { gone: None, ..tile.clone() };
+            let block = Tile { frame: None, camera_off: true, ..picture.clone() };
+            // GPUI draws video at full strength whatever the opacity, so it is covered.
+            return cell.when(gone < 1., |cell| cell.child(self.draw(&picture, inside, mine))).child(self.draw(&block, inside, mine).opacity(gone));
+        }
         let camera_off = if mine { self.camera != Device::On } else { tile.camera_off };
         // Without a picture there is a block, with the name in large letters under it.
         let large = camera_off && tile.frame.is_none() && tile.lock.is_none();
@@ -1927,6 +1976,7 @@ impl Stage {
         let seen = self.seen(tile, bounds.size);
         let edge = if small { px(3.) } else { px(8.) };
         let left = if mine { seen.left() } else { seen.left().max(self.aside()) } + edge;
+        let paused = || div().flex_none().text_size(px(theme.name)).font_weight(FontWeight(theme.weight)).opacity(0.7).child("picture paused");
         let label = self
             .tag()
             .map(|label| match large {
@@ -1951,9 +2001,7 @@ impl Stage {
             })
             .when(tile.weak, |label| label.child(icon(icon::WEAK, (letters * 0.7).max(theme.name + 2.), ink)))
             .child(div().min_w_0().truncate().child(tile.name.clone()))
-            .when(tile.away && bounds.size.width > px(240.), |label| {
-                label.child(div().flex_none().font_weight(FontWeight(theme.weight)).opacity(0.7).child("picture paused"))
-            })
+            .when(tile.away.is_some() && !large && bounds.size.width > px(240.), |label| label.child(paused()))
             .when(filmed && self.held.as_ref() == Some(&tile.id), |label| {
                 label.child(icon(icon::PIN, letters * 0.8, ink))
             })
@@ -2018,7 +2066,8 @@ impl Stage {
                         .pb(feet)
                         .gap(px(if small { 2. } else { letters * 0.3 }))
                         .child(ended::person(color, host, height, eyes).debug_selector(|| format!("block {}", tile.id)))
-                        .child(label),
+                        .child(label)
+                        .when(tile.away.is_some() && !small, |block| block.child(paused().text_color(theme.ink))),
                 )
             }
             false => cell.child(label),

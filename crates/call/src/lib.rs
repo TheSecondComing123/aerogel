@@ -1356,8 +1356,8 @@ async fn run(
                 studio.hear(from, word);
                 continue;
             }
-            Some(plan) = studio.spare.recv() => {
-                studio.spare_now(plan);
+            Some((plan, stopped)) = studio.spare.recv() => {
+                studio.spare_now(plan, &stopped);
                 continue;
             }
             // Not back in by ourselves: nobody wants to open their Mac into a call with the camera on.
