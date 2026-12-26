@@ -180,14 +180,16 @@ pub fn show_effects() {
     unsafe { AVCaptureDevice::showSystemUserInterface(AVCaptureSystemUserInterface::VideoEffects) };
 }
 
-/// Starts the camera, at native 720p if it has that, delivered as `420f`. Blocks until the user answers the
-/// permission prompt the first time.
+/// Grants access before starting: callers can check whether the camera is still wanted
+/// after a potentially long system permission prompt.
+pub fn allowed() -> bool {
+    request_access(unsafe { AVMediaTypeVideo }.unwrap()).blocking_recv().unwrap_or(false)
+}
+
+/// Starts the camera, at native 720p if it has that, delivered as `420f`.
+/// The caller has already obtained permission.
 pub fn start(sink: Sink, chosen: Option<&str>) -> Result<Camera, String> {
     unsafe {
-        let video = AVMediaTypeVideo.unwrap();
-        if !request_access(video).blocking_recv().unwrap_or(false) {
-            return Err("access denied".into());
-        }
 
         let device = pick(chosen).ok_or("no camera")?;
         eprintln!("camera: {}", device.localizedName());

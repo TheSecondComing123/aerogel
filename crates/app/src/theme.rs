@@ -283,6 +283,23 @@ mod tests {
     }
 
     #[test]
+    fn muted_icon_can_be_read_on_its_tint() {
+        for (name, _) in PALETTES {
+            let theme = Style { colors: Some(name.into()), ..Default::default() }.theme();
+            for alpha in [0.2, 0.28, 0.36] {
+                let blend = |base, tint| base * (1. - alpha) + tint * alpha;
+                let background = Rgba {
+                    r: blend(theme.base.r, theme.leave.r),
+                    g: blend(theme.base.g, theme.leave.g),
+                    b: blend(theme.base.b, theme.leave.b),
+                    a: 1.,
+                };
+                assert!(contrast(theme.ink, background) >= 4.5, "{name}: muted control at {alpha}");
+            }
+        }
+    }
+
+    #[test]
     fn every_palette_can_be_read() {
         for (name, _) in PALETTES {
             let theme = Style { colors: Some(name.into()), ..Default::default() }.theme();

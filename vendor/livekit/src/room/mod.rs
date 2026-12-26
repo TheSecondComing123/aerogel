@@ -730,9 +730,8 @@ impl Room {
         .await?;
         let rtc_engine = Arc::new(rtc_engine);
 
-        if let Some(key_provider) = e2ee_manager.key_provider() {
-            key_provider.set_sif_trailer(join_response.sif_trailer);
-        }
+        // Aerogel: the server's `sif_trailer` is left unset. Frames ending in it would be played
+        // without being decrypted, so whoever runs the server could make up what someone sends.
 
         let pi = join_response.participant.unwrap();
         let pi_kind = pi.kind().into();

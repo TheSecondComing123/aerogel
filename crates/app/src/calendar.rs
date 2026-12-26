@@ -6,7 +6,7 @@ use gpui::{Context, Div, FontWeight, IntoElement, MouseButton, Rgba, ScrollHandl
 use objc2_foundation::{NSDate, NSString, NSTimeZone};
 use serde::{Deserialize, Serialize};
 
-use crate::space::{self, Space};
+use crate::space::Space;
 use crate::{Stage, link};
 
 const HOUR: u64 = 3_600_000;
@@ -470,33 +470,80 @@ impl Stage {
     fn space_to_calendar(&mut self, i: usize, zone: &str, cx: &mut Context<Self>) {
         let Some(mut form) = self.form.take() else { return };
         form.when.zone = Some(zone.into());
+        let old = self.spaces[i].clone();
         let space = &mut self.spaces[i];
         space.sent += 1;
         space.when = Some(form.when.clone());
         let event = space_event(space, &form.when, zone, ms_now());
-        space::save(&self.spaces);
-        open(&event, cx);
+        if self.save_spaces() {
+            if let Err(e) = open(&event, cx) {
+                eprintln!("calendar: {e}");
+                self.trouble = Some("couldn't export the calendar event.");
+            }
+        } else {
+            self.spaces[i] = old;
+        }
         cx.notify();
     }
 
     /// Hands it to whichever app opens those, which asks before it adds anything.
     pub fn add_to_calendar(&mut self, cx: &mut Context<Self>) {
         let Some(invite) = &self.invite else { return };
-        open(&event(&invite.web(), invite.host(), ms_now()), cx);
+        if let Err(e) = open(&event(&invite.web(), invite.host(), ms_now()), cx) {
+            eprintln!("calendar: {e}");
+            self.trouble = Some("couldn't export the calendar event.");
+        }
         self.inviting = false;
         cx.notify();
     }
 }
 
-fn open(event: &str, cx: &mut Context<Stage>) {
-    let file = std::env::temp_dir().join("aerogel-call.ics");
-    link::keep(&file, event);
+fn export_file(dir: &std::path::Path, event: &str) -> std::io::Result<std::path::PathBuf> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let path = dir.join(format!("aerogel-call-{}.ics", link::random(b"abcdefghijklmnopqrstuvwxyz234567", 20)));
+    let mut file = std::fs::OpenOptions::new().mode(0o600).write(true).create_new(true).open(&path)?;
+    if let Err(e) = file.write_all(event.as_bytes()).and_then(|_| file.sync_all()) {
+        let _ = std::fs::remove_file(&path);
+        return Err(e);
+    }
+    Ok(path)
+}
+
+fn open(event: &str, cx: &mut Context<Stage>) -> std::io::Result<()> {
+    let dir = std::env::temp_dir();
+    // The calendar app may read the URL asynchronously; retain files for a week.
+    if let Ok(files) = std::fs::read_dir(&dir) {
+        for file in files.flatten() {
+            let name = file.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with("aerogel-call-") && name.ends_with(".ics")
+                && file.file_type().is_ok_and(|kind| kind.is_file())
+                && file.metadata().and_then(|meta| meta.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|age| age.as_secs() >= 7 * 86400)) {
+                let _ = std::fs::remove_file(file.path());
+            }
+        }
+    }
+    let file = export_file(&dir, event)?;
     cx.open_url(&format!("file://{}", file.display()));
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn calendar_exports_do_not_replace_one_another() {
+        let dir = std::env::temp_dir().join(format!("aerogel-calendar-test-{}", link::random(b"abcdefghijklmnopqrstuvwxyz234567", 20)));
+        std::fs::create_dir(&dir).unwrap();
+        let a = export_file(&dir, "event one").unwrap();
+        let b = export_file(&dir, "event two").unwrap();
+        assert_ne!(a, b);
+        assert_eq!(std::fs::read_to_string(a).unwrap(), "event one");
+        assert_eq!(std::fs::read_to_string(b).unwrap(), "event two");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     /// 31 December 2026, a thursday.
     const DAY: i64 = 20_818;

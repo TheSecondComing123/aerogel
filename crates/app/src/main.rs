@@ -178,6 +178,7 @@ struct Stage {
     /// The calls of others we were in, newest first, and who is in them now, by room.
     recent: Vec<recent::Recent>,
     spaces: Vec<space::Space>,
+    spaces_unavailable: bool,
     /// Whose page is open, on the first screen.
     space: Option<usize>,
     /// A new one's name.
@@ -474,6 +475,9 @@ impl Stage {
             None => call::State::Waiting,
         };
         let (call, events) = call::join(join.clone());
+        let spaces = space::load();
+        if let Err(e) = &spaces { eprintln!("spaces: {e}"); }
+        let spaces_unavailable = spaces.is_err();
         let mut stage = Self {
             call: Arc::new(call),
             join: join.clone(),
@@ -494,7 +498,8 @@ impl Stage {
             told: Default::default(),
             still: false,
             recent: recent::load(),
-            spaces: space::load(),
+            spaces: spaces.unwrap_or_default(),
+            spaces_unavailable,
             space: None,
             naming: None,
             form: None,
@@ -2045,11 +2050,14 @@ impl Stage {
 
     fn mic_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let (svg, word, look) = self.mic_face();
-        self.button("mic", svg, word, look)
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.toggle_mic();
-                cx.notify();
-            }))
+        let button = self.button("mic", svg, word, look);
+        if self.mic == Device::Unavailable {
+            return button.cursor_default().tooltip(tools::tip("check microphone access, then try rejoining", &self.theme));
+        }
+        button.on_click(cx.listener(|this, _, _, cx| {
+            this.toggle_mic();
+            cx.notify();
+        }))
     }
 
     fn mic_face(&self) -> (&'static [u8], &'static str, Look) {
@@ -2080,11 +2088,14 @@ impl Stage {
             Device::Off => (icon::CAMERA_OFF, "start camera", Look::Off),
             Device::Unavailable => (icon::CAMERA_OFF, "no camera", Look::Off),
         };
-        self.button("camera", svg, word, look)
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.toggle_camera();
-                cx.notify();
-            }))
+        let button = self.button("camera", svg, word, look);
+        if self.camera == Device::Unavailable {
+            return button.cursor_default().tooltip(tools::tip("check camera access and choose a camera", &self.theme));
+        }
+        button.on_click(cx.listener(|this, _, _, cx| {
+            this.toggle_camera();
+            cx.notify();
+        }))
     }
 
     /// The bar has no room for every word.
@@ -2104,8 +2115,7 @@ impl Stage {
     fn button(&self, id: &'static str, svg: &[u8], word: &'static str, look: Look) -> Stateful<Div> {
         let theme = &self.theme;
         let (words, picture) = match look {
-            Look::Plain | Look::Open => (theme.ink, theme.ink),
-            Look::Off => (theme.ink, theme.leave),
+            Look::Plain | Look::Open | Look::Off => (theme.ink, theme.ink),
             Look::Talking => (theme.accent, theme.accent),
             Look::Leave => (theme.dark, theme.dark),
         };

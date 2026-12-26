@@ -159,7 +159,11 @@ impl Render for Before {
                         window.activate_window();
                         stage.update(cx, |stage, cx| {
                             stage.away = false;
-                            stage.wait_at(Link::mine(&host()), true, window, cx);
+                            if let Some(link) = Link::current_mine(&host()) {
+                                stage.wait_at(link, true, window, cx);
+                            } else {
+                                stage.go_home(window, cx);
+                            }
                             stage.before(cx);
                         });
                     }));
