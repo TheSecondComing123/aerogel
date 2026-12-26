@@ -857,7 +857,7 @@ export class Call {
 		const files = this.#files;
 		const offered = await files?.offer(file) ?? false;
 		if (this.#files !== files || this.#gone) return false;
-		if (!offered) this.failed = "couldn't offer file. choose a file of 1 byte to 10 MiB, up to five files and 20 MiB total.";
+		if (!offered) this.failed = "couldn't share that file. each can be up to 10 MB, and all of yours in a call 20 MB.";
 		return offered;
 	}
 
@@ -866,7 +866,7 @@ export class Call {
 		const files = this.#files;
 		const downloaded = await files?.download(message.id, message.file.id);
 		if (this.#files !== files || this.#gone) return;
-		if (!downloaded) this.failed = "couldn't request that file. try again when the sender is available.";
+		if (!downloaded) this.failed = "couldn't get that file. try again in a moment.";
 	}
 
 	cancel(message: Message) {

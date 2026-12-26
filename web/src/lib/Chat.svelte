@@ -14,6 +14,7 @@
 	import fileIcon from '@phosphor-icons/core/assets/duotone/file-duotone.svg?raw';
 	import pdfIcon from '@phosphor-icons/core/assets/duotone/file-pdf-duotone.svg?raw';
 	import down from '@phosphor-icons/core/assets/duotone/download-simple-duotone.svg?raw';
+	import { fileName } from './files.ts';
 	import { chatBlocks, editMark, editList, editLink, markActive, safeChatLink, type Run, type Edit } from './chat-format.ts';
 
 	let {
@@ -147,9 +148,10 @@
 	function stage(files: FileList | null) {
 		problem = '';
 		if (!attachmentsReady || offering || !files?.length) return;
-		if (files.length !== 1) { problem = 'choose one file at a time.'; return; }
+		if (files.length !== 1) { problem = 'one file at a time.'; return; }
 		const file = files[0];
-		if (!file.size || file.size > 10 * 1024 * 1024) { problem = 'choose a file between 1 byte and 10 MiB.'; return; }
+		if (!file.size || file.size > 10 * 1024 * 1024) { problem = file.size ? 'that file is over 10 MB.' : 'that file is empty.'; return; }
+		if (!fileName(file.name)) { problem = "that file's name is too long."; return; }
 		staged = file;
 	}
 
@@ -159,7 +161,7 @@
 	}
 
 	function size(bytes: number) {
-		return bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KiB` : `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+		return bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 	}
 
 	async function send(event?: SubmitEvent) {
@@ -272,7 +274,7 @@
 				bind:value={draft}
 				{@attach (input) => input.focus()}
 				maxlength={LONGEST}
-				rows="2"
+				rows="1"
 				placeholder="message everyone"
 				aria-label="message everyone"
 				onkeydown={keys}
@@ -282,18 +284,17 @@
 			></textarea>
 			<div class="toolbar">
 				<input type="file" hidden bind:this={picker} onchange={() => { stage(picker.files); picker.value = ''; }} />
-				<button type="button" title={attachmentsReady ? 'attach a file (up to 10 MiB)' : 'file sharing needs an encrypted connected call'} aria-label="attach a file" disabled={!attachmentsReady || offering} onclick={() => picker.click()}><Icon svg={clip} /></button>
+				<button type="button" title={attachmentsReady ? 'attach a file (up to 10 MB)' : 'files need a connected call'} aria-label="attach a file" disabled={!attachmentsReady || offering} onclick={() => picker.click()}><Icon svg={clip} /></button>
 				<span class="divider"></span>
 				{#each formats as format}
 					<button type="button" class={{ on: markActive(draft, selection.start, selection.end, format.mark) }} aria-pressed={markActive(draft, selection.start, selection.end, format.mark)} title={format.shortcut ? `${format.title} (${format.shortcut})` : format.title} aria-label={format.title} onclick={() => apply((text, start, end) => editMark(text, start, end, format.mark))}><Icon svg={format.icon} /></button>
 				{/each}
 				<button type="button" title="bullet list" aria-label="bullet list" onclick={() => apply(editList)}><Icon svg={bullets} /></button>
 				<button type="button" title="link (Ctrl+K / ⌘K)" aria-label="link" onclick={() => apply(editLink)}><Icon svg={link} /></button>
-				<button type="submit" class="main send" disabled={!canSend}><Icon svg={plane} />{offering ? 'sending' : 'send'}</button>
+				<button type="submit" class="main send" title="send (enter). shift-enter starts a new line" aria-label={offering ? 'sending' : 'send'} disabled={!canSend}><Icon svg={plane} /><span>{offering ? 'sending' : 'send'}</span></button>
 			</div>
 		</div>
 		{#if problem}<small class="problem" role="status">{problem}</small>{/if}
-		<small class="hint">Enter sends · Shift-Enter adds a line</small>
 	</form>
 </aside>
 
@@ -443,22 +444,26 @@
 	.toolbar button.on { background: var(--accent); color: var(--dark); }
 	.toolbar .send { margin-left: auto; gap: 5px; padding: 4px 8px; background: var(--accent); }
 	.divider { align-self: stretch; width: 1px; background: rgb(from var(--ink) r g b / 0.2); margin: 3px 1px; }
-	.hint, small { color: var(--quiet); font-size: 11px; }
+	small { color: var(--quiet); font-size: 13px; }
 	.problem { color: var(--leave); }
 	.file-card { width: 100%; padding: 8px; background: rgb(from var(--ink) r g b / 0.08); border: 1px solid rgb(from var(--ink) r g b / 0.2); border-radius: 6px; display: flex; flex-direction: column; gap: 4px; }
 	.file-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
 	.file-row > :global(span:first-child) { color: var(--accent); font-size: 19px; }
 	.file-meta { display: flex; flex-direction: column; flex: 1; min-width: 0; gap: 2px; }
 	.file-meta strong { overflow-wrap: anywhere; font-size: 14px; }
-	.file-meta span { color: var(--quiet); font-size: 12px; }
-	.file-action { font-size: 12px; padding: 5px; gap: 4px; background: var(--ink); color: var(--dark); }
+	.file-meta span { color: var(--quiet); font-size: 13px; }
+	.file-action { font-size: 14px; padding: 5px; gap: 4px; background: var(--ink); color: var(--dark); }
 	.file-action:disabled { color: var(--quiet); }
 	.staged { width: auto; margin: 6px 6px 0; }
 	progress { width: 100%; accent-color: var(--accent); }
 	@media (pointer: coarse), (max-width: 640px) {
 		textarea { font-size: 16px; }
 		header button, .toolbar button, .file-row button { min-width: 44px; min-height: 44px; }
-		.hint { display: none; }
+		/* All on one row, whatever the width. */
+		.toolbar { flex-wrap: nowrap; gap: 3px; }
+		.toolbar button { flex: 1 1 44px; min-width: 0; }
+		.toolbar .send { padding: 4px; }
+		.toolbar .send span { display: none; }
 	}
 
 </style>

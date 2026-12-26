@@ -80,7 +80,7 @@ In a call it stays out of the way. Switch to another app and the window folds in
 
 ### Saying things without talking
 
-- **Chat.** Write with bold, italics, code, lists, links and LaTeX. Share files up to 10 MiB, which only transfer when someone asks to download them.
+- **Chat.** Write with bold, italics, code, lists, links and LaTeX. Share files up to 10 MB, which only transfer when someone asks to download them.
 - **Raise a hand.** Everyone sees who was first. Or send a thumb, a heart or a laugh.
 - **Live captions.** Your Mac writes down only your own microphone, and only if you turn it on. The sound goes nowhere to do it. Needs macOS 26; guests in a browser can read along.
 
