@@ -907,6 +907,8 @@ impl Stage {
                 }
                 eprintln!("tiles {}", self.tiles.len());
             }
+            // Everyone's things go while we are cut off, and nobody did that.
+            call::Event::Muted { .. } if self.state == call::State::Reconnecting => {}
             call::Event::Muted { id, mic, camera } => {
                 let tile = self.tile(&id);
                 tile.mic_off = mic;
@@ -1953,6 +1955,11 @@ impl Stage {
     /// The word in the middle of the header.
     fn heading(&self, window: &Window) -> Div {
         let theme = &self.theme;
+        if self.state == call::State::Reconnecting {
+            let breath = Animation::new(Duration::from_millis(2400)).repeat().with_easing(pulsating_between(0.55, 1.)).with_max_fps(30.);
+            let word = div().child("reconnecting").with_animation("reconnecting", breath, |word, opacity| word.opacity(opacity));
+            return div().debug_selector(|| "reconnecting".into()).text_color(theme.ink).font_weight(FontWeight(600.)).child(word);
+        }
         // The bar says so too, if there is no room.
         if self.sharing && window.viewport_size().width < px(860.) {
             return div();
@@ -2179,17 +2186,6 @@ impl Stage {
         match self.state {
             call::State::Connecting if self.joined.elapsed() >= SLOW_JOIN => {
                 Some(word.child("connecting").into_any_element())
-            }
-            call::State::Reconnecting => {
-                let breath = Animation::new(Duration::from_millis(2400))
-                    .repeat()
-                    .with_easing(pulsating_between(0.55, 1.))
-                    .with_max_fps(30.);
-                Some(
-                    word.child("reconnecting")
-                        .with_animation("reconnecting", breath, |word, opacity| word.opacity(opacity))
-                        .into_any_element(),
-                )
             }
             _ if self.failed.is_some() => {
                 Some(word.text_color(self.theme.leave).children(self.failed).into_any_element())

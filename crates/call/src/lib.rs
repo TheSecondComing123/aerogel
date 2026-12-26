@@ -1364,6 +1364,13 @@ async fn run(
             return Ok(reason);
         }
         tx.send(Event::State(state.clone())).ok();
+        if state == State::Connected {
+            // What was asked for on the way back went to the server's old idea of us, if it forgot us.
+            for participant in room.remote_participants().values() {
+                muted(participant, &tx);
+                take_again(participant, sealed);
+            }
+        }
     }
 }
 
@@ -1869,6 +1876,13 @@ fn take(participant: &RemoteParticipant, sealed: bool, tx: &mpsc::UnboundedSende
             tx.send(Event::Locked { id, lock: Some(Lock::Open) }).ok();
         }
     }
+}
+
+/// Asks once more for what we take and don't get.
+fn take_again(participant: &RemoteParticipant, sealed: bool) {
+    let ours = participant.track_publications().into_values();
+    ours.filter(|publication| sealed && publication.is_desired() && publication.track().is_none())
+        .for_each(|publication| publication.set_subscribed(true));
 }
 
 /// Finds out whether our key opens someone's track. The SDK doesn't say when it doesn't, but

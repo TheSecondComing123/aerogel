@@ -864,6 +864,21 @@ fn messages_are_counted_until_the_chat_opens(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn nobody_looks_muted_while_we_are_cut_off(cx: &mut TestAppContext) {
+    let (stage, cx) = call(false, cx);
+    let muted = |off| call::Event::Muted { id: "ana".into(), mic: off, camera: off };
+    let looks = |cx: &mut VisualTestContext| stage.read_with(cx, |stage, _| (stage.tiles[0].mic_off, stage.tiles[0].camera_off));
+    happens(muted(false), &stage, cx);
+    happens(call::Event::State(call::State::Reconnecting), &stage, cx);
+    happens(muted(true), &stage, cx);
+    assert_eq!(looks(cx), (false, false));
+    assert!(place_of("reconnecting", cx).is_some());
+    happens(call::Event::State(call::State::Connected), &stage, cx);
+    happens(muted(true), &stage, cx);
+    assert_eq!(looks(cx), (true, true));
+}
+
+#[gpui::test]
 fn the_chat_is_still_there_after_coming_back(cx: &mut TestAppContext) {
     let (stage, cx) = call(false, cx);
     stage.update(cx, |stage, cx| {
