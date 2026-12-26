@@ -518,7 +518,7 @@ impl Stage {
                 .child(div().min_w_0().flex_1().child(div().truncate().font_weight(FontWeight(600.)).child(file.offer.name.clone())).child(div().text_color(theme.quiet).child(file_size(file.offer.size)))))
             .child(div().text_color(theme.quiet).child(word.to_owned()))
             .children(action.filter(|action| *action == "save" || self.file_enabled() && (*action == "cancel" || !self.chat.downloading())).map(|action| {
-                div().id(("file action", i)).flex().items_center().gap(px(5.)).rounded(px(4.)).px(px(7.)).py(px(4.))
+                div().id(("file action", i)).flex().items_center().justify_center().gap(px(5.)).rounded(px(4.)).px(px(7.)).py(px(4.))
                     .bg(theme.ink).text_color(theme.dark).cursor_pointer()
                     .when(action != "cancel", |button| button.child(crate::icon(DOWNLOAD, 15., theme.dark)))
                     .child(action)
