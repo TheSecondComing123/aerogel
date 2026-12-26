@@ -27,12 +27,14 @@
 	import Devices from '#lib/Devices.svelte';
 	import Invite from '#lib/Invite.svelte';
 	import Paste from '#lib/Paste.svelte';
+	import Plate from '#lib/Plate.svelte';
 	import Record from '#lib/Record.svelte';
 	import Share from '#lib/Share.svelte';
 	import Signs from '#lib/Signs.svelte';
 	import Start from '#lib/Start.svelte';
 	import Tile from '#lib/Tile.svelte';
 	import Tools from '#lib/Tools.svelte';
+	import Unheard from '#lib/Unheard.svelte';
 	import Words from '#lib/Words.svelte';
 	import type { PageProps } from './$types';
 
@@ -94,6 +96,9 @@
 		if (chatting || !written) read = written;
 		if (call?.stage.at === 'over') { chatting = false; staged = undefined; offering = false; }
 	});
+
+	/** We talk while muted, and are told how to be heard. */
+	let unheard = $state(false);
 
 	let name = $state(localStorage.getItem('name') ?? '');
 	let size = $state({ w: 0, h: 0 });
@@ -352,14 +357,14 @@
 					{call.stage.back ? word : 'reconnecting'}
 				</span>
 				{#if call.stage.back && call.failed}<Close onclick={() => (call.failed = undefined)} />{/if}
-				{#if call.stage.back && (!word || shown) && !call.sharing && call.mic && !call.micOn}<span class="hint">hold space to talk</span>{/if}
+				{#if call.stage.back && (!word || shown) && !call.sharing && call.mic && !call.micOn && !unheard}<span class="hint">hold space to talk</span>{/if}
 			</span>
 			<div class="buttons">
 			<span class="hidden" role="status">{unread > 0 ? 'new message in the chat' : ''}</span>
 			{#if call.silent}
 				<button class="main" onclick={() => call.hear()}>turn on sound</button>
 			{/if}
-			{@render switches(call)}
+			<span class="holds"><Unheard {call} bind:shown={unheard} />{@render switches(call)}</span>
 			{#if call.sharing}
 				<button class={{ on: call.sharePaused }} title={call.sharePaused ? 'show it live again' : 'they keep the last picture'} disabled={call.shareChanging} onclick={() => call.pauseShare()}>
 					<Icon svg={call.sharePaused ? play : pause} />
@@ -766,6 +771,12 @@
 		}
 	}
 
+	.holds {
+		position: relative;
+		display: flex;
+		gap: inherit;
+	}
+
 	.count {
 		width: 18px;
 		border-radius: 4px;
@@ -829,6 +840,14 @@
 	}
 
 	@media (max-width: 800px) {
+		.holds {
+			position: static;
+		}
+
+		.bar {
+			position: relative;
+		}
+
 		.hint {
 			display: none;
 		}

@@ -573,6 +573,34 @@ test('the door hears us', async () => {
 	assert.equal(await page.locator('.meter').count(), 0);
 });
 
+/** A microphone that hums all the time, as if someone never stopped talking. */
+const hum = () => {
+	navigator.mediaDevices.getUserMedia = async () => {
+		const context = new AudioContext();
+		const tone = context.createOscillator();
+		const out = context.createMediaStreamDestination();
+		tone.connect(out);
+		tone.start();
+		return out.stream;
+	};
+};
+
+test('talking while muted is said, but only while muted', async () => {
+	const page = await open(link());
+	await page.addInitScript(hum);
+	await page.reload();
+	await page.fill('#name', 'ana');
+	await page.keyboard.press('Enter');
+	await page.locator('.bar').waitFor();
+	await page.waitForTimeout(2000);
+	assert.equal(await page.getByText("you're muted").count(), 0);
+	await click(page, 'mute');
+	await page.getByText("you're muted").waitFor();
+	if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/unheard.png` });
+	await click(page, 'unmute');
+	await page.getByText("you're muted").waitFor({ state: 'detached' });
+});
+
 test('original sound changes nothing about the microphone', async () => {
 	const url = link();
 	const ana = await join(url, 'Ana');

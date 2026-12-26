@@ -2,12 +2,8 @@
 	import play from '@phosphor-icons/core/assets/duotone/play-duotone.svg?raw';
 	import joined from './assets/join.m4a';
 	import type { Call } from './call.svelte.ts';
+	import { listen, STEPS, TALKING } from './ear.ts';
 	import Icon from './Icon.svelte';
-
-	/** As many as the app shows. */
-	const BARS = 7;
-	/** From here on it is someone talking, and not the room. */
-	const TALKING = 2;
 
 	let { call }: { call: Call } = $props();
 
@@ -17,30 +13,12 @@
 	$effect(() => {
 		const mic = call.micOn && call.mic;
 		if (!mic) return;
-		const context = new AudioContext();
-		const ear = context.createAnalyser();
-		const samples = new Float32Array(ear.fftSize);
-		let track: MediaStreamTrack | undefined;
-		let source: MediaStreamAudioSourceNode | undefined;
-		const timer = setInterval(() => {
-			// Another microphone takes its place in the same one.
-			if (track !== mic.mediaStreamTrack) {
-				source?.disconnect();
-				track = mic.mediaStreamTrack;
-				source = context.createMediaStreamSource(new MediaStream([track]));
-				source.connect(ear);
-				heard = false;
-			}
-			ear.getFloatTimeDomainData(samples);
-			const loud = Math.sqrt(samples.reduce((sum, x) => sum + x * x, 0) / samples.length);
-			// -50 dB is silence and -18 dB is full, as in the app.
-			const level = Math.min(1, Math.max(0, (20 * Math.log10(loud) + 50) / 32));
-			step = Math.round(BARS * level);
-			heard ||= step >= TALKING;
-		}, 100);
+		const stop = listen(() => mic.mediaStreamTrack, (now, fresh) => {
+			step = now;
+			heard = (heard && !fresh) || step >= TALKING;
+		});
 		return () => {
-			clearInterval(timer);
-			context.close();
+			stop();
 			step = 0;
 		};
 	});
@@ -56,7 +34,7 @@
 <div>
 	{#if call.mic}
 		{#if call.micOn}
-			<span class="meter" aria-hidden="true">{#each { length: BARS } as _, i (i)}<i class={{ lit: i < step }}></i>{/each}</span>
+			<span class="meter" aria-hidden="true">{#each { length: STEPS } as _, i (i)}<i class={{ lit: i < step }}></i>{/each}</span>
 		{/if}
 		<span class={{ quiet: !call.micOn || !heard }} role="status">{!call.micOn ? "you're muted" : heard ? 'we can hear you' : 'say something'}</span>
 	{/if}
