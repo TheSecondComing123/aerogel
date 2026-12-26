@@ -10,7 +10,8 @@ mod web {
     thread_local! {
         static TEXT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
         static ANSWER: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
-        static SPARE: RefCell<crate::spare::Spare> = RefCell::default();
+        /// For what we hear, and for what we send.
+        static SPARE: RefCell<[crate::spare::Spare; 2]> = RefCell::default();
     }
 
     /// Where the page puts the text it asks about.
@@ -39,7 +40,7 @@ mod web {
     }
 
     #[unsafe(no_mangle)]
-    extern "C" fn spare(now: f64) -> *const u8 {
-        answer(|text| SPARE.with_borrow_mut(|spare| spare.read(now, text)).into_bytes())
+    extern "C" fn spare(now: f64, sending: usize) -> *const u8 {
+        answer(|text| SPARE.with_borrow_mut(|spare| spare[sending & 1].read(now, text)).into_bytes())
     }
 }

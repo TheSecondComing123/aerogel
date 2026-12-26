@@ -1,5 +1,5 @@
 /** The rules the app has too, crates/rules. Made with scripts/rules.sh. */
-type Rules = { memory: WebAssembly.Memory; room(bytes: number): number; rich(): number; spare(now: number): number };
+type Rules = { memory: WebAssembly.Memory; room(bytes: number): number; rich(): number; spare(now: number, sending: number): number };
 let rules: Rules | undefined;
 
 export async function load(from: Response | Promise<Response> | BufferSource) {
@@ -32,12 +32,12 @@ export function rich(text: string): [kind: string, text: string][] | undefined {
 }
 
 /** How often to ask what to spare, in ms. */
-export const EVERY = 2000;
+export const EVERY = 500;
 
-/** The pictures to do without for now so that the sound has the line to itself, and those to have small. */
-export function spare(now: number, heard: (string | number)[][]): Set<string>[] {
-	if (!rules) return [new Set(), new Set()];
+/** The pictures to do without for now so that the sound has the line to itself, those to have small, and those a size up. */
+export function spare(now: number, heard: (string | number)[][], sending = false): Set<string>[] {
+	if (!rules) return [new Set(), new Set(), new Set()];
 	const { spare } = rules;
-	const answer = ask(rules, heard.map((line) => line.join('\t')).join('\n'), () => spare(now));
+	const answer = ask(rules, heard.map((line) => line.join('\t')).join('\n'), () => spare(now, +sending));
 	return new TextDecoder().decode(answer).split('\n').map((ids) => new Set(ids.split('\t').filter(Boolean)));
 }

@@ -281,6 +281,8 @@ export class Call {
 	failed = $state<string>();
 	/** Our own connection is what makes it bad. */
 	weak = $state(false);
+	/** Our picture doesn't go out for now, so that our voice does. */
+	heldBack = $state(false);
 	#room?: Room;
 	#files?: Files;
 	#filesEncrypted = $state(false);
@@ -308,10 +310,15 @@ export class Call {
 	#listening?: ReturnType<typeof setInterval>;
 	#waitingForStats = false;
 	#sparing?: ReturnType<typeof setInterval>;
-	/** The pictures we do without for now, those we have small, and whose we would miss the most. */
+	#sparingNow = false;
+	/** The pictures we do without for now, how high we have those that aren't whole, and whose we would miss the most. */
 	#away = new Set<string>();
-	#small = new Set<string>();
+	#sizes = new Map<string, number>();
 	#lately = '';
+	/** Those of our own that we hold back, when we last heard how they arrive, and how much was lost of a thousand each time. */
+	#held = new Set<string>();
+	#reports = new Map<string, number>();
+	#sent = { lost: 0, all: 0 };
 	/** Someone's Mac records the call, or wants to. */
 	rec = $state.raw<Rec>();
 	/** When that last changed. */
@@ -1286,6 +1293,10 @@ export class Call {
 		this.#sign('ask');
 		clearInterval(this.#listening);
 		this.#listening = setInterval(() => this.#wait(room).catch(console.error), EVERY);
+		this.#away.clear();
+		this.#sizes.clear();
+		this.#held.clear();
+		this.heldBack = false;
 		clearInterval(this.#sparing);
 		this.#sparing = setInterval(() => this.#spare(room).catch(console.error), SPARE);
 	}
@@ -1320,35 +1331,72 @@ export class Call {
 
 	/** Has the server stop pictures while the sound needs the line to itself. */
 	async #spare(room: Room) {
-		const people = [...room.remoteParticipants.values()];
-		this.#lately = people.find((person) => person.isSpeaking)?.identity ?? this.#lately;
-		const pictures = new Map<string, RemoteTrackPublication>();
-		const heard = await Promise.all(
-			people.flatMap((person) => [...person.trackPublications.values()].map(async (track) => {
-				const mic = track.source === kit.Track.Source.Microphone;
-				if (!track.track?.receiver || !mic && track.kind !== kit.Track.Kind.Video) return [];
-				if (!mic) pictures.set(track.trackSid, track);
-				const stats = await track.track.receiver.getStats().catch(() => undefined);
-				if (mic) {
-					const sound = stats && hearing(stats)?.heard;
-					return sound ? ['sound', person.identity, sound.missing, sound.all] : [];
-				}
-				const got = [...stats?.values() ?? []].find((stat) => stat.type === 'inbound-rtp');
+		if (this.#sparingNow) return;
+		this.#sparingNow = true;
+		try {
+			const people = [...room.remoteParticipants.values()];
+			this.#lately = people.find((person) => person.isSpeaking)?.identity ?? this.#lately;
+			const stats = await room.engine.pcManager?.subscriber?.getStats();
+			if (this.#room !== room || this.#gone) return;
+			const got = new Map([...stats?.values() ?? []].filter((stat) => stat.type === 'inbound-rtp').map((stat) => [stat.trackIdentifier, stat]));
+			const pictures = new Map<string, RemoteTrackPublication>();
+			const line = [...got.values()].reduce((sum, stat) => sum + stat.bytesReceived + (stat.headerBytesReceived ?? 0), 0);
+			const heard = people.flatMap((person) => [...person.trackPublications.values()].flatMap((track) => {
+				const stat = got.get(track.track?.receiver?.track.id);
+				if (track.source === kit.Track.Source.Microphone)
+					return stat ? [['sound', person.identity, Math.max(0, stat.concealedSamples - stat.silentConcealedSamples) || 0, stat.totalSamplesReceived ?? 0]] : [];
+				if (track.kind !== kit.Track.Kind.Video || !track.track) return [];
+				pictures.set(track.trackSid, track);
 				const rank = track.source === kit.Track.Source.ScreenShare ? 2 : person.identity === this.#lately ? 1 : 0;
-				return ['picture', track.trackSid, person.identity, rank, got?.nackCount ?? 0, got?.packetsReceived ?? 0];
-			}))
-		);
-		if (this.#room !== room || this.#gone) return;
-		const [away, small] = spare(performance.now(), heard);
-		for (const [id, track] of pictures) {
-			if (small.has(id)) track.setVideoDimensions({ width: 320, height: 180 });
-			else if (this.#small.has(id)) track.setVideoQuality(kit.VideoQuality.HIGH);
-			if (away.has(id) !== this.#away.has(id)) track.setEnabled(!away.has(id));
+				return [['picture', track.trackSid, person.identity, rank, stat?.nackCount ?? 0, stat?.packetsReceived ?? 0]];
+			}));
+			const [away, small, middle] = spare(performance.now(), [['line', line], ...heard]);
+			for (const [id, track] of pictures) {
+				const size = small.has(id) ? 180 : middle.has(id) ? 360 : 0;
+				if (size !== (this.#sizes.get(id) ?? 0)) {
+					if (size) track.setVideoDimensions({ width: size * 16 / 9, height: size });
+					else track.setVideoQuality(kit.VideoQuality.HIGH);
+					this.#sizes.set(id, size);
+				}
+				if (away.has(id) !== this.#away.has(id)) track.setEnabled(!away.has(id));
+			}
+			const changed = [...pictures.keys()].some((id) => away.has(id) !== this.#away.has(id));
+			this.#away = away;
+			if (changed) this.#look(room);
+			await this.#hold(room);
+		} finally {
+			this.#sparingNow = false;
 		}
-		const changed = [...pictures.keys()].some((id) => away.has(id) !== this.#away.has(id));
-		this.#away = away;
-		this.#small = small;
-		if (changed) this.#look(room);
+	}
+
+	/** Holds our own pictures back while our voice breaks up on its way out. */
+	async #hold(room: Room) {
+		const ours = [kit.Track.Source.Microphone, kit.Track.Source.Camera, kit.Track.Source.ScreenShare]
+			.map((source, rank) => ({ source, rank, sender: room.localParticipant.getTrackPublication(source)?.track?.sender }))
+			.filter(({ sender }) => sender);
+		// The large sizes of our camera get lost first, and are heard of the soonest. Held back they only tell what was before.
+		for (const stats of await Promise.all(ours.map(({ sender }) => sender!.getStats())))
+			for (const stat of stats.values()) {
+				if (stat.type !== 'remote-inbound-rtp' || this.#reports.get(stat.id) === stat.timestamp) continue;
+				this.#reports.set(stat.id, stat.timestamp);
+				if (this.#held.size && stat.kind !== 'audio') continue;
+				this.#sent.all += 1000;
+				this.#sent.lost += Math.round(1000 * (stat.fractionLost ?? 0));
+			}
+		if (this.#room !== room || this.#gone) return;
+		const pictures = ours.filter(({ source }) => source !== kit.Track.Source.Microphone);
+		const [none, small, middle] = spare(performance.now(), [['sound', 'us', this.#sent.lost, this.#sent.all], ...pictures.map(({ source, rank }) => ['picture', source, 'us', rank, 0, 0])], true);
+		for (const { source, sender } of pictures) {
+			const most = none.has(source) ? 0 : small.has(source) ? 1 : middle.has(source) ? 2 : 3;
+			if (most === 3 && !this.#held.delete(source)) continue;
+			if (most < 3) this.#held.add(source);
+			const how = sender!.getParameters();
+			// The smallest comes first.
+			if (!how.encodings?.some((size, i) => size.active !== i < most)) continue;
+			how.encodings.forEach((size, i) => (size.active = i < most));
+			await sender!.setParameters(how);
+		}
+		this.heldBack = none.has(kit.Track.Source.Camera);
 	}
 
 	#helps(room: Room) {

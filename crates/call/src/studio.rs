@@ -228,7 +228,12 @@ impl Studio {
         let faces = self.room.remote_participants().into_values().filter(|person| {
             person.track_publications().values().any(|track| track.source() == TrackSource::Camera && self.away(track))
         });
-        self.tx.send(Event::Away(faces.map(|person| person.identity().to_string()).collect())).ok();
+        let mut faces: Vec<_> = faces.map(|person| person.identity().to_string()).collect();
+        let ours = self.room.local_participant().track_publications().into_values()
+            .find(|track| track.source() == TrackSource::Camera);
+        // We are "" to the app.
+        faces.extend(ours.filter(|track| self.plan.away.contains(&track.sid().to_string())).map(|_| String::new()));
+        self.tx.send(Event::Away(faces)).ok();
     }
 
     fn away(&self, track: &RemoteTrackPublication) -> bool {
@@ -249,10 +254,12 @@ impl Studio {
             .map(|p| p.track_publications()).unwrap_or_default();
         let filmed = self.recorder.is_some();
         for publication in publications.values() {
+            let one_of = |ids: &[String]| ids.iter().any(|id| publication.sid().as_str() == id);
             if publication.source() == TrackSource::Camera {
                 publication.set_enabled((view != View::Off || filmed) && !self.away(publication));
                 match view {
-                    _ if self.plan.small.iter().any(|id| publication.sid().as_str() == id) => publication.update_video_dimensions(TrackDimension(320, 180)),
+                    _ if one_of(&self.plan.small) => publication.update_video_dimensions(TrackDimension(320, 180)),
+                    View::Whole if one_of(&self.plan.middle) => publication.update_video_dimensions(TrackDimension(640, 360)),
                     View::Whole => publication.update_video_dimensions(TrackDimension(1280, 720)),
                     _ if filmed => publication.update_video_dimensions(TrackDimension(640, 360)),
                     View::Small => publication.update_video_dimensions(TrackDimension(320, 180)),

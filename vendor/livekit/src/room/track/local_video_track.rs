@@ -111,6 +111,8 @@ pub struct LocalVideoTrack {
     subscribed_qualities: Arc<Mutex<Option<Vec<proto::SubscribedQuality>>>>,
     /// Whether the largest layer goes out alone.
     alone: Arc<Mutex<bool>>,
+    /// How many layers go out at most, from the smallest.
+    most: Arc<Mutex<i32>>,
     /// The runtime whose factory created the native track. Its threads must outlive the track,
     /// which can be created before any room exists, e.g. for `RoomOptions::publish_tracks`.
     _runtime: Arc<LkRuntime>,
@@ -169,6 +171,7 @@ impl LocalVideoTrack {
             packet_trailer_handler: Arc::new(Mutex::new(None)),
             publish_timing_tx: Arc::new(Mutex::new(None)),
             subscribed_qualities: Arc::new(Mutex::new(None)),
+            most: Arc::new(Mutex::new(i32::MAX)),
             alone: Arc::new(Mutex::new(false)),
             _runtime: runtime,
         }
@@ -397,6 +400,15 @@ impl LocalVideoTrack {
         self.apply_publishing_layers(&qualities)
     }
 
+    /// Holds back all layers but the smallest `most`.
+    pub fn set_most(&self, most: i32) -> RoomResult<()> {
+        if std::mem::replace(&mut *self.most.lock(), most) == most {
+            return Ok(());
+        }
+        let qualities = self.subscribed_qualities.lock().clone().unwrap_or_default();
+        self.apply_publishing_layers(&qualities)
+    }
+
     /// Re-applies the last dynacast qualities, since renegotiation re-enables paused layers.
     pub(crate) fn refresh_publishing_layers(&self) -> RoomResult<()> {
         let Some(qualities) = self.subscribed_qualities.lock().clone() else {
@@ -419,6 +431,7 @@ impl LocalVideoTrack {
         }
 
         let alone = *self.alone.lock();
+        let most = *self.most.lock();
         let mut larger = false;
         let mut changed = false;
         // The largest comes first.
@@ -430,7 +443,7 @@ impl LocalVideoTrack {
 
             // A quality the server never spoke of is wanted.
             let subscribed = qualities.iter().find(|q| q.quality == quality as i32);
-            let active = subscribed.is_none_or(|q| q.enabled) && !(alone && larger);
+            let active = subscribed.is_none_or(|q| q.enabled) && (quality as i32) < most && !(alone && larger);
             larger |= active;
 
             if encoding.active != active {

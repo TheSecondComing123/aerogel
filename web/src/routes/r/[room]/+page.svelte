@@ -334,6 +334,7 @@
 							name="you"
 							mirrored
 							video={call.cameraOn ? call.camera : undefined}
+							away={call.heldBack}
 							off={!call.cameraOn}
 							muted={!call.micOn}
 							talking={call.talking}
