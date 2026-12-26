@@ -2751,7 +2751,7 @@ fn main() {
     });
     app.with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx: &mut App| {
-            cx.text_system().add_fonts(vec![theme::FONT.into()]).unwrap();
+            cx.text_system().add_fonts(vec![theme::FONT.into(), theme::ITALIC.into()]).unwrap();
             // ponytail: read once at launch; observe the workspace if changing it mid-call matters.
             let still = cfg!(feature = "shot") && std::env::var_os("AEROGEL_REDUCE_MOTION").is_some();
             let asked = NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion();

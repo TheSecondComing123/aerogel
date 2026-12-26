@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 
 /// With its full weight axis, which an installed font may not have.
 pub const FONT: &[u8] = include_bytes!("../fonts/MonaSans.ttf");
+/// Made of the same by scripts/italic.py.
+pub const ITALIC: &[u8] = include_bytes!("../fonts/AerogelSansItalic.ttf");
 
 /// The colors to pick from, by name. The first is `Theme::default`.
 pub const PALETTES: [(&str, &str); 4] = [

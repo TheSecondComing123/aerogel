@@ -322,15 +322,19 @@ const SEND: &[u8] = include_bytes!("../icons/paper-plane-tilt-duotone.svg");
 fn rich_text(i: usize, text: &str, theme: &Theme) -> impl IntoElement + use<> {
     let rich = rich::parse(text);
     let mut highlights = Vec::new();
-    let mut code = Vec::new();
+    let mut fonts = Vec::new();
     let mut links = Vec::new();
     let mut urls = Vec::new();
     for (range, mark) in rich.marks {
         let style = match mark {
             rich::Mark::Bold => HighlightStyle { font_weight: Some(FontWeight(650.)), ..Default::default() },
-            rich::Mark::Italic => HighlightStyle { font_style: Some(FontStyle::Italic), ..Default::default() },
+            rich::Mark::Italic => {
+                // Ours has none in its own file. A font they picked themselves may.
+                if theme.font == "Mona Sans" { fonts.push((range.clone(), "Aerogel Sans Italic".into())); }
+                HighlightStyle { font_style: Some(FontStyle::Italic), ..Default::default() }
+            }
             rich::Mark::Code => {
-                code.push((range.clone(), "Menlo".into()));
+                fonts.push((range.clone(), "Menlo".into()));
                 HighlightStyle { color: Some(theme.accent.into()), background_color: Some(theme.base.into()), ..Default::default() }
             }
             rich::Mark::Link(url) => {
@@ -341,7 +345,7 @@ fn rich_text(i: usize, text: &str, theme: &Theme) -> impl IntoElement + use<> {
         };
         highlights.push((range, style));
     }
-    let styled = StyledText::new(rich.text).with_highlights(highlights).with_font_family_overrides(code);
+    let styled = StyledText::new(rich.text).with_highlights(highlights).with_font_family_overrides(fonts);
     InteractiveText::new(("rich message", i), styled).on_click(links, move |index, _, cx| {
         if let Some(url) = urls.get(index) { cx.open_url(url); }
     })
