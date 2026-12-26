@@ -14,13 +14,10 @@
 
 //! Reconnect backoff schedule.
 //!
-//! Matches livekit-client's `DefaultReconnectPolicy`: after the `n`-th failed
-//! attempt the engine waits `min(RECONNECT_MAX_DELAY, RECONNECT_BASE_DELAY * n^2)`
-//! (0.3 s, 1.2 s, 2.7 s, 4.8 s, then 7 s), plus up to 1 s of jitter from the
-//! second wait on. The waits add up to at least ~44 s, so a client rides out an
-//! outage of that length before giving up; the previous full-jitter schedule
-//! sampled each wait from `[0, nominal]` and could spend every attempt within a
-//! few seconds.
+//! Aerogel: as on the page (`reconnectPolicy` in call.svelte.ts), after the `n`-th
+//! failed attempt the engine waits `min(RECONNECT_MAX_DELAY, RECONNECT_BASE_DELAY * n^2)`
+//! (0.3 s, 1.2 s, 2.7 s, then 3 s), plus up to 1 s of jitter from the second wait
+//! on, until RECONNECT_MAX_DURATION is over.
 
 use std::{
     hash::{BuildHasher, RandomState},
@@ -28,7 +25,7 @@ use std::{
 };
 
 /// Maximum number of reconnect attempts before the engine gives up and closes.
-pub const RECONNECT_ATTEMPTS: u32 = 10;
+pub const RECONNECT_ATTEMPTS: u32 = 60;
 
 /// First wait of the schedule; later waits grow with the square of the attempt.
 pub const RECONNECT_BASE_DELAY: Duration = Duration::from_millis(300);
@@ -37,12 +34,12 @@ pub const RECONNECT_BASE_DELAY: Duration = Duration::from_millis(300);
 )]
 pub const RECONNECT_BACKOFF_MULTIPLIER: u64 = 2;
 /// Cap on any single wait, before jitter.
-pub const RECONNECT_MAX_DELAY: Duration = Duration::from_secs(7);
+pub const RECONNECT_MAX_DELAY: Duration = Duration::from_secs(3);
 /// No new attempt starts once this much time has passed since the episode
 /// started, even with attempts left. An attempt already running is not cut short
 /// (dropping a half-built session would leak its peer connections), so the
 /// episode can end up to one attempt's own timeouts past this limit.
-pub const RECONNECT_MAX_DURATION: Duration = Duration::from_secs(60);
+pub const RECONNECT_MAX_DURATION: Duration = Duration::from_secs(120);
 
 /// Maximum jitter added to every wait after the first.
 const RECONNECT_JITTER: Duration = Duration::from_secs(1);
@@ -73,9 +70,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn schedule_matches_the_js_default_reconnect_policy() {
-        // livekit-client DEFAULT_RETRY_DELAYS_IN_MS after the first attempt.
-        let js = [300, 1200, 2700, 4800, 7000, 7000, 7000, 7000, 7000];
+    fn schedule_matches_the_page() {
+        let js = [300, 1200, 2700, 3000, 3000];
         for (i, want) in js.iter().enumerate() {
             assert_eq!(nominal(i as u32 + 1), Duration::from_millis(*want), "attempt {}", i + 1);
         }
@@ -99,15 +95,8 @@ mod tests {
     }
 
     #[test]
-    fn budget_outlasts_a_fifteen_second_outage() {
+    fn attempts_last_until_the_deadline() {
         let floor: Duration = (1..RECONNECT_ATTEMPTS).map(nominal).sum();
-        assert!(floor >= Duration::from_secs(15), "minimum reconnect budget is only {floor:?}");
-    }
-
-    #[test]
-    fn deadline_does_not_cut_the_schedule_short() {
-        let ceiling: Duration =
-            (1..RECONNECT_ATTEMPTS).map(|a| nominal(a) + RECONNECT_JITTER).sum();
-        assert!(ceiling <= RECONNECT_MAX_DURATION, "waits alone take {ceiling:?}");
+        assert!(floor >= RECONNECT_MAX_DURATION, "the attempts can be over after {floor:?}");
     }
 }

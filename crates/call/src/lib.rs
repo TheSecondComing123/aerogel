@@ -1037,8 +1037,8 @@ async fn run(
         devices.mute(true);
     }
 
-    // The SDK keeps trying for about 60 s; a call stuck that long is worse than an end.
-    const GIVE_UP_AFTER: Duration = Duration::from_secs(30);
+    // As long as the SDK tries, and the site. Whoever has enough of it can leave.
+    const GIVE_UP_AFTER: Duration = Duration::from_secs(120);
     // By then the server has told the others that we left.
     const TOO_LONG_ASLEEP: Duration = Duration::from_secs(60);
     let mut give_up = tokio::time::Instant::now();

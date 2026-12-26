@@ -87,6 +87,8 @@ pub struct PcGenerationSnapshot {
 
 pub const ICE_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 pub const TRACK_PUBLISH_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a peer connection may be disconnected before we do something about it.
+const LOST_AFTER: Duration = Duration::from_secs(2);
 /// The server confirms join-time tracks before it answers the join offer, so the confirmation
 /// has normally arrived once the connection is up; this only bounds a missing one.
 const JOIN_TRACK_CONFIRM_TIMEOUT: Duration = Duration::from_secs(1);
@@ -1823,7 +1825,7 @@ impl SessionInner {
         Ok(())
     }
 
-    async fn on_rtc_event(&self, event: RtcEvent) -> EngineResult<()> {
+    async fn on_rtc_event(self: &Arc<Self>, event: RtcEvent) -> EngineResult<()> {
         match event {
             RtcEvent::IceCandidate { ice_candidate, target } => {
                 log::debug!("local ice_candidate {:?} {:?}", ice_candidate, target);
@@ -1856,6 +1858,32 @@ impl SessionInner {
                 }
 
                 self.pc_state_notify.notify_waiters();
+
+                // Nothing has come for a while already by the time it says so. It only fails, and the
+                // signal only times out, after 15 s or more.
+                if state == PeerConnectionState::Disconnected {
+                    let inner = self.clone();
+                    tokio::spawn(async move {
+                        tokio::time::sleep(LOST_AFTER).await;
+                        let pc = match target {
+                            SignalTarget::Subscriber => inner.subscriber_pc.as_ref(),
+                            SignalTarget::Publisher => Some(&inner.publisher_pc),
+                        };
+                        let lost = pc.is_some_and(|pc| {
+                            pc.peer_connection().connection_state() == PeerConnectionState::Disconnected
+                        });
+                        if lost && !inner.closed.load(Ordering::Acquire) {
+                            inner.on_session_disconnected(
+                                "pc_state lost",
+                                DisconnectReason::UnknownReason,
+                                proto::ReconnectReason::RrUnknown,
+                                proto::leave_request::Action::Resume,
+                                false,
+                                None,
+                            );
+                        }
+                    });
+                }
 
                 if state == PeerConnectionState::Failed {
                     log::error!("{:?} pc state failed", target);
