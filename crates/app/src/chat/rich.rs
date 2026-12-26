@@ -31,9 +31,15 @@ pub(super) fn parse(text: &str) -> Rich {
             for (marker, kind) in [("**", Mark::Bold), ("*", Mark::Italic), ("`", Mark::Code)] {
                 // An unmatched double marker is never parsed as an empty italic span.
                 if marker == "*" && rest.starts_with("**") { continue; }
+                // 2*3*4 and 2**3**4 are sums.
+                let sum = |c: char| if marker == "*" { c.is_ascii_alphanumeric() } else { c.is_ascii_digit() };
                 if let Some(after) = rest.strip_prefix(marker)
                     && let Some(end) = after.find(marker).filter(|end| *end > 0)
-                    && !after[..end].trim().is_empty()
+                    && (marker == "`" || {
+                        let (inside, behind) = (&after[..end], &after[end + marker.len()..]);
+                        inside.trim() == inside && !inside.contains('*')
+                            && !line[..line.len() - rest.len()].ends_with(sum) && !behind.starts_with(sum)
+                    })
                 {
                     matched = Some((&after[..end], kind, &after[end + marker.len()..]));
                     break;
@@ -75,7 +81,7 @@ mod tests {
         assert_eq!(rich.text, "北 a 🙂\n• hello docs");
         let spans = rich.marks.iter().map(|(range, mark)| (&rich.text[range.clone()], mark)).collect::<Vec<_>>();
         assert_eq!(spans, vec![("北", &Mark::Bold), ("a", &Mark::Italic), ("🙂", &Mark::Code), ("docs", &Mark::Link("https://example.test/a".into()))]);
-        for raw in ["**unfinished", "* ", "[a](javascript:alert(1))", "[a](https://u@evil.test)", "[a](https://evil.test/a b)", "[a](file:///etc/passwd)"] {
+        for raw in ["2*3*4", "2**3**4", "a * b * c", "5 *3*2", "**unfinished", "* ", "[a](javascript:alert(1))", "[a](https://u@evil.test)", "[a](https://evil.test/a b)", "[a](file:///etc/passwd)"] {
             assert_eq!(parse(raw).text, raw, "{raw}");
             assert!(parse(raw).marks.is_empty(), "{raw}");
         }

@@ -12,10 +12,11 @@ export function safeChatLink(href: string): string | undefined {
 	}
 }
 
+// 2*3*4 and 2**3**4 are sums.
 function inline(text: string): Run[] {
 	const runs: Run[] = [];
 	let at = 0;
-	for (const match of text.matchAll(/`([^`\n]+)`|\*\*([^*\n]+)\*\*|(?<!\*)\*([^*\n]+)\*(?!\*)|\[([^\]\n]+)\]\(([^)\n]+)\)/gu)) {
+	for (const match of text.matchAll(/`([^`\n]+)`|(?<!\d)\*\*(?!\s)([^*\n]+)(?<!\s)\*\*(?!\d)|(?<![\da-z*])\*(?!\s)([^*\n]+)(?<!\s)\*(?![\da-z*])|\[([^\]\n]+)\]\(([^)\n]+)\)/giu)) {
 		const [all, code, bold, italic, label, href] = match;
 		if (match.index > at) runs.push({ kind: 'text', text: text.slice(at, match.index) });
 		if (code !== undefined) runs.push({ kind: 'code', text: code });

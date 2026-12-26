@@ -14,6 +14,7 @@ test('unsafe and malformed links stay literal, html is just text', () => {
 	for (const href of ['javascript:alert(1)', 'data:text/html,x', '//example.com', 'https://user:pass@example.com', 'https://a\n.com', 'https://']) assert.equal(safeChatLink(href), undefined);
 	const text = '[x](javascript:evil) <img onerror=evil> **unfinished';
 	assert.equal(chatBlocks(text).flatMap((block) => block.kind === 'text' ? block.runs : []).map((run) => run.text).join(''), text);
+	for (const sum of ['2*3*4', '2**3**4', 'a * b * c', '5 *3*2']) assert.deepEqual(chatBlocks(sum), [{ kind: 'text', runs: [{ kind: 'text', text: sum }] }]);
 	assert.equal(safeChatLink('http://localhost:8080/path'), 'http://localhost:8080/path');
 });
 
