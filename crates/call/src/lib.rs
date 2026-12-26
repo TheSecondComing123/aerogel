@@ -113,6 +113,8 @@ pub enum Event {
     /// Our own microphone or camera can't be used: access denied, or none there.
     MicUnavailable,
     CameraUnavailable,
+    /// There is one again.
+    CameraFound,
     /// We talk while muted. Sent once a second as long as we do.
     Unheard,
     /// Too much of what someone sends or gets is lost on the way, or no longer. No `id` is us.
@@ -690,10 +692,12 @@ pub fn join(join: Join) -> (Call, Events) {
             std::thread::spawn(move || {
                 let mut camera: Option<Capture> = None;
                 let mut on = false;
+                // The cameras there were when none would start.
+                let mut without: Option<Vec<String>> = None;
                 loop {
-                    // ponytail: asks once a second whether the camera is still plugged in, which
-                    // saves an observer and a run loop.
-                    let order = match camera.is_some() {
+                    // ponytail: asks once a second whether the camera is still plugged in, or whether
+                    // there is another, which saves an observer and a run loop.
+                    let order = match camera.is_some() || without.is_some() {
                         true => orders.recv_timeout(Duration::from_secs(1)),
                         false => orders.recv().map_err(|_| RecvTimeoutError::Disconnected),
                     };
@@ -708,8 +712,19 @@ pub fn join(join: Join) -> (Call, Events) {
                             eprintln!("camera: unplugged");
                             camera = None;
                         }
-                        Err(RecvTimeoutError::Timeout) => continue,
+                        Err(RecvTimeoutError::Timeout) => {
+                            if without.as_ref().is_some_and(|without| cameras().iter().any(|id| !without.contains(id))) {
+                                without = None;
+                                tx.send(Event::CameraFound).ok();
+                            } else if let Some(without) = &mut without {
+                                *without = cameras();
+                            }
+                            continue;
+                        }
                         Err(RecvTimeoutError::Disconnected) => return,
+                    }
+                    if on {
+                        without = None;
                     }
                     if !on {
                         camera = None;
@@ -733,6 +748,7 @@ pub fn join(join: Join) -> (Call, Events) {
                             Ok(started) => camera = Some(started),
                             Err(e) => {
                                 eprintln!("camera: {e}");
+                                without = Some(cameras());
                                 tx.send(Event::CameraUnavailable).ok();
                             }
                         }
@@ -787,12 +803,20 @@ fn camera_allowed() -> bool {
     camera::allowed()
 }
 
-/// AEROGEL_FAKE_CAMERA swaps in a test picture. Once "unplugged" there is no other.
+/// What there is by now.
+fn cameras() -> Vec<String> {
+    #[cfg(feature = "fake-camera")]
+    if std::env::var_os("AEROGEL_FAKE_CAMERA").is_some() {
+        return if fake_camera::here() { vec!["fake".into()] } else { vec![] };
+    }
+    camera::list(None).into_iter().map(|camera| camera.id).collect()
+}
+
+/// AEROGEL_FAKE_CAMERA swaps in a test picture. While "unplugged" there is no other.
 fn start_camera(sink: camera::Sink, chosen: Option<&str>) -> Result<Capture, String> {
     #[cfg(feature = "fake-camera")]
     if std::env::var_os("AEROGEL_FAKE_CAMERA").is_some() {
-        static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-        if STARTED.swap(true, Relaxed) && std::env::var_os("AEROGEL_FAKE_UNPLUG").is_some() {
+        if !fake_camera::here() {
             return Err("no camera".into());
         }
         eprintln!("camera: fake, for {chosen:?}");

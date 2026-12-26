@@ -1,6 +1,7 @@
 //! A moving test picture in place of the camera, for scripted runs. Dark gray with a white bar
 //! near the left edge and a square crossing below it, so a mirrored view is easy to tell.
 use std::ptr::NonNull;
+use std::sync::OnceLock;
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -20,13 +21,22 @@ const HEIGHT: usize = 720;
 /// Runs until dropped.
 pub struct FakeCamera {
     _stop: Sender<()>,
-    unplug: Option<Instant>,
 }
 
 impl FakeCamera {
     pub fn gone(&self) -> bool {
-        self.unplug.is_some_and(|at| Instant::now() >= at)
+        !here()
     }
+}
+
+/// AEROGEL_FAKE_UNPLUG=3,6 pulls it out three seconds after the first start and puts it back after six. Without the second
+/// it stays out.
+pub fn here() -> bool {
+    static START: OnceLock<Instant> = OnceLock::new();
+    let past = START.get_or_init(Instant::now).elapsed().as_secs_f32();
+    let Ok(at) = std::env::var("AEROGEL_FAKE_UNPLUG") else { return true };
+    let mut at = at.split(',').map(|seconds| seconds.parse::<f32>().unwrap());
+    !(at.next().unwrap()..at.next().unwrap_or(f32::INFINITY)).contains(&past)
 }
 
 pub fn start(sink: Sink) -> FakeCamera {
@@ -39,10 +49,7 @@ pub fn start(sink: Sink) -> FakeCamera {
             }
         }
     });
-    // Dev only: seconds until it is pulled out.
-    let unplug = std::env::var("AEROGEL_FAKE_UNPLUG").ok();
-    let unplug = unplug.map(|after| Instant::now() + Duration::from_secs_f32(after.parse().unwrap()));
-    FakeCamera { _stop, unplug }
+    FakeCamera { _stop }
 }
 
 fn picture(n: usize) -> CFRetained<CVPixelBuffer> {

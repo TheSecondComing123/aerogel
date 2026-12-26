@@ -1042,6 +1042,12 @@ impl Stage {
                 self.call.set_camera(false);
                 self.me.frame = None;
             }
+            // It was on when it went away.
+            call::Event::CameraFound if self.camera == Device::Unavailable => {
+                self.camera = Device::On;
+                self.call.set_camera(true);
+            }
+            call::Event::CameraFound => {}
             call::Event::Locked { id, lock } => {
                 if let Some(tile) = self.tiles.iter_mut().find(|t| t.id == id) {
                     tile.lock = lock;

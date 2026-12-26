@@ -119,7 +119,15 @@ fn main() {
             call::Event::Unheard => println!("talking while muted"),
             call::Event::Weak { id, weak } => println!("weak {} {weak}", id.as_deref().unwrap_or("us")),
             call::Event::MicUnavailable => println!("mic unavailable"),
-            call::Event::CameraUnavailable => println!("camera unavailable"),
+            // As the app does.
+            call::Event::CameraUnavailable => {
+                println!("camera unavailable");
+                call.set_camera(false);
+            }
+            call::Event::CameraFound => {
+                println!("camera found");
+                call.set_camera(true);
+            }
             call::Event::ParticipantLeft { id } => println!("left {id}"),
             call::Event::Muted { id, mic, camera } => {
                 println!("muted {id} mic {mic} camera {camera}")

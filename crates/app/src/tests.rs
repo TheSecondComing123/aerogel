@@ -961,6 +961,13 @@ fn a_camera_that_went_away_can_be_tried_again(cx: &mut TestAppContext) {
     happens(call::Event::CameraUnavailable, &stage, cx);
     click("camera", cx);
     assert!(stage.read_with(cx, |stage, _| stage.camera == Device::On));
+    // It comes back by itself too, unless it was turned off.
+    happens(call::Event::CameraUnavailable, &stage, cx);
+    happens(call::Event::CameraFound, &stage, cx);
+    assert!(stage.read_with(cx, |stage, _| stage.camera == Device::On));
+    click("camera", cx);
+    happens(call::Event::CameraFound, &stage, cx);
+    assert!(stage.read_with(cx, |stage, _| stage.camera == Device::Off));
 }
 
 #[gpui::test]
