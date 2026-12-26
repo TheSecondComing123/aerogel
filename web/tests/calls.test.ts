@@ -1584,6 +1584,24 @@ test('what a Mac writes down can be read along, and never covers a shared screen
 	await ana.context().close();
 });
 
+test('whoever has a weak connection is marked, until it is good again', { skip: !process.env.GUESTS }, async () => {
+	const room = randomBytes(8).toString('hex');
+	const ana = await join(link(room), 'Ana');
+	const guest = spawn(process.env.GUESTS!, ['1', '640', '360', room, `--key=${KEY}`]);
+	try {
+		await ana.waitForFunction(() => [...document.querySelectorAll('video')].filter((video) => video.currentTime > 1).length === 2, null, { timeout: 20_000 });
+		assert.equal(await ana.getByText('weak connection').count(), 0);
+		// Nothing gets out of a process that is held still.
+		guest.kill('SIGSTOP');
+		await ana.getByText('weak connection').waitFor({ state: 'attached', timeout: 30_000 });
+		if (process.env.SHOTS) await ana.screenshot({ path: `${process.env.SHOTS}/weak.png` });
+		guest.kill('SIGCONT');
+		await ana.getByText('weak connection').waitFor({ state: 'detached', timeout: 30_000 });
+	} finally {
+		guest.kill('SIGKILL');
+	}
+});
+
 /** HOST is the headless example of crates/call, built with fake-camera. It records as a Mac does. */
 test('a Mac records once everyone said yes, and stops when one takes it back', { skip: !process.env.HOST }, async () => {
 	const room = randomBytes(8).toString('hex');

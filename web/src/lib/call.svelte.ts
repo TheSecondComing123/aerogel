@@ -1,4 +1,4 @@
-import type { AudioCaptureOptions, DisconnectReason, LocalAudioTrack, LocalTrack, LocalVideoTrack, Participant, Room, Track } from 'livekit-client';
+import type { AudioCaptureOptions, ConnectionQuality, DisconnectReason, LocalAudioTrack, LocalTrack, LocalVideoTrack, Participant, Room, Track } from 'livekit-client';
 import { SvelteSet } from 'svelte/reactivity';
 import { crowd, readDoor, shows, waits } from './door.ts';
 import { forward, SHOWN } from './layout.ts';
@@ -27,6 +27,9 @@ const SCREEN_SHARE = 3;
 /** As the weight of their name shows it. Someone who talks quietly is at 0.05 or so. */
 const loudness = (p: Participant) => Math.min(1, 0.5 + 4 * p.audioLevel);
 
+/** Too much is lost on the way, or all of it. */
+const bad = (quality: ConnectionQuality) => quality === kit.ConnectionQuality.Poor || quality === kit.ConnectionQuality.Lost;
+
 /** Loaded by itself, so that the page is there before it. Everything that needs it waits. */
 let kit: typeof import('livekit-client');
 const loaded = import('livekit-client').then((it) => (kit = it));
@@ -49,6 +52,8 @@ export type Person = {
 	helps: boolean;
 	/** Sends something unencrypted, which we don't take. */
 	open: boolean;
+	/** Their own connection is what makes them hard to see or hear. */
+	weak: boolean;
 	/** Their screen. */
 	screen?: Track;
 } & Signed;
@@ -1158,7 +1163,8 @@ export class Call {
 				if (who === room.localParticipant) this.#helps(room);
 			})
 			.on(kit.RoomEvent.ConnectionQualityChanged, (quality, who) => {
-				if (current() && who === room.localParticipant) this.weak = quality === kit.ConnectionQuality.Poor;
+				if (current() && who === room.localParticipant) this.weak = bad(quality);
+				else look();
 			})
 			.on(kit.RoomEvent.Reconnecting, () => { if (current()) { this.#files?.interrupt(); this.stage = { at: 'call', back: false }; } })
 			.on(kit.RoomEvent.Reconnected, () => {
@@ -1408,6 +1414,7 @@ export class Call {
 				host: 'host' in p.attributes,
 				helps: p.attributes.cohost === 'yes',
 				open: [...p.trackPublications.values()].some((track) => !track.isEncrypted),
+				weak: bad(p.connectionQuality),
 				...signed(p.identity)
 			};
 		};

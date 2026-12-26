@@ -284,6 +284,7 @@
 							video={person.video}
 							off={person.off}
 							muted={person.muted}
+							weak={person.weak}
 							talking={person.talking}
 							voice={person.voice}
 							tint={person.tint}

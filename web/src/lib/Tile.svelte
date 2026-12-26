@@ -4,6 +4,7 @@
 	import heart from '@phosphor-icons/core/assets/fill/heart-fill.svg?raw';
 	import laugh from '@phosphor-icons/core/assets/fill/smiley-fill.svg?raw';
 	import yes from '@phosphor-icons/core/assets/fill/thumbs-up-fill.svg?raw';
+	import weakSignal from '@phosphor-icons/core/assets/fill/cell-signal-low-fill.svg?raw';
 	import share from '@phosphor-icons/core/assets/duotone/monitor-arrow-up-duotone.svg?raw';
 	import micOff from '@phosphor-icons/core/assets/fill/microphone-slash-fill.svg?raw';
 	import type { Track } from 'livekit-client';
@@ -24,6 +25,8 @@
 		off?: boolean;
 		mirrored?: boolean;
 		muted?: boolean;
+		/** Their own connection is bad. */
+		weak?: boolean;
 		talking?: boolean;
 		/** Whose color it has. We are 0. */
 		tint?: number;
@@ -56,7 +59,7 @@
 		/** Whose turn it is. */
 		rank?: number;
 	};
-	let { name, video, off = false, mirrored = false, muted = false, talking = false, tint = 0, host = false, eyes, voice = 1, remove, unshare, helps = false, cohost, locks = false, over, under, sharer, words, sign, rank }: Props = $props();
+	let { name, video, off = false, mirrored = false, muted = false, weak = false, talking = false, tint = 0, host = false, eyes, voice = 1, remove, unshare, helps = false, cohost, locks = false, over, under, sharer, words, sign, rank }: Props = $props();
 
 	let picture = $state({ w: 0, h: 0 });
 	let tile = $state({ w: 0, h: 0 });
@@ -112,6 +115,7 @@
 		{#if rank}<span class="rank">{rank}</span>{/if}
 	{/if}
 	{#if muted}<Icon svg={micOff} /><span class="hidden">muted</span>{/if}
+	{#if weak}<Icon svg={weakSignal} /><span class="hidden">weak connection</span>{/if}
 	<span class="text">{name}</span>
 {/snippet}
 
