@@ -141,6 +141,11 @@ export type Stage =
 	/** `out` if they can't come back. */
 	| { at: 'over'; title: string; detail: string; scene: Scene; out?: boolean };
 
+const LOST = {
+	audioinput: 'your microphone is gone. plug in another.',
+	videoinput: 'your camera is gone. plug in another.'
+};
+
 /** Why the site won't let us in, by the status it answers with. */
 const REFUSED: Record<number, string> = {
 	403: 'you were removed from this call.',
@@ -539,7 +544,16 @@ export class Call {
 		const found = (await navigator.mediaDevices?.enumerateDevices().catch(console.error)) ?? [];
 		// Without permission they have no id.
 		this.devices = found.filter(({ deviceId, kind }) => deviceId && (kind !== 'audiooutput' || kit.supportsAudioOutputSelection()));
+		for (const [kind, track] of this.#unplugged) {
+			// Not while the SDK still tries itself.
+			if (!track.isMuted || !this.devices.some((device) => device.kind === kind)) continue;
+			await this.#unmute(track);
+			this.#lookAtUs();
+		}
 	}
+
+	/** What was on when it was unplugged. It goes on as soon as there is another one. */
+	#unplugged = new Map<'audioinput' | 'videoinput', LocalTrack>();
 
 	#use(kind: MediaDeviceKind, id?: string) {
 		this.used = { ...this.used, [kind]: id };
@@ -613,15 +627,27 @@ export class Call {
 		see();
 		// With another one, if ours was unplugged.
 		track.on(kit.TrackEvent.Restarted, see);
-		// Unplugged. Once it is published the SDK looks for another one itself.
+		// Unplugged. Once it is published the SDK asks for the same one again, or for another microphone, and mutes if that fails.
 		track.on(kit.TrackEvent.Ended, () => {
 			if (!this.#room?.localParticipant.trackPublications.size) this.#drop(track);
+			else if (!track.isMuted) this.#unplugged.set(kind, track);
+		});
+		track.on(kit.TrackEvent.Restarted, () => {
+			this.#unplugged.delete(kind);
+			if (this.failed === LOST[kind]) this.failed = undefined;
+		});
+		track.on(kit.TrackEvent.Muted, () => {
+			if (this.#unplugged.get(kind) !== track) return;
+			this.failed = LOST[kind];
+			this.#lookAtUs();
+			this.findDevices().catch(console.error);
 		});
 		this.#lookAtUs();
 	}
 
 	#drop(track: LocalTrack) {
 		track.stop();
+		for (const [kind, gone] of this.#unplugged) if (gone === track) this.#unplugged.delete(kind);
 		if (this.mic === track) this.mic = undefined;
 		if (this.camera === track) this.camera = undefined;
 		this.#lookAtUs();

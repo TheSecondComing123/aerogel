@@ -312,6 +312,53 @@ test('the buttons ask again for a camera or mic that was blocked', async () => {
 	await context.close();
 });
 
+test('a camera or mic that is unplugged goes on once there is another', async () => {
+	const context = await browser.newContext({ viewport: { width: 1100, height: 600 }, permissions: ['camera', 'microphone'] });
+	const page = await context.newPage();
+	page.setDefaultTimeout(9000);
+	page.on('pageerror', (e) => errors.push(String(e)));
+	await page.addInitScript(() => {
+		const media = navigator.mediaDevices;
+		const [list, get] = [media.enumerateDevices.bind(media), media.getUserMedia.bind(media)];
+		const made: MediaStreamTrack[] = [];
+		let gone = false;
+		media.enumerateDevices = async () => (gone ? [] : list());
+		media.getUserMedia = async (wants) => {
+			if (gone) throw new DOMException('', 'NotFoundError');
+			const stream = await get(wants);
+			made.push(...stream.getTracks());
+			return stream;
+		};
+		Reflect.set(window, 'plug', (there: boolean) => {
+			gone = !there;
+			// A page can't end a track the way a cable does.
+			for (const track of there ? [] : made.splice(0)) {
+				track.stop();
+				track.dispatchEvent(new Event('ended'));
+			}
+			media.dispatchEvent(new Event('devicechange'));
+		});
+	});
+	const plug = (there: boolean) => page.evaluate((there) => Reflect.get(window, 'plug')(there), there);
+	await page.goto(link());
+	await says(page, 'mute');
+	await page.fill('#name', 'Ana');
+	await page.keyboard.press('Enter');
+	await page.locator('.bar').waitFor();
+	// Both sent, or it is not the SDK that hears of it.
+	await page.waitForTimeout(1500);
+	await plug(false);
+	await says(page, 'unmute');
+	await page.locator('.bar button', { hasText: 'start camera' }).waitFor();
+	await page.locator('.note', { hasText: 'is gone' }).waitFor();
+	if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/unplugged.png` });
+	await plug(true);
+	await says(page, 'mute');
+	await page.locator('.bar button', { hasText: 'stop camera' }).waitFor();
+	await page.locator('.note', { hasText: 'is gone' }).waitFor({ state: 'detached' });
+	await context.close();
+});
+
 test('a connection that is lost for two seconds is made again', async () => {
 	const url = link();
 	const [ana, ben] = await Promise.all([join(url, 'Ana'), join(url, 'Ben')]);
