@@ -254,7 +254,7 @@ impl Director {
     /// Whoever is in the picture, and then those who had the floor last.
     fn rest(&mut self) {
         let mut others: Vec<_> = self.people[1..].iter().filter(|person| !self.shot.contains(&person.id)).collect();
-        others.sort_by_key(|person| -person.took);
+        others.sort_by_key(|person| (-person.took, -person.last));
         let next = self.shot.iter().chain(others.iter().map(|person| &person.id)).take(3).cloned().collect();
         self.show(next, true);
     }
