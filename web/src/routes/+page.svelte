@@ -11,6 +11,8 @@
 	import { Book } from '#lib/land/pages.svelte.ts';
 	import Person from '#lib/land/Person.svelte';
 	import Pile from '#lib/land/Pile.svelte';
+	import Record from '#lib/land/Record.svelte';
+	import Spaces from '#lib/land/Spaces.svelte';
 	import { THEMES } from '#lib/land/themes.ts';
 	import Themes from '#lib/land/Themes.svelte';
 
@@ -38,6 +40,7 @@
 		<Page class="meet" at="meetings" surface="dark" night><Meet /></Page>
 		<Page class="scene name" surface="ana"><Name /></Page>
 		<Page class="draw" at="drawing" surface="priya"><Draw /></Page>
+		<Page class="scene spaces" at="spaces" surface="ben"><Spaces /></Page>
 		<Page class="pile-up" at="size" surface="paper"><Pile /></Page>
 		<Page class="scene private" at="privacy">
 			<h2>nobody else can listen. not even us.</h2>
@@ -49,6 +52,7 @@
 				<Person who="ben" say="nope. it just passes the call along." look={[-0.9, 0.1]} pop s={0.8} i={2} right />
 			</div>
 		</Page>
+		<Page class="scene record" surface="ana"><Record /></Page>
 		<Page class="themes" at="themes" surface="base" night><Themes /></Page>
 		<Page class="end" surface="base" night><End /></Page>
 	</main>
@@ -193,6 +197,48 @@
 
 		.land .btn.line:hover {
 			background: color-mix(in srgb, var(--btn, var(--dark)) 10%, transparent);
+		}
+
+		/* One thing to press, and what it does. */
+		.land .copy {
+			display: flex;
+			align-items: center;
+			gap: 12px;
+			width: min(100%, 520px);
+			margin-top: 28px;
+			padding: 6px 6px 6px 18px;
+			border-radius: 5px;
+			background: var(--ink);
+			font-size: clamp(17px, 1.4vw, 20px);
+			font-weight: 550;
+		}
+
+		.land .copy span + span {
+			flex: 1;
+		}
+
+		.land .copy button {
+			padding: 12px 18px;
+			color: var(--ink);
+			font-size: 17px;
+			font-weight: 650;
+		}
+
+		.land .copy button,
+		.land .copy button:is(:hover, :active) {
+			background: var(--dark);
+		}
+
+		@media (max-width: 359px) {
+			.land .copy {
+				gap: 8px;
+				padding-left: 12px;
+			}
+
+			.land .copy button {
+				padding: 12px 10px;
+				font-size: 15px;
+			}
 		}
 
 		@media (prefers-reduced-motion: no-preference) {

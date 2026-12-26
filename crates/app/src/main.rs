@@ -178,6 +178,7 @@ struct Stage {
     /// The calls of others we were in, newest first, and who is in them now, by room.
     recent: Vec<recent::Recent>,
     spaces: Vec<space::Space>,
+    spaces_unavailable: bool,
     /// Whose page is open, on the first screen.
     space: Option<usize>,
     /// A new one's name.
@@ -474,6 +475,9 @@ impl Stage {
             None => call::State::Waiting,
         };
         let (call, events) = call::join(join.clone());
+        let spaces = space::load();
+        if let Err(e) = &spaces { eprintln!("spaces: {e}"); }
+        let spaces_unavailable = spaces.is_err();
         let mut stage = Self {
             call: Arc::new(call),
             join: join.clone(),
@@ -494,7 +498,8 @@ impl Stage {
             told: Default::default(),
             still: false,
             recent: recent::load(),
-            spaces: space::load(),
+            spaces: spaces.unwrap_or_default(),
+            spaces_unavailable,
             space: None,
             naming: None,
             form: None,
@@ -1599,7 +1604,8 @@ impl Render for Stage {
             if self.advance(cx.reduce_motion()) {
                 window.request_animation_frame();
             }
-            return root.child(self.ended(&reason, window, cx));
+            let ended = self.grown(ended::fit(window.viewport_size(), 0).words, |this| this.ended(&reason, window, cx).into_any_element());
+            return root.child(ended);
         }
         if matches!(self.state, call::State::Waiting | call::State::Knocking) {
             if self.home && self.follow(window.mouse_position(), cx.reduce_motion()) {
@@ -1618,8 +1624,12 @@ impl Render for Stage {
             }
             return match (self.home, self.space) {
                 (true, Some(i)) => root.child(self.space_page(i, window, cx)),
-                (true, None) => root.child(self.home(window, cx)),
-                (false, _) => root.child(self.door(window, cx)),
+                (true, None) => root.child(self.grown(ended::fit(window.viewport_size(), self.spaces.len()).words, |this| this.home(window, cx))),
+                (false, _) => {
+                    let seen = window.viewport_size();
+                    let by = layout::grown(size(seen.width, seen.height - px(self.theme.header)));
+                    root.child(self.grown(by, |this| this.door(window, cx).into_any_element()))
+                }
             };
         }
         let viewport = window.viewport_size();
@@ -2051,11 +2061,14 @@ impl Stage {
 
     fn mic_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let (svg, word, look) = self.mic_face();
-        self.button("mic", svg, word, look)
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.toggle_mic();
-                cx.notify();
-            }))
+        let button = self.button("mic", svg, word, look);
+        if self.mic == Device::Unavailable {
+            return button.cursor_default().tooltip(tools::tip("check microphone access, then try rejoining", &self.theme));
+        }
+        button.on_click(cx.listener(|this, _, _, cx| {
+            this.toggle_mic();
+            cx.notify();
+        }))
     }
 
     fn mic_face(&self) -> (&'static [u8], &'static str, Look) {
@@ -2086,11 +2099,14 @@ impl Stage {
             Device::Off => (icon::CAMERA_OFF, "start camera", Look::Off),
             Device::Unavailable => (icon::CAMERA_OFF, "no camera", Look::Off),
         };
-        self.button("camera", svg, word, look)
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.toggle_camera();
-                cx.notify();
-            }))
+        let button = self.button("camera", svg, word, look);
+        if self.camera == Device::Unavailable {
+            return button.cursor_default().tooltip(tools::tip("check camera access and choose a camera", &self.theme));
+        }
+        button.on_click(cx.listener(|this, _, _, cx| {
+            this.toggle_camera();
+            cx.notify();
+        }))
     }
 
     /// The bar has no room for every word.
@@ -2120,10 +2136,10 @@ impl Stage {
             .debug_selector(|| id.into())
             .flex()
             .items_center()
-            .gap(px(6.))
-            .px(px(10.))
-            .py(px(5.))
-            .rounded(px(5.))
+            .gap(theme.px(6.))
+            .px(theme.px(10.))
+            .py(theme.px(5.))
+            .rounded(theme.px(5.))
             .cursor_pointer()
             // The tint sets a device that is off apart from leave, which is coral too.
             .map(|button| match look {
@@ -2141,7 +2157,7 @@ impl Stage {
                 // In place of the icon, so nothing beside it moves.
                 ("chat", 1..) => chat::count(self.chat.unread, theme).w(px(theme.text + 5.)).px_0().into_any_element(),
                 ("invite", _) if !self.queue.is_empty() => chat::count(self.queue.len(), theme).w(px(theme.text + 5.)).px_0().into_any_element(),
-                _ => icon(svg, theme.text + 5., picture).into_any_element(),
+                _ => icon(svg, theme.text + 5. * theme.size, picture).into_any_element(),
             })
             .map(|button| match id {
                 // As wide as when they are open, so the bar holds still.
@@ -2210,6 +2226,15 @@ impl Stage {
         }
     }
 
+    /// What `draw` makes, `by` times as large.
+    fn grown<T>(&mut self, by: f32, draw: impl FnOnce(&Self) -> T) -> T {
+        let grown = self.theme.grown(by);
+        let usual = std::mem::replace(&mut self.theme, grown);
+        let drawn = draw(self);
+        self.theme = usual;
+        drawn
+    }
+
     /// What to do next, on a screen that isn't a call. `main` is what most people come for.
     fn big_button(&self, id: &'static str, svg: Option<&[u8]>, word: &'static str, main: bool) -> Stateful<Div> {
         let theme = &self.theme;
@@ -2220,10 +2245,10 @@ impl Stage {
             .flex_none()
             .flex()
             .items_center()
-            .gap(px(6.))
-            .px(px(14.))
-            .py(px(7.))
-            .rounded(px(5.))
+            .gap(theme.px(6.))
+            .px(theme.px(14.))
+            .py(theme.px(7.))
+            .rounded(theme.px(5.))
             .border_1()
             .border_color(if main { theme.ink } else { Rgba { a: 0.4, ..theme.ink } })
             .text_color(ink)
@@ -2232,14 +2257,14 @@ impl Stage {
                 true => button.bg(theme.ink).font_weight(FontWeight(650.)).hover(|button| button.opacity(0.88)).active(|button| button.opacity(0.76)),
                 false => button.hover(|button| button.bg(Rgba { a: 0.08, ..theme.ink })).active(|button| button.bg(Rgba { a: 0.16, ..theme.ink })),
             })
-            .children(svg.map(|svg| icon(svg, theme.text + 5., ink)))
+            .children(svg.map(|svg| icon(svg, theme.text + 5. * theme.size, ink)))
             .child(word)
     }
 
     /// Who was there and whether a screen was shown, but nothing of what was on it.
     fn after(&self) -> Div {
         let theme = &self.theme;
-        let blocks = self.company.iter().take(5).map(|(.., tint)| ended::person(theme.person(*tint), false, 18., Point::default()));
+        let blocks = self.company.iter().take(5).map(|(.., tint)| ended::person(theme.person(*tint), false, 18. * theme.size, Point::default()));
         let names: Vec<_> = self.company.iter().map(|(_, name, _)| name.clone()).collect();
         let name = |id: &String| match self.company.iter().find(|known| known.0 == *id) {
             Some((_, name, _)) => name.clone(),
@@ -2249,14 +2274,14 @@ impl Stage {
         let (with, shared) = ended::after(&names, &showed);
         div()
             .debug_selector(|| "after".into())
-            .mt(px(14.))
+            .mt(theme.px(14.))
             .text_color(theme.quiet)
-            .child(div().flex().items_center().gap(px(8.)).child(div().flex().flex_none().gap(px(2.)).children(blocks)).child(with))
-            .children(shared.map(|shared| div().mt(px(4.)).child(shared)))
+            .child(div().flex().items_center().gap(theme.px(8.)).child(div().flex().flex_none().gap(theme.px(2.)).children(blocks)).child(with))
+            .children(shared.map(|shared| div().mt(theme.px(4.)).child(shared)))
     }
 
     /// What fills the window once the call is over: what happened, and what to do now.
-    fn ended(&self, reason: &call::Reason, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn ended(&self, reason: &call::Reason, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         use call::Reason;
         let theme = &self.theme;
         let (title, detail, again) = match reason {
@@ -2294,21 +2319,21 @@ impl Stage {
         let low = window.viewport_size().height < px(theme.text * 43.);
         let words = div()
             .id("what now")
-            .max_w(px(330.))
+            .max_w(theme.px(ended::WORDS))
             .max_h_full()
             .overflow_y_scroll()
-            .text_size(px(theme.text + 2.))
+            .text_size(px(theme.text + 2. * theme.size))
             .flex()
             .flex_col()
             .child(div().text_size(px(theme.title())).line_height(px(theme.title() * 1.2)).font_weight(FontWeight(theme.light)).child(title))
-            .child(div().mt(px(10.)).text_color(theme.quiet).child(detail))
+            .child(div().mt(theme.px(10.)).text_color(theme.quiet).child(detail))
             .children(self.lasted.filter(|_| !(boxed && low)).map(|_| self.after()))
             .children(kept)
             .child(
                 div()
-                    .mt(px(if boxed { 18. } else { 26. }))
+                    .mt(theme.px(if boxed { 18. } else { 26. }))
                     .flex()
-                    .gap(px(8.))
+                    .gap(theme.px(8.))
                     .children(again.map(|word| {
                         self.big_button("again", Some(icon::AGAIN), word, !boxed)
                             .on_click(cx.listener(|this, _, _, cx| this.rejoin(cx)))
@@ -2322,7 +2347,7 @@ impl Stage {
         let still_here = self.leaving.iter().filter_map(|tile| tile.motion).map(|motion| motion.opacity());
         let shown = (1. - still_here.fold(0., f32::max)).powi(2);
         let words = words.opacity(shown);
-        let picture = ended::picture(Some(reason), theme).opacity(shown);
+        let picture = ended::picture(Some(reason), theme, ended::fit(window.viewport_size(), 0).picture).opacity(shown);
         let roomy = window.viewport_size().width >= px(720.);
         let top = if theme.bar_at == Edge::Top { px(theme.bar) } else { px(0.) };
         div()
@@ -2334,7 +2359,7 @@ impl Stage {
             .child(div().absolute().top(top).left_0().children(self.leaving.iter().filter_map(|tile| self.moving(tile))))
             // Level with the middle of the window, not of what the header leaves.
             .pb(px(theme.header))
-            .gap(px(72.))
+            .gap(theme.px(72.))
             .child(words)
             .when(roomy, |over| over.child(picture))
     }

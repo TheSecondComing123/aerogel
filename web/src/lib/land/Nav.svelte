@@ -11,7 +11,7 @@
 	import { book } from './pages.svelte.ts';
 
 	const all = book();
-	const PARTS = ['guests', 'meetings', 'drawing', 'size', 'privacy', 'themes'];
+	const PARTS = ['guests', 'meetings', 'drawing', 'spaces', 'size', 'privacy', 'themes'];
 	let ours = $state<ReturnType<typeof mine>>();
 	/** Someone who has been here has calls to get back to. Only this browser knows. */
 	let back = $state(false);

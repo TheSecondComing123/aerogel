@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { COLORS, type Point, shape, width } from './draw.ts';
+	import { COLORS, type Point, shapeCache, width } from './draw.ts';
 	import type { Stroke } from './call.svelte.ts';
 
 	type Props = {
@@ -11,6 +11,7 @@
 		lift: () => void;
 	};
 	let { strokes, w, h, draw, lift }: Props = $props();
+	const shape = shapeCache();
 
 	let down = false;
 

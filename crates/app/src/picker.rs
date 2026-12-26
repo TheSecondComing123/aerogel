@@ -131,11 +131,11 @@ impl Stage {
                 })),
             )
             .children(open.map(|sections| {
-                let list = anchored().snap_to_window_with_margin(px(8.)).child(self.list(&sections[i..=i], cx));
+                let list = anchored().snap_to_window_with_margin(px(8.)).child(self.list(&sections[i..=i], window, cx));
                 div()
                     .absolute()
                     .top_full()
-                    .mt(px(4.))
+                    .mt(self.theme.px(4.))
                     .left_0()
                     .child(deferred(self.backdrop(window, cx)))
                     .child(deferred(list).priority(1))
@@ -148,13 +148,13 @@ impl Stage {
         div()
             .id(id)
             .debug_selector(|| id.into())
-            .px(px(10.))
-            .py(px(6.))
+            .px(theme.px(10.))
+            .py(theme.px(6.))
             .flex()
             .items_center()
             .justify_between()
-            .gap(px(8.))
-            .rounded(px(5.))
+            .gap(theme.px(8.))
+            .rounded(theme.px(5.))
             .border_1()
             .border_color(Rgba { a: 0.4, ..theme.ink })
             .cursor_pointer()
@@ -168,9 +168,9 @@ impl Stage {
         div()
             .id(id)
             .debug_selector(|| id.into())
-            .px(px(5.))
-            .py(px(8.))
-            .rounded(px(5.))
+            .px(theme.px(5.))
+            .py(theme.px(8.))
+            .rounded(theme.px(5.))
             .cursor_pointer()
             .hover(|arrow| arrow.bg(Rgba { a: 0.08, ..theme.ink })).active(|arrow| arrow.bg(Rgba { a: 0.16, ..theme.ink }))
             .child(icon(icon::CARET, theme.text - 1., theme.ink))
@@ -200,7 +200,7 @@ impl Stage {
             .relative()
             .flex()
             .items_center()
-            .child(button.pr(px(5.)))
+            .child(button.pr(theme.px(5.)))
             .child(arrow)
             .when(kind == Kind::Mic, |mic| mic.child(div().w(self.mic_slack(window))))
             .children(choices.map(|choices| {
@@ -212,7 +212,7 @@ impl Stage {
                 let list = anchored()
                     .anchor(corner)
                     .snap_to_window_with_margin(px(8.))
-                    .child(self.list(choices, cx));
+                    .child(self.list(choices, window, cx));
                 spot.absolute()
                     .left_0()
                     .child(deferred(backdrop))
@@ -310,13 +310,17 @@ impl Stage {
             .text_color(theme.ink)
     }
 
-    fn list(&self, sections: &[(Kind, Vec<Choice>)], cx: &mut Context<Self>) -> impl IntoElement {
+    fn list(&self, sections: &[(Kind, Vec<Choice>)], window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = &self.theme;
         let line = Rgba { a: 0.14, ..theme.ink };
         // Without a picture macOS has nothing to change.
         let effects = self.camera == Device::On
             && sections.iter().flat_map(|(_, choices)| choices).any(|choice| choice.used && choice.effects);
         self.panel()
+            .id("device list")
+            .max_w(px(420.).min(window.viewport_size().width - px(16.)))
+            .max_h(window.viewport_size().height - px(96.))
+            .overflow_y_scroll()
             .children(sections.iter().enumerate().map(|(i, (kind, choices))| {
                 div()
                     .when(i > 0, |section| section.mt(px(4.)).pt(px(4.)).border_t_1().border_color(line))
@@ -380,11 +384,11 @@ impl Stage {
             .id(id)
             .flex()
             .items_center()
-            .gap(px(8.))
-            .pl(px(8.))
-            .pr(px(14.))
-            .py(px(5.))
-            .rounded(px(4.))
+            .gap(theme.px(8.))
+            .pl(theme.px(8.))
+            .pr(theme.px(14.))
+            .py(theme.px(5.))
+            .rounded(theme.px(4.))
             .cursor_pointer()
             .hover(|row| row.bg(Rgba { a: 0.08, ..theme.ink })).active(|row| row.bg(Rgba { a: 0.16, ..theme.ink }))
     }
@@ -407,7 +411,7 @@ impl Stage {
                     .child(div().size(px(theme.text)).when(choice.used, |mark| {
                         mark.child(icon(icon::CHECK, theme.text, theme.ink))
                     }))
-                    .child(choice.name.clone())
+                    .child(div().min_w_0().truncate().child(choice.name.clone()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.pick(kind, id.clone(), keep.clone());
                         cx.notify();

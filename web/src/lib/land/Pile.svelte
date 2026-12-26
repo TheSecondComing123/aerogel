@@ -4,12 +4,12 @@
 
 	const all = book();
 	const COLORS = ['you', 'ben', 'ana', 'priya', 'coral'];
-	/** Fourteen in rows from the ground up, each a block further right and up than the last. */
+	/** Thirteen in rows from the ground up, each a block further right and up than the last. */
 	const pile = $derived(
-		(all.tall ? [3, 3, 3, 3, 2] : [5, 4, 3, 2]).flatMap((n, row) =>
+		(all.tall ? [3, 3, 3, 3, 1] : [5, 4, 3, 1]).flatMap((n, row) =>
 			Array.from({ length: n }, (_, k) => ({
 				color: COLORS[(k * 2 + row * 3) % 5],
-				x: (all.tall ? (n === 2 ? 0.5 : 0) + k : row * 0.5 + k) * 540,
+				x: (all.tall ? (n === 1 ? 1 : 0) + k : row * 0.5 + k) * 540,
 				y: row * 540
 			}))
 		)
@@ -18,24 +18,24 @@
 
 <div class="head">
 	<div>
-		<h2>it's tiny. fourteen fit in one zoom.</h2>
+		<h2>it's tiny. thirteen fit in one zoom.</h2>
 		<p class="big">zoom also does email, calendars and documents. aerogel only does calls, so it takes up very little of your mac and it's ready as soon as you open it.</p>
 	</div>
 	<div>
 		<div class="stats">
-			<p><b>35 mb</b><span>of space.<br />zoom takes 501.</span></p>
+			<p><b>37 mb</b><span>of space.<br />zoom takes 501.</span></p>
 			<p><b>0.20 s</b><span>to open.<br />zoom 2.12,<br />facetime 0.50.</span></p>
 			<p><b>0.35 s</b><span>to join<br />a call.</span></p>
 		</div>
 		<p class="note">measured on one m5 macbook, with zoom 7.2.5 and facetime 36. opening is the middle of ten tries, after a first one. joining was timed on that mac alone, without the internet in between.</p>
 	</div>
 </div>
-<!-- To scale by volume: one zoom is 2.44 times as wide. The numbers above say the same. -->
+<!-- To scale by volume: one zoom is 2.38 times as wide. The numbers above say the same. -->
 <div class="pile" aria-hidden="true">
 	{#each pile as { color, x, y }, i (i)}
 		<span class="drop" style:--color="var(--{color})" style:--px={x} style:--py={y} style:--i={i}><Block cube x={86 / 90} /></span>
 	{/each}
-	<p class="tag"><b>14 aerogels</b>35 mb each</p>
+	<p class="tag"><b>13 aerogels</b>37 mb each</p>
 </div>
 <div class="zoom" aria-hidden="true">
 	<span class="up">
@@ -122,7 +122,7 @@
 	}
 
 	.zoom {
-		--u: calc(var(--b) * 2.44 / 540);
+		--u: calc(var(--b) * 2.38 / 540);
 		--color: #6b7f8c;
 		--top: #b5bfc6;
 		--side: #3b4a54;

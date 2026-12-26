@@ -76,8 +76,12 @@ export class Desk {
 		let last: Point | undefined;
 		let at = Date.now();
 		let over = false;
+		let count = 0;
 		const draw = (point: Point) => {
+			if (over) return;
 			unsent.push((last = point));
+			// The same limit as the receiver: a long stroke cannot grow forever.
+			if (++count >= MOST) over = true;
 			at = Date.now();
 			// We see our own at once.
 			add([point]);
@@ -87,7 +91,7 @@ export class Desk {
 			while (!over || unsent.length) {
 				if (!over && last && Date.now() - at > STILL) draw(last);
 				if (isShape(mark.look.tool) && unsent.length > 2) unsent = [unsent[0], unsent.at(-1)!];
-				if (unsent.length) await writer.write(write(unsent.splice(0)));
+				while (unsent.length) await writer.write(write(unsent.splice(0, 500)));
 				await new Promise((done) => setTimeout(done, EVERY));
 			}
 			await writer.close();
@@ -212,6 +216,18 @@ export function shape(look: Look, line: Point[], w: number, h: number) {
 		path += `Q${x},${y} ${(x + nx) / 2},${(y + ny) / 2}`;
 	}
 	return `${path}L${to}`;
+}
+
+/** Points are replaced, not mutated, as a stroke grows. Forget paths when the stroke is gone. */
+export function shapeCache() {
+	const paths = new WeakMap<Point[], { tool: Tool; thick: boolean; w: number; h: number; path: string }>();
+	return (look: Look, points: Point[], w: number, h: number) => {
+		const old = paths.get(points);
+		if (old && old.tool === look.tool && old.thick === look.thick && old.w === w && old.h === h) return old.path;
+		const path = shape(look, points, w, h);
+		paths.set(points, { tool: look.tool, thick: look.thick, w, h, path });
+		return path;
+	};
 }
 
 /** The two strokes at an arrow's end. */

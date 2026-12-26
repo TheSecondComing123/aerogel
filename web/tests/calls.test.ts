@@ -905,19 +905,127 @@ test('the host stops a share and says who can', async () => {
 	if (process.env.SHOTS) await ana.screenshot({ path: `${process.env.SHOTS}/show.png` });
 	await panel.locator('button', { hasText: "stop Ben's sharing" }).click();
 	await ben.getByText('the host stopped your sharing.').waitFor();
-	await button.and(ben.getByText('share', { exact: true })).waitFor();
+	// The share label changes when the local publication disappears, before SDK cleanup settles.
+	await button.and(ben.getByRole('button', { name: 'share', exact: true })).and(ben.locator('.bar button:enabled')).waitFor();
 	assert.ok(await button.isEnabled(), 'he can start again');
 	await panel.locator('button', { hasText: "stop Ben's sharing" }).waitFor({ state: 'detached' });
 
 	await share(ben);
+	await panel.locator('button', { hasText: "stop Ben's sharing" }).waitFor();
+	const changes: { show: string; status?: number }[] = [];
+	const requested = new Map<import('playwright-core').Request, { show: string; status?: number }>();
+	ana.on('request', (request) => {
+		if (!request.url().endsWith('/api/host') || request.method() !== 'POST') return;
+		const { show } = request.postDataJSON();
+		if (typeof show !== 'string') return;
+		const change = { show };
+		requested.set(request, change);
+		changes.push(change);
+	});
+	ana.on('response', (response) => {
+		const change = requested.get(response.request());
+		if (change) change.status = response.status();
+	});
 	await panel.getByLabel('only you', { exact: true }).click();
 	await ben.locator('.bar button:disabled', { hasText: 'share' }).waitFor();
 	await panel.locator('button', { hasText: "stop Ben's sharing" }).waitFor({ state: 'detached' });
 	await panel.getByLabel('you and Ben').click();
-	await ben.locator('.bar button:enabled', { hasText: 'share' }).waitFor();
+	try {
+		await ben.locator('.bar button:enabled', { hasText: 'share' }).waitFor();
+	} catch (failure) {
+		// Keep the original assertion. Distinguish a request not sent, stale policy, a
+		// missing SFU grant, and an incorrectly disabled local control on the next failure.
+		const diagnostic = await Promise.allSettled([
+			rooms.listRooms([room]).then(([r]) => {
+				const metadata = JSON.parse(r?.metadata || '{}');
+				return { show: metadata.show };
+			}),
+			rooms.listParticipants(room).then((people) => people.map(({ name, identity, permission, tracks }) => ({
+				name, identity, sources: permission?.canPublishSources, tracks: tracks.map(({ source }) => source)
+			}))),
+			panel.locator('summary').allTextContents(),
+			ben.locator('.bar button').evaluateAll((buttons) => buttons.map((button) => ({
+				text: (button as HTMLButtonElement).innerText, disabled: (button as HTMLButtonElement).disabled, title: (button as HTMLButtonElement).title
+			}))),
+			ben.locator('.note').allTextContents()
+		]);
+		console.error('reshare diagnostic', JSON.stringify({ changes, diagnostic }));
+		throw failure;
+	}
 	await panel.locator('summary', { hasText: 'only you and Ben can share' }).waitFor();
 	await share(ben);
+	await ben.getByRole('button', { name: 'stop sharing', exact: true }).waitFor();
 	await Promise.all([ana, ben].map((page) => page.context().close()));
+});
+
+test('a restored grant cannot revive a revoked pending screen picker', async () => {
+	const secret = randomBytes(16).toString('hex');
+	const room = createHash('sha256').update(secret).digest('hex').slice(0, 20);
+	const ana = await open(link(room));
+	await ana.evaluate((kept) => localStorage.setItem('hosted', JSON.stringify([kept])), [room, secret]);
+	await ana.reload();
+	await ana.fill('#name', 'Ana');
+	await ana.keyboard.press('Enter');
+	await ana.locator('.bar').waitFor();
+	const ben = await join(link(room), 'Ben');
+	try {
+		await ben.evaluate(() => {
+			const gate = new Promise<void>((resolve) => Reflect.set(window, 'releasePicker', resolve));
+			const attempts: string[] = [];
+			Reflect.set(window, 'revokedSendAttempts', attempts);
+			const observe = (track: MediaStreamTrack | string | null) => {
+				if (typeof track !== 'string' && track && track === Reflect.get(window, 'revokedDisplay')) attempts.push(track.id);
+			};
+			const transceiver = RTCPeerConnection.prototype.addTransceiver;
+			RTCPeerConnection.prototype.addTransceiver = function (...args) {
+				observe(args[0]);
+				return transceiver.apply(this, args);
+			};
+			const addTrack = RTCPeerConnection.prototype.addTrack;
+			RTCPeerConnection.prototype.addTrack = function (...args) {
+				observe(args[0]);
+				return addTrack.apply(this, args);
+			};
+			const replaceTrack = RTCRtpSender.prototype.replaceTrack;
+			RTCRtpSender.prototype.replaceTrack = function (...args) {
+				observe(args[0]);
+				return replaceTrack.apply(this, args);
+			};
+			navigator.mediaDevices.getDisplayMedia = async () => {
+				document.body.dataset.picker = 'open';
+				await gate;
+				const canvas = Object.assign(document.createElement('canvas'), { width: 1600, height: 500 });
+				const stream = canvas.captureStream(5);
+				canvas.getContext('2d')!.fillRect(0, 0, 1600, 500);
+				Reflect.set(window, 'revokedDisplay', stream.getVideoTracks()[0]);
+				return stream;
+			};
+		});
+		await click(ben, 'share');
+		await click(ben, 'choose what to show');
+		await ben.locator('body[data-picker=open]').waitFor();
+
+		await click(ana, 'invite');
+		const panel = ana.locator('.menu:popover-open');
+		await panel.locator('summary').click();
+		await panel.getByLabel('only you', { exact: true }).click();
+		await ben.getByText('the host stopped your sharing.').waitFor();
+		const restored = ana.waitForResponse((response) => response.url().endsWith('/api/host') && response.request().postDataJSON()?.show && response.status() === 204);
+		await panel.getByLabel('you and Ben').click();
+		await restored;
+		await ben.evaluate(() => Reflect.get(window, 'releasePicker')());
+		await ben.waitForFunction(() => Reflect.get(window, 'revokedDisplay')?.readyState === 'ended');
+		assert.deepEqual(await ben.evaluate(() => Reflect.get(window, 'revokedSendAttempts')), [], 'revoked capture was never handed to WebRTC');
+		await ben.locator('.bar button:enabled').and(ben.getByRole('button', { name: 'share', exact: true })).waitFor();
+		const guest = async () => (await rooms.listParticipants(room)).find(({ name }) => name === 'Ben');
+		assert.ok((await guest())?.permission?.canPublishSources.includes(TrackSource.SCREEN_SHARE), 'permission really was restored');
+		for (let tries = 0; tries < 30 && (await guest())?.tracks.some(({ source }) => source === TrackSource.SCREEN_SHARE); tries++) await new Promise(done => setTimeout(done, 100));
+		assert.ok(!(await guest())?.tracks.some(({ source }) => source === TrackSource.SCREEN_SHARE), 'revoked screen is not published');
+		await share(ben);
+		await ben.getByRole('button', { name: 'stop sharing', exact: true }).waitFor();
+	} finally {
+		await Promise.all([ana, ben].map((page) => page.context().close()));
+	}
 });
 
 test('people wait at the door until the host lets them in', async () => {
@@ -964,6 +1072,28 @@ test('people wait at the door until the host lets them in', async () => {
 	await ana.getByLabel('people wait until you let them in').uncheck();
 	await dan.locator('.bar').waitFor();
 	await Promise.all([ana, ben, eve, dan].map((page) => page.context().close()));
+});
+
+test('changing the link abandons the previous waiting request', async () => {
+	const page = await open(link(`w${randomBytes(8).toString('hex')}`));
+	let requests = 0;
+	await page.route('**/api/token', async (route) => {
+		requests++;
+		await route.fulfill({ status: 202, json: { ticket: 'old-ticket' } });
+	});
+	try {
+		await page.fill('#name', 'Ben');
+		await page.locator('button', { hasText: 'ask to join' }).click();
+		await page.locator('h1', { hasText: 'waiting to be let in' }).waitFor();
+		// The fragment changes without reloading the document; the old Call is closed.
+		await page.evaluate(() => (location.hash = 'z'.repeat(22)));
+		await page.locator('h1', { hasText: 'join the call' }).waitFor();
+		const before = requests;
+		await page.waitForTimeout(2500);
+		assert.equal(requests, before, 'the retired Call must stop polling');
+	} finally {
+		await page.context().close();
+	}
 });
 
 test('a co-host lets people in until that is taken back', async () => {

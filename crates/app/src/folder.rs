@@ -322,17 +322,17 @@ impl Stage {
         Some(
             div()
                 .debug_selector(|| "cut short".into())
-                .mt(px(16.))
-                .p(px(14.))
-                .rounded(px(6.))
+                .mt(theme.px(16.))
+                .p(theme.px(14.))
+                .rounded(theme.px(6.))
                 .border_1()
                 .border_color(Rgba { a: 0.14, ..theme.ink })
                 .child(format!("a recording was cut short on {}. what was saved until then is in its folder.", calendar::date_words(day)))
                 .child(
                     div()
-                        .mt(px(10.))
+                        .mt(theme.px(10.))
                         .flex()
-                        .gap(px(8.))
+                        .gap(theme.px(8.))
                         .child(self.act("open cut", "open folder", true).on_click(cx.listener(move |this, _, _, cx| {
                             cx.open_with_system(&path);
                             done(this, cx);

@@ -11,9 +11,29 @@ const WHOLE: Size<Pixels> = size(px(296.), px(204.));
 const TILE: Size<Pixels> = size(px(237.), px(160.));
 
 /// Where that tile is on the first screen, which has `room` under its header.
-pub fn tile(room: Size<Pixels>, theme: &Theme) -> Bounds<Pixels> {
-    let left = (room.width + px(WORDS + GAP) - WHOLE.width) / 2.;
-    Bounds::new(point(left, (room.height - px(theme.header) - WHOLE.height) / 2.), TILE)
+pub fn tile(room: Size<Pixels>, spaces: usize, theme: &Theme) -> Bounds<Pixels> {
+    let fit = fit(size(room.width, room.height + px(theme.header)), spaces);
+    let whole = WHOLE.map(|side| side * fit.picture);
+    let left = (room.width + px((WORDS + GAP) * fit.words) - whole.width) / 2.;
+    Bounds::new(point(left, (room.height - px(theme.header) - whole.height) / 2.), TILE.map(|side| side * fit.picture))
+}
+
+/// How much larger than in a small window things are.
+#[derive(Clone, Copy, Debug)]
+pub struct Fit {
+    pub words: f32,
+    pub picture: f32,
+}
+
+/// The words grow a little with the `window`, less if many `spaces` are listed, and the
+/// picture takes what they leave.
+pub fn fit(window: Size<Pixels>, spaces: usize) -> Fit {
+    let (width, height) = (window.width.as_f32(), window.height.as_f32());
+    let tall = (510. + 52. * spaces as f32).max(715.);
+    let words = (width / 1144.).min(height / tall).clamp(1., 1.6);
+    let left = width * 0.8 - (WORDS + GAP) * words;
+    let picture = (left / WHOLE.width.as_f32()).min(height * 0.55 / WHOLE.height.as_f32()).max(1.);
+    Fit { words, picture }
 }
 
 /// How wide the words beside the picture are on the first screen, and how far apart the two are.
@@ -22,7 +42,7 @@ pub const GAP: f32 = 72.;
 
 /// A call between two blocks of aerogel, and what became of ours, if it's over: gone, unless we
 /// were cut off. The site draws the same, web/src/lib/Picture.svelte. Before a call it has no eyes: `eyes` go on top.
-pub fn picture(reason: Option<&Reason>, theme: &Theme) -> Div {
+pub fn picture(reason: Option<&Reason>, theme: &Theme, grown: f32) -> Div {
     let (big, small) = (hex(theme.accent), hex(theme.tints[0]));
     let still = if reason.is_some() { EYES } else { "" };
     let turn = match reason {
@@ -40,15 +60,18 @@ pub fn picture(reason: Option<&Reason>, theme: &Theme) -> Div {
         }
     };
     let theirs = block("#fff", "#eaf3fb", &hex(shade(theme.accent)), still);
-    let (width, height) = (WHOLE.width.as_f32(), WHOLE.height.as_f32());
+    // Few sizes, as each stays in memory.
+    let drawn = [1., 1.5, 2.25].into_iter().find(|&drawn| grown <= drawn).unwrap_or(3.4);
+    let (width, height) = (WHOLE.width.as_f32() * drawn, WHOLE.height.as_f32() * drawn);
     let svg = format!(
         r##"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 740 510"><clipPath id="big"><rect width="592" height="400" rx="10"/></clipPath><clipPath id="small"><rect x="378" y="220" width="316" height="246" rx="10"/></clipPath><mask id="gap" maskUnits="userSpaceOnUse" width="740" height="510"><rect width="740" height="510" fill="#fff"/>{gap}</mask><g mask="url(#gap)"><g clip-path="url(#big)"><rect width="592" height="400" fill="{big}"/><svg width="592" height="400" viewBox="70 190 1214 820">{theirs}{HAT}</svg></g></g>{ours}</svg>"##
     );
     div()
+        .debug_selector(|| "picture".into())
         .relative()
         .flex_none()
-        .w(px(width))
-        .h(px(height))
+        .w(WHOLE.width * grown)
+        .h(WHOLE.height * grown)
         .child(img(Arc::new(Image::from_bytes(ImageFormat::SVG, svg.into_bytes()))).size_full())
 }
 
@@ -124,8 +147,9 @@ fn pair(face: Point<Pixels>, unit: f32, toward: Point<f32>) -> [Bounds<Pixels>; 
 fn looking(picture: Bounds<Pixels>, gaze: Option<Point<Pixels>>) -> [Bounds<Pixels>; 4] {
     // The middle of each face, and the size of its block's units in the picture.
     let faces = [(point(px(74.1), px(106.3)), 0.195), (point(px(217.8), px(143.)), 0.136)];
+    let grown = picture.size.width / WHOLE.width;
     let pairs = faces.map(|(face, unit)| {
-        let face = picture.origin + face;
+        let (face, unit) = (picture.origin + face * grown, unit * grown);
         pair(face, unit, gaze.map_or(point(80. / 90., 0.), |gaze| toward(gaze - face)))
     });
     let [[a, b], [c, d]] = pairs;

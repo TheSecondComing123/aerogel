@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import type { LocalParticipant } from 'livekit-client';
 import { event } from './calendar.ts';
-import { describe, type Look, shape, write } from './draw.ts';
+import { Desk, describe, type Look, read, shape, shapeCache, write } from './draw.ts';
 import { scene } from './land/film.ts';
 import { beside, forward, people, withShare } from './layout.ts';
 import { address, keyIn } from './link.ts';
@@ -94,6 +95,40 @@ test('draws dots, curves, boxes and arrows', () => {
 	// The same as in crates/app/src/draw.rs.
 	assert.equal(arrow.replace(/[\d.-]+/g, (n) => String(Math.round(Number(n)))), 'M0,0L100,0M79,-11L100,0L79,11');
 	assert.equal(shape(look('arrow'), [[0, 0], [0, 0]], 100, 50), 'M0,0L0,0');
+});
+
+test('cached paths follow points, tool, width and picture size', () => {
+	const cached = shapeCache();
+	const pen: Look = { tool: 'pen', color: 0, thick: false, keep: true };
+	const points: [number, number][] = [[0, 0], [0.5, 0.2], [1, 1]];
+	const path = cached(pen, points, 100, 50);
+	assert.equal(path, shape(pen, points, 100, 50));
+	assert.equal(cached({ ...pen, color: 4, keep: false }, points, 100, 50), path);
+	const arrow: Look = { ...pen, tool: 'arrow' };
+	assert.notEqual(cached(arrow, points, 100, 50), path);
+	assert.equal(cached(arrow, points, 100, 50), shape(arrow, points, 100, 50));
+	assert.notEqual(cached({ ...arrow, thick: true }, points, 100, 50), cached(arrow, points, 100, 50));
+	assert.notEqual(cached(pen, points, 200, 50), path);
+	assert.notEqual(cached(pen, points, 100, 100), path);
+	const longer: [number, number][] = [...points, [0.8, 0.1]];
+	assert.equal(cached(pen, longer, 100, 50), shape(pen, longer, 100, 50));
+	assert.notEqual(cached(pen, longer, 100, 50), path);
+});
+
+test('a local stroke ends at the same point limit as the receiver', async () => {
+	const chunks: string[] = [];
+	let ended!: () => void;
+	const closed = new Promise<void>((resolve) => ended = resolve);
+	const us = { async streamText() { return { async write(value: string) { chunks.push(value); }, async close() { ended(); } }; } };
+	const desk = new Desk(us as unknown as LocalParticipant);
+	const look: Look = { tool: 'pen', thick: false, color: 0, keep: true };
+	let drawn = 0;
+	const pen = desk.start({ on: 'shared', line: 1, look }, (points) => drawn += points.length);
+	for (let i = 0; i < 5_020; i++) pen.add([0.2, 0.5]);
+	await closed;
+	assert.equal(drawn, 5_000);
+	assert.equal(chunks.flatMap(read).length, 5_000);
+	assert(chunks.every((chunk) => read(chunk).length <= 500));
 });
 
 // The same cases as in crates/app/src/recent.rs.

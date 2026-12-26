@@ -70,6 +70,7 @@ fn save(mut still: Still, lines: &[Line], renderer: &SvgRenderer, path: &Path) -
 impl Stage {
     /// Something that stays was drawn on `on`'s screen, or taken away.
     pub fn keep_page(&mut self, on: &Option<String>, cx: &mut Context<Self>) {
+        let Some(period) = self.drawing_period() else { return };
         if self.taping_into().is_none_or(|(folder, ..)| folder.page(on).is_none()) {
             return;
         }
@@ -77,13 +78,15 @@ impl Stage {
         let page = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(STILL).await;
             let ready = this.update(cx, |this, cx| {
-                let lines = this.drawing.taped(&screen);
+                if this.drawing_period() != Some(period) { return None; }
+                let lines = this.drawing.taped(&screen, period.0);
                 let (folder, ..) = this.taping_into()?;
                 let page = folder.page(&screen).filter(|_| !lines.is_empty())?;
                 Some((page, lines, this.call.still(screen.clone()), cx.svg_renderer()))
             });
             let Ok(Some((page, lines, still, renderer))) = ready else { return };
             let Some(still) = still.await else { return };
+            if !this.update(cx, |this, _| this.drawing_period() == Some(period)).unwrap_or(false) { return; }
             let saving = cx.background_executor().spawn(async move { save(still, &lines, &renderer, &page) });
             if let Err(e) = saving.await {
                 eprintln!("drawing: {e}");

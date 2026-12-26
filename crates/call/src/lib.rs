@@ -463,6 +463,18 @@ enum CameraOrder {
     Use(String),
 }
 
+/// False when the call which requested the camera no longer exists.
+fn drain_camera_orders(orders: &std::sync::mpsc::Receiver<CameraOrder>, on: &mut bool, chosen: &mut Option<String>) -> bool {
+    loop {
+        match orders.try_recv() {
+            Ok(CameraOrder::On(now)) => *on = now,
+            Ok(CameraOrder::Use(id)) => *chosen = Some(id),
+            Err(std::sync::mpsc::TryRecvError::Empty) => return true,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => return false,
+        }
+    }
+}
+
 /// What we listen to the microphone for ourselves.
 #[derive(Clone, Copy, PartialEq)]
 enum Ear {
@@ -688,6 +700,20 @@ pub fn join(join: Join) -> (Call, Events) {
                         camera = None;
                         sink.own.send_replace(None);
                     } else if camera.is_none() {
+                        let allowed = camera_allowed();
+                        // Permission may take minutes. Apply every order that arrived during
+                        // the prompt before starting a physical camera.
+                        if !drain_camera_orders(&orders, &mut on, &mut chosen) {
+                            return;
+                        }
+                        if !on {
+                            sink.own.send_replace(None);
+                            continue;
+                        }
+                        if !allowed {
+                            tx.send(Event::CameraUnavailable).ok();
+                            continue;
+                        }
                         match start_camera(sink.clone(), chosen.as_deref()) {
                             Ok(started) => camera = Some(started),
                             Err(e) => {
@@ -736,6 +762,14 @@ impl Capture {
             Self::Fake(camera) => camera.gone(),
         }
     }
+}
+
+fn camera_allowed() -> bool {
+    #[cfg(feature = "fake-camera")]
+    if std::env::var_os("AEROGEL_FAKE_CAMERA").is_some() {
+        return true;
+    }
+    camera::allowed()
 }
 
 /// AEROGEL_FAKE_CAMERA swaps in a test picture. Once "unplugged" there is no other.
@@ -981,7 +1015,7 @@ async fn run(
     if join.original {
         devices.hear(Ear::Send);
     }
-    let mut mic = source(join.original).map(|source| mics.publish(source, join.original, join.mic, None));
+    let mut mic = source(join.original).map(|source| mics.publish(source, join.original, join.mic));
 
     // The SDK keeps trying for about 60 s; a call stuck that long is worse than an end.
     const GIVE_UP_AFTER: Duration = Duration::from_secs(30);
@@ -1094,7 +1128,9 @@ async fn run(
                     devices.hear(if on { Ear::Send } else { Ear::Shut });
                     if let (Some(old), Some(source)) = (mic.take(), source(on)) {
                         let talking = !old.track.is_muted();
-                        mic = Some(mics.publish(source, on, talking, Some(old)));
+                        // Retire and mute the old sender before the new publication can wait.
+                        drop(old);
+                        mic = Some(mics.publish(source, on, talking));
                     }
                     continue;
                 }
@@ -1578,7 +1614,14 @@ fn publish_sound(
 /// Our microphone in the call.
 struct Mic {
     track: LocalAudioTrack,
-    task: AbortHandle,
+    _retire: tokio::sync::oneshot::Sender<()>,
+}
+
+impl Drop for Mic {
+    fn drop(&mut self) {
+        // Reconciliation in the SDK preserves this mute even during publication.
+        self.track.mute();
+    }
 }
 
 #[derive(Clone)]
@@ -1591,21 +1634,30 @@ struct Mics {
 }
 
 impl Mics {
-    /// Publishes a microphone once access is granted, and then takes the `old` one down. The track is
-    /// returned at once and can be muted before that.
-    fn publish(&self, source: RtcAudioSource, original: bool, on: bool, old: Option<Mic>) -> Mic {
+    /// Publishes only after the preceding microphone has been retired. The track is returned
+    /// at once so mute works even while access or publication is pending.
+    fn publish(&self, source: RtcAudioSource, original: bool, on: bool) -> Mic {
         let track = LocalAudioTrack::create_audio_track("microphone", source);
         if !on {
             track.mute();
         }
         let Self { room, mut access, turn, tx } = self.clone();
         let mic = track.clone();
-        let task = tokio::spawn(async move {
-            if !access.wait_for(Option::is_some).await.is_ok_and(|granted| *granted == Some(true)) {
+        let (retire, mut retired) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let granted = tokio::select! {
+                _ = &mut retired => return,
+                result = access.wait_for(Option::is_some) => result.is_ok_and(|granted| *granted == Some(true)),
+            };
+            if !granted {
                 eprintln!("microphone access denied, not publishing audio");
                 return;
             }
-            let turn = turn.lock().await;
+            // Keep this turn until cleanup finishes, including a publication that raced retirement.
+            let _turn = turn.lock().await;
+            if !matches!(retired.try_recv(), Err(tokio::sync::oneshot::error::TryRecvError::Empty)) {
+                return;
+            }
             let mut options = TrackPublishOptions { source: TrackSource::Microphone, ..Default::default() };
             if original {
                 // The pauses in music are part of it.
@@ -1615,22 +1667,27 @@ impl Mics {
             let us = room.local_participant();
             if let Err(e) = us.publish_track(LocalTrack::Audio(mic.clone()), options).await {
                 eprintln!("publish microphone: {e}");
-                tx.send(Event::MicUnavailable).ok();
+                mic.mute();
+                if matches!(retired.try_recv(), Err(tokio::sync::oneshot::error::TryRecvError::Empty)) {
+                    tx.send(Event::MicUnavailable).ok();
+                }
                 return;
             }
-            if let Some(old) = old {
-                old.task.abort();
-                if let Err(e) = us.unpublish_track(&old.track.sid()).await {
-                    eprintln!("unpublish microphone: {e}");
+            if matches!(retired.try_recv(), Err(tokio::sync::oneshot::error::TryRecvError::Empty)) {
+                // Numbers only a test reads.
+                #[cfg(feature = "fake-camera")]
+                tokio::spawn(log_audio(room.clone(), mic.clone()));
+                tokio::select! {
+                    _ = &mut retired => {},
+                    _ = hear_ourselves(mic.clone(), tx) => {},
                 }
             }
-            drop(turn);
-            // Numbers only a test reads.
-            #[cfg(feature = "fake-camera")]
-            tokio::spawn(log_audio(room, mic.clone()));
-            hear_ourselves(mic, tx).await;
+            mic.mute();
+            if let Err(e) = us.unpublish_track(&mic.sid()).await {
+                eprintln!("unpublish microphone: {e}");
+            }
         });
-        Mic { track, task: task.abort_handle() }
+        Mic { track, _retire: retire }
     }
 }
 
@@ -2109,6 +2166,32 @@ mod tests {
         assert!(mic.is_muted() && !mic.is_enabled());
         mic.unmute();
         assert!(!mic.is_muted() && mic.is_enabled());
+    }
+
+    #[test]
+    fn camera_obeys_orders_queued_during_permission_prompt() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (mut on, mut chosen) = (true, Some("old".into()));
+        tx.send(CameraOrder::Use("new".into())).unwrap();
+        tx.send(CameraOrder::On(false)).unwrap();
+        assert!(drain_camera_orders(&rx, &mut on, &mut chosen));
+        assert!(!on);
+        assert_eq!(chosen.as_deref(), Some("new"));
+        tx.send(CameraOrder::On(true)).unwrap();
+        drop(tx);
+        assert!(!drain_camera_orders(&rx, &mut on, &mut chosen));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn retiring_a_microphone_mutes_before_the_publication_worker_can_run() {
+        let source = NativeAudioSource::new(AudioSourceOptions::default(), 48_000, 1, 100);
+        let track = LocalAudioTrack::create_audio_track("microphone", RtcAudioSource::Native(source));
+        let (retire, mut retired) = tokio::sync::oneshot::channel();
+        let mic = Mic { track: track.clone(), _retire: retire };
+        assert!(!track.is_muted());
+        drop(mic);
+        assert!(track.is_muted() && !track.is_enabled());
+        assert!(matches!(retired.try_recv(), Err(tokio::sync::oneshot::error::TryRecvError::Closed)));
     }
 
     #[test]

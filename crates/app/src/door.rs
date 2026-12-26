@@ -30,7 +30,7 @@ impl Stage {
             if from_home && !cx.reduce_motion() {
                 // The picture there becomes ours.
                 let window = window.viewport_size();
-                self.me.motion = Some(Motion::at(ended::tile(size(window.width, window.height - px(self.theme.header)), &self.theme)));
+                self.me.motion = Some(Motion::at(ended::tile(size(window.width, window.height - px(self.theme.header)), self.spaces.len(), &self.theme)));
                 self.around = Fade::still(0.);
                 self.around.go(1., Duration::from_millis(240), Instant::now());
             }
@@ -64,7 +64,15 @@ impl Stage {
                 this.update_in(cx, |this, window, cx| {
                     if !this.in_call() {
                         let ours = this.at_ours();
-                        let link = Link::renew(&host());
+                        let link = match Link::renew(&host()) {
+                            Ok(link) => link,
+                            Err(e) => {
+                                eprintln!("personal link: {e}");
+                                this.trouble = Some("couldn't save a new link. your old link was not replaced.");
+                                cx.notify();
+                                return;
+                            }
+                        };
                         if this.home {
                             this.invite = Some(link);
                             cx.notify();
@@ -81,7 +89,7 @@ impl Stage {
 
     /// At the link that stays the same, and not a new call's.
     pub fn at_ours(&self) -> bool {
-        self.invite.as_ref().is_some_and(|link| link.same(&Link::mine(&host())))
+        self.invite.as_ref().is_some_and(|link| Link::current_mine(&host()).is_some_and(|mine| link.same(&mine)))
     }
 
     /// Sees who is in the call already. Ours too: anyone with the link can be there before us.
@@ -255,20 +263,20 @@ impl Stage {
         if self.mic == Device::Unavailable {
             return check.child(
                 div()
-                    .mt(px(7.))
-                    .pl(px(12.))
-                    .border_l(px(3.))
+                    .mt(theme.px(7.))
+                    .pl(theme.px(12.))
+                    .border_l(theme.px(3.))
                     .border_color(theme.leave)
                     .child(div().font_weight(FontWeight(650.)).child("your mac isn't letting aerogel hear you"))
                     .child(
                         div()
-                            .mt(px(3.))
+                            .mt(theme.px(3.))
                             .text_color(theme.quiet)
                             .child("turn aerogel on under microphone in system settings. this page notices by itself."),
                     )
                     .child(
                         div()
-                            .mt(px(10.))
+                            .mt(theme.px(10.))
                             .flex()
                             .child(self.big_button("allow mic", None, "open system settings", false).on_click(|_, _, cx| cx.open_url(&privacy("Microphone")))),
                     ),
@@ -276,7 +284,7 @@ impl Stage {
         }
         let bars = (0..call::VOICE_STEPS).map(|i| {
             let color = if i < self.me.voice { theme.accent } else { Rgba { a: 0.2, ..theme.ink } };
-            div().w(px(4.)).h(px(14.)).rounded(px(1.)).bg(color)
+            div().w(theme.px(4.)).h(theme.px(14.)).rounded(theme.px(1.)).bg(color)
         });
         let said = match (self.mic, self.audible) {
             (Device::On, true) => div().child("we can hear you"),
@@ -284,13 +292,13 @@ impl Stage {
             _ => div().text_color(theme.quiet).child("you're muted"),
         };
         let none = self.using.as_ref().is_some_and(|[mic, _]| mic.is_none());
-        check.child(self.device(Kind::Mic, window, cx).mt(px(5.))).children((!none).then(||
+        check.child(self.device(Kind::Mic, window, cx).mt(theme.px(5.))).children((!none).then(||
             div()
-                .mt(px(8.))
+                .mt(theme.px(8.))
                 .flex()
                 .items_center()
-                .gap(px(10.))
-                .when(self.mic == Device::On, |line| line.child(div().flex().gap(px(3.)).children(bars)))
+                .gap(theme.px(10.))
+                .when(self.mic == Device::On, |line| line.child(div().flex().gap(theme.px(3.)).children(bars)))
                 .child(said),
         ))
     }
@@ -315,12 +323,12 @@ impl Stage {
         let go = div()
             .id("enter")
             .debug_selector(|| "enter".into())
-            .mt(px(10.))
-            .py(px(7.))
-            .text_size(px(theme.text + 2.))
+            .mt(theme.px(10.))
+            .py(theme.px(7.))
+            .text_size(px(theme.text + 2. * theme.size))
             .flex()
             .justify_center()
-            .rounded(px(5.))
+            .rounded(theme.px(5.))
             .bg(theme.ink)
             .text_color(theme.dark)
             .font_weight(FontWeight(650.))
@@ -337,46 +345,46 @@ impl Stage {
         let below = div()
             .absolute()
             .left(mirror.left())
-            .top(mirror.bottom() + px(8.))
+            .top(mirror.bottom() + theme.px(8.))
             .w(mirror.size.width)
             .flex()
             .flex_col()
             .child(
                 div()
                     .flex()
-                    .gap(px(6.))
+                    .gap(theme.px(6.))
                     // Lines the first icon up with the picture.
-                    .ml(px(-10.))
+                    .ml(theme.px(-10.))
                     .child(self.mic_button(cx).child(div().w(self.mic_slack(window))))
                     .child(self.with_picker(Kind::Camera, self.camera_button(cx), window, cx))
                     .children(self.invite_button(window, cx).map(|invite| div().flex_1().flex().justify_end().child(invite))),
             )
             .when(self.camera == Device::Unavailable, |below| {
-                below.child(div().mt(px(4.)).flex().gap(px(5.)).text_color(theme.quiet).child("no camera?").child(
+                below.child(div().mt(theme.px(4.)).flex().gap(theme.px(5.)).text_color(theme.quiet).child("no camera?").child(
                     link("allow", "allow it in System Settings").on_click(|_, _, cx| cx.open_url(&privacy("Camera"))),
                 ))
             })
             .child(
                 div()
-                    .mt(px(4.))
-                    .ml(px(-10.))
+                    .mt(theme.px(4.))
+                    .ml(theme.px(-10.))
                     .flex()
                     .items_center()
-                    .gap(px(8.))
-                    .when(knocking, |line| line.pl(px(10.)))
+                    .gap(theme.px(8.))
+                    .when(knocking, |line| line.pl(theme.px(10.)))
                     .children((!knocking).then(|| self.paste_button(cx)))
                     // Whose server it is, since anyone can send a link.
                     .children(self.invite.as_ref().filter(|_| !self.fresh).map(|link| {
                         div().text_color(theme.quiet).child(format!("this one is on {}", link.host()))
                     })),
             )
-            .children(self.trouble.or(self.locked_out()).map(|trouble| div().mt(px(4.)).text_color(theme.leave).child(trouble)));
-        let label = |words: &'static str| div().mt(px(15.)).text_color(theme.quiet).child(words);
+            .children(self.trouble.or(self.locked_out()).map(|trouble| div().mt(theme.px(4.)).text_color(theme.leave).child(trouble)));
+        let label = |words: &'static str| div().mt(theme.px(15.)).text_color(theme.quiet).child(words);
         let beside = div()
             .absolute()
-            .left(mirror.right() + layout::CHECK_GAP)
+            .left(mirror.right() + layout::CHECK_GAP * theme.size)
             .top(mirror.top())
-            .w(layout::CHECK)
+            .w(layout::CHECK * theme.size)
             .flex()
             .flex_col()
             .child(self.mic_check(window, cx))
@@ -384,9 +392,9 @@ impl Stage {
             .when(self.mic != Device::Unavailable, |beside| {
                 beside
                     .child(label("your speakers"))
-                    .child(self.device(Kind::Speaker, window, cx).mt(px(5.)))
+                    .child(self.device(Kind::Speaker, window, cx).mt(theme.px(5.)))
                     .child(
-                        div().mt(px(4.)).ml(px(-10.)).flex().child(
+                        div().mt(theme.px(4.)).ml(theme.px(-10.)).flex().child(
                             self.button("ring", icon::PLAY, "play a short sound", Look::Plain).on_click(cx.listener(|this, _, _, _| this.ring())),
                         ),
                     )
@@ -395,12 +403,12 @@ impl Stage {
             .child(label("your name"))
             .child(
                 div()
-                    .mt(px(5.))
+                    .mt(theme.px(5.))
                     // The one thing to fill in here, so it is larger than the pickers.
-                    .text_size(px(theme.text + 2.))
-                    .px(px(9.))
-                    .py(px(5.))
-                    .rounded(px(5.))
+                    .text_size(px(theme.text + 2. * theme.size))
+                    .px(theme.px(9.))
+                    .py(theme.px(5.))
+                    .rounded(theme.px(5.))
                     .border_1()
                     .border_color(if nameless { theme.leave } else { Rgba { a: 0.4, ..theme.ink } })
                     .child(field(&self.name, theme.accent, window, cx)),
@@ -409,15 +417,16 @@ impl Stage {
         let beside = match knocking {
             false => beside.child(name),
             true => beside
-                .child(div().mt(px(18.)).child("the host can see your name. nobody can see or hear you yet."))
-                .child(div().mt(px(8.)).text_color(theme.quiet).child("it's fine to do something else. this window comes back when you're in."))
-                .child(div().mt(px(12.)).flex().child(
+                .child(div().mt(theme.px(18.)).child("the host can see your name. nobody can see or hear you yet."))
+                .child(div().mt(theme.px(8.)).text_color(theme.quiet).child("it's fine to do something else. this window comes back when you're in."))
+                .child(div().mt(theme.px(12.)).flex().child(
                     self.big_button("stop waiting", None, "stop waiting", false).on_click(cx.listener(|this, _, window, cx| this.stop_waiting(window, cx))),
                 )),
         };
         div()
             .flex_1()
             .relative()
+            .text_size(px(theme.text))
             .on_mouse_down(gpui::MouseButton::Left, crate::stay)
             .when(!knocking, |door| door.on_action(cx.listener(|this, _: &field::Submit, window, cx| this.enter(window, cx))))
             .child(
@@ -425,7 +434,7 @@ impl Stage {
                     .absolute()
                     .opacity(around)
                     .left(mirror.left())
-                    .top(mirror.top() - layout::TITLE)
+                    .top(mirror.top() - layout::TITLE * theme.size)
                     .w(mirror.size.width)
                     .flex()
                     .items_baseline()
@@ -433,7 +442,7 @@ impl Stage {
                     .child(
                         div()
                             .text_size(px(theme.title()))
-                            .line_height(px(40.))
+                            .line_height(theme.px(40.))
                             .font_weight(FontWeight(theme.light))
                             .truncate()
                             .child(match (self.at_space(), first) {

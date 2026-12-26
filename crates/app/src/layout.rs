@@ -53,13 +53,20 @@ pub const TITLE: Pixels = px(54.);
 /// The room the drawing tools have under a shared screen.
 pub const TOOLS: Pixels = px(52.);
 
+/// How much larger than in a small window the words before a call are, in `stage`.
+pub fn grown(stage: Size<Pixels>) -> f32 {
+    (stage.width / px(1144.)).min(stage.height / px(671.)).clamp(1., 1.6)
+}
+
 /// Our own picture before a call, so that it and what is around it are centered in `stage`.
 pub fn mirror(stage: Size<Pixels>) -> Bounds<Pixels> {
-    let tallest = (stage.height - TITLE - CONTROLS).max(px(90.));
-    let beside = CHECK_GAP + CHECK;
-    let width = MIRROR.min(stage.width - beside - px(48.)).min(tallest * ASPECT);
+    let by = grown(stage);
+    let (title, controls, beside) = (TITLE * by, CONTROLS * by, (CHECK_GAP + CHECK) * by);
+    let tallest = (stage.height - title - controls).max(px(90.));
+    let most = MIRROR.max((stage.width * 0.8 - beside).min(stage.height * 0.5 * ASPECT));
+    let width = most.min(stage.width - beside - px(48.)).min(tallest * ASPECT);
     let height = width / ASPECT;
-    let top = TITLE + ((stage.height - TITLE - (height + CONTROLS).max(CHECK_TALL)) / 2.).max(px(0.));
+    let top = title + ((stage.height - title - (height + controls).max(CHECK_TALL * by)) / 2.).max(px(0.));
     Bounds::new(point((stage.width - width - beside) / 2., top), size(width, height))
 }
 
@@ -124,7 +131,8 @@ pub fn small(i: Option<usize>, up: bool, stage: Size<Pixels>) -> Bounds<Pixels> 
 /// How many of the others there is room for in all, if one of them is in the large picture.
 pub fn standing(stage: Size<Pixels>) -> usize {
     let room = stage.width - SMALL.width - AROUND * 2.;
-    ((room / (SMALL.width + AROUND)) as usize + 1).clamp(4, SHOWN)
+    // One of the remote tiles is large; the rest must leave space for our own tile.
+    ((room / (SMALL.width + AROUND)) as usize + 1).min(SHOWN)
 }
 
 /// How many people, with us, there is room for beside a shared screen.
@@ -276,9 +284,23 @@ mod tests {
                 }
             }
             // Those in front of it leave our place free.
-            let last = small(Some(standing(stage) - 2), false, stage);
-            assert!(last.right() <= small(None, false, stage).left(), "{stage:?}");
+            if standing(stage) > 1 {
+                let last = small(Some(standing(stage) - 2), false, stage);
+                assert!(last.right() <= small(None, false, stage).left(), "{stage:?}");
+            }
         }
+    }
+
+    #[test]
+    fn standing_tiles_never_overlap_self_with_chat_open() {
+        for wide in 360..=720 {
+            let stage = size(px(wide as f32), px(400.));
+            let own = small(None, false, stage);
+            for i in 0..standing(stage) - 1 {
+                assert!(small(Some(i), false, stage).right() <= own.left(), "{wide}px, tile {i}");
+            }
+        }
+        assert_eq!(standing(size(px(360.), px(400.))), 3);
     }
 
     #[test]

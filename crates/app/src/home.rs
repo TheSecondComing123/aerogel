@@ -15,14 +15,19 @@ impl Stage {
             self.clear(cx);
             self.start(None, cx);
         }
-        self.invite = Some(Link::mine(&host()));
+        self.use_personal_link(Link::mine(&host()));
         self.fresh = true;
         (self.space, self.naming, self.form) = (None, None, None);
-        self.trouble = None;
         self.crowd = None;
         self.look();
         window.focus(&self.focus.clone(), cx);
         self.stir(cx);
+    }
+
+    pub(super) fn use_personal_link(&mut self, mine: std::io::Result<Link>) {
+        if let Err(e) = &mine { eprintln!("personal link: {e}"); }
+        self.trouble = mine.is_err().then_some("couldn't read or save your link; your saved link was not replaced.");
+        self.invite = mine.ok();
     }
 
     /// In the header: the settings, and the way home whenever there is no call.
@@ -63,7 +68,9 @@ impl Stage {
         }));
         let paste = self.big_button("paste", Some(icon::LINK), "paste a link", false).on_click(cx.listener(|this, _, window, cx| this.paste(window, cx)));
         let open = self.big_button("yours", None, if there > 0 { "join" } else { "start" }, false).on_click(cx.listener(|this, _, window, cx| {
-            this.wait_at(Link::mine(&host()), true, window, cx)
+            if let Some(link) = this.invite.clone() {
+                this.wait_at(link, true, window, cx);
+            }
         }));
         let ours = div()
             .child(
@@ -74,9 +81,10 @@ impl Stage {
                     .child(if there > 0 { "your link" } else { "your link, the same every time" })
                     .when(there > 0, |row| row.child(div().text_color(theme.accent).child(recent::there_now(there)))),
             )
-            .child(div().mt(px(6.)).flex().gap(px(8.)).child(self.link_box(cx).flex_1().min_w_0()).child(open));
+            .child(div().mt(theme.px(6.)).flex().gap(theme.px(8.)).child(self.link_box(cx).flex_1().min_w_0()).child(open));
         let words = div()
-            .w(px(ended::WORDS))
+            .w(theme.px(ended::WORDS))
+            .text_size(px(theme.text))
             .flex_none()
             .max_h_full()
             .flex()
@@ -88,21 +96,21 @@ impl Stage {
                     .font_weight(FontWeight(theme.light))
                     .child("call someone"),
             )
-            .child(div().mt(px(20.)).flex().gap(px(8.)).text_size(px(theme.text + 2.)).child(start).child(paste))
-            .children(self.trouble.map(|trouble| div().mt(px(8.)).text_color(theme.leave).child(trouble)))
+            .child(div().mt(theme.px(20.)).flex().gap(theme.px(8.)).text_size(px(theme.text + 2. * theme.size)).child(start).child(paste))
+            .children(self.trouble.map(|trouble| div().mt(theme.px(8.)).text_color(theme.leave).child(trouble)))
             .children(self.cut_note(cx))
-            .child(ours.mt(px(28.)))
+            .children(self.invite.is_some().then(|| ours.mt(theme.px(28.))))
             .child(
                 div()
                     .id("lists")
-                    .mt(px(20.))
+                    .mt(theme.px(20.))
                     // Room for the rows, which reach out to the left.
-                    .ml(px(-8.))
-                    .pl(px(8.))
+                    .ml(theme.px(-8.))
+                    .pl(theme.px(8.))
                     .min_h_0()
                     .overflow_y_scroll()
                     .child(self.space_list(window, cx))
-                    .child(div().mt(px(16.)).child(self.recents(cx))),
+                    .child(div().mt(theme.px(16.)).child(self.recents(cx))),
             );
         div()
             .flex_1()
@@ -110,10 +118,10 @@ impl Stage {
             .flex()
             .items_center()
             .justify_center()
-            .gap(px(ended::GAP))
+            .gap(theme.px(ended::GAP))
             .pb(px(theme.header))
             .on_mouse_down(gpui::MouseButton::Left, crate::stay)
             .child(words)
-            .child(ended::picture(None, theme).child(ended::eyes(self.gaze.map(|gaze| gaze.bounds().origin))))
+            .child(ended::picture(None, theme, ended::fit(window.viewport_size(), self.spaces.len()).picture).child(ended::eyes(self.gaze.map(|gaze| gaze.bounds().origin))))
     }
 }
