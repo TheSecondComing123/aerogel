@@ -208,6 +208,8 @@ struct Stage {
     failed: Option<&'static str>,
     /// Our own connection is what makes it bad.
     weak: bool,
+    /// We talked while muted.
+    unheard: Option<note::Note>,
     /// The last way in we had to each call, by room: a locked one knows us by it.
     seats: std::collections::HashMap<String, Arc<std::sync::Mutex<Option<String>>>>,
     /// We were told who was here before us.
@@ -517,6 +519,7 @@ impl Stage {
             promoted: None,
             failed: None,
             weak: false,
+            unheard: None,
             seats: Default::default(),
             shut: false,
             holds: false,
@@ -1005,6 +1008,14 @@ impl Stage {
                     self.me.spoke = Some(Instant::now());
                 }
             }
+            call::Event::Unheard => {
+                // It may be them, out of our own speaker.
+                let theirs = |tile: &Tile| tile.voice >= TALKING || tile.spoke.is_some_and(|at| at.elapsed() < Duration::from_secs(1));
+                if self.mic == Device::Off && !self.tiles.iter().any(theirs) {
+                    note::Note::say(&mut self.unheard, cx);
+                    self.stir(cx);
+                }
+            }
             call::Event::Weak { id: None, weak } => self.weak = weak,
             call::Event::Weak { id: Some(id), weak } => {
                 if let Some(tile) = self.tiles.iter_mut().find(|t| t.id == id) {
@@ -1127,6 +1138,7 @@ impl Stage {
         self.promoted = None;
         self.failed = None;
         self.weak = false;
+        self.unheard = None;
         self.shut = false;
         self.holds = false;
         self.show = "anyone".into();
@@ -1506,6 +1518,7 @@ impl Stage {
             Device::Off => Device::On,
             Device::Unavailable => return,
         };
+        self.unheard = None;
         self.call.set_mic(self.mic == Device::On);
         self.scribe();
     }
@@ -1757,7 +1770,7 @@ impl Render for Stage {
             .relative()
             .child(div().absolute().left(px(6.)).children(self.wiper(cx)))
             .children(self.hint(window))
-            .children(self.switches(window, cx))
+            .children(self.switches(now, window, cx))
             .child(self.share_button(Some(window), cx))
             .children(self.record_button(window, cx))
             .child(self.hand_button(window, cx))
@@ -2017,7 +2030,8 @@ impl Stage {
     fn hint(&self, window: &Window) -> Option<Div> {
         let wide = window.viewport_size().width >= px(900.);
         // The one who shares may have a button there.
-        (wide && !self.sharing && self.mic == Device::Off && self.state == call::State::Connected).then(|| {
+        let said = self.unheard.is_some_and(|note| note.shows(Instant::now()));
+        (wide && !said && !self.sharing && self.mic == Device::Off && self.state == call::State::Connected).then(|| {
             div().absolute().left(px(16.)).text_color(self.theme.quiet).child("hold space to talk")
         })
     }
@@ -2087,10 +2101,12 @@ impl Stage {
     }
 
     /// The microphone and camera buttons, each with its list.
-    fn switches(&self, window: &Window, cx: &mut Context<Self>) -> [AnyElement; 2] {
+    fn switches(&self, now: Instant, window: &Window, cx: &mut Context<Self>) -> [AnyElement; 2] {
         let (mic, camera) = (self.mic_button(cx), self.camera_button(cx));
+        let words = div().debug_selector(|| "unheard".into()).child("you're muted. hold space to talk");
+        let unheard = self.above(&self.unheard, words, now, window);
         [
-            self.with_picker(picker::Kind::Mic, mic, window, cx).into_any_element(),
+            div().relative().child(self.with_picker(picker::Kind::Mic, mic, window, cx)).children(unheard).into_any_element(),
             self.with_picker(picker::Kind::Camera, camera, window, cx).into_any_element(),
         ]
     }

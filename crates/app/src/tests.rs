@@ -878,6 +878,26 @@ fn a_message_shows_above_the_closed_chat(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn talking_while_muted_is_said(cx: &mut TestAppContext) {
+    let (stage, cx) = call(false, cx);
+    let said = |cx: &mut VisualTestContext| {
+        std::thread::sleep(Duration::from_millis(20));
+        place_of("unheard", cx).is_some()
+    };
+    happens(call::Event::Unheard, &stage, cx);
+    assert!(!said(cx), "they hear us");
+    click("mic", cx);
+    happens(call::Event::Voice { id: "ana".into(), step: 5 }, &stage, cx);
+    happens(call::Event::Unheard, &stage, cx);
+    assert!(!said(cx), "it may be her, out of our speaker");
+    stage.update(cx, |stage, _| stage.tiles.iter_mut().for_each(|tile| (tile.voice, tile.spoke) = (0, None)));
+    happens(call::Event::Unheard, &stage, cx);
+    assert!(said(cx));
+    click("mic", cx);
+    assert!(!said(cx));
+}
+
+#[gpui::test]
 fn nobody_looks_muted_while_we_are_cut_off(cx: &mut TestAppContext) {
     let (stage, cx) = call(false, cx);
     let muted = |off| call::Event::Muted { id: "ana".into(), mic: off, camera: off };

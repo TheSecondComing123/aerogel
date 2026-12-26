@@ -111,6 +111,8 @@ pub enum Event {
     /// Our own microphone or camera can't be used: access denied, or none there.
     MicUnavailable,
     CameraUnavailable,
+    /// We talk while muted. Sent once a second as long as we do.
+    Unheard,
     /// Too much of what someone sends or gets is lost on the way, or no longer. No `id` is us.
     Weak { id: Option<String>, weak: bool },
     /// Sent on join and whenever either changes. A track not published counts as muted.
@@ -481,6 +483,8 @@ enum Ear {
     Shut,
     /// How loud it is.
     Check,
+    /// Whether we talk while muted.
+    Muted,
     /// To send it as it is.
     Send,
 }
@@ -507,6 +511,13 @@ impl Devices {
         if heard != self.heard {
             self.heard = heard.clone();
             self.ear.send(heard).ok();
+        }
+    }
+
+    /// Whether anyone would hear us. What we send as it is, we keep listening to.
+    fn mute(&mut self, muted: bool) {
+        if self.heard.0 != Ear::Send {
+            self.hear(if muted { Ear::Muted } else { Ear::Shut });
         }
     }
 
@@ -1016,6 +1027,9 @@ async fn run(
         devices.hear(Ear::Send);
     }
     let mut mic = source(join.original).map(|source| mics.publish(source, join.original, join.mic));
+    if !join.mic && *mics.access.borrow() == Some(true) {
+        devices.mute(true);
+    }
 
     // The SDK keeps trying for about 60 s; a call stuck that long is worse than an end.
     const GIVE_UP_AFTER: Duration = Duration::from_secs(30);
@@ -1122,10 +1136,18 @@ async fn run(
                     if let Some(Mic { track, .. }) = &mic {
                         if on { track.unmute() } else { track.mute() }
                     }
+                    if *mics.access.borrow() == Some(true) {
+                        devices.mute(!on);
+                    }
                     continue;
                 }
                 Some(Command::Original(on)) => {
-                    devices.hear(if on { Ear::Send } else { Ear::Shut });
+                    let muted = mic.as_ref().is_some_and(|mic| mic.track.is_muted());
+                    devices.hear(match on {
+                        true => Ear::Send,
+                        false if muted => Ear::Muted,
+                        false => Ear::Shut,
+                    });
                     if let (Some(old), Some(source)) = (mic.take(), source(on)) {
                         let talking = !old.track.is_muted();
                         // Retire and mute the old sender before the new publication can wait.
@@ -1966,6 +1988,15 @@ fn ears(source: NativeAudioSource, tx: mpsc::UnboundedSender<Event>) -> std::syn
                         }
                     })
                 }
+                Ear::Muted => {
+                    let (tx, mut unheard) = (tx.clone(), voice::Unheard::default());
+                    Box::new(move |samples| {
+                        let length = Duration::from_secs_f32(samples.len() as f32 / ear::RATE as f32);
+                        if unheard.hear(rms(samples), length) {
+                            tx.send(Event::Unheard).ok();
+                        }
+                    })
+                }
                 Ear::Send => {
                     let (source, mut left) = (source.clone(), Vec::new());
                     Box::new(move |samples| {
@@ -1977,7 +2008,7 @@ fn ears(source: NativeAudioSource, tx: mpsc::UnboundedSender<Event>) -> std::syn
             #[cfg(feature = "fake-camera")]
             if std::env::var_os("AEROGEL_FAKE_MIC").is_some() {
                 // As loud as it gets, and it stays there.
-                vowel::vowel(ear::RATE).chunks(480).for_each(|x| hear(&x.iter().map(|x| (x * 0.6 * 32767.) as i16).collect::<Vec<_>>()));
+                vowel::vowel(ear::RATE).repeat(2).chunks(480).for_each(|x| hear(&x.iter().map(|x| (x * 0.6 * 32767.) as i16).collect::<Vec<_>>()));
                 continue;
             }
             match ear::start(ear::uid(&id).as_deref(), hear) {

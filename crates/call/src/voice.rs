@@ -37,6 +37,41 @@ impl Voice {
     }
 }
 
+/// Notices someone talking into a microphone that is off.
+#[derive(Default)]
+pub struct Unheard {
+    voice: Voice,
+    talked: Duration,
+    quiet: Duration,
+}
+
+impl Unheard {
+    /// From here on it is someone talking, and not the room.
+    const TALKING: u8 = 2;
+    const LONG: Duration = Duration::from_secs(1);
+    /// A pause this short is within a sentence.
+    const PAUSE: Duration = Duration::from_millis(600);
+
+    /// Takes the same as `Voice`. True once a second while they talk, but not for a cough.
+    pub fn hear(&mut self, loudness: f32, dt: Duration) -> bool {
+        self.voice.hear(loudness, dt);
+        if self.voice.step >= Self::TALKING {
+            self.talked += dt;
+            self.quiet = Duration::ZERO;
+        } else {
+            self.quiet += dt;
+        }
+        if self.quiet >= Self::PAUSE {
+            self.talked = Duration::ZERO;
+        }
+        let told = self.talked >= Self::LONG;
+        if told {
+            self.talked = Duration::ZERO;
+        }
+        told
+    }
+}
+
 pub fn rms(samples: &[i16]) -> f32 {
     let sum: f32 = samples.iter().map(|&s| (s as f32 / 32768.).powi(2)).sum();
     (sum / samples.len().max(1) as f32).sqrt()
@@ -45,6 +80,20 @@ pub fn rms(samples: &[i16]) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn talking_is_noticed_but_not_a_cough() {
+        // Loudness and for how long, and how often we'd say so.
+        let told = |heard: &[(f32, u64)]| {
+            let mut unheard = Unheard::default();
+            let frames = heard.iter().flat_map(|&(loudness, ms)| (0..ms / 10).map(move |_| loudness));
+            frames.filter(|&loudness| unheard.hear(loudness, Duration::from_millis(10))).count()
+        };
+        assert_eq!(told(&[(0.001, 10_000)]), 0, "an empty room");
+        assert_eq!(told(&[(0.3, 200), (0.001, 2000), (0.3, 200), (0.001, 2000)]), 0, "coughs");
+        assert_eq!(told(&[(0.1, 700), (0.001, 200), (0.1, 700)]), 1, "a sentence");
+        assert_eq!(told(&[(0.1, 5100)]), 4 + 1, "someone who goes on");
+    }
 
     /// Hears `ms` of one loudness in 10 ms frames, returning each step change and when it came.
     fn hear(voice: &mut Voice, loudness: f32, ms: u64) -> Vec<(u64, u8)> {
