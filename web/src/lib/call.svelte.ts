@@ -114,6 +114,9 @@ const AGAIN = 5000;
 /** More than anyone scrolls back, and a limit on what someone can fill our memory with. */
 const KEPT = 500;
 
+/** How long nothing of a camera comes before it has stopped, in ms. It may be held back over there. As in the app. */
+const STOPPED = 2000;
+
 /** How long a reaction shows, and how soon after it the same person can show the next. */
 const REACTS_FOR = 4000;
 const REACTS_EVERY = 1000;
@@ -314,6 +317,9 @@ export class Call {
 	/** The pictures we do without for now, how high we have those that aren't whole, and whose we would miss the most. */
 	#away = new Set<string>();
 	#sizes = new Map<string, number>();
+	/** How much of each camera has come, and when that last grew. Those that stopped, maybe as it is held back over there. */
+	#came = new Map<string, { frames: number; at: number }>();
+	#stopped = new Set<string>();
 	#lately = '';
 	/** Those of our own that we hold back, when we last heard how they arrive, and how much was lost of a thousand each time. */
 	#held = new Set<string>();
@@ -1295,6 +1301,8 @@ export class Call {
 		this.#listening = setInterval(() => this.#wait(room).catch(console.error), EVERY);
 		this.#away.clear();
 		this.#sizes.clear();
+		this.#came.clear();
+		this.#stopped.clear();
 		this.#held.clear();
 		this.heldBack = false;
 		clearInterval(this.#sparing);
@@ -1347,6 +1355,7 @@ export class Call {
 					return stat ? [['sound', person.identity, Math.max(0, stat.concealedSamples - stat.silentConcealedSamples) || 0, stat.totalSamplesReceived ?? 0]] : [];
 				if (track.kind !== kit.Track.Kind.Video || !track.track) return [];
 				pictures.set(track.trackSid, track);
+				if (track.source === kit.Track.Source.Camera) this.#follow(track, stat?.framesReceived ?? 0);
 				const rank = track.source === kit.Track.Source.ScreenShare ? 2 : person.identity === this.#lately ? 1 : 0;
 				return [['picture', track.trackSid, person.identity, rank, stat?.nackCount ?? 0, stat?.packetsReceived ?? 0]];
 			}));
@@ -1360,13 +1369,21 @@ export class Call {
 				}
 				if (away.has(id) !== this.#away.has(id)) track.setEnabled(!away.has(id));
 			}
-			const changed = [...pictures.keys()].some((id) => away.has(id) !== this.#away.has(id));
+			const stopped = new Set([...pictures.keys()].filter((id) => performance.now() - (this.#came.get(id)?.at ?? Infinity) >= STOPPED));
+			const changed = [...pictures.keys()].some((id) => away.has(id) !== this.#away.has(id) || stopped.has(id) !== this.#stopped.has(id));
 			this.#away = away;
+			this.#stopped = stopped;
 			if (changed) this.#look(room);
 			await this.#hold(room);
 		} finally {
 			this.#sparingNow = false;
 		}
+	}
+
+	/** A picture we don't ask for as it isn't on show hasn't stopped. */
+	#follow(track: RemoteTrackPublication, frames: number) {
+		const hidden = track.isMuted || (!track.isEnabled && !this.#away.has(track.trackSid));
+		if (hidden || !frames || frames !== this.#came.get(track.trackSid)?.frames) this.#came.set(track.trackSid, { frames, at: performance.now() });
 	}
 
 	/** Holds our own pictures back while our voice breaks up on its way out. */
@@ -1510,7 +1527,7 @@ export class Call {
 				id: p.identity,
 				name: p.name || 'someone',
 				video: visiblePicture(camera),
-				away: !!camera && this.#away.has(camera.trackSid),
+				away: !!camera && (this.#away.has(camera.trackSid) || this.#stopped.has(camera.trackSid)),
 				off: !camera || camera.isMuted,
 				screen: visiblePicture(screen),
 				muted: !p.isMicrophoneEnabled,

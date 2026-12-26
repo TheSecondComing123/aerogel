@@ -180,6 +180,35 @@ test('a picture stays up while others mute', async () => {
 	await Promise.all([ana, ben].map((page) => page.context().close()));
 });
 
+test('a picture that stops says so, and makes way once that takes long', async () => {
+	const url = link();
+	const [ana, ben] = await Promise.all([join(url, 'Ana'), join(url, 'Ben')]);
+	const his = ana.locator('.tile', { hasText: 'Ben' });
+	await ana.waitForFunction(() => [...document.querySelectorAll('video')].filter((video) => video.videoWidth).length === 2);
+	const send = (active: boolean) => ben.evaluate(async (active) => {
+		const senders = (Reflect.get(window, 'testPeers') as RTCPeerConnection[]).flatMap((peer) => peer.getSenders());
+		for (const sender of senders.filter(({ track }) => track?.kind === 'video')) {
+			const how = sender.getParameters();
+			for (const size of how.encodings) size.active = active;
+			await sender.setParameters(how);
+		}
+	}, active);
+	await send(false);
+	await his.getByText('picture paused').waitFor();
+	const from = Date.now();
+	assert.equal(await his.locator('video').evaluate((video) => getComputedStyle(video).opacity), '1');
+	await ana.screenshot({ path: process.env.LOOK && `${process.env.LOOK}/short.png` });
+	await ana.locator('.gone').waitFor({ timeout: 15000 });
+	assert.ok(Date.now() - from > 8000);
+	assert.ok(await his.getByText('picture paused').isVisible());
+	await ana.waitForFunction(() => getComputedStyle(document.querySelector('.gone video')!).opacity === '0');
+	await ana.screenshot({ path: process.env.LOOK && `${process.env.LOOK}/long.png` });
+	await send(true);
+	await his.getByText('picture paused').waitFor({ state: 'detached' });
+	await ana.waitForFunction(() => [...document.querySelectorAll('video')].every((video) => getComputedStyle(video).opacity === '1'));
+	await Promise.all([ana, ben].map((page) => page.context().close()));
+});
+
 test('space talks after clicking mute or a link', async () => {
 	const page = await join(link(), 'Ana');
 	await says(page, 'mute');

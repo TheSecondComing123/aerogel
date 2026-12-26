@@ -15,6 +15,8 @@
 	import { NARROWEST } from './layout.ts';
 	import type { React } from './sign.ts';
 
+	/** How long a picture may stand still before it looks like a camera that is off, in ms. As in the app. */
+	const STANDS = 10_000;
 	const SIGNS = { hand: [hand, 'hand up'], yes: [yes, 'says yes'], heart: [heart, 'loves it'], laugh: [laugh, 'laughs'] } as const;
 
 	type Props = {
@@ -99,6 +101,18 @@
 		offer(event.clientX, event.clientY);
 	}
 
+	let gone = $state(false);
+	// Our own goes on moving.
+	const stands = $derived(away && !mirrored);
+	$effect(() => {
+		if (!stands) return;
+		const later = setTimeout(() => (gone = true), STANDS);
+		return () => {
+			clearTimeout(later);
+			gone = false;
+		};
+	});
+
 	// People are made anew whenever one of them talks. The same track mustn't be attached again: it blinks.
 	const track = $derived(video);
 	function show(track: Track) {
@@ -124,7 +138,7 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions (the name does the same) -->
 <div
-	class={['tile', { off: off && !track, screen: !name }]}
+	class={['tile', { off: off && !track || gone, gone, screen: !name }]}
 	style:--x="{bars.x}px"
 	style:--y="{bars.y}px"
 	style:--color="{color(tint)}"
@@ -155,7 +169,7 @@
 			{/if}
 		{/if}
 	{/if}
-	{#if name && off && !track}<Block hat={host} {...eyes} />{/if}
+	{#if name && (off && !track || gone)}<Block hat={host} {...eyes} />{/if}
 	{#if name && remove}
 		<button class={['name', { talking: talking || sign }]} aria-haspopup="true" onclick={byName}>{@render label()}<Icon svg={more} /></button>
 		<div class="menu" popover bind:this={menu}>
@@ -200,6 +214,28 @@
 
 	video.whole {
 		object-fit: contain;
+	}
+
+	.gone video {
+		position: absolute;
+		inset: 0;
+		opacity: 0;
+	}
+
+	@media (prefers-reduced-motion: no-preference) {
+		video {
+			transition: opacity 400ms cubic-bezier(0.23, 1, 0.32, 1);
+		}
+
+		.gone .name {
+			animation: come 400ms cubic-bezier(0.23, 1, 0.32, 1);
+		}
+
+		@keyframes come {
+			from {
+				opacity: 0;
+			}
+		}
 	}
 
 	video.mirrored {
@@ -322,6 +358,18 @@
 		background: none;
 		font-size: clamp(15px, 11.1cqh, 48px);
 		line-height: 1.25;
+	}
+
+	.off .name:has(.away) {
+		flex-wrap: wrap;
+		justify-content: center;
+	}
+
+	.off .away {
+		display: block;
+		flex-basis: 100%;
+		font-size: 15px;
+		text-align: center;
 	}
 
 	.off .name :global(svg) {
