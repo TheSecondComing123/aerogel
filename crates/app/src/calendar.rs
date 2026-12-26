@@ -2,7 +2,8 @@
 //! web/src/lib/calendar.ts.
 use std::time::UNIX_EPOCH;
 
-use gpui::{Context, Div, FontWeight, IntoElement, MouseButton, Rgba, ScrollHandle, Window, anchored, deferred, div, point, prelude::*, px};
+use gpui::{Context, Div, FontWeight, IntoElement, MouseButton, Rgba, ScrollHandle, SharedString, Window, anchored, deferred, div, point, prelude::*, px};
+use objc2::rc::Retained;
 use objc2_foundation::{NSDate, NSString, NSTimeZone};
 use serde::{Deserialize, Serialize};
 
@@ -116,11 +117,14 @@ impl When {
         self.on_the_clock_in(&NSTimeZone::localTimeZone(), ms_now() as i64 / 60_000)
     }
 
+    fn made_in(&self) -> Option<Retained<NSTimeZone>> {
+        NSTimeZone::timeZoneWithName(&NSString::from_str(self.zone.as_ref()?))
+    }
+
     // ponytail: goes by the next one. Later ones are an hour off while only one of two places has changed its clocks.
     fn on_the_clock_in(&self, here: &NSTimeZone, now: i64) -> Self {
         let name = here.name().to_string();
-        let zone = self.zone.as_ref().filter(|&zone| *zone != name).and_then(|zone| NSTimeZone::timeZoneWithName(&NSString::from_str(zone)));
-        let Some(zone) = zone else { return self.clone() };
+        let Some(zone) = self.made_in().filter(|_| self.zone.as_ref() != Some(&name)) else { return self.clone() };
         let day = self.next(day_and_minute(clock_in(&zone, now))).unwrap_or(self.day);
         let there = day * 1440 + self.minute;
         let ahead = clock_in(&zone, there) - there;
@@ -274,8 +278,16 @@ pub struct Form {
 }
 
 impl Form {
+    /// On the clock where it was made, or saving it while we travel would move the later ones.
+    pub fn open(when: Option<When>) -> Self {
+        let zone = when.as_ref().and_then(When::made_in).unwrap_or_else(NSTimeZone::localTimeZone);
+        let mut form = Self::new(when, day_and_minute(clock_in(&zone, ms_now() as i64 / 60_000)));
+        form.when.zone = Some(zone.name().to_string());
+        form
+    }
+
     /// As it was, or the next full hour.
-    pub fn new(when: Option<When>, now: Local) -> Self {
+    fn new(when: Option<When>, now: Local) -> Self {
         let hour = now.1 / 60 + 1;
         let mut when = when.unwrap_or_else(|| When::new(now.0 + hour / 24, hour % 24 * 60));
         // One that repeats goes on from its next day.
@@ -337,7 +349,7 @@ impl Stage {
     pub fn calendar_form(&self, i: usize, form: &Form, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = &self.theme;
         let when = &form.when;
-        let label = |words: &'static str| div().mt(px(13.)).mb(px(5.)).text_color(theme.quiet).child(words);
+        let label = |words: SharedString| div().mt(px(13.)).mb(px(5.)).text_color(theme.quiet).child(words);
         let repeats = [Repeat::Never, Repeat::Daily, Repeat::Weekly, Repeat::Monthly].map(|repeat| {
             let name = ["never", "daily", "weekly", "monthly"][repeat as usize];
             self.segment(name, when.repeat == repeat).flex_1().flex().justify_center().on_click(cx.listener(move |this, _, _, cx| {
@@ -348,7 +360,9 @@ impl Stage {
                 cx.notify();
             }))
         });
-        let zone = NSTimeZone::localTimeZone().name().to_string();
+        let zone = when.zone.clone().unwrap_or_default();
+        let away = zone != NSTimeZone::localTimeZone().name().to_string();
+        let starts = if away { format!("starts, in {}", city(&zone)) } else { "starts".into() };
         let close = |this: &mut Self, cx: &mut Context<Self>| {
             this.form = None;
             cx.notify();
@@ -374,7 +388,7 @@ impl Stage {
                     )
                     .child(self.close_button("close form", "close").debug_selector(|| "close form".into()).mr(px(-8.)).mt(px(-4.)).on_click(cx.listener(move |this, _, _, cx| close(this, cx)))),
             )
-            .child(label("starts"))
+            .child(label(starts.into()))
             .child(
                 div()
                     .flex()
@@ -382,16 +396,16 @@ impl Stage {
                     .child(self.drop_down(form, List::Day, day_words(when.day), cx).flex_1())
                     .child(self.drop_down(form, List::Minute, clock(when.minute), cx).w(px(112.))),
             )
-            .child(label("repeats"))
+            .child(label("repeats".into()))
             .child(div().mx(px(-2.)).flex().gap(px(4.)).children(repeats))
             .child(
                 div()
                     .flex()
                     .gap(px(8.))
-                    .child(div().flex_1().child(label("lasts")).child(self.drop_down(form, List::Lasts, minutes_words(when.lasts), cx)))
+                    .child(div().flex_1().child(label("lasts".into())).child(self.drop_down(form, List::Lasts, minutes_words(when.lasts), cx)))
                     .when(when.repeat != Repeat::Never, |row| {
                         let until = until_words(when.until.unwrap_or(NEVER));
-                        row.child(div().flex_1().child(label("ends")).child(self.drop_down(form, List::Until, until, cx)))
+                        row.child(div().flex_1().child(label("ends".into())).child(self.drop_down(form, List::Until, until, cx)))
                     }),
             )
             .child(div().mt(px(16.)).text_color(theme.quiet).child(format!(
@@ -403,7 +417,7 @@ impl Stage {
                 div().mt(px(14.)).flex().flex_col().child(
                     self.big_button("open calendar", None, "open in calendar", true)
                         .justify_center()
-                        .on_click(cx.listener(move |this, _, _, cx| this.space_to_calendar(i, &zone, cx))),
+                        .on_click(cx.listener(move |this, _, _, cx| this.space_to_calendar(i, cx))),
                 ),
             );
         let room = window.viewport_size();
@@ -467,14 +481,13 @@ impl Stage {
         div().relative().child(button).children(open)
     }
 
-    fn space_to_calendar(&mut self, i: usize, zone: &str, cx: &mut Context<Self>) {
-        let Some(mut form) = self.form.take() else { return };
-        form.when.zone = Some(zone.into());
+    fn space_to_calendar(&mut self, i: usize, cx: &mut Context<Self>) {
+        let Some(form) = self.form.take() else { return };
         let old = self.spaces[i].clone();
         let space = &mut self.spaces[i];
         space.sent += 1;
         space.when = Some(form.when.clone());
-        let event = space_event(space, &form.when, zone, ms_now());
+        let event = space_event(space, &form.when, form.when.zone.as_deref().unwrap_or_default(), ms_now());
         if self.save_spaces() {
             if let Err(e) = open(&event, cx) {
                 eprintln!("calendar: {e}");
@@ -599,6 +612,12 @@ mod tests {
         assert_eq!(words("Asia/Shanghai"), "every friday at 5:00 am, for 30 minutes, until 22 january");
         let back = weekly.on_the_clock_in(&zone("Asia/Shanghai"), now).on_the_clock_in(&zone("America/New_York"), now);
         assert_eq!(back, weekly);
+        for made in ["America/New_York", "Asia/Shanghai"] {
+            let made = When { zone: Some(made.into()), until: None, ..weekly.clone() };
+            let form = Form::open(Some(made.clone()));
+            assert_eq!((form.when.zone, form.when.minute), (made.zone, made.minute), "wherever we are");
+        }
+        assert!(Form::open(None).when.zone.is_some());
     }
 
     #[test]

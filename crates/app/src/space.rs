@@ -365,7 +365,7 @@ impl Stage {
                                 self.button("replace link", icon::RENEW, "replace the link", Look::Plain)
                                     .on_click(cx.listener(move |this, _, window, cx| this.replace_link(i, window, cx))),
                             )
-                            .child(div().text_color(theme.quiet).child("the old one stops working for everyone")),
+                            .child(div().text_color(theme.quiet).child("the old one won't lead to you anymore")),
                         )
                         .child(div().mt(px(6.)).child(self.check("space waits", space.waits, "people wait until you let them in", Self::hold_space, cx)))
                         .when(cannot, |side| {
@@ -379,7 +379,7 @@ impl Stage {
                         self.button("space calendar", icon::CALENDAR, "add to a calendar", Look::Plain)
                             .mr(px(-10.))
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.form = Some(Form::new(this.spaces[i].when.as_ref().map(When::here), calendar::now()));
+                                this.form = Some(Form::open(this.spaces[i].when.clone()));
                                 cx.notify();
                             })),
                     ),
