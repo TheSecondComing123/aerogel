@@ -894,6 +894,7 @@ impl Stage {
                 }
             }
             call::Event::ParticipantLeft { id } => {
+                self.chat.sender_left(&id);
                 if self.state == call::State::Reconnecting {
                     self.remove_participant_video(&id);
                     // Losing their tracks also marked them muted, which we can't know.
@@ -1010,6 +1011,16 @@ impl Stage {
                     tile.lock = lock;
                 }
             }
+            call::Event::FileOffered { by, offer } => {
+                let own = by == self.drawing.us;
+                let tile = self.tiles.iter().find(|tile| tile.id == by);
+                let name = if own { "you".into() } else { tile.map_or("someone".into(), |tile| SharedString::from(tile.name.clone())) };
+                self.chat.offer(by, own, name, tile.map_or(0, |tile| tile.tint), offer, cx);
+                self.stir(cx);
+            }
+            call::Event::FileReceived { by, id, request_id: _, data } => self.chat.received(&by, &id, data),
+            call::Event::FileTransferFailed { by, id, request_id: _, message } => self.chat.transfer_failed(by.as_deref(), &id, message),
+            call::Event::FileExpired { by, id } => self.chat.expire(&by, &id),
             call::Event::Said { id, text } => {
                 let from = id.map(|id| {
                     let tile = self.tiles.iter().find(|tile| tile.id == id);
@@ -2740,7 +2751,7 @@ fn main() {
     });
     app.with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx: &mut App| {
-            cx.text_system().add_fonts(vec![theme::FONT.into()]).unwrap();
+            cx.text_system().add_fonts(vec![theme::FONT.into(), theme::ITALIC.into()]).unwrap();
             // ponytail: read once at launch; observe the workspace if changing it mid-call matters.
             let still = cfg!(feature = "shot") && std::env::var_os("AEROGEL_REDUCE_MOTION").is_some();
             let asked = NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion();

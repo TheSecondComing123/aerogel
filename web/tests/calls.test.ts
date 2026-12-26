@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
@@ -51,7 +51,7 @@ async function join(url: string, name: string, height?: number) {
 const click = (page: Page, name: string) => page.locator('button', { hasText: name }).click();
 const word = (page: Page) => page.locator('.mic > button:first-child').innerText();
 const says = (page: Page, text: string) => page.locator('.mic > button:first-child', { hasText: new RegExp(`^\\s*${text}\\s*$`) }).waitFor();
-const draft = (page: Page) => page.inputValue('aside input');
+const draft = (page: Page) => page.inputValue('aside textarea');
 
 /** Shares a wide picture, not the real screen. */
 async function share(page: Page, sound = false) {
@@ -137,6 +137,32 @@ test('clicking a button leaves the message alone', async () => {
 	await page.context().close();
 });
 
+test('chat formatting, multiline input and explicit safe links', async () => {
+	const url = link();
+	const [ana, ben] = await Promise.all([join(url, 'Ana'), join(url, 'Ben')]);
+	try {
+		await Promise.all([click(ana, 'chat'), click(ben, 'chat')]);
+		const field = ana.locator('aside textarea');
+		await field.fill('bold');
+		await field.evaluate((element) => (element as HTMLTextAreaElement).select());
+		await ana.keyboard.press('Control+b');
+		assert.equal(await field.inputValue(), '**bold**');
+		await field.evaluate((element) => { const text = element as HTMLTextAreaElement; text.setSelectionRange(text.value.length, text.value.length); });
+		await ana.keyboard.press('Shift+Enter');
+		await ana.keyboard.type('- item');
+		await ana.keyboard.press('Shift+Enter');
+		await ana.keyboard.type('[site](https://example.com) [unsafe](javascript:evil)');
+		await ana.keyboard.press('Enter');
+		await ben.locator('aside .text strong', { hasText: 'bold' }).waitFor();
+		await ben.locator('aside .text li', { hasText: 'item' }).waitFor();
+		assert.equal(await ben.locator('aside .text a', { hasText: 'site' }).getAttribute('href'), 'https://example.com/');
+		assert.equal(await ben.locator('aside .text a', { hasText: 'unsafe' }).count(), 0);
+		await ben.locator('aside .text', { hasText: '[unsafe](javascript:evil)' }).waitFor();
+	} finally {
+		await Promise.all([ana, ben].map((page) => page.context().close()));
+	}
+});
+
 test('a picture stays up while others mute', async () => {
 	const url = link();
 	const [ana, ben] = await Promise.all([join(url, 'Ana'), join(url, 'Ben')]);
@@ -169,7 +195,10 @@ test('space talks after clicking mute or a link', async () => {
 		await says(page, 'talking');
 		await page.keyboard.up('Space');
 		await says(page, 'unmute');
+		assert.equal(await draft(page), '', 'push-to-talk does not insert space');
 	}
+	assert.equal(await type(page, 'hello world'), false, 'a populated composer keeps typing spaces');
+	assert.equal(await draft(page), 'hello world');
 	await page.context().close();
 });
 
@@ -216,7 +245,7 @@ test('with a different link, what arrives stays unreadable', async () => {
 	await ben.waitForFunction(() => document.querySelector<HTMLVideoElement>('.tile.screen video')?.videoWidth);
 	const before = await got(eve);
 	for (const page of [ana, ben, eve]) await click(page, 'chat');
-	await ana.fill('aside input', 'only for ben');
+	await ana.fill('aside textarea', 'only for ben');
 	await ana.keyboard.press('Enter');
 	await ben.getByText('only for ben', { exact: true }).waitFor();
 	await eve.waitForTimeout(3000);
@@ -1631,4 +1660,96 @@ test('a Mac records once everyone said yes, and stops when one takes it back', {
 		host.kill();
 	}
 	for (const page of [ana, ben]) await page.context().close();
+});
+
+test('chat files wait for send and an explicit download, save intact, and expire', async () => {
+	const url = link();
+	const [ana, ben, eve] = await Promise.all([
+		join(url, 'Ana'), join(url, 'Ben'), join(url.replace(/#.*/, `#${'x'.repeat(22)}`), 'Eve')
+	]);
+	try {
+		for (const page of [ana, ben, eve]) await click(page, 'chat');
+		const filename = 'workshop-plan.txt';
+		const bytes = Buffer.from('Aerogel file sharing\n'.repeat(4096));
+		const paperclip = ana.locator('aside input[type=file]');
+		await paperclip.setInputFiles({ name: filename, mimeType: 'text/plain', buffer: bytes });
+		await ana.locator('aside').getByText(filename, {exact: true}).waitFor();
+		assert.equal(await ben.locator('aside').getByText(filename, {exact: true}).count(), 0, 'a draft stays local');
+		await ana.locator('aside').getByRole('button', {name: 'send', exact: true}).click();
+		await ben.locator('aside').getByText(filename, {exact: true}).waitFor();
+		const downloads: string[] = [];
+		ben.on('download', (file) => downloads.push(file.suggestedFilename()));
+		assert.equal(await ben.locator('aside').getByRole('button', {name: 'save file', exact: true}).count(), 0);
+		assert.equal(await eve.locator('aside').getByText(filename, {exact: true}).count(), 0, 'different key cannot read the offer');
+		assert.equal(downloads.length, 0, 'nothing is saved on entry or on receiving an offer');
+		await ben.locator('aside').getByRole('button', {name: 'download', exact: true}).click();
+		const save = ben.locator('aside').getByRole('button', {name: 'save file', exact: true});
+		await save.waitFor({ timeout: 30_000 });
+		assert.equal(downloads.length, 0, 'requesting bytes does not save automatically');
+		const [download] = await Promise.all([ben.waitForEvent('download'), save.click()]);
+		assert.equal(download.suggestedFilename(), filename);
+		assert.deepEqual(await readFile((await download.path())!), bytes);
+		await paperclip.setInputFiles({ name: 'later.txt', mimeType: 'text/plain', buffer: Buffer.from('not yet requested') });
+		await ana.locator('aside').getByRole('button', {name: 'send', exact: true}).click();
+		await ben.locator('aside').getByText('later.txt', {exact: true}).waitFor();
+		await click(ana, 'leave');
+		await ben.locator('aside').getByText(/expired|no longer available|left the call/i).waitFor();
+		assert.equal(await ben.locator('aside').getByRole('button', {name: 'download', exact: true}).count(), 0);
+		assert.equal((downloads.length), 1);
+	} finally {
+		await Promise.all([ana, ben, eve].map((page) => page.context().close()));
+	}
+});
+
+test('files go both ways between a Mac and a browser, and a cancelled or left one ends', { skip: !process.env.HOST }, async () => {
+	const room = randomBytes(8).toString('hex');
+	const folder = await mkdtemp(path.join(tmpdir(), 'aerogel-'));
+	const plan = path.join(folder, 'plan.bin');
+	const theirs = randomBytes(9 * 1024 * 1024);
+	await writeFile(plan, theirs);
+	const token = new AccessToken('devkey', 'secret', { identity: 'maya', name: 'Maya' });
+	token.addGrant({ roomJoin: true, room });
+	const ana = await join(link(room), 'Ana');
+	await click(ana, 'chat');
+	const host = spawn(process.env.HOST!, {
+		env: {
+			...process.env, AEROGEL_TOKEN: await token.toJwt(), AEROGEL_KEY: KEY, AEROGEL_OFFER: plan, AEROGEL_FETCH: folder,
+			AEROGEL_NO_AUDIO: '1', AEROGEL_FAKE_MIC: '1', AEROGEL_FAKE_CAMERA: '1'
+		}
+	});
+	let said = '';
+	host.stdout.on('data', (text) => (said += text));
+	const hears = async (what: RegExp) => {
+		for (let i = 0; i < 300 && !what.test(said); i++) await ana.waitForTimeout(100);
+		assert.match(said, what);
+	};
+	try {
+		const chat = ana.locator('aside');
+		await chat.getByText('plan.bin', { exact: true }).waitFor({ timeout: 30_000 });
+		await chat.getByRole('button', { name: 'download', exact: true }).click();
+		await chat.getByRole('button', { name: 'cancel download' }).click();
+		await chat.getByRole('button', { name: 'retry' }).click();
+		const save = chat.getByRole('button', { name: 'save file' });
+		await save.waitFor({ timeout: 60_000 });
+		const [download] = await Promise.all([ana.waitForEvent('download'), save.click()]);
+		assert.ok(theirs.equals(await readFile((await download.path())!)), 'the browser has what the Mac sent');
+
+		const ours = randomBytes(3 * 1024 * 1024);
+		await chat.locator('input[type=file]').setInputFiles({ name: 'ours.bin', mimeType: 'application/octet-stream', buffer: ours });
+		await chat.getByRole('button', { name: 'send', exact: true }).click();
+		await hears(/^received \S+ 3145728$/m);
+		const got = (await readdir(folder)).find((name) => name !== 'plan.bin')!;
+		assert.ok(ours.equals(await readFile(path.join(folder, got))), 'the Mac has what the browser sent');
+		assert.doesNotMatch(said, /said|file failed/, 'the note for older apps stays out of the chat');
+		assert.equal(await chat.getByText('needs the newest aerogel').count(), 0);
+
+		await chat.locator('input[type=file]').setInputFiles({ name: 'big.bin', mimeType: 'application/octet-stream', buffer: randomBytes(10 * 1024 * 1024) });
+		await chat.getByRole('button', { name: 'send', exact: true }).click();
+		await hears(/"big\.bin"/);
+		await ana.context().close();
+		await hears(/^file (failed|expired)/m);
+		assert.doesNotMatch(said, /^received \S+ 10485760$/m);
+	} finally {
+		host.kill();
+	}
 });

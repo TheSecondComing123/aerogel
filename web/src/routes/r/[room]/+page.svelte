@@ -56,6 +56,8 @@
 			now?.close();
 			chatting = false;
 			draft = '';
+			staged = undefined;
+			offering = false;
 		};
 	});
 
@@ -82,13 +84,15 @@
 	let chatting = $state(false);
 	/** What they are writing. It stays when the chat is closed. */
 	let draft = $state('');
+	let staged = $state<File>();
+	let offering = $state(false);
 	let read = $state(0);
 	const unread = $derived((call?.written ?? 0) - read);
 	$effect(() => {
 		// Another call's, or on show.
 		const written = call?.written ?? 0;
 		if (chatting || !written) read = written;
-		if (call?.stage.at === 'over') chatting = false;
+		if (call?.stage.at === 'over') { chatting = false; staged = undefined; offering = false; }
 	});
 
 	let name = $state(localStorage.getItem('name') ?? '');
@@ -144,7 +148,8 @@
 	const inApp = $derived(`aerogel://${location.host}/r/${params.room}${hash}`);
 
 	/** Whether space means something where it was pressed: in a message, or on a button reached by keyboard. */
-	function wanted({ target }: KeyboardEvent) {
+	function wanted({ target, isComposing, keyCode }: KeyboardEvent) {
+		if (target instanceof HTMLTextAreaElement) return !!target.value || isComposing || keyCode === 229;
 		if (target instanceof HTMLInputElement) return !!target.value;
 		return target instanceof HTMLElement && target.matches('button, a');
 	}
@@ -327,7 +332,15 @@
 				</div>
 			{/if}
 		</div>
-		{#if chatting}<Chat bind:draft messages={call.messages} ready={call.stage.back} say={(text) => call.say(text)} />{/if}
+		{#if chatting}
+			<Chat bind:draft bind:staged bind:offering messages={call.messages} ready={call.stage.back}
+				attachmentsReady={call.attachmentsReady}
+				say={(text) => call.say(text)}
+				offer={(file) => call.offer(file)}
+				download={(message) => call.download(message)}
+				cancel={(message) => call.cancel(message)}
+				close={() => (chatting = false)} />
+		{/if}
 		</div>
 		<Record {call} ask />
 		<div class="bar">

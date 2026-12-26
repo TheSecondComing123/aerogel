@@ -80,7 +80,7 @@ In a call it stays out of the way. Switch to another app and the window folds in
 
 ### Saying things without talking
 
-- **Chat.** It lasts as long as the call, and it knows LaTeX.
+- **Chat.** Write with bold, italics, code, lists, links and LaTeX. Share files up to 10 MB, which only transfer when someone asks to download them.
 - **Raise a hand.** Everyone sees who was first. Or send a thumb, a heart or a laugh.
 - **Live captions.** Your Mac writes down only your own microphone, and only if you turn it on. The sound goes nowhere to do it. Needs macOS 26; guests in a browser can read along.
 
@@ -117,7 +117,7 @@ No Mac? [Start a call in your browser](https://aerogel.alanthebagel.com).
 
 ## Nobody listens in
 
-Sound, video, shared screens, drawings, chat and captions are encrypted between the people in the call. The key is the part of the link after `#`, which the app and browsers never send. So the whole link is the key: share it only with people you want in the call.
+Sound, video, shared screens, drawings, chat, attachments and captions are encrypted between the people in the call. The key is the part of the link after `#`, which the app and browsers never send. So the whole link is the key: share it only with people you want in the call.
 
 The server still knows who is in which call and when. [What the server can see](PRIVACY.md) has the full list, and the limits.
 
