@@ -13,7 +13,7 @@ const TROUBLE: f64 = 0.02;
 /// How long pictures stay away. Twice as long each time they come back too early.
 const REST: f64 = 10_000.;
 const LONGEST: f64 = 96_000.;
-/// How long before they grow. Four times as long each time that was too early.
+/// How long before they grow. Twice as long each time that was too early.
 const GROWS: f64 = 20_000.;
 const GROWS_LAST: f64 = 320_000.;
 /// How long for both when the line carried as much before.
@@ -68,6 +68,8 @@ pub struct Spare {
     changed: f64,
     /// What last came back or grew, and from which size.
     grew: Option<(Vec<String>, u8)>,
+    /// The size from which growing was too much the last time.
+    stuck: Option<u8>,
     /// What the line carried in a second when it broke up, in bytes.
     room: Option<f64>,
     /// Until when what we hear is still from before.
@@ -80,7 +82,7 @@ pub struct Spare {
 impl Default for Spare {
     fn default() -> Self {
         Self {
-            seen: VecDeque::new(), sizes: BTreeMap::new(), rest: REST, grows: GROWS, changed: 0., grew: None, room: None,
+            seen: VecDeque::new(), sizes: BTreeMap::new(), rest: REST, grows: GROWS, changed: 0., grew: None, stuck: None, room: None,
             deaf: 0., was: 0., leave: 0.,
         }
     }
@@ -135,6 +137,10 @@ impl Spare {
         };
         if broken.is_empty() {
             let waited = now - self.changed;
+            if waited >= EARLY && self.stuck.is_some() && self.stuck == self.grew.as_ref().map(|(_, from)| *from) {
+                // What was too much before now fits, so the line is a better one.
+                (self.grows, self.stuck) = (GROWS, None);
+            }
             let Some(from) = self.sizes.values().copied().min() else {
                 if waited >= EARLY {
                     (self.rest, self.grows, self.room) = (REST, GROWS, None);
@@ -174,7 +180,8 @@ impl Spare {
             if from == AWAY {
                 self.rest = (self.rest * 2.).min(LONGEST);
             } else {
-                self.grows = (self.grows * 4.).min(GROWS_LAST);
+                self.grows = (self.grows * 2.).min(GROWS_LAST);
+                self.stuck = Some(from);
             }
         } else if let Some(rank) = on.iter().map(|picture| picture.rank).min() {
             if !self.sizes.values().any(|size| *size == AWAY) {
@@ -284,8 +291,9 @@ mod tests {
         // Too large, but small it was fine for long.
         assert_eq!(call.goes(&[("ann", 0.5)], &["ann"]), "ann//");
         assert_eq!(call.waits(), (20., "/ann/".into()));
-        assert_eq!(call.waits(), (80., "//ann".into()));
-        assert_eq!(call.waits(), (80., "//".into()));
+        assert_eq!(call.waits(), (40., "//ann".into()));
+        // Now it fits, so the line got better.
+        assert_eq!(call.waits(), (20., "//".into()));
         call.waits();
         // All was well for long, so this is something new.
         assert_eq!(call.goes(&[("ann", 0.5)], &["ann"]), "ann//");
