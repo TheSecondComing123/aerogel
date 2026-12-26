@@ -1,6 +1,7 @@
 //! What the app and the site have to agree on. The site runs it as web/src/lib/rules.wasm, which
 //! scripts/rules.sh makes.
 pub mod rich;
+pub mod spare;
 
 #[cfg(target_arch = "wasm32")]
 mod web {
@@ -9,6 +10,7 @@ mod web {
     thread_local! {
         static TEXT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
         static ANSWER: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+        static SPARE: RefCell<crate::spare::Spare> = RefCell::default();
     }
 
     /// Where the page puts the text it asks about.
@@ -22,13 +24,22 @@ mod web {
     }
 
     /// Where the answer is, until the next question. How long it is comes first.
-    #[unsafe(no_mangle)]
-    extern "C" fn rich() -> *const u8 {
-        let packed = TEXT.with_borrow(|text| crate::rich::parse(&String::from_utf8_lossy(text)).pack());
+    fn answer(ask: impl FnOnce(&str) -> Vec<u8>) -> *const u8 {
+        let packed = TEXT.with_borrow(|text| ask(&String::from_utf8_lossy(text)));
         ANSWER.with_borrow_mut(|answer| {
             *answer = (packed.len() as u32).to_le_bytes().to_vec();
             answer.extend(packed);
             answer.as_ptr()
         })
+    }
+
+    #[unsafe(no_mangle)]
+    extern "C" fn rich() -> *const u8 {
+        answer(|text| crate::rich::parse(text).pack())
+    }
+
+    #[unsafe(no_mangle)]
+    extern "C" fn spare(now: f64) -> *const u8 {
+        answer(|text| SPARE.with_borrow_mut(|spare| spare.read(now, text)).into_bytes())
     }
 }
