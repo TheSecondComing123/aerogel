@@ -10,8 +10,10 @@ const TROUBLE: f64 = 0.02;
 /// How long pictures stay away. Twice as long each time they come back too early.
 const REST: f64 = 6_000.;
 const LONGEST: f64 = 96_000.;
-/// Back too large they'd break up the sound at once. They stay small for this many times as long as they were away.
-const SMALL: f64 = 5.;
+/// Back too large they'd break up the sound at once, so they are small for this long. Four times as long each
+/// time that growing was too early.
+const SMALL: f64 = 30_000.;
+const SMALL_MOST: f64 = 480_000.;
 /// If the sound breaks up this soon after pictures came back or grew, it was them.
 const EARLY: f64 = 60_000.;
 /// How long the first of them have before the next come back.
@@ -53,6 +55,10 @@ pub struct Spare {
     /// Those that came back small, and until when.
     small: BTreeMap<String, f64>,
     rest: f64,
+    /// How long they are small.
+    calm: f64,
+    /// The last change was that they grew.
+    grew: bool,
     went: f64,
     /// When some last came back, or grew.
     back: Option<f64>,
@@ -99,10 +105,16 @@ impl Spare {
                 .filter(|picture| !self.away.contains_key(&picture.id) && (ours || broken.contains_key(picture.who.as_str())))
                 .collect();
             if let Some(rank) = on.iter().map(|picture| picture.rank).min() {
-                if self.back.take_if(|back| now - *back < EARLY).is_some() {
+                let early = self.back.take_if(|back| now - *back < EARLY).is_some();
+                if early && !self.grew {
                     self.rest = (self.rest * 2.).min(LONGEST);
                 } else if self.away.is_empty() {
                     self.rest = REST;
+                }
+                if early && self.grew {
+                    self.calm = (self.calm * 4.).min(SMALL_MOST);
+                } else if self.away.is_empty() && self.small.is_empty() {
+                    self.calm = SMALL;
                 }
                 if self.away.is_empty() {
                     self.was = worst;
@@ -123,13 +135,13 @@ impl Spare {
             if let Some(rank) = pictures.iter().filter(rested).map(|picture| picture.rank).max() {
                 for picture in pictures.iter().filter(|picture| picture.rank == rank) {
                     if self.away.remove(&picture.id).is_some() {
-                        self.small.insert(picture.id.clone(), now + self.rest * SMALL);
+                        self.small.insert(picture.id.clone(), now + self.calm);
                     }
                 }
-                self.back = Some(now);
+                (self.back, self.grew) = (Some(now), false);
             } else if self.away.is_empty() && self.small.values().any(|until| now >= *until) {
                 self.small.clear();
-                self.back = Some(now);
+                (self.back, self.grew) = (Some(now), true);
             }
         }
     }
@@ -216,10 +228,10 @@ mod tests {
         // Too early, so it takes twice as long.
         assert_eq!(call.goes(&[("ann", 0.3)], &["ann"]), "ann/ann");
         assert_eq!(call.waits(), (12., "/ann".into()));
-        assert_eq!(call.waits(), (60., "/".into()));
-        // It was too large then.
+        assert_eq!(call.waits(), (30., "/".into()));
+        // It was too large then, but small it fits.
         assert_eq!(call.goes(&[("ann", 0.3)], &["ann"]), "ann/");
-        assert_eq!(call.waits(), (24., "/ann".into()));
+        assert_eq!(call.waits(), (6., "/ann".into()));
         assert_eq!(call.waits(), (120., "/".into()));
         // It was fine for long.
         call.waits();
