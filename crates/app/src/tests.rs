@@ -481,6 +481,10 @@ fn lines_go_when_they_should(cx: &mut TestAppContext) {
     happens(Event::Drawn(line(1, Some("ben"), Some("ana"), Tool::Arrow, true)), &stage, cx);
     happens(late(1), &stage, cx);
     happens(late(1), &stage, cx);
+    for _ in 0..6 {
+        cx.executor().advance_clock(Duration::from_millis(20));
+        cx.run_until_parked();
+    }
     assert_eq!(count(&stage, cx), (1, 2), "an arrow has two ends");
     happens(Event::Drawn(theirs(1)), &stage, cx);
     assert_eq!(count(&stage, cx), (1, 1), "sent once more");
@@ -512,6 +516,32 @@ fn lines_go_when_they_should(cx: &mut TestAppContext) {
     share(&stage, cx);
     happens(Event::VideoRemoved { participant: "ana".into(), track: "screen".into() }, &stage, cx);
     assert_eq!(count(&stage, cx).0, 0, "the screen is gone");
+}
+
+#[gpui::test]
+fn a_late_batch_still_grows_evenly(cx: &mut TestAppContext) {
+    let (stage, cx) = call(false, cx);
+    // Asks macOS which app is in front.
+    stage.update(cx, |stage, _| stage.looking = None);
+    let pen = |id, by| line(id, by, Some("ana"), call::Tool::Pen, true);
+    let more = |mark: call::Mark, points| call::Event::Drawn(call::Mark { first: false, points: vec![(0.5, 0.5); points], ..mark });
+    happens(call::Event::Drawn(pen(1, Some("ben"))), &stage, cx);
+    happens(more(pen(1, Some("ben")), 30), &stage, cx);
+    let mut grew = vec![count(&stage, cx).1];
+    while grew.len() < 40 && grew.last() < Some(&31) {
+        cx.executor().advance_clock(Duration::from_millis(16));
+        cx.run_until_parked();
+        grew.push(count(&stage, cx).1);
+    }
+    assert_eq!(grew[..3], [1, 11, 15]);
+    assert_eq!((grew.len(), grew.last()), (13, Some(&31)), "a fifth of a second: {grew:?}");
+    happens(call::Event::Drawn(pen(2, None)), &stage, cx);
+    happens(more(pen(2, None), 9), &stage, cx);
+    assert_eq!(count(&stage, cx).1, 41, "ours is there at once");
+    happens(more(pen(1, Some("ben")), 500), &stage, cx);
+    cx.executor().advance_clock(Duration::from_millis(16));
+    cx.run_until_parked();
+    assert_eq!(count(&stage, cx).1, 541, "so is a whole line sent once more");
 }
 
 #[gpui::test]

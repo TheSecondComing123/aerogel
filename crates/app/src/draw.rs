@@ -54,6 +54,8 @@ pub struct Drawing {
     pub tools: Fade,
     /// Takes lines away again. None without any that fade.
     fading: Option<Task<()>>,
+    /// Lets the lines of others grow. None once all of them is on show.
+    gliding: Option<Task<()>>,
     /// Lies over what we share, while there is something on it.
     pub cover: Option<AnyWindowHandle>,
     opening: Option<Task<()>>,
@@ -74,6 +76,7 @@ impl Drawing {
             waiting: Vec::new(),
             tools: Fade::still(1.),
             fading: None,
+            gliding: None,
             cover: None,
             opening: None,
         }
@@ -132,6 +135,8 @@ pub struct Line {
     on: Option<String>,
     pub look: Look,
     pub points: Vec<(f32, f32)>,
+    /// What came of someone else's and isn't on show yet.
+    late: Vec<(f32, f32)>,
     /// When it last grew.
     at: Instant,
     /// The recording during which all of it was drawn.
@@ -143,10 +148,23 @@ fn still_taped(previous: Option<u64>, now: Option<u64>) -> Option<u64> {
     previous.filter(|old| Some(*old) == now)
 }
 
+/// How many of the points that wait go on show with a picture. The site does the same, web/src/lib/draw.ts.
+fn step(late: usize) -> usize {
+    // A whole line, sent once more.
+    if late > 200 { late } else { late.div_ceil(6) }
+}
+
 impl Line {
+    fn grow(&mut self, most: usize) {
+        self.points.extend(self.late.drain(..most.min(self.late.len())));
+        if self.look.tool.is_shape() && self.points.len() > 2 {
+            self.points.drain(1..self.points.len() - 1);
+        }
+    }
+
     #[cfg(test)]
     pub fn new(look: Look, points: Vec<(f32, f32)>) -> Self {
-        Self { id: 0, by: None, on: None, look, points, at: Instant::now(), taped: Some(0) }
+        Self { id: 0, by: None, on: None, look, points, late: vec![], at: Instant::now(), taped: Some(0) }
     }
 
     fn opacity(&self, now: Instant) -> f32 {
@@ -269,14 +287,17 @@ impl Stage {
             if lines.len() >= MOST {
                 lines.remove(lines.iter().position(|line| !line.look.keep).unwrap_or(0));
             }
-            lines.push(Line { id: mark.line, by: mark.by, on: mark.on, look: mark.look, points: mark.points, at: now, taped });
+            lines.push(Line { id: mark.line, by: mark.by, on: mark.on, look: mark.look, points: mark.points, late: vec![], at: now, taped });
         } else if let Some(i) = known {
             let line = &mut lines[i];
-            line.points.extend(mark.points);
+            line.late.extend(mark.points);
             line.taped = still_taped(line.taped, taped);
             line.at = now;
-            if line.look.tool.is_shape() && line.points.len() > 2 {
-                line.points.drain(1..line.points.len() - 1);
+            match line.by {
+                // Ours is at the mouse at once.
+                None => line.grow(usize::MAX),
+                Some(_) if self.drawing.gliding.is_none() => self.drawing.gliding = Some(self.glide(cx)),
+                Some(_) => {}
             }
         }
         if self.drawing.fading.is_none() {
@@ -286,6 +307,33 @@ impl Stage {
         if let Some(on) = page {
             self.keep_page(&on, cx);
         }
+    }
+
+    /// Points come in batches, and on a bad line many at once. This way the lines of others still grow evenly.
+    fn glide(&self, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            loop {
+                let more = this.update(cx, |this, cx| {
+                    let mut pages = vec![];
+                    for line in this.drawing.lines.iter_mut().filter(|line| !line.late.is_empty()) {
+                        line.grow(step(line.late.len()));
+                        if line.look.keep && line.late.is_empty() {
+                            pages.push(line.on.clone());
+                        }
+                    }
+                    pages.iter().for_each(|on| this.keep_page(on, cx));
+                    let more = this.drawing.lines.iter().any(|line| !line.late.is_empty());
+                    if !more {
+                        this.drawing.gliding = None;
+                    }
+                    this.cover(cx);
+                    cx.notify();
+                    more
+                });
+                let Ok(true) = more else { return };
+                cx.background_executor().timer(FRAME).await;
+            }
+        })
     }
 
     fn fade_lines(&self, cx: &mut Context<Self>) -> Task<()> {

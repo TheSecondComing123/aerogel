@@ -3,7 +3,7 @@ import { SvelteSet } from 'svelte/reactivity';
 import { crowd, readDoor, shows, waits } from './door.ts';
 import { forward, SHOWN } from './layout.ts';
 import { visited } from './recent.ts';
-import { COLORS, type Cut, Desk, DRAW, hear, isShape, type Look, type Mark, type Pen, type Point, type Said, type Tool, TOOLS } from './draw.ts';
+import { COLORS, type Cut, Desk, DRAW, hear, isShape, type Look, type Mark, type Pen, type Point, type Said, step, type Tool, TOOLS } from './draw.ts';
 import { EVERY, hearing, Patience } from './patience.ts';
 import { Consent, read as readRec, REC, type Rec, write as writeRec } from './rec.ts';
 import { settledRoomUpdate, Speakers, visiblePicture } from './room-events.ts';
@@ -850,11 +850,22 @@ export class Call {
 			}, STAYS);
 		};
 		rest();
-		return (more: Point[]) => {
+		const grow = (more: Point[]) => {
 			points = [...points, ...more];
 			if (isShape(look.tool) && points.length > 2) points = [points[0], points.at(-1)!];
 			change({ points, fading: false });
 			rest();
+		};
+		// Ours is at the mouse at once.
+		if (by === this.#desk?.us.identity) return grow;
+		const late: Point[] = [];
+		const glide = () => {
+			grow(late.splice(0, step(late.length)));
+			if (late.length) requestAnimationFrame(glide);
+		};
+		return (more: Point[]) => {
+			if (!late.length) requestAnimationFrame(glide);
+			late.push(...more);
 		};
 	}
 

@@ -196,6 +196,10 @@ export function read(text: string): Point[] {
 	});
 }
 
+/** How many of the points that wait go on show with a picture. They come in batches, and on a bad
+ * line many at once, but this way a line still grows evenly. As in the app. */
+export const step = (late: number) => (late > 200 ? late : Math.ceil(late / 6));
+
 /** How wide a line is, in pixels. */
 export function width({ tool, thick }: Look) {
 	if (tool === 'marker') return thick ? 24 : 14;

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { LocalParticipant } from 'livekit-client';
 import { event } from './calendar.ts';
-import { Desk, describe, type Look, read, shape, shapeCache, write } from './draw.ts';
+import { Desk, describe, type Look, read, shape, shapeCache, step, write } from './draw.ts';
 import { scene } from './land/film.ts';
 import { beside, forward, people, withShare } from './layout.ts';
 import { address, keyIn } from './link.ts';
@@ -77,6 +77,13 @@ test('a link without its whole key has none', () => {
 	assert.equal(keyIn('#' + 'a'.repeat(22)), 'a'.repeat(22));
 	assert.equal(keyIn('#abc'), undefined);
 	assert.equal(keyIn(''), undefined);
+});
+
+test('a late batch of points grows evenly, a whole line is there at once', () => {
+	const grew = [];
+	for (let late = 30; late; late -= step(late)) grew.push(step(late));
+	assert.deepEqual(grew, [5, 5, 4, 3, 3, 2, 2, 1, 1, 1, 1, 1, 1]);
+	assert.equal(step(500), 500);
 });
 
 test('writes strokes and their metadata', () => {
