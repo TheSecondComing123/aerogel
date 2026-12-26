@@ -1,8 +1,18 @@
 diff --git a/dist/livekit-client.esm.mjs b/dist/livekit-client.esm.mjs
-index c3d05d7ecbc16937f4be4db27d2dac3a7c9b89a8..4a0a5d5e22d6443677390a3c4916569af905134c 100644
+index c3d05d7ecbc16937f4be4db27d2dac3a7c9b89a8..38c641b3cebc4e75f145472a0fc28b8165128f59 100644
 --- a/dist/livekit-client.esm.mjs
 +++ b/dist/livekit-client.esm.mjs
-@@ -22977,7 +22977,11 @@ class RTCEngine extends eventsExports.EventEmitter {
+@@ -20476,7 +20476,8 @@ class PCTransport extends eventsExports.EventEmitter {
+       this._pc.oniceconnectionstatechange = null;
+       this._pc = null;
+     };
+-    this.offeredAudioNackMids = options.singlePeerConnection ? ['all'] : [];
++    // Without it the server never asks for lost sound of ours.
++    this.offeredAudioNackMids = ['all'];
+     this.loggerOptions = loggerOptions;
+     this.log = getLogger((_a = loggerOptions.loggerName) !== null && _a !== void 0 ? _a : LoggerNames.PCTransport, () => this.logContext);
+     this.iceLog = getLogger(LoggerNames.ICE, () => this.logContext);
+@@ -22977,7 +22978,11 @@ class RTCEngine extends eventsExports.EventEmitter {
      this.client.on(SignalClientEvent.SubscriptionPermissionUpdate, update => this.emit(EngineEvent.SubscriptionPermissionUpdate, update));
      this.client.on(SignalClientEvent.SpeakersChanged, update => this.emit(EngineEvent.SpeakersChanged, update));
      this.client.on(SignalClientEvent.StreamStateUpdate, update => this.emit(EngineEvent.StreamStateChanged, update));
@@ -15,7 +25,7 @@ index c3d05d7ecbc16937f4be4db27d2dac3a7c9b89a8..4a0a5d5e22d6443677390a3c4916569a
      this.client.on(SignalClientEvent.Joined, joinResponse => this.emit(EngineEvent.Joined, joinResponse));
      const abortPendingNegotiations = () => {
        // Iterate a copy: each handler removes itself from the set as its negotiation settles.
-@@ -23908,6 +23912,20 @@ class RTCEngine extends eventsExports.EventEmitter {
+@@ -23908,6 +23913,20 @@ class RTCEngine extends eventsExports.EventEmitter {
        }
        // addTransceiver for react-native is async. web is synchronous, but await won't effect it.
        const transceiver = yield this.pcManager.addPublisherTransceiver(track.mediaStreamTrack, transceiverInit);
@@ -36,7 +46,7 @@ index c3d05d7ecbc16937f4be4db27d2dac3a7c9b89a8..4a0a5d5e22d6443677390a3c4916569a
        return transceiver.sender;
      });
    }
-@@ -24361,6 +24379,7 @@ class RTCEngine extends eventsExports.EventEmitter {
+@@ -24361,6 +24380,7 @@ class RTCEngine extends eventsExports.EventEmitter {
            packet.value = {
              case: 'encryptedPacket',
              value: new EncryptedPacket({
@@ -44,7 +54,7 @@ index c3d05d7ecbc16937f4be4db27d2dac3a7c9b89a8..4a0a5d5e22d6443677390a3c4916569a
                encryptedValue: encryptedData.payload,
                iv: encryptedData.iv,
                keyIndex: encryptedData.keyIndex
-@@ -28922,7 +28941,8 @@ class DeferrableMap extends Map {
+@@ -28922,7 +28942,8 @@ class DeferrableMap extends Map {
      if (!this.isManualOperationAllowed() || this.requestedDisabled === !enabled) {
        return;
      }
@@ -54,7 +64,7 @@ index c3d05d7ecbc16937f4be4db27d2dac3a7c9b89a8..4a0a5d5e22d6443677390a3c4916569a
      this.emitTrackUpdate();
    }
    /**
-@@ -29633,6 +29653,10 @@ function isElementInViewport(el, win) {
+@@ -29633,6 +29654,10 @@ function isElementInViewport(el, win) {
      const isVideo = mediaTrack.kind === 'video';
      let track;
      if (isVideo) {

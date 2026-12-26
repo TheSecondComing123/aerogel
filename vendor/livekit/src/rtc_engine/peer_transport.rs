@@ -494,7 +494,7 @@ impl PeerTransport {
         changed.then_some(munged)
     }
 
-    /// Adds Opus NACK to every audio section of a single PC offer, whatever its direction.
+    /// Adds Opus NACK to every audio section of an offer, whatever its direction.
     ///
     /// The server takes audio feedback from the first audio section of the first offer only.
     /// That section can be the client's own `sendonly` mic, so every section needs NACK.
@@ -638,15 +638,13 @@ impl PeerTransport {
     fn munge_offer(inner: &TransportInner, mut offer: SessionDescription) -> MungedOffer {
         let mut sdp = offer.to_string();
 
-        if inner.single_pc_mode {
-            // Apply stereo and Opus NACK munging for single PC mode
-            let stereo = Self::munge_stereo_for_audio(&sdp);
-            let munged = Self::munge_opus_nack_for_offer(&stereo).unwrap_or(stereo);
-            if munged != sdp {
-                if let Some(parsed) = Self::parse_munged(&munged, offer.sdp_type()) {
-                    offer = parsed;
-                    sdp = munged;
-                }
+        // Single PC mode needs stereo here too. Without Opus NACK the server never asks for lost sound of ours.
+        let stereo = if inner.single_pc_mode { Self::munge_stereo_for_audio(&sdp) } else { sdp.clone() };
+        let munged = Self::munge_opus_nack_for_offer(&stereo).unwrap_or(stereo);
+        if munged != sdp {
+            if let Some(parsed) = Self::parse_munged(&munged, offer.sdp_type()) {
+                offer = parsed;
+                sdp = munged;
             }
         }
 
