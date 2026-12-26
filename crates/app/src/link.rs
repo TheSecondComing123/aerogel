@@ -38,14 +38,22 @@ impl Link {
 
     fn mine_at(path: &Path, host: &str) -> io::Result<Self> {
         match std::fs::read_to_string(path) {
-            Ok(kept) => Self::mine_in(&kept, host).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid saved personal link")),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                let link = Self::fresh(host);
-                write_private(path, &link.lines())?;
-                Ok(link)
+            Ok(kept) => {
+                if let Some(link) = Self::mine_in(&kept, host) {
+                    return Ok(link);
+                }
+                // A good link on another server is no use here.
+                let its = kept.split(' ').next().unwrap_or_default();
+                if its == host || Self::mine_in(&kept, its).is_none() {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid saved personal link"));
+                }
             }
-            Err(e) => Err(e),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
         }
+        let link = Self::fresh(host);
+        write_private(path, &link.lines())?;
+        Ok(link)
     }
 
     pub fn current_mine(host: &str) -> Option<Self> {
@@ -239,8 +247,9 @@ mod tests {
         let path = dir.join("mine");
         let link = Link::mine_at(&path, "call.example.com").unwrap();
         assert_eq!(Link::mine_at(&path, "call.example.com").unwrap(), link);
-        assert!(Link::mine_at(&path, "another.example.com").is_err());
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), link.lines());
+        let other = Link::mine_at(&path, "another.example.com").unwrap();
+        assert!(other.host == "another.example.com" && other.key != link.key);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), other.lines());
         write_private(&path, "invalid").unwrap();
         assert!(Link::mine_at(&path, "call.example.com").is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "invalid");
