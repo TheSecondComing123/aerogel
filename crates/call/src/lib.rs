@@ -1001,6 +1001,8 @@ async fn run(
     let options = TrackPublishOptions {
         source: TrackSource::Camera,
         video_codec: VideoCodec::H264,
+        // Small enough to fit beside the sound on a weak line. The same on the site.
+        simulcast_layers: Some(vec![VideoPreset::new(320, 180, 80_000, 12.), VideoPreset::new(640, 360, 300_000, 20.)]),
         ..Default::default()
     };
     // On its own, so that leaving still works if the server is slow to answer.

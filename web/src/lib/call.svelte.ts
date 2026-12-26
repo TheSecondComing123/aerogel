@@ -1093,7 +1093,8 @@ export class Call {
 			dynacast: true,
 			// The app uses two as well: with one, someone's picture sometimes froze at the start.
 			singlePeerConnection: false,
-			publishDefaults: { videoCodec: 'h264' },
+			// Small enough to fit beside the sound on a weak line. The same in the app.
+			publishDefaults: { videoCodec: 'h264', videoSimulcastLayers: [new kit.VideoPreset(320, 180, 80_000, 12), new kit.VideoPreset(640, 360, 300_000, 20)] },
 			audioOutput: { deviceId: this.used.audiooutput }
 		});
 		this.#room = room;
