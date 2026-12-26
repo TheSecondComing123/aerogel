@@ -46,7 +46,7 @@ fn stage_file(path: PathBuf) -> Result<Staged, &'static str> {
     let name = path.file_name().and_then(|name| name.to_str()).ok_or("this file has no usable name")?.to_owned();
     let meta = std::fs::metadata(&path).map_err(|_| "couldn't read this file")?;
     if !meta.is_file() || meta.len() > FILE_LIMIT { return Err("choose a regular file up to 10 MB"); }
-    if name.len() > 255 || name.contains(|c: char| c.is_control() || c == '/' || c == '\\') { return Err("this file has an unsupported name"); }
+    if name.encode_utf16().count() > 120 { return Err("this file's name is too long"); }
     let mut file = std::fs::File::open(path).map_err(|_| "couldn't open this file")?.take(FILE_LIMIT + 1);
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes).map_err(|_| "couldn't read this file")?;
@@ -58,15 +58,21 @@ fn stage_file(path: PathBuf) -> Result<Staged, &'static str> {
 }
 
 
-fn save_new(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
-    use std::os::unix::fs::OpenOptionsExt;
-    let mut out = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)?;
-    if let Err(error) = out.write_all(data) {
-        drop(out);
-        let _ = std::fs::remove_file(path);
-        return Err(error);
-    }
-    Ok(())
+/// Whoever picked the name was already asked about replacing what is there.
+fn save(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+    use std::os::unix::{ffi::OsStrExt, fs::OpenOptionsExt};
+    let part = path.with_file_name(format!(".aerogel-{}", crate::link::random(b"abcdefghijklmnopqrstuvwxyz234567", 20)));
+    let write = || {
+        std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&part)?.write_all(data)?;
+        // From someone else, so macOS checks it before it runs anything, as with a browser.
+        let from = format!("0081;{:x};Aerogel;", std::time::UNIX_EPOCH.elapsed().unwrap_or_default().as_secs());
+        let file = std::ffi::CString::new(part.as_os_str().as_bytes())?;
+        let marked = unsafe { libc::setxattr(file.as_ptr(), c"com.apple.quarantine".as_ptr(), from.as_ptr().cast(), from.len(), 0, 0) };
+        // Some disks can't keep that mark. The file is still theirs to have.
+        if marked != 0 { eprintln!("quarantine: {}", std::io::Error::last_os_error()); }
+        std::fs::rename(&part, path)
+    };
+    write().inspect_err(|_| drop(std::fs::remove_file(&part)))
 }
 
 struct Message {
@@ -476,10 +482,10 @@ impl Stage {
             if !current { return; }
             let (state, problem) = if let Some(path) = path {
                 let (data, saved) = cx.background_executor().spawn(async move {
-                    let saved = save_new(&path, &data);
+                    let saved = save(&path, &data);
                     (data, saved.is_ok())
                 }).await;
-                if saved { (FileState::Saved, None) } else { (FileState::Ready(data), Some("couldn't save there; choose a new filename".into())) }
+                if saved { (FileState::Saved, None) } else { (FileState::Ready(data), Some("couldn't save it there. try another folder.".into())) }
             } else { (FileState::Ready(data), None) };
             this.update(cx, |this, cx| {
                 if this.chat.generation != generation { return; }
@@ -730,6 +736,20 @@ mod tests {
         assert_eq!(fit(px(900.), px(960.)), px(600.));
         assert_eq!(fit(px(300.), px(600.)), px(240.));
         assert_eq!(fit(px(10.), px(960.)), NARROWEST);
+    }
+
+    #[test]
+    fn a_saved_file_replaces_and_is_marked_as_someone_elses() {
+        let dir = std::env::temp_dir().join(format!("aerogel-save-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("plan.txt");
+        save(&path, b"one").unwrap();
+        save(&path, b"two").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"two");
+        let marks = std::process::Command::new("xattr").arg(&path).output().unwrap().stdout;
+        assert!(String::from_utf8_lossy(&marks).contains("com.apple.quarantine"));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "nothing half-written stays");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
