@@ -7,6 +7,7 @@ import { COLORS, type Cut, Desk, DRAW, hear, isShape, type Look, type Mark, type
 import { EVERY, hearing, Patience } from './patience.ts';
 import { Consent, read as readRec, REC, type Rec, write as writeRec } from './rec.ts';
 import { settledRoomUpdate, Speakers, visiblePicture } from './room-events.ts';
+import { get, send, type Way } from './hold.ts';
 import { EVERY as SPARE, spare } from './rules.ts';
 import { captureScreen, captureSound, publishScreen, subscriptions, wakeChip } from './screen.ts';
 import joined from './assets/join.m4a';
@@ -124,6 +125,10 @@ const REACTS_EVERY = 1000;
 const TURN = 3000;
 /** Clear for a voice, and fits a weak line. The same in the app. */
 const VOICE = { maxBitrate: 32_000 };
+/** What our camera's smallest size may take while the others are held back. With the voice it fits on a line of 100 kbit/s. */
+const GENTLE = 30_000;
+/** How long it has all it likes before a larger size goes out, in ms. If that is too much already, less gets lost. */
+const FULL = 3000;
 
 export type Stage =
 	| { at: 'door'; problem?: string }
@@ -323,8 +328,14 @@ export class Call {
 	#lately = '';
 	/** Those of our own that we hold back, when we last heard how they arrive, and how much was lost of a thousand each time. */
 	#held = new Set<string>();
+	/** What the smallest size of our camera may take otherwise. */
+	#least?: number;
+	/** When it last was gentle. */
+	#gentle = -FULL;
 	#reports = new Map<string, number>();
 	#sent = { lost: 0, all: 0 };
+	/** The packets of our voice that went out, and those that went out again. */
+	#voice = { first: 0, again: 0 };
 	/** Someone's Mac records the call, or wants to. */
 	rec = $state.raw<Rec>();
 	/** When that last changed. */
@@ -1352,7 +1363,7 @@ export class Call {
 			const heard = people.flatMap((person) => [...person.trackPublications.values()].flatMap((track) => {
 				const stat = got.get(track.track?.receiver?.track.id);
 				if (track.source === kit.Track.Source.Microphone)
-					return stat ? [['sound', person.identity, Math.max(0, stat.concealedSamples - stat.silentConcealedSamples) || 0, stat.totalSamplesReceived ?? 0]] : [];
+					return stat ? [['sound', person.identity, Math.max(0, stat.concealedSamples - stat.silentConcealedSamples) || 0, stat.totalSamplesReceived ?? 0, stat.packetsReceived ?? 0]] : [];
 				if (track.kind !== kit.Track.Kind.Video || !track.track) return [];
 				pictures.set(track.trackSid, track);
 				if (track.source === kit.Track.Source.Camera) this.#follow(track, stat?.framesReceived ?? 0);
@@ -1374,6 +1385,8 @@ export class Call {
 			this.#away = away;
 			this.#stopped = stopped;
 			if (changed) this.#look(room);
+			const ways = [...pictures].flatMap(([id, { track }]): [RTCRtpReceiver, Way][] => (track?.receiver ? [[track.receiver, away.has(id) ? 'once' : 'whole']] : []));
+			if (room.engine.pcManager) await get(room.engine.pcManager, new Map(ways));
 			await this.#hold(room);
 		} finally {
 			this.#sparingNow = false;
@@ -1392,8 +1405,20 @@ export class Call {
 			.map((source, rank) => ({ source, rank, sender: room.localParticipant.getTrackPublication(source)?.track?.sender }))
 			.filter(({ sender }) => sender);
 		// The large sizes of our camera get lost first, and are heard of the soonest. Held back they only tell what was before.
+		let voice = 0;
 		for (const stats of await Promise.all(ours.map(({ sender }) => sender!.getStats())))
 			for (const stat of stats.values()) {
+				// What was asked for again hadn't arrived.
+				if (stat.type === 'outbound-rtp' && stat.kind === 'audio') {
+					const again = stat.retransmittedPacketsSent ?? 0, first = stat.packetsSent - again;
+					voice = Math.max(0, first - again);
+					// We hear of this sooner than of the reports, which get lost as well.
+					if (again > this.#voice.again && first > this.#voice.first) {
+						this.#sent.all += 1000;
+						this.#sent.lost += Math.round(1000 * Math.min(1, (again - this.#voice.again) / (first - this.#voice.first)));
+					}
+					this.#voice = { first, again };
+				}
 				if (stat.type !== 'remote-inbound-rtp' || this.#reports.get(stat.id) === stat.timestamp) continue;
 				this.#reports.set(stat.id, stat.timestamp);
 				if (this.#held.size && stat.kind !== 'audio') continue;
@@ -1402,17 +1427,27 @@ export class Call {
 			}
 		if (this.#room !== room || this.#gone) return;
 		const pictures = ours.filter(({ source }) => source !== kit.Track.Source.Microphone);
-		const [none, small, middle] = spare(performance.now(), [['sound', 'us', this.#sent.lost, this.#sent.all], ...pictures.map(({ source, rank }) => ['picture', source, 'us', rank, 0, 0])], true);
+		const [none, small, middle] = spare(performance.now(), [['sound', 'us', this.#sent.lost, this.#sent.all, voice], ...pictures.map(({ source, rank }) => ['picture', source, 'us', rank, 0, 0])], true);
 		for (const { source, sender } of pictures) {
-			const most = none.has(source) ? 0 : small.has(source) ? 1 : middle.has(source) ? 2 : 3;
+			const gentle = source === kit.Track.Source.Camera && small.has(source);
+			if (gentle) this.#gentle = performance.now();
+			const full = source === kit.Track.Source.Camera && performance.now() - this.#gentle < FULL;
+			const most = none.has(source) ? 0 : small.has(source) || (full && middle.has(source)) ? 1 : middle.has(source) ? 2 : 3;
 			if (most === 3 && !this.#held.delete(source)) continue;
 			if (most < 3) this.#held.add(source);
 			const how = sender!.getParameters();
 			// The smallest comes first.
-			if (!how.encodings?.some((size, i) => size.active !== i < most)) continue;
+			const [least] = how.encodings ?? [];
+			if (source === kit.Track.Source.Camera) this.#least ??= least?.maxBitrate;
+			const rate = gentle ? GENTLE : source === kit.Track.Source.Camera ? this.#least : least?.maxBitrate;
+			if (!least || (least.maxBitrate === rate && !how.encodings.some((size, i) => size.active !== i < most))) continue;
 			how.encodings.forEach((size, i) => (size.active = i < most));
+			least.maxBitrate = rate;
 			await sender!.setParameters(how);
 		}
+		const ways = pictures.map(({ source, sender }): [RTCRtpSender, Way] =>
+			[sender!, none.has(source) ? 'none' : small.has(source) ? 'once' : 'whole']);
+		if (room.engine.pcManager) await send(room.engine.pcManager, new Map(ways));
 		this.heldBack = none.has(kit.Track.Source.Camera);
 	}
 
