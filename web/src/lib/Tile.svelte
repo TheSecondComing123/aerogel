@@ -21,6 +21,8 @@
 		/** None for a shared screen. */
 		name?: string;
 		video?: Track;
+		/** The picture stands still, so that the sound has the line to itself. */
+		away?: boolean;
 		/** Their camera is off, and not just late. */
 		off?: boolean;
 		mirrored?: boolean;
@@ -59,7 +61,7 @@
 		/** Whose turn it is. */
 		rank?: number;
 	};
-	let { name, video, off = false, mirrored = false, muted = false, weak = false, talking = false, tint = 0, host = false, eyes, voice = 1, remove, unshare, helps = false, cohost, locks = false, over, under, sharer, words, sign, rank }: Props = $props();
+	let { name, video, away = false, off = false, mirrored = false, muted = false, weak = false, talking = false, tint = 0, host = false, eyes, voice = 1, remove, unshare, helps = false, cohost, locks = false, over, under, sharer, words, sign, rank }: Props = $props();
 
 	let picture = $state({ w: 0, h: 0 });
 	let tile = $state({ w: 0, h: 0 });
@@ -117,6 +119,7 @@
 	{#if muted}<Icon svg={micOff} /><span class="hidden">muted</span>{/if}
 	{#if weak}<Icon svg={weakSignal} /><span class="hidden">weak connection</span>{/if}
 	<span class="text">{name}</span>
+	{#if away}<span class="away">picture paused</span>{/if}
 {/snippet}
 
 <!-- svelte-ignore a11y_no_static_element_interactions (the name does the same) -->
@@ -271,6 +274,12 @@
 		--rest: 400;
 		font-weight: calc(var(--rest) + (850 - var(--rest)) * var(--voice));
 		transition: font-weight 120ms;
+	}
+
+	.away {
+		flex: none;
+		opacity: 0.7;
+		font-weight: 400;
 	}
 
 	.name.talking {

@@ -312,6 +312,7 @@
 						<Tile
 							name={person.name}
 							video={person.video}
+							away={person.away}
 							off={person.off}
 							muted={person.muted}
 							weak={person.weak}

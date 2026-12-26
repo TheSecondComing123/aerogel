@@ -1,4 +1,4 @@
-import type { AudioCaptureOptions, ConnectionQuality, DisconnectReason, LocalAudioTrack, LocalTrack, LocalVideoTrack, Participant, Room, Track } from 'livekit-client';
+import type { AudioCaptureOptions, ConnectionQuality, DisconnectReason, LocalAudioTrack, LocalTrack, LocalVideoTrack, Participant, RemoteTrackPublication, Room, Track } from 'livekit-client';
 import { SvelteSet } from 'svelte/reactivity';
 import { crowd, readDoor, shows, waits } from './door.ts';
 import { forward, SHOWN } from './layout.ts';
@@ -7,6 +7,7 @@ import { COLORS, type Cut, Desk, DRAW, hear, isShape, type Look, type Mark, type
 import { EVERY, hearing, Patience } from './patience.ts';
 import { Consent, read as readRec, REC, type Rec, write as writeRec } from './rec.ts';
 import { settledRoomUpdate, Speakers, visiblePicture } from './room-events.ts';
+import { EVERY as SPARE, spare } from './rules.ts';
 import { captureScreen, captureSound, publishScreen, subscriptions, wakeChip } from './screen.ts';
 import joined from './assets/join.m4a';
 import { address, mine, secretOf } from './link.ts';
@@ -38,6 +39,8 @@ export type Person = {
 	id: string;
 	name: string;
 	video?: Track;
+	/** It stands still, so that the sound has the line to itself. */
+	away?: boolean;
 	/** Their camera is off, and not just late. */
 	off: boolean;
 	muted: boolean;
@@ -302,6 +305,11 @@ export class Call {
 	#patience = new WeakMap<Track, Patience>();
 	#listening?: ReturnType<typeof setInterval>;
 	#waitingForStats = false;
+	#sparing?: ReturnType<typeof setInterval>;
+	/** The pictures we do without for now, those we have small, and whose we would miss the most. */
+	#away = new Set<string>();
+	#small = new Set<string>();
+	#lately = '';
 	/** Someone's Mac records the call, or wants to. */
 	rec = $state.raw<Rec>();
 	/** When that last changed. */
@@ -1276,6 +1284,8 @@ export class Call {
 		this.#sign('ask');
 		clearInterval(this.#listening);
 		this.#listening = setInterval(() => this.#wait(room).catch(console.error), EVERY);
+		clearInterval(this.#sparing);
+		this.#sparing = setInterval(() => this.#spare(room).catch(console.error), SPARE);
 	}
 
 	/** Waits longer for what someone sends if their sound has gaps. Pictures too: they freeze less, and lips stay with the words. */
@@ -1304,6 +1314,39 @@ export class Call {
 		} finally {
 			this.#waitingForStats = false;
 		}
+	}
+
+	/** Has the server stop pictures while the sound needs the line to itself. */
+	async #spare(room: Room) {
+		const people = [...room.remoteParticipants.values()];
+		this.#lately = people.find((person) => person.isSpeaking)?.identity ?? this.#lately;
+		const pictures = new Map<string, RemoteTrackPublication>();
+		const heard = await Promise.all(
+			people.flatMap((person) => [...person.trackPublications.values()].map(async (track) => {
+				const mic = track.source === kit.Track.Source.Microphone;
+				if (!track.track?.receiver || !mic && track.kind !== kit.Track.Kind.Video) return [];
+				if (!mic) pictures.set(track.trackSid, track);
+				const stats = await track.track.receiver.getStats().catch(() => undefined);
+				if (mic) {
+					const sound = stats && hearing(stats)?.heard;
+					return sound ? ['sound', person.identity, sound.missing, sound.all] : [];
+				}
+				const got = [...stats?.values() ?? []].find((stat) => stat.type === 'inbound-rtp');
+				const rank = track.source === kit.Track.Source.ScreenShare ? 2 : person.identity === this.#lately ? 1 : 0;
+				return ['picture', track.trackSid, person.identity, rank, got?.nackCount ?? 0, got?.packetsReceived ?? 0];
+			}))
+		);
+		if (this.#room !== room || this.#gone) return;
+		const [away, small] = spare(performance.now(), heard);
+		for (const [id, track] of pictures) {
+			if (small.has(id)) track.setVideoDimensions({ width: 320, height: 180 });
+			else if (this.#small.has(id)) track.setVideoQuality(kit.VideoQuality.HIGH);
+			if (away.has(id) !== this.#away.has(id)) track.setEnabled(!away.has(id));
+		}
+		const changed = [...pictures.keys()].some((id) => away.has(id) !== this.#away.has(id));
+		this.#away = away;
+		this.#small = small;
+		if (changed) this.#look(room);
 	}
 
 	#helps(room: Room) {
@@ -1417,6 +1460,7 @@ export class Call {
 				id: p.identity,
 				name: p.name || 'someone',
 				video: visiblePicture(camera),
+				away: !!camera && this.#away.has(camera.trackSid),
 				off: !camera || camera.isMuted,
 				screen: visiblePicture(screen),
 				muted: !p.isMicrophoneEnabled,
@@ -1538,6 +1582,7 @@ export class Call {
 		this.#shared.clear();
 		this.#answered.clear();
 		clearInterval(this.#listening);
+		clearInterval(this.#sparing);
 		clearTimeout(this.#sweeping);
 		this.said = [];
 		this.rec = this.#consent = this.#no = undefined;
