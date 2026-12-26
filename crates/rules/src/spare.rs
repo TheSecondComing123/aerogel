@@ -39,6 +39,8 @@ const LEAVES: f64 = 120_000.;
 const CLEARS: f64 = 1_500.;
 /// A sound that isn't heard of at all for this long was cut off, which no picture did.
 const CUT: f64 = 2_500.;
+/// Of ours, as we are told once a second, and on a bad line not even that.
+const CUT_OURS: f64 = 4_500.;
 /// How long after that what was missed is still counted, and sent again.
 const CATCHES_UP: f64 = 3_000.;
 
@@ -128,11 +130,11 @@ impl Spare {
 
     /// Whether someone was cut off, or only just came back. The first moments of that look like a slow line.
     fn cut(&mut self, now: f64, line: Option<f64>, sound: &Sound, pictures: &[Picture]) -> bool {
-        let so_far = if line.is_none() { sound.all } else { sound.sign.0 };
+        let (so_far, cut) = if line.is_none() { (sound.all, CUT_OURS) } else { (sound.sign.0, CUT) };
         let (came, since, until) = self.came.entry(sound.who.clone()).or_insert((so_far, now, 0.));
-        if now - *since >= CUT {
+        if now - *since >= cut {
             *until = now + CATCHES_UP;
-            if now - self.changed <= CUT + WHILE {
+            if now - self.changed <= cut + WHILE {
                 for picture in pictures.iter().filter(|picture| picture.who == sound.who) {
                     match self.went.remove(&picture.id) {
                         Some(Some(size)) => self.sizes.insert(picture.id.clone(), size),
@@ -479,6 +481,20 @@ mod tests {
         for i in 0..40 {
             (lost, all) = match i { 6..16 => (lost, all), 16 => (lost + 1_000, all + 1_000), _ => (lost, all + 1_000) };
             assert_eq!(spare.read(i as f64 * EVERY, &format!("sound\tus\t{lost}\t{all}\t0\t0\npicture\tcamera\tus\t0\t0\t0")), "\n\n");
+        }
+    }
+
+    #[test]
+    fn lost_reports_are_no_cut() {
+        // Ours are heard of once a second, and on a bad line two of those in a row get lost at times.
+        let mut spare = Spare::default();
+        let (mut lost, mut all) = (0, 0);
+        for i in 0..24 {
+            if i % 2 == 0 && !(12..16).contains(&i) {
+                (lost, all) = (lost + if i < 4 { 300 } else { 170 }, all + 1_000);
+            }
+            let plan = spare.read(i as f64 * EVERY, &format!("sound\tus\t{lost}\t{all}\t0\t0\npicture\tcamera\tus\t0\t0\t0"));
+            assert_eq!(plan, if i < 2 { "\n\n" } else { "camera\n\n" }, "{i}");
         }
     }
 
