@@ -1831,6 +1831,9 @@ async fn hear(mut reader: TextStreamReader, id: String, sealed: bool, topic: Str
     if sealed && info.encryption_type == EncryptionType::None {
         return eprintln!("chat from {id} isn't encrypted");
     }
+    if info.attributes().contains_key(files::NOTE) {
+        return;
+    }
     if !wire::valid_size(&topic, info.total_length) {
         return eprintln!("chat from {id} has an invalid size");
     }

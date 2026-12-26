@@ -1,9 +1,12 @@
+import { CHAT } from './wire.ts';
 import type { ByteStreamReader, Room, TextStreamReader } from 'livekit-client';
 
 export const OFFER = 'file-offer';
 export const REQUEST = 'file-request';
 export const CANCEL = 'file-cancel';
 export const BYTES = 'file-bytes';
+/** Marks a chat message only meant for apps that don't know about files. The others drop it. */
+export const NOTE = 'file';
 export const MAX_FILE = 10 * 1024 * 1024;
 const MAX_TOTAL = 2 * MAX_FILE;
 const MAX_FILES = 5;
@@ -36,7 +39,7 @@ export function parseRequest(value: unknown): Request | undefined {
 	const { id, requestId } = value as Partial<Request>;
 	if (uuid(id) && uuid(requestId)) return { id, requestId };
 }
-async function reject(reader: TextStreamReader | ByteStreamReader) {
+export async function reject(reader: TextStreamReader | ByteStreamReader) {
 	await reader[Symbol.asyncIterator]().return().catch(() => {});
 }
 export async function readControl(reader: TextStreamReader): Promise<unknown> {
@@ -102,6 +105,7 @@ export class Files {
 			const offer = parseOffer({ id, name: file.name, size: file.size, mime: file.type, sha256 })!;
 			this.#local.set(id, { file, offer });
 			await this.#send(OFFER, offer);
+			await this.room.localParticipant.sendText(`sent a file that needs the newest aerogel: ${offer.name}`, { topic: CHAT, attributes: { [NOTE]: id } }).catch(() => {});
 			if (!this.active) return false;
 			this.add({ id, name: offer.name, size: offer.size, state: 'sent' });
 			return true;

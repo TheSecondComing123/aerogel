@@ -13,7 +13,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, timeout, timeout_at};
 
-use crate::Event;
+use crate::{Event, wire::CHAT};
 
 pub const MAX_BYTES: usize = 10 * 1024 * 1024;
 const MAX_OFFER_BYTES: usize = 20 * 1024 * 1024;
@@ -26,6 +26,8 @@ pub const OFFER: &str = "file-offer";
 pub const REQUEST: &str = "file-request";
 pub const CANCEL: &str = "file-cancel";
 pub const BYTES: &str = "file-bytes";
+/// Marks a chat message only meant for apps that don't know about files. The others drop it.
+pub const NOTE: &str = "file";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -162,9 +164,18 @@ impl Files {
         }
         let offer = FileOffer { id: id.clone(), name, size: bytes.len() as u64, mime: if valid_mime(&mime) { mime } else { "application/octet-stream".into() }, sha256: digest(&bytes) };
         let text = serde_json::to_string(&offer).unwrap();
+        let note = format!("sent a file that needs the newest aerogel: {}", offer.name);
         self.local.insert(id.clone(), Kept { offer, data: Arc::new(bytes) });
         let room = self.room.clone();
-        self.jobs.spawn(async move { Done::Offered(id, say(&room, OFFER, &text, None).await) });
+        self.jobs.spawn(async move {
+            let sent = say(&room, OFFER, &text, None).await;
+            if sent {
+                let mut options = SendTextOptions::new_with_topic(CHAT);
+                options.attributes.insert(NOTE.into(), id.clone());
+                room.local_participant().send_text(&note, options).await.ok();
+            }
+            Done::Offered(id, sent)
+        });
     }
 
     pub fn request(&mut self, by: String, id: String) {

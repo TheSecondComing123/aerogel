@@ -16,7 +16,7 @@ import { pieces, type Piece } from './math.ts';
 import { add, end, type Line, read as readWords, split, sweep } from './words.ts';
 import { CHAT, WORDS, readText } from './wire.ts';
 import { still } from './still.ts';
-import { Files, OFFER, REQUEST, CANCEL, BYTES, MAX_FILE, type ChatFile } from './files.ts';
+import { Files, OFFER, REQUEST, CANCEL, BYTES, NOTE, MAX_FILE, reject, type ChatFile } from './files.ts';
 export type { ChatFile } from './files.ts';
 export { LONGEST } from './wire.ts';
 import E2EEWorker from 'livekit-client/e2ee-worker?worker';
@@ -1194,6 +1194,7 @@ export class Call {
 		/** Takes short texts from people who are still in this call. */
 		const listen = (topic: string, take: (text: string, from: Participant) => void) =>
 			room.registerTextStreamHandler(topic, async (reader, { identity }) => {
+				if (reader.info.attributes?.[NOTE]) return reject(reader);
 				const text = await readText(reader, topic);
 				if (text === undefined || this.#room !== room || this.#gone) return;
 				const from = await met(identity);
