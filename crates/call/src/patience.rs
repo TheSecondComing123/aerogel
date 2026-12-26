@@ -6,13 +6,15 @@ use livekit::prelude::RemoteParticipant;
 use livekit::track::{RemoteAudioTrack, RemoteTrack};
 use livekit::webrtc::stats::RtcStats;
 
-const EVERY: Duration = Duration::from_secs(4);
+const EVERY: Duration = Duration::from_secs(2);
 /// The share of a stretch of sound that may be missing.
 const FINE: f64 = 0.01;
 /// How long it lasts. Whoever lost some will lose more.
 const HOLDS: Duration = Duration::from_secs(120);
 /// With less, what is sent again still came too late, measured with 5% lost and 50 ms there and back.
 const WAIT: f64 = 0.15;
+/// For each further try. The bad line may be theirs, whose trip we can't know.
+const AGAIN: f64 = 0.1;
 /// Longer than this people talk over each other.
 const MOST: f64 = 0.4;
 
@@ -21,6 +23,8 @@ struct Patience {
     /// Samples missing and in all, so far.
     before: Option<(u64, u64)>,
     until: Option<Instant>,
+    /// How often what is lost may be sent again.
+    tries: u32,
     delay: f64,
 }
 
@@ -34,9 +38,11 @@ impl Patience {
             (0, 0)
         };
         if all > 0 && missing as f64 > all as f64 * FINE {
+            // If we waited already it takes another try.
+            self.tries = if self.until.is_some_and(|until| now < until) { self.tries + 1 } else { 1 };
             self.until = Some(now + HOLDS);
         }
-        self.delay = (WAIT + trip).min(MOST);
+        self.delay = (WAIT + trip + AGAIN * self.tries.saturating_sub(1) as f64).min(MOST);
         self.until.filter(|until| now < *until).map(|_| self.delay)
     }
 

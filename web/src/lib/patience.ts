@@ -2,13 +2,15 @@
  * What gets lost on the way is sent again, but by then the browser has often played past it. For
  * someone whose sound has gaps we wait a little longer before playing what they send.
  */
-export const EVERY = 4000;
+export const EVERY = 2000;
 /** The share of a stretch of sound that may be missing. */
 const FINE = 0.01;
 /** How long it lasts. Whoever lost some will lose more. */
 const HOLDS = 120_000;
 /** In ms. With 150 what is sent again still came too late, measured with 5% lost and 50 ms there and back. */
 const WAIT = 150;
+/** For each further try. The bad line may be theirs, whose trip we cannot know. */
+const AGAIN = 100;
 /** Longer than this people talk over each other. */
 const MOST = 400;
 
@@ -35,6 +37,7 @@ export class Patience {
 	#until = 0;
 	#id?: string;
 	#delay = 0;
+	#tries = 1;
 
 	/** How long to wait, in ms, or null for as long as the browser thinks best. */
 	next(heard: Heard | undefined, trip: number, now: number, id?: string) {
@@ -48,8 +51,12 @@ export class Patience {
 		const missing = same ? heard.missing - before.missing : 0;
 		this.#id = id;
 		this.#before = heard;
-		if (all > 0 && missing > all * FINE) this.#until = now + HOLDS;
-		this.#delay = Math.min(WAIT + trip, MOST);
+		if (all > 0 && missing > all * FINE) {
+			// If we waited already it takes another try.
+			this.#tries = now < this.#until ? this.#tries + 1 : 1;
+			this.#until = now + HOLDS;
+		}
+		this.#delay = Math.min(WAIT + trip + AGAIN * (this.#tries - 1), MOST);
 		return now < this.#until ? this.#delay : null;
 	}
 }
