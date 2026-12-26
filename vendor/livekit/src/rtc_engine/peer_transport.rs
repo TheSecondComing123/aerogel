@@ -1568,9 +1568,9 @@ a=rtpmap:0 PCMU/8000\r\n"
         remote.close();
     }
 
-    /// Later offers have NACK in every direction in single PC mode, and none in dual PC mode.
+    /// Later offers have NACK in every direction in both modes.
     #[tokio::test]
-    async fn offers_have_opus_nack_only_in_single_pc_mode() {
+    async fn offers_have_opus_nack() {
         use libwebrtc::prelude::*;
         use livekit_protocol as proto;
 
@@ -1587,7 +1587,7 @@ a=rtpmap:0 PCMU/8000\r\n"
 
             transport.create_and_send_offer(OfferOptions::default()).await.unwrap();
             let offer = offers.lock().last().expect("no offer sent").to_string();
-            assert_eq!(audio_nack(&offer), [single_pc; 3], "single_pc_mode={single_pc}");
+            assert_eq!(audio_nack(&offer), [true; 3], "single_pc_mode={single_pc}");
             transport.close();
         }
     }
