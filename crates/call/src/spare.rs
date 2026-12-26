@@ -71,7 +71,9 @@ pub async fn watch(room: Arc<Room>, tell: UnboundedSender<(Plan, Vec<String>)>) 
 
 fn sound(who: String, got: &InboundRtpStats) -> Sound {
     let missing = got.inbound.concealed_samples.saturating_sub(got.inbound.silent_concealed_samples) as f64;
-    Sound { who, missing, all: got.inbound.total_samples_received as f64, packets: got.received.packets_received as f64 }
+    // 20 ms in each.
+    let arrived = got.received.packets_received as f64 * 960.;
+    Sound { who, missing, all: got.inbound.total_samples_received as f64, sign: (arrived, got.inbound.jitter_buffer_emitted_count as f64) }
 }
 
 fn picture(publication: &RemoteTrackPublication, who: String, rank: u8, got: Option<&InboundRtpStats>) -> Picture {
@@ -93,10 +95,11 @@ struct Ours {
 impl Ours {
     /// Which of them don't go out at all.
     fn hold(&mut self, now: f64, room: &Room, stats: &[RtcStats]) -> Vec<String> {
-        // What was asked for again hadn't arrived.
-        let voice = stats.iter().find_map(|stat| match stat {
-            RtcStats::OutboundRtp(stat) if stat.stream.kind == "audio" =>
-                Some(stat.sent.packets_sent as f64 - 2. * stat.outbound.retransmitted_packets_sent as f64),
+        let sign = stats.iter().find_map(|stat| match stat {
+            RtcStats::OutboundRtp(stat) if stat.stream.kind == "audio" => {
+                let again = stat.outbound.retransmitted_packets_sent;
+                Some((again as f64, stat.sent.packets_sent.saturating_sub(again) as f64))
+            }
             _ => None,
         }).unwrap_or_default();
         for stat in stats {
@@ -119,7 +122,7 @@ impl Ours {
         let pictures: Vec<_> = tracks.iter().map(|(id, source, _)| Picture {
             id: id.clone(), who: "us".into(), rank: (*source == TrackSource::Screenshare) as u8, again: 0., packets: 0.,
         }).collect();
-        let plan = self.spare.next(now, None, &[Sound { who: "us".into(), missing: self.lost, all: self.all, packets: voice }], &pictures);
+        let plan = self.spare.next(now, None, &[Sound { who: "us".into(), missing: self.lost, all: self.all, sign }], &pictures);
         self.held = plan != Plan::default();
         for (id, _, track) in tracks {
             let most = [&plan.away, &plan.small, &plan.middle].iter().position(|ids| ids.contains(&id));

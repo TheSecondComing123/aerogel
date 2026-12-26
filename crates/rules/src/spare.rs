@@ -7,6 +7,8 @@ pub const EVERY: f64 = 500.;
 /// The share of the last while that is missing when words get lost, and of the time since we last asked.
 const BREAKS: f64 = 0.15;
 const BREAKS_NOW: f64 = 0.35;
+/// Of ours, the share that has to be sent again for a second. With a fifth of the packets lost it is often a third.
+const AGAIN_LONG: f64 = 0.5;
 const WHILE: f64 = 2_000.;
 /// Of a picture's packets, the share asked for again when its line has trouble too.
 const TROUBLE: f64 = 0.02;
@@ -22,9 +24,12 @@ const FITS: f64 = 3_000.;
 const ADDS: [f64; 3] = [12_000., 30_000., 180_000.];
 /// If the sound breaks up this soon after pictures came back or grew, it was them.
 const EARLY: f64 = 20_000.;
-/// Where they may not fit, they go again at once if fewer of someone's packets arrive right after, before words get
-/// lost: less than this share of what did before. Over how long, and for how long to look.
-const ARRIVES: f64 = 0.8;
+/// Where they may not fit, they go again at the first sign right after, before words get lost. Of others' sound this many
+/// samples less than before wait to be played, or this much more of ours has to be sent again. Of how many packets at
+/// least, as silence sends few, over how long, and for how long to look.
+const DRAINS: f64 = 4_800.;
+const AGAIN: f64 = 0.3;
+const ENOUGH: f64 = 20.;
 const LATELY: f64 = 1_000.;
 const LOOKS: f64 = 6_000.;
 /// If it didn't help after this long, pictures stay for that long whatever happens.
@@ -38,8 +43,9 @@ pub struct Sound {
     pub who: String,
     pub missing: f64,
     pub all: f64,
-    /// The packets of it that arrived, less those that had to be sent again.
-    pub packets: f64,
+    /// What tells of trouble sooner, so far. Of ours the packets that had to be sent again and all of them, of others' the
+    /// samples that arrived and those that were played.
+    pub sign: (f64, f64),
 }
 
 pub struct Picture {
@@ -79,8 +85,8 @@ pub struct Spare {
     stuck: Option<u8>,
     /// What the line carried in a second when it broke up, in bytes.
     room: Option<f64>,
-    /// When what last came back or grew may be too much for the line: how many
-    /// packets of each sound arrived in a second until then.
+    /// When what last came back or grew may be too much for the line: the sign of each sound until then:
+    /// of ours the share sent again, of others' what waits to be played.
     usual: BTreeMap<String, f64>,
     /// Until when what we hear is still from before.
     deaf: f64,
@@ -114,7 +120,7 @@ impl Spare {
 
     fn look(&mut self, now: f64, line: Option<f64>, sounds: &[Sound], pictures: &[Picture]) {
         let mut counts: Counts = sounds.iter().map(|sound| (format!("s{}", sound.who), (sound.missing, sound.all)))
-            .chain(sounds.iter().map(|sound| (format!("a{}", sound.who), (sound.packets, now / 1000.))))
+            .chain(sounds.iter().map(|sound| (format!("a{}", sound.who), sound.sign)))
             .chain(pictures.iter().map(|picture| (format!("p{}", picture.id), (picture.again, picture.packets))))
             .collect();
         counts.extend(line.map(|bytes| ("line".into(), (bytes, now / 1000.))));
@@ -130,14 +136,20 @@ impl Spare {
         // Less than that is too short to tell.
         let long = self.seen.front().is_some_and(|(at, _)| now - at >= WHILE / 2.);
         let looks = self.grew.is_some() && now - self.changed <= LOOKS;
-        let lately = self.seen.iter().find(|(at, _)| looks && *at >= self.changed.max(now - LATELY)).map(|(_, counts)| counts);
+        let lately = self.seen.iter().find(|(at, _)| *at >= self.changed.max(now - LATELY)).map(|(_, counts)| counts);
         let broken: BTreeMap<&str, f64> = sounds.iter().filter_map(|sound| {
             let key = format!("s{}", sound.who);
+            let early = format!("a{}", sound.who);
             let missing = share(first, &counts, &key);
-            // Someone muted sends nothing.
-            let arrives = Some(share(lately, &counts, &format!("a{}", sound.who))).filter(|arrives| *arrives > 0.);
-            let fewer = self.usual.get(&sound.who).zip(arrives).is_some_and(|(usual, arrives)| arrives < usual * ARRIVES);
-            (fewer || long && missing > BREAKS || share(last, &counts, &key) > BREAKS_NOW).then_some((sound.who.as_str(), missing))
+            let sign = |from| share(from, &counts, &early);
+            let enough = |from: Option<&Counts>| from.and_then(|counts| counts.get(&early)).is_some_and(|(_, before)| sound.sign.1 - before >= ENOUGH);
+            let usual = self.usual.get(&sound.who).filter(|_| looks);
+            let soon = if line.is_none() {
+                enough(lately) && (long && sign(lately) > AGAIN_LONG || usual.is_some_and(|usual| sign(lately) > usual + AGAIN))
+            } else {
+                usual.is_some_and(|usual| sound.sign.0 - sound.sign.1 < usual - DRAINS)
+            };
+            (soon || long && missing > BREAKS || share(last, &counts, &key) > BREAKS_NOW).then_some((sound.who.as_str(), missing))
         }).collect();
         // If only one person's sound breaks up it may be their line. If other pictures have trouble too it is ours.
         let ours = pictures.iter().any(|picture| {
@@ -145,7 +157,10 @@ impl Spare {
         });
         // What arrives in a second, over a while and since we last asked.
         let (arrives, arrives_now) = (share(first, &counts, "line"), share(last, &counts, "line"));
-        let usual = sounds.iter().map(|sound| (sound.who.clone(), share(first, &counts, &format!("a{}", sound.who)))).collect();
+        let usual = sounds.iter().map(|sound| {
+            let usual = if line.is_none() { share(first, &counts, &format!("a{}", sound.who)) } else { sound.sign.0 - sound.sign.1 };
+            (sound.who.clone(), usual)
+        }).collect();
         self.seen.push_back((now, counts));
 
         let size = |picture: &&Picture| self.sizes.get(&picture.id).copied();
@@ -224,11 +239,11 @@ impl Spare {
         for about in text.lines() {
             match about.split('\t').collect::<Vec<_>>()[..] {
                 ["line", bytes] => line = Some(number(bytes)),
-                ["sound", who, missing, all, packets] => sounds.push(Sound {
+                ["sound", who, missing, all, bad, of] => sounds.push(Sound {
                     who: who.into(),
                     missing: number(missing),
                     all: number(all),
-                    packets: number(packets),
+                    sign: (number(bad), number(of)),
                 }),
                 ["picture", id, who, rank, again, packets] => pictures.push(Picture {
                     id: id.into(),
@@ -257,13 +272,13 @@ mod tests {
         room: f64,
         line: f64,
         people: Vec<(&'static str, u8, [f64; 4])>,
-        /// How many packets of each sound arrive in half a second, and so far.
-        voice: (f64, f64),
+        /// How many samples of each sound wait to be played.
+        waits: f64,
     }
 
     impl Call {
         fn new(people: &[(&'static str, u8)]) -> Self {
-            let mut call = Self { spare: Spare::default(), now: 0., room: 0., line: 0., voice: (25., 0.), people: people.iter().map(|(who, rank)| (*who, *rank, [0.; 4])).collect() };
+            let mut call = Self { spare: Spare::default(), now: 0., room: 0., line: 0., waits: 9_600., people: people.iter().map(|(who, rank)| (*who, *rank, [0.; 4])).collect() };
             (0..5).for_each(|_| { call.goes(&[], &[]); });
             call
         }
@@ -272,7 +287,6 @@ mod tests {
         fn goes(&mut self, broken: &[(&str, f64)], trouble: &[&str]) -> String {
             self.now += EVERY;
             self.line += self.room / 2.;
-            self.voice.1 += self.voice.0;
             for (who, _, [missing, all, again, packets]) in &mut self.people {
                 *all += 24_000.;
                 *missing += broken.iter().find(|(id, _)| id == who).map_or(0., |(_, share)| (share * 24_000.).round());
@@ -280,13 +294,13 @@ mod tests {
                 *again += if trouble.contains(who) { 10. } else { 0. };
             }
             let text: String = self.people.iter().map(|(who, rank, [missing, all, again, packets])| {
-                format!("sound\t{who}\t{missing}\t{all}\t{}\npicture\t{who}\t{who}\t{rank}\t{again}\t{packets}\n", self.voice.1)
+                format!("sound\t{who}\t{missing}\t{all}\t{}\t{all}\npicture\t{who}\t{who}\t{rank}\t{again}\t{packets}\n", all + self.waits)
             }).collect();
             self.spare.read(self.now, &format!("line\t{}\n{text}", self.line)).replace('\t', " ").replace('\n', "/")
         }
 
         /// How long until something changes, in seconds, while all is well.
-        fn waits(&mut self) -> (f64, String) {
+        fn after(&mut self) -> (f64, String) {
             let (from, before) = (self.now, self.goes(&[], &[]));
             loop {
                 let after = self.goes(&[], &[]);
@@ -305,21 +319,21 @@ mod tests {
             assert_eq!(call.goes(&[("ann", 0.14)], &["ann"]), "//");
         }
         assert_eq!(call.goes(&[("ann", 0.5)], &["ann"]), "ann//");
-        assert_eq!(call.waits(), (10., "/ann/".into()));
+        assert_eq!(call.after(), (10., "/ann/".into()));
         // Too early, so it takes twice as long.
         assert_eq!(call.goes(&[("ann", 0.5)], &["ann"]), "ann//");
-        assert_eq!(call.waits(), (20., "/ann/".into()));
-        assert_eq!(call.waits(), (20., "//ann".into()));
+        assert_eq!(call.after(), (20., "/ann/".into()));
+        assert_eq!(call.after(), (20., "//ann".into()));
         // Too large, but small it was fine for long.
         assert_eq!(call.goes(&[("ann", 0.5)], &["ann"]), "ann//");
-        assert_eq!(call.waits(), (20., "/ann/".into()));
-        assert_eq!(call.waits(), (40., "//ann".into()));
+        assert_eq!(call.after(), (20., "/ann/".into()));
+        assert_eq!(call.after(), (40., "//ann".into()));
         // Now it fits, so the line got better.
-        assert_eq!(call.waits(), (20., "//".into()));
-        call.waits();
+        assert_eq!(call.after(), (20., "//".into()));
+        call.after();
         // All was well for long, so this is something new.
         assert_eq!(call.goes(&[("ann", 0.5)], &["ann"]), "ann//");
-        assert_eq!(call.waits(), (10., "/ann/".into()));
+        assert_eq!(call.after(), (10., "/ann/".into()));
     }
 
     #[test]
@@ -330,11 +344,11 @@ mod tests {
         (0..5).for_each(|_| assert_eq!(call.goes(&[], &[]), "//"));
         assert_eq!(call.goes(&[("ann", 0.5)], &["ann"]), "ann//");
         call.room = 8_000.;
-        assert_eq!(call.waits(), (3., "/ann/".into()));
+        assert_eq!(call.after(), (3., "/ann/".into()));
         call.room = 18_000.;
-        assert_eq!(call.waits(), (3., "//ann".into()));
+        assert_eq!(call.after(), (3., "//ann".into()));
         call.room = 45_000.;
-        assert_eq!(call.waits(), (20., "//".into()));
+        assert_eq!(call.after(), (20., "//".into()));
     }
 
     #[test]
@@ -342,19 +356,19 @@ mod tests {
         let mut call = Call::new(&[("ann", 0)]);
         call.room = 12_000.;
         (0..5).for_each(|_| assert_eq!(call.goes(&[], &[]), "//"));
-        // Fewer packets say nothing while no picture just came back.
-        call.voice.0 = 15.;
+        // It says nothing while no picture just came back.
+        call.waits = 0.;
         assert_eq!(call.goes(&[], &[]), "//");
         assert_eq!(call.goes(&[("ann", 0.5)], &["ann"]), "ann//");
-        (call.voice.0, call.room) = (25., 7_000.);
-        assert_eq!(call.waits(), (10., "/ann/".into()));
-        call.voice.0 = 17.;
+        (call.waits, call.room) = (14_400., 7_000.);
+        assert_eq!(call.after(), (10., "/ann/".into()));
+        call.waits = 8_640.;
         assert_eq!(call.goes(&[], &[]), "ann//");
-        call.voice.0 = 20.;
-        assert_eq!(call.waits(), (20., "/ann/".into()));
-        // This time it does. That a fifth gets lost all the time says nothing.
+        assert_eq!(call.after(), (20., "/ann/".into()));
+        // This time it does. A little less says nothing, nor does more of it later on.
+        call.waits = 4_800.;
         (0..14).for_each(|_| assert_eq!(call.goes(&[], &[]), "/ann/"));
-        call.voice.0 = 15.;
+        call.waits = 0.;
         assert_eq!(call.goes(&[], &[]), "/ann/");
     }
 
@@ -374,10 +388,10 @@ mod tests {
         assert_eq!(call.goes(&[("ben", 0.5)], &all), "ann cat//");
         assert_eq!(call.goes(&[("ben", 0.5)], &all), "ann cat//");
         assert_eq!(call.goes(&[("ben", 0.5)], &all), "ann ben cat//");
-        assert_eq!(call.waits(), (10., "ann cat/ben/".into()));
-        assert_eq!(call.waits(), (3., "/ann ben cat/".into()));
-        assert_eq!(call.waits(), (20., "/ann cat/ben".into()));
-        assert_eq!(call.waits(), (3., "//ann ben cat".into()));
+        assert_eq!(call.after(), (10., "ann cat/ben/".into()));
+        assert_eq!(call.after(), (3., "/ann ben cat/".into()));
+        assert_eq!(call.after(), (20., "/ann cat/ben".into()));
+        assert_eq!(call.after(), (3., "//ann ben cat".into()));
     }
 
     #[test]
@@ -401,10 +415,16 @@ mod tests {
     #[test]
     fn what_we_send_has_no_line() {
         let mut spare = Spare::default();
-        let mut say = |now: f64, lost: u32, all: u32| spare.read(now, &format!("sound\tus\t{lost}\t{all}\t0\npicture\tcamera\tus\t0\t0\t0"));
+        let mut say = |now: f64, lost: u32, all: u32| spare.read(now, &format!("sound\tus\t{lost}\t{all}\t0\t0\npicture\tcamera\tus\t0\t0\t0"));
         assert_eq!(say(0., 0, 0), "\n\n");
         assert_eq!(say(500., 0, 1_000), "\n\n");
         assert_eq!(say(1_000., 850, 2_000), "camera\n\n");
+        // That it has to go again tells as much.
+        let mut spare = Spare::default();
+        let mut say = |now: f64, again: u32, packets: u32| spare.read(now, &format!("sound\tus\t0\t0\t{again}\t{packets}\npicture\tcamera\tus\t0\t0\t0"));
+        assert_eq!(say(0., 0, 0), "\n\n");
+        assert_eq!(say(500., 0, 25), "\n\n");
+        assert_eq!(say(1_000., 26, 50), "camera\n\n");
     }
 
     #[test]

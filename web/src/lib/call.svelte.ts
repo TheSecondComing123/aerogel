@@ -127,6 +127,8 @@ const TURN = 3000;
 const VOICE = { maxBitrate: 32_000 };
 /** What our camera's smallest size may take while the others are held back. With the voice it fits on a line of 100 kbit/s. */
 const GENTLE = 30_000;
+/** In each packet of a voice, which is 20 ms. */
+const SAMPLES = 960;
 /** How long it has all it likes before a larger size goes out, in ms. If that is too much already, less gets lost. */
 const FULL = 3000;
 
@@ -334,8 +336,6 @@ export class Call {
 	#gentle = -FULL;
 	#reports = new Map<string, number>();
 	#sent = { lost: 0, all: 0 };
-	/** The packets of our voice that went out, and those that went out again. */
-	#voice = { first: 0, again: 0 };
 	/** Someone's Mac records the call, or wants to. */
 	rec = $state.raw<Rec>();
 	/** When that last changed. */
@@ -1363,7 +1363,7 @@ export class Call {
 			const heard = people.flatMap((person) => [...person.trackPublications.values()].flatMap((track) => {
 				const stat = got.get(track.track?.receiver?.track.id);
 				if (track.source === kit.Track.Source.Microphone)
-					return stat ? [['sound', person.identity, Math.max(0, stat.concealedSamples - stat.silentConcealedSamples) || 0, stat.totalSamplesReceived ?? 0, stat.packetsReceived ?? 0]] : [];
+					return stat ? [['sound', person.identity, Math.max(0, stat.concealedSamples - stat.silentConcealedSamples) || 0, stat.totalSamplesReceived ?? 0, (stat.packetsReceived ?? 0) * SAMPLES, stat.jitterBufferEmittedCount ?? 0]] : [];
 				if (track.kind !== kit.Track.Kind.Video || !track.track) return [];
 				pictures.set(track.trackSid, track);
 				if (track.source === kit.Track.Source.Camera) this.#follow(track, stat?.framesReceived ?? 0);
@@ -1405,19 +1405,12 @@ export class Call {
 			.map((source, rank) => ({ source, rank, sender: room.localParticipant.getTrackPublication(source)?.track?.sender }))
 			.filter(({ sender }) => sender);
 		// The large sizes of our camera get lost first, and are heard of the soonest. Held back they only tell what was before.
-		let voice = 0;
+		let again = 0, packets = 0;
 		for (const stats of await Promise.all(ours.map(({ sender }) => sender!.getStats())))
 			for (const stat of stats.values()) {
-				// What was asked for again hadn't arrived.
 				if (stat.type === 'outbound-rtp' && stat.kind === 'audio') {
-					const again = stat.retransmittedPacketsSent ?? 0, first = stat.packetsSent - again;
-					voice = Math.max(0, first - again);
-					// We hear of this sooner than of the reports, which get lost as well.
-					if (again > this.#voice.again && first > this.#voice.first) {
-						this.#sent.all += 1000;
-						this.#sent.lost += Math.round(1000 * Math.min(1, (again - this.#voice.again) / (first - this.#voice.first)));
-					}
-					this.#voice = { first, again };
+					again = stat.retransmittedPacketsSent ?? 0;
+					packets = stat.packetsSent - again;
 				}
 				if (stat.type !== 'remote-inbound-rtp' || this.#reports.get(stat.id) === stat.timestamp) continue;
 				this.#reports.set(stat.id, stat.timestamp);
@@ -1427,7 +1420,7 @@ export class Call {
 			}
 		if (this.#room !== room || this.#gone) return;
 		const pictures = ours.filter(({ source }) => source !== kit.Track.Source.Microphone);
-		const [none, small, middle] = spare(performance.now(), [['sound', 'us', this.#sent.lost, this.#sent.all, voice], ...pictures.map(({ source, rank }) => ['picture', source, 'us', rank, 0, 0])], true);
+		const [none, small, middle] = spare(performance.now(), [['sound', 'us', this.#sent.lost, this.#sent.all, again, packets], ...pictures.map(({ source, rank }) => ['picture', source, 'us', rank, 0, 0])], true);
 		for (const { source, sender } of pictures) {
 			const gentle = source === kit.Track.Source.Camera && small.has(source);
 			if (gentle) this.#gentle = performance.now();
