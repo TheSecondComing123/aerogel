@@ -581,6 +581,8 @@ const hum = () => {
 		const out = context.createMediaStreamDestination();
 		tone.connect(out);
 		tone.start();
+		// Chrome may keep it silent until something is pressed.
+		addEventListener('keydown', () => context.resume());
 		return out.stream;
 	};
 };
