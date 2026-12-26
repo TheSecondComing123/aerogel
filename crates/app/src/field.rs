@@ -1,11 +1,11 @@
-//! A one-line text field, cut down from GPUI's `input` example.
+//! A text field, cut down from GPUI's `input` example. One line, or for the chat a few.
 use std::ops::Range;
 
 use gpui::{
-    App, Bounds, ClipboardItem, Context, ElementInputHandler, Entity, EntityInputHandler,
+    App, AvailableSpace, Bounds, ClipboardItem, Context, ElementInputHandler, Entity, EntityInputHandler,
     FocusHandle, GlobalElementId, KeyBinding, LayoutId, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, Rgba, ShapedLine, Style, TextAlign, TextRun,
-    UTF16Selection, UnderlineStyle, Window, actions, div, fill, point, prelude::*, px, relative,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, Rgba, SharedString, Style, TextAlign, TextRun,
+    UTF16Selection, UnderlineStyle, Window, WrapAffinity, WrappedLine, actions, div, fill, point, prelude::*, px, relative,
     size,
 };
 use unicode_segmentation::UnicodeSegmentation;
@@ -15,12 +15,14 @@ actions!(
     [
         Backspace, Delete, DeleteWord, DeleteLine, Left, Right, WordLeft, WordRight, Home, End,
         SelectLeft, SelectRight, SelectWordLeft, SelectWordRight, SelectHome, SelectEnd, SelectAll,
-        Paste, Cut, Copy, Submit, Bold, Italic, Link
+        Paste, Cut, Copy, Submit, Bold, Italic, Link, Up, Down, SelectUp, SelectDown, Top, Bottom,
+        SelectTop, SelectBottom, NewLine
     ]
 );
 
 pub fn bind_keys(cx: &mut App) {
     let on = Some("Field");
+    let tall = Some("Tall");
     cx.bind_keys([
         KeyBinding::new("backspace", Backspace, on),
         KeyBinding::new("delete", Delete, on),
@@ -45,6 +47,16 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-x", Cut, on),
         KeyBinding::new("cmd-c", Copy, on),
         KeyBinding::new("enter", Submit, on),
+        KeyBinding::new("up", Up, tall),
+        KeyBinding::new("down", Down, tall),
+        KeyBinding::new("shift-up", SelectUp, tall),
+        KeyBinding::new("shift-down", SelectDown, tall),
+        KeyBinding::new("cmd-up", Top, tall),
+        KeyBinding::new("cmd-down", Bottom, tall),
+        KeyBinding::new("cmd-shift-up", SelectTop, tall),
+        KeyBinding::new("cmd-shift-down", SelectBottom, tall),
+        KeyBinding::new("shift-enter", NewLine, tall),
+        KeyBinding::new("alt-enter", NewLine, tall),
         KeyBinding::new("cmd-b", Bold, Some("Chat")),
         KeyBinding::new("cmd-i", Italic, Some("Chat")),
         KeyBinding::new("cmd-k", Link, Some("Chat")),
@@ -62,8 +74,77 @@ pub struct Field {
     /// Text still being composed, such as an accent or kanji.
     marked: Option<Range<usize>>,
     dragging: bool,
-    /// As last drawn, with where its first letter was.
-    drawn: Option<(ShapedLine, Bounds<Pixels>)>,
+    /// The most rows it shows at once. With one, it takes no line breaks.
+    rows: usize,
+    /// How far down it is scrolled, with more rows than that.
+    scroll: Pixels,
+    /// Where up and down are headed, past shorter rows.
+    column: Option<Pixels>,
+    drawn: Option<Drawn>,
+}
+
+/// The text as last drawn: each of its lines, wrapped, with where in the text it starts and how
+/// far down it is.
+struct Drawn {
+    lines: Vec<(usize, Pixels, WrappedLine)>,
+    /// Where its first letter is.
+    at: Point<Pixels>,
+    row: Pixels,
+}
+
+impl Drawn {
+    fn new(text: SharedString, size: Pixels, row: Pixels, runs: &[TextRun], wrap: Option<Pixels>, window: &Window) -> Self {
+        let (mut start, mut down) = (0, px(0.));
+        let lines = window.text_system().shape_text(text, size, runs, wrap, None).unwrap_or_default();
+        let lines = lines.into_iter().map(|line| {
+            let place = (start, down);
+            start += line.len() + 1;
+            down += row * line.row_count() as f32;
+            (place.0, place.1, line)
+        }).collect();
+        Self { lines, at: Point::default(), row }
+    }
+
+    fn height(&self) -> Pixels {
+        self.lines.last().map_or(self.row, |(_, down, line)| *down + self.row * line.row_count() as f32)
+    }
+
+    /// The top of the cursor in front of this letter. `side` says on which row, where a line wraps.
+    fn place(&self, index: usize, side: WrapAffinity) -> Point<Pixels> {
+        let i = self.lines.partition_point(|(start, ..)| *start <= index).saturating_sub(1);
+        let Some((start, down, line)) = self.lines.get(i) else { return self.at };
+        let within = line.placed(self.row, TextAlign::Left, line.width()).position_for_index(index - start, side);
+        self.at + point(px(0.), *down) + within.unwrap_or_default()
+    }
+
+    fn index(&self, position: Point<Pixels>) -> usize {
+        let position = position - self.at;
+        let i = self.lines.partition_point(|(_, down, _)| *down <= position.y).saturating_sub(1);
+        let Some((start, down, line)) = self.lines.get(i) else { return 0 };
+        let within = line.closest_index_for_position(position - point(px(0.), *down), self.row);
+        start + within.unwrap_or_else(|edge| edge)
+    }
+
+    /// What to color for a selection, row by row.
+    fn boxes(&self, selected: &Range<usize>) -> Vec<Bounds<Pixels>> {
+        let mut boxes = Vec::new();
+        for (start, down, line) in &self.lines {
+            let end = start + line.len();
+            if selected.end < *start || selected.start > end { continue }
+            let from = self.place(selected.start.max(*start), WrapAffinity::Downstream);
+            let to = self.place(selected.end.min(end), WrapAffinity::Upstream);
+            for (i, row) in line.rows().enumerate() {
+                let y = self.at.y + *down + self.row * i as f32;
+                if y < from.y || y > to.y { continue }
+                let left = if y == from.y { from.x } else { self.at.x };
+                let mut right = if y == to.y { to.x } else { self.at.x + row.width() };
+                // The line break is selected too.
+                if y == to.y && selected.end > end { right += px(4.) }
+                boxes.push(Bounds::from_corners(point(left, y), point(right, y + self.row)));
+            }
+        }
+        boxes
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -85,8 +166,17 @@ impl Field {
             cursor: end,
             marked: None,
             dragging: false,
+            rows: 1,
+            scroll: px(0.),
+            column: None,
             drawn: None,
         }
+    }
+
+    /// Takes line breaks, and grows up to this many rows.
+    pub fn tall(mut self, rows: usize) -> Self {
+        self.rows = rows;
+        self
     }
 
     pub fn text(&self) -> &str {
@@ -113,20 +203,32 @@ impl Field {
     }
 
     pub fn decorated(&self, marker: &str) -> bool {
-        if marker == "- " { self.text.starts_with(marker) } else { surrounding(&self.text, &self.selection(), marker) }
+        surrounding(&self.text, &self.selection(), marker)
+    }
+
+    /// Whether every line of the selection is part of a list.
+    pub fn bulleted(&self) -> bool {
+        self.text[lines_of(&self.text, &self.selection())].split('\n').all(|line| line.starts_with("- "))
     }
 
     pub fn bullet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.marked.is_some() { return; }
-        if self.text.starts_with("- ") {
-            self.text.drain(..2);
-            self.anchor = self.anchor.saturating_sub(2);
-            self.cursor = self.cursor.saturating_sub(2);
-        } else if self.text.encode_utf16().count() + 2 <= self.most {
-            self.text.insert_str(0, "- ");
-            self.anchor += 2;
-            self.cursor += 2;
-        }
+        let on = lines_of(&self.text, &self.selection());
+        let (from, back) = (self.selection().start - on.start, self.text.len() - self.selection().end);
+        let remove = self.bulleted();
+        let changed = self.text[on.clone()].split('\n').map(|line| match line.strip_prefix("- ") {
+            Some(rest) if remove => rest.into(),
+            Some(_) => line.into(),
+            None => format!("- {line}"),
+        }).collect::<Vec<String>>().join("\n");
+        let mut text = self.text.clone();
+        text.replace_range(on.clone(), &changed);
+        if text.encode_utf16().count() > self.most { return; }
+        let had = self.text[on.start..].starts_with("- ");
+        self.text = text;
+        let first = if remove { from.saturating_sub(2) } else if had { from } else { from + 2 };
+        self.cursor = self.text.len() - back.min(self.text.len() - on.start);
+        self.anchor = (on.start + first).min(self.cursor);
         window.notify_text_input_changed(&self.focus);
         window.notify_text_selection_changed(&self.focus);
         cx.notify();
@@ -139,8 +241,8 @@ impl Field {
     fn find(&self, to: To) -> usize {
         let (before, after) = self.text.split_at(self.cursor);
         match to {
-            To::Start => 0,
-            To::End => self.text.len(),
+            To::Start => self.edge(px(-1.)),
+            To::End => self.edge(Pixels::MAX),
             To::Letter(..0) => before.grapheme_indices(true).next_back().map_or(0, |(i, _)| i),
             To::Letter(_) => self.cursor + after.graphemes(true).next().map_or(0, str::len),
             To::Word(..0) => before.unicode_word_indices().next_back().map_or(0, |(i, _)| i),
@@ -151,8 +253,35 @@ impl Field {
         }
     }
 
+    /// The first or last letter of the row the cursor is on.
+    fn edge(&self, x: Pixels) -> usize {
+        match &self.drawn {
+            Some(drawn) if self.rows > 1 => {
+                let here = drawn.place(self.cursor, WrapAffinity::Downstream);
+                self.at(point(if x < px(0.) { drawn.at.x - px(1.) } else { x }, here.y + drawn.row / 2.))
+            }
+            _ if x < px(0.) => 0,
+            _ => self.text.len(),
+        }
+    }
+
+    fn rows(&mut self, by: f32, select: bool, window: &Window, cx: &mut Context<Self>) {
+        let Some(drawn) = &self.drawn else { return };
+        let here = drawn.place(self.cursor, WrapAffinity::Downstream);
+        let x = self.column.unwrap_or(here.x);
+        let at = self.at(point(x, here.y + drawn.row * (by + 0.5)));
+        self.go(at, select, window, cx);
+        self.column = Some(x);
+    }
+
+    fn all(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.go(0, false, window, cx);
+        self.go(self.text.len(), true, window, cx);
+    }
+
     fn go(&mut self, at: usize, select: bool, window: &Window, cx: &mut Context<Self>) {
         self.cursor = at;
+        self.column = None;
         if !select {
             self.anchor = at;
         }
@@ -187,10 +316,17 @@ impl Field {
     }
 
     fn at(&self, position: Point<Pixels>) -> usize {
-        let Some((line, bounds)) = &self.drawn else {
+        let Some(drawn) = &self.drawn else {
             return 0;
         };
-        line.closest_index_for_x(position.x - bounds.left()).min(self.text.len())
+        // One line is all there is, however far above or below it the mouse is.
+        let y = if self.rows == 1 { drawn.at.y } else { position.y };
+        let at = drawn.index(point(position.x, y)).min(self.text.len());
+        // The end of a row that wraps is the start of the next. Stay on this one.
+        if at > 0 && drawn.place(at, WrapAffinity::Downstream).y > y {
+            return self.text[..at].grapheme_indices(true).next_back().map_or(0, |(i, _)| i);
+        }
+        at
     }
 
     fn from_utf16(&self, offset: usize) -> usize {
@@ -224,8 +360,9 @@ impl Field {
         let kept = self.text.encode_utf16().count() - self.text[range.clone()].encode_utf16().count();
         let mut room = self.most.saturating_sub(kept);
         let new: String = new
+            .replace("\r\n", "\n")
             .graphemes(true)
-            .filter(|letter| !letter.contains(char::is_control))
+            .filter(|letter| self.rows > 1 && *letter == "\n" || !letter.contains(char::is_control))
             .take_while(|letter| {
                 let units = letter.encode_utf16().count();
                 let fits = units <= room;
@@ -235,9 +372,15 @@ impl Field {
             .collect();
         self.text.replace_range(range.clone(), &new);
         let end = range.start + new.len();
-        (self.anchor, self.cursor) = (end, end);
+        (self.anchor, self.cursor, self.column) = (end, end, None);
         range.start..end
     }
+}
+
+/// The whole lines a selection touches.
+fn lines_of(text: &str, range: &Range<usize>) -> Range<usize> {
+    let start = text[..range.start].rfind('\n').map_or(0, |i| i + 1);
+    start..text[range.end..].find('\n').map_or(text.len(), |i| range.end + i)
 }
 
 fn surrounding(text: &str, range: &Range<usize>, marker: &str) -> bool {
@@ -380,12 +523,12 @@ impl EntityInputHandler for Field {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        let (line, bounds) = self.drawn.as_ref()?;
+        let drawn = self.drawn.as_ref()?;
         let range = self.range_from_utf16(&range);
-        Some(Bounds::from_corners(
-            point(bounds.left() + line.x_for_index(range.start), bounds.top()),
-            point(bounds.left() + line.x_for_index(range.end), bounds.bottom()),
-        ))
+        let from = drawn.place(range.start, WrapAffinity::Downstream);
+        let to = drawn.place(range.end, WrapAffinity::Upstream);
+        let right = if to.y == from.y { to.x } else { from.x };
+        Some(Bounds::from_corners(from, point(right, from.y + drawn.row)))
     }
 
     fn selection_bounds_for_range(
@@ -395,7 +538,11 @@ impl EntityInputHandler for Field {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<Bounds<Pixels>> {
-        self.bounds_for_range(range, bounds, window, cx).into_iter().collect()
+        if range.is_empty() {
+            return self.bounds_for_range(range, bounds, window, cx).into_iter().collect();
+        }
+        let range = self.range_from_utf16(&range);
+        self.drawn.as_ref().map_or_else(Vec::new, |drawn| drawn.boxes(&range))
     }
 
     fn character_index_for_point(
@@ -416,7 +563,7 @@ pub fn field(field: &Entity<Field>, accent: Rgba, window: &Window, cx: &App) -> 
         };
     }
     let base = div()
-        .key_context("Field")
+        .key_context(if field.read(cx).rows > 1 { "Field Tall" } else { "Field" })
         .track_focus(&field.read(cx).focus)
         .cursor_text()
         .overflow_hidden()
@@ -429,11 +576,15 @@ pub fn field(field: &Entity<Field>, accent: Rgba, window: &Window, cx: &App) -> 
                         this.dragging = true;
                         this.go(at, event.modifiers.shift, window, cx);
                     }
-                    // Most names are one word, so a double click takes it all too.
-                    _ => {
-                        this.go(0, false, window, cx);
-                        this.step(To::End, true, window, cx);
+                    2 if this.rows > 1 => {
+                        let word = this.text.split_word_bound_indices().find(|(i, word)| (*i..i + word.len()).contains(&at));
+                        if let Some((start, len)) = word.map(|(i, word)| (i, word.len())) {
+                            this.go(start, false, window, cx);
+                            this.go(start + len, true, window, cx);
+                        }
                     }
+                    // Most names are one word, so a double click takes it all too.
+                    _ => this.all(window, cx),
                 }
             }),
         )
@@ -467,10 +618,16 @@ pub fn field(field: &Entity<Field>, accent: Rgba, window: &Window, cx: &App) -> 
         SelectWordRight => |this, window, cx| this.step(To::Word(1), true, window, cx),
         SelectHome => |this, window, cx| this.step(To::Start, true, window, cx),
         SelectEnd => |this, window, cx| this.step(To::End, true, window, cx),
-        SelectAll => |this, window, cx| {
-            this.go(0, false, window, cx);
-            this.step(To::End, true, window, cx);
-        },
+        SelectAll => |this, window, cx| this.all(window, cx),
+        Up => |this, window, cx| this.rows(-1., false, window, cx),
+        Down => |this, window, cx| this.rows(1., false, window, cx),
+        SelectUp => |this, window, cx| this.rows(-1., true, window, cx),
+        SelectDown => |this, window, cx| this.rows(1., true, window, cx),
+        Top => |this, window, cx| this.go(0, false, window, cx),
+        Bottom => |this, window, cx| this.go(this.text.len(), false, window, cx),
+        SelectTop => |this, window, cx| this.go(0, true, window, cx),
+        SelectBottom => |this, window, cx| this.go(this.text.len(), true, window, cx),
+        NewLine => |this, window, cx| this.replace_text_in_range(None, "\n", window, cx),
         Copy => |this, _window, cx| this.copy(cx),
         Cut => |this, window, cx| {
             this.copy(cx);
@@ -492,40 +649,8 @@ struct Line {
     accent: Rgba,
 }
 
-impl Element for Line {
-    type RequestLayoutState = ();
-    type PrepaintState = Option<(ShapedLine, Bounds<Pixels>)>;
-
-    fn id(&self) -> Option<gpui::ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, ()) {
-        let mut style = Style::default();
-        style.size.width = relative(1.).into();
-        style.size.height = window.line_height().into();
-        (window.request_layout(style, [], cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Self::PrepaintState {
+impl Line {
+    fn runs(&self, window: &Window, cx: &App) -> (SharedString, Pixels, Vec<TextRun>) {
         let field = self.field.read(cx);
         let style = window.text_style();
         let marked = field.marked.clone().unwrap_or(0..0);
@@ -546,12 +671,78 @@ impl Element for Line {
             run(marked.len(), true),
             run(field.text.len() - marked.end, false),
         ];
-        let runs: Vec<_> = runs.into_iter().filter(|run| run.len > 0).collect();
-        let size = style.font_size.to_pixels(window.rem_size());
-        let line = window.text_system().shape_line(field.text.clone().into(), size, &runs, None);
-        // A name too long for the field slides left as far as the cursor needs.
-        let hidden = (line.x_for_index(field.cursor) + px(2.) - bounds.size.width).max(px(0.));
-        Some((line, bounds - point(hidden, px(0.))))
+        let runs = runs.into_iter().filter(|run| run.len > 0).collect();
+        (field.text.clone().into(), style.font_size.to_pixels(window.rem_size()), runs)
+    }
+}
+
+/// Room for the cursor behind the last letter.
+const CURSOR: Pixels = px(2.);
+
+impl Element for Line {
+    type RequestLayoutState = ();
+    type PrepaintState = Option<Drawn>;
+
+    fn id(&self) -> Option<gpui::ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let mut style = Style::default();
+        style.size.width = relative(1.).into();
+        let row = window.line_height();
+        let rows = self.field.read(cx).rows;
+        if rows == 1 {
+            style.size.height = row.into();
+            return (window.request_layout(style, [], cx), ());
+        }
+        let (text, font, runs) = self.runs(window, cx);
+        let id = window.request_measured_layout(style, move |known, room, window, _| {
+            let width = known.width.unwrap_or(match room.width {
+                AvailableSpace::Definite(width) => width,
+                _ => px(0.),
+            });
+            let drawn = Drawn::new(text.clone(), font, row, &runs, Some(width - CURSOR), window);
+            size(width, drawn.height().min(row * rows as f32))
+        });
+        (id, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        let (text, font, runs) = self.runs(window, cx);
+        let field = self.field.read(cx);
+        let wrap = (field.rows > 1).then(|| bounds.size.width - CURSOR);
+        let mut drawn = Drawn::new(text, font, window.line_height(), &runs, wrap, window);
+        let cursor = drawn.place(field.cursor, WrapAffinity::Downstream);
+        // What is too long for the field moves as far as the cursor needs.
+        let hidden = if wrap.is_some() {
+            let most = (drawn.height() - bounds.size.height).max(px(0.));
+            let down = field.scroll.min(cursor.y).max(cursor.y + drawn.row - bounds.size.height).clamp(px(0.), most);
+            self.field.update(cx, |field, _| field.scroll = down);
+            point(px(0.), down)
+        } else {
+            point((cursor.x + CURSOR - bounds.size.width).max(px(0.)), px(0.))
+        };
+        drawn.at = bounds.origin - hidden;
+        Some(drawn)
     }
 
     fn paint(
@@ -564,21 +755,22 @@ impl Element for Line {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let (line, at) = drawn.take().unwrap();
+        let drawn = drawn.take().unwrap();
         let field = self.field.read(cx);
         let (focus, selected, cursor) = (field.focus.clone(), field.selection(), field.cursor);
         window.handle_input(&focus, ElementInputHandler::new(bounds, self.field.clone()), cx);
-        let x = |index| at.left() + line.x_for_index(index);
         if !selected.is_empty() {
-            let from = point(x(selected.start), at.top());
-            let to = point(x(selected.end), at.bottom());
-            window.paint_quad(fill(Bounds::from_corners(from, to), Rgba { a: 0.35, ..self.accent }));
+            for place in drawn.boxes(&selected) {
+                window.paint_quad(fill(place, Rgba { a: 0.35, ..self.accent }));
+            }
         }
-        line.paint(at.origin, window.line_height(), TextAlign::Left, None, window, cx).ok();
+        for (_, down, line) in &drawn.lines {
+            line.paint(drawn.at + point(px(0.), *down), drawn.row, TextAlign::Left, None, window, cx).ok();
+        }
         if focus.is_focused(window) && selected.is_empty() {
-            let place = Bounds::new(point(x(cursor), at.top()), size(px(1.5), at.size.height));
+            let place = Bounds::new(drawn.place(cursor, WrapAffinity::Downstream), size(px(1.5), drawn.row));
             window.paint_quad(fill(place, self.accent));
         }
-        self.field.update(cx, |field, _| field.drawn = Some((line, at)));
+        self.field.update(cx, |field, _| field.drawn = Some(drawn));
     }
 }

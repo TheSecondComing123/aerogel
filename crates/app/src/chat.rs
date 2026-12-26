@@ -107,7 +107,7 @@ pub struct Chat {
 
 impl Chat {
     pub fn new(cx: &mut Context<Stage>) -> Self {
-        let field = cx.new(|cx| Field::new(String::new(), call::LONGEST, cx));
+        let field = cx.new(|cx| Field::new(String::new(), call::LONGEST, cx).tall(6));
         cx.observe(&field, |_, _, cx| cx.notify()).detach();
         Self {
             room: None,
@@ -307,7 +307,7 @@ impl Format {
     fn active(self, field: &Field) -> bool {
         match self {
             Self::Bold => field.decorated("**"), Self::Italic => field.decorated("*"),
-            Self::Code => field.decorated("`"), Self::List => field.decorated("- "), Self::Link => false,
+            Self::Code => field.decorated("`"), Self::List => field.bulleted(), Self::Link => false,
         }
     }
 }
@@ -690,7 +690,7 @@ impl Stage {
                                 .px(px(6.)).h(px(26.)).rounded(px(4.))
                                 .bg(if send { theme.accent } else { Rgba { a: 0.1, ..theme.ink } })
                                 .text_color(if send { theme.dark } else { theme.quiet })
-                                .tooltip(crate::tools::tip("send message (enter)", theme))
+                                .tooltip(crate::tools::tip("send (enter). shift-enter starts a new line", theme))
                                 .child(crate::icon(SEND, 16., if send { theme.dark } else { theme.quiet }))
                                 .when(width >= px(280.), |button| button.child("send"))
                                 .when(send, |button| button.cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.say(cx)))))),

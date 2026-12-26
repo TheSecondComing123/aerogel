@@ -217,6 +217,42 @@ fn clicking_a_button_leaves_the_message_alone(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_message_can_have_more_lines(cx: &mut TestAppContext) {
+    let (stage, cx) = call(true, cx);
+    click("chat", cx);
+    cx.simulate_input("one");
+    cx.simulate_keystrokes("shift-enter");
+    cx.simulate_input("three");
+    assert_eq!(typed(&stage, cx), "one\nthree");
+    // From the end of the longer line to the end of the shorter, and back to where it was.
+    cx.simulate_keystrokes("up");
+    cx.simulate_input("!");
+    assert_eq!(typed(&stage, cx), "one!\nthree");
+    cx.simulate_keystrokes("cmd-left");
+    cx.simulate_input("0");
+    cx.simulate_keystrokes("down cmd-right");
+    cx.simulate_input(".");
+    assert_eq!(typed(&stage, cx), "0one!\nthree.");
+    cx.simulate_keystrokes("shift-up shift-up cmd-shift-up backspace");
+    assert!(typed(&stage, cx).len() < 5);
+    // One too long for the column wraps, and goes up a row at a time.
+    cx.simulate_keystrokes("cmd-a backspace");
+    cx.simulate_input(&"word ".repeat(30));
+    let long = typed(&stage, cx);
+    cx.simulate_keystrokes("up");
+    cx.simulate_input("X");
+    let at = typed(&stage, cx).find('X').unwrap();
+    assert!(at > 0 && at < long.len(), "{at}");
+    cx.simulate_keystrokes("cmd-a");
+    cx.simulate_keystrokes("backspace");
+    assert_eq!(typed(&stage, cx), "");
+    // Pasted lines stay lines.
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("a\r\nb\tc".into()));
+    cx.simulate_keystrokes("cmd-v");
+    assert_eq!(typed(&stage, cx), "a\nbc");
+}
+
+#[gpui::test]
 fn a_message_waits_for_the_connection(cx: &mut TestAppContext) {
     let (stage, cx) = call(false, cx);
     let state = |state, cx: &mut VisualTestContext| {
