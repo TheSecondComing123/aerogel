@@ -119,6 +119,8 @@ const REACTS_FOR = 4000;
 const REACTS_EVERY = 1000;
 /** Whoever has talked for this long had their turn, and their hand goes down. */
 const TURN = 3000;
+/** Clear for a voice, and fits a weak line. The same in the app. */
+const VOICE = { maxBitrate: 32_000 };
 
 export type Stage =
 	| { at: 'door'; problem?: string }
@@ -1041,7 +1043,7 @@ export class Call {
 		try {
 			// The pauses in music are part of it.
 			const music = track === this.mic && this.used.original && { dtx: false, audioPreset: kit.AudioPresets.musicHighQuality };
-			await room.localParticipant.publishTrack(track, music || undefined);
+			await room.localParticipant.publishTrack(track, music || (track === this.mic ? { audioPreset: VOICE } : undefined));
 		} catch (e) {
 			console.error(e);
 			// Better to say there is none than to look live while nobody hears us.

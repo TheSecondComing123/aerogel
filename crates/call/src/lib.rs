@@ -45,6 +45,7 @@ use livekit::e2ee::{E2eeOptions, EncryptionType};
 use livekit::webrtc::stats::RtcStats;
 
 use livekit::{PlatformAudio, PlayoutDeviceId, RecordingDeviceId};
+use livekit::options::AudioEncoding;
 use livekit::options::audio::{MUSIC_HIGH_QUALITY, MUSIC_HIGH_QUALITY_STEREO};
 use livekit::options::{TrackPublishOptions, VideoCodec, VideoEncoding, VideoPreset};
 use livekit::prelude::*;
@@ -1662,6 +1663,9 @@ impl Drop for Mic {
     }
 }
 
+/// Clear for a voice, and fits a weak line. The same on the site.
+const VOICE: u64 = 32_000;
+
 #[derive(Clone)]
 struct Mics {
     room: std::sync::Arc<Room>,
@@ -1701,6 +1705,8 @@ impl Mics {
                 // The pauses in music are part of it.
                 options.dtx = false;
                 options.audio_encoding = Some(MUSIC_HIGH_QUALITY.encoding);
+            } else {
+                options.audio_encoding = Some(AudioEncoding { max_bitrate: VOICE });
             }
             let us = room.local_participant();
             if let Err(e) = us.publish_track(LocalTrack::Audio(mic.clone()), options).await {
