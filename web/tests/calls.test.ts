@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
@@ -1698,5 +1698,58 @@ test('chat files wait for send and an explicit download, save intact, and expire
 		assert.equal((downloads.length), 1);
 	} finally {
 		await Promise.all([ana, ben, eve].map((page) => page.context().close()));
+	}
+});
+
+test('files go both ways between a Mac and a browser, and a cancelled or left one ends', { skip: !process.env.HOST }, async () => {
+	const room = randomBytes(8).toString('hex');
+	const folder = await mkdtemp(path.join(tmpdir(), 'aerogel-'));
+	const plan = path.join(folder, 'plan.bin');
+	const theirs = randomBytes(9 * 1024 * 1024);
+	await writeFile(plan, theirs);
+	const token = new AccessToken('devkey', 'secret', { identity: 'maya', name: 'Maya' });
+	token.addGrant({ roomJoin: true, room });
+	const ana = await join(link(room), 'Ana');
+	await click(ana, 'chat');
+	const host = spawn(process.env.HOST!, {
+		env: {
+			...process.env, AEROGEL_TOKEN: await token.toJwt(), AEROGEL_KEY: KEY, AEROGEL_OFFER: plan, AEROGEL_FETCH: folder,
+			AEROGEL_NO_AUDIO: '1', AEROGEL_FAKE_MIC: '1', AEROGEL_FAKE_CAMERA: '1'
+		}
+	});
+	let said = '';
+	host.stdout.on('data', (text) => (said += text));
+	const hears = async (what: RegExp) => {
+		for (let i = 0; i < 300 && !what.test(said); i++) await ana.waitForTimeout(100);
+		assert.match(said, what);
+	};
+	try {
+		const chat = ana.locator('aside');
+		await chat.getByText('plan.bin', { exact: true }).waitFor({ timeout: 30_000 });
+		await chat.getByRole('button', { name: 'download', exact: true }).click();
+		await chat.getByRole('button', { name: 'cancel download' }).click();
+		await chat.getByRole('button', { name: 'retry' }).click();
+		const save = chat.getByRole('button', { name: 'save file' });
+		await save.waitFor({ timeout: 60_000 });
+		const [download] = await Promise.all([ana.waitForEvent('download'), save.click()]);
+		assert.ok(theirs.equals(await readFile((await download.path())!)), 'the browser has what the Mac sent');
+
+		const ours = randomBytes(3 * 1024 * 1024);
+		await chat.locator('input[type=file]').setInputFiles({ name: 'ours.bin', mimeType: 'application/octet-stream', buffer: ours });
+		await chat.getByRole('button', { name: 'send', exact: true }).click();
+		await hears(/^received \S+ 3145728$/m);
+		const got = (await readdir(folder)).find((name) => name !== 'plan.bin')!;
+		assert.ok(ours.equals(await readFile(path.join(folder, got))), 'the Mac has what the browser sent');
+		assert.doesNotMatch(said, /said|file failed/, 'the note for older apps stays out of the chat');
+		assert.equal(await chat.getByText('needs the newest aerogel').count(), 0);
+
+		await chat.locator('input[type=file]').setInputFiles({ name: 'big.bin', mimeType: 'application/octet-stream', buffer: randomBytes(10 * 1024 * 1024) });
+		await chat.getByRole('button', { name: 'send', exact: true }).click();
+		await hears(/"big\.bin"/);
+		await ana.context().close();
+		await hears(/^file (failed|expired)/m);
+		assert.doesNotMatch(said, /^received \S+ 10485760$/m);
+	} finally {
+		host.kill();
 	}
 });

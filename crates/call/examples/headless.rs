@@ -4,6 +4,8 @@
 //! AEROGEL_NO_AUDIO=1 opens no audio device, so remote audio isn't played.
 //! AEROGEL_LIST_DEVICES=1 prints the microphones and cameras.
 //! AEROGEL_RECORD=<file.mp4> asks to record into it.
+//! AEROGEL_OFFER=<file> offers it to everyone once someone is there.
+//! AEROGEL_FETCH=<folder> downloads every file offered into it.
 //! AEROGEL_LEAVE_AFTER=<seconds> leaves the call after that long.
 
 fn main() {
@@ -32,6 +34,8 @@ fn main() {
             call.leave();
         });
     }
+    let mut offering = std::env::var_os("AEROGEL_OFFER").map(std::path::PathBuf::from);
+    let mut us = String::new();
     while let Some(event) = events.blocking_recv() {
         match event {
             call::Event::Us(_) if let Some(file) = std::env::var_os("AEROGEL_RECORD") => {
@@ -51,7 +55,18 @@ fn main() {
                 println!("video removed {participant} {track}")
             }
             call::Event::Cohost { id, on } => println!("cohost {id} {on}"),
-            call::Event::ParticipantJoined { id, name, host } => println!("joined {id} {name:?} host {host}"),
+            call::Event::ParticipantJoined { id, name, host } => {
+                println!("joined {id} {name:?} host {host}");
+                if let Some(file) = offering.take() {
+                    // They only hear it once their own side is ready.
+                    let call = call.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_secs(3));
+                        let name = file.file_name().unwrap().to_string_lossy().into_owned();
+                        call.offer_file(name, "application/octet-stream".into(), std::fs::read(file).unwrap());
+                    });
+                }
+            }
             call::Event::Voice { id, step } => {
                 let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis();
                 println!("{now} voice {id} step {step}")
@@ -72,10 +87,24 @@ fn main() {
             call::Event::Drawn(mark) => println!("drawn {mark:?}"),
             call::Event::Cut { by, on, cut } => println!("cut {by} {on:?} {cut:?}"),
             call::Event::Asked(by) => println!("asked {by}"),
-            call::Event::Us(id) => println!("us {id}"),
+            call::Event::Us(id) => {
+                println!("us {id}");
+                us = id;
+            }
             call::Event::Unsaid(text) => println!("unsaid {text:?}"),
-            call::Event::FileOffered { .. } | call::Event::FileReceived { .. }
-            | call::Event::FileTransferFailed { .. } | call::Event::FileExpired { .. } => {},
+            call::Event::FileOffered { by, offer } => {
+                println!("offered {by} {:?} {}", offer.name, offer.size);
+                if by != us && std::env::var_os("AEROGEL_FETCH").is_some() {
+                    call.request_file(by, offer.id);
+                }
+            }
+            call::Event::FileReceived { id, data, .. } => {
+                let folder = std::path::PathBuf::from(std::env::var_os("AEROGEL_FETCH").unwrap());
+                println!("received {id} {}", data.len());
+                std::fs::write(folder.join(id), data).unwrap();
+            }
+            call::Event::FileTransferFailed { id, message, .. } => println!("file failed {id} {message}"),
+            call::Event::FileExpired { id, .. } => println!("file expired {id}"),
             call::Event::Crowd { crowd, .. } => println!("{crowd:?}"),
             call::Event::Recording(rec) => println!("recording {rec:?}"),
             call::Event::Recorded { ms, trouble } => println!("recorded {ms} ms {trouble:?}"),
