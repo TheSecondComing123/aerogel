@@ -1,5 +1,5 @@
 diff --git a/dist/livekit-client.esm.mjs b/dist/livekit-client.esm.mjs
-index c3d05d7ecbc16937f4be4db27d2dac3a7c9b89a8..38c641b3cebc4e75f145472a0fc28b8165128f59 100644
+index c3d05d7ecbc16937f4be4db27d2dac3a7c9b89a8..c60a93d1810709e9ce24a1606c33087dae654cad 100644
 --- a/dist/livekit-client.esm.mjs
 +++ b/dist/livekit-client.esm.mjs
 @@ -20476,7 +20476,8 @@ class PCTransport extends eventsExports.EventEmitter {
@@ -12,7 +12,22 @@ index c3d05d7ecbc16937f4be4db27d2dac3a7c9b89a8..38c641b3cebc4e75f145472a0fc28b81
      this.loggerOptions = loggerOptions;
      this.log = getLogger((_a = loggerOptions.loggerName) !== null && _a !== void 0 ? _a : LoggerNames.PCTransport, () => this.logContext);
      this.iceLog = getLogger(LoggerNames.ICE, () => this.logContext);
-@@ -22977,7 +22978,11 @@ class RTCEngine extends eventsExports.EventEmitter {
+@@ -20860,6 +20861,14 @@ class PCTransport extends eventsExports.EventEmitter {
+         ensureIPAddrMatchVersion(media);
+         if (media.type === 'audio') {
+           ensureAudioNackAndStereo(media, this.remoteStereoMids, this.remoteNackMids);
++        } else if (media.type === 'video') {
++          // aerogel: once an offer went without resends, the browser's answers leave them out for good.
++          const offered = libExports.parse(this.pc.remoteDescription.sdp).media.find(({ mid }) => String(mid) === String(media.mid));
++          for (const fb of (offered && offered.rtcpFb) || []) {
++            if (fb.type === 'nack' && !fb.subtype && media.rtp.some(({ payload }) => payload === fb.payload) && !(media.rtcpFb || []).some((own) => own.payload === fb.payload && own.type === 'nack' && !own.subtype)) {
++              (media.rtcpFb = media.rtcpFb || []).push(fb);
++            }
++          }
+         }
+       });
+       yield this.setMungedSDP(answer, libExports.write(sdpParsed));
+@@ -22977,7 +22986,11 @@ class RTCEngine extends eventsExports.EventEmitter {
      this.client.on(SignalClientEvent.SubscriptionPermissionUpdate, update => this.emit(EngineEvent.SubscriptionPermissionUpdate, update));
      this.client.on(SignalClientEvent.SpeakersChanged, update => this.emit(EngineEvent.SpeakersChanged, update));
      this.client.on(SignalClientEvent.StreamStateUpdate, update => this.emit(EngineEvent.StreamStateChanged, update));
@@ -25,7 +40,7 @@ index c3d05d7ecbc16937f4be4db27d2dac3a7c9b89a8..38c641b3cebc4e75f145472a0fc28b81
      this.client.on(SignalClientEvent.Joined, joinResponse => this.emit(EngineEvent.Joined, joinResponse));
      const abortPendingNegotiations = () => {
        // Iterate a copy: each handler removes itself from the set as its negotiation settles.
-@@ -23908,6 +23913,20 @@ class RTCEngine extends eventsExports.EventEmitter {
+@@ -23908,6 +23921,20 @@ class RTCEngine extends eventsExports.EventEmitter {
        }
        // addTransceiver for react-native is async. web is synchronous, but await won't effect it.
        const transceiver = yield this.pcManager.addPublisherTransceiver(track.mediaStreamTrack, transceiverInit);
@@ -46,7 +61,7 @@ index c3d05d7ecbc16937f4be4db27d2dac3a7c9b89a8..38c641b3cebc4e75f145472a0fc28b81
        return transceiver.sender;
      });
    }
-@@ -24361,6 +24380,7 @@ class RTCEngine extends eventsExports.EventEmitter {
+@@ -24361,6 +24388,7 @@ class RTCEngine extends eventsExports.EventEmitter {
            packet.value = {
              case: 'encryptedPacket',
              value: new EncryptedPacket({
@@ -54,7 +69,7 @@ index c3d05d7ecbc16937f4be4db27d2dac3a7c9b89a8..38c641b3cebc4e75f145472a0fc28b81
                encryptedValue: encryptedData.payload,
                iv: encryptedData.iv,
                keyIndex: encryptedData.keyIndex
-@@ -28922,7 +28942,8 @@ class DeferrableMap extends Map {
+@@ -28922,7 +28950,8 @@ class DeferrableMap extends Map {
      if (!this.isManualOperationAllowed() || this.requestedDisabled === !enabled) {
        return;
      }
@@ -64,7 +79,7 @@ index c3d05d7ecbc16937f4be4db27d2dac3a7c9b89a8..38c641b3cebc4e75f145472a0fc28b81
      this.emitTrackUpdate();
    }
    /**
-@@ -29633,6 +29654,10 @@ function isElementInViewport(el, win) {
+@@ -29633,6 +29662,10 @@ function isElementInViewport(el, win) {
      const isVideo = mediaTrack.kind === 'video';
      let track;
      if (isVideo) {
