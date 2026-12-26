@@ -115,7 +115,7 @@ fn main() {
             call::Event::Queue(queue) => println!("queue {queue:?}"),
             call::Event::Failed(what) => println!("failed {what}"),
             call::Event::Locked { id, lock } => println!("locked {id} {lock:?}"),
-            call::Event::Weak(weak) => println!("weak {weak}"),
+            call::Event::Weak { id, weak } => println!("weak {} {weak}", id.as_deref().unwrap_or("us")),
             call::Event::MicUnavailable => println!("mic unavailable"),
             call::Event::CameraUnavailable => println!("camera unavailable"),
             call::Event::ParticipantLeft { id } => println!("left {id}"),

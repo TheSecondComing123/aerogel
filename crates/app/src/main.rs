@@ -67,6 +67,8 @@ mod icon {
     pub const MIC_OFF: &[u8] = include_bytes!("../icons/microphone-slash-duotone.svg");
     /// Solid, to stay readable at tile size.
     pub const MIC_OFF_SMALL: &[u8] = include_bytes!("../icons/microphone-slash-fill.svg");
+    /// Someone's connection is bad.
+    pub const WEAK: &[u8] = include_bytes!("../icons/cell-signal-low-fill.svg");
     pub const CAMERA: &[u8] = include_bytes!("../icons/video-camera-duotone.svg");
     pub const CAMERA_OFF: &[u8] = include_bytes!("../icons/video-camera-slash-duotone.svg");
     pub const BACKGROUND: &[u8] = include_bytes!("../icons/user-focus-duotone.svg");
@@ -382,6 +384,8 @@ struct Tile {
     missing: bool,
     /// Why we can't see or hear them.
     lock: Option<call::Lock>,
+    /// Their own connection is what makes them hard to see or hear.
+    weak: bool,
     /// They started the call.
     host: bool,
     /// The host made them a co-host.
@@ -1000,7 +1004,12 @@ impl Stage {
                     self.me.spoke = Some(Instant::now());
                 }
             }
-            call::Event::Weak(weak) => self.weak = weak,
+            call::Event::Weak { id: None, weak } => self.weak = weak,
+            call::Event::Weak { id: Some(id), weak } => {
+                if let Some(tile) = self.tiles.iter_mut().find(|t| t.id == id) {
+                    tile.weak = weak;
+                }
+            }
             call::Event::MicUnavailable => self.mic = Device::Unavailable,
             call::Event::CameraUnavailable => {
                 self.camera = Device::Unavailable;
@@ -1885,6 +1894,7 @@ impl Stage {
             .when(mic_off, |label| {
                 label.child(icon(icon::MIC_OFF_SMALL, (letters * 0.7).max(theme.name + 2.), ink))
             })
+            .when(tile.weak, |label| label.child(icon(icon::WEAK, (letters * 0.7).max(theme.name + 2.), ink)))
             .child(div().min_w_0().truncate().child(tile.name.clone()))
             .when(filmed && self.held.as_ref() == Some(&tile.id), |label| {
                 label.child(icon(icon::PIN, letters * 0.8, ink))

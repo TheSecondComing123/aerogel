@@ -111,8 +111,8 @@ pub enum Event {
     /// Our own microphone or camera can't be used: access denied, or none there.
     MicUnavailable,
     CameraUnavailable,
-    /// Too much of what we send or get is lost on the way, or no longer.
-    Weak(bool),
+    /// Too much of what someone sends or gets is lost on the way, or no longer. No `id` is us.
+    Weak { id: Option<String>, weak: bool },
     /// Sent on join and whenever either changes. A track not published counts as muted.
     Muted { id: String, mic: bool, camera: bool },
     /// How loud someone is talking, from 0 (silent) to `VOICE_STEPS`. Sent when it changes.
@@ -1806,9 +1806,13 @@ fn handle(
         RoomEvent::E2eeStateChanged { participant, state } => {
             eprintln!("e2ee {}: {state:?}", participant.identity());
         }
-        RoomEvent::ConnectionQualityChanged { quality, participant: Participant::Local(_) } => {
-            eprintln!("connection {quality:?}");
-            tx.send(Event::Weak(quality == ConnectionQuality::Poor)).ok();
+        RoomEvent::ConnectionQualityChanged { quality, participant } => {
+            let id = match participant {
+                Participant::Local(_) => None,
+                Participant::Remote(them) => Some(them.identity().to_string()),
+            };
+            eprintln!("connection {}: {quality:?}", id.as_deref().unwrap_or("us"));
+            tx.send(Event::Weak { id, weak: matches!(quality, ConnectionQuality::Poor | ConnectionQuality::Lost) }).ok();
         }
         RoomEvent::Reconnecting => return Some(Input::Reconnecting),
         RoomEvent::Reconnected => return Some(Input::Connected),
