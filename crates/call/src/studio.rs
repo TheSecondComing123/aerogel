@@ -236,7 +236,10 @@ impl Studio {
     }
 
     fn watch_all(&self) {
-        self.views.iter().for_each(|(id, view)| self.watch_now(id, *view));
+        // Nobody said yet how large someone is when they come. They are sent whole then.
+        for id in self.room.remote_participants().keys().map(|id| id.to_string()) {
+            self.watch_now(&id, self.views.get(&id).copied().unwrap_or(View::Whole));
+        }
         self.watch_shares_now();
     }
 
