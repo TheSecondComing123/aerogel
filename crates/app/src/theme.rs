@@ -283,7 +283,7 @@ mod tests {
     }
 
     #[test]
-    fn muted_icon_can_be_read_on_its_tint() {
+    fn a_device_that_is_off_can_be_read_on_its_tint() {
         for (name, _) in PALETTES {
             let theme = Style { colors: Some(name.into()), ..Default::default() }.theme();
             for alpha in [0.2, 0.28, 0.36] {
@@ -294,7 +294,9 @@ mod tests {
                     b: blend(theme.base.b, theme.leave.b),
                     a: 1.,
                 };
-                assert!(contrast(theme.ink, background) >= 4.5, "{name}: muted control at {alpha}");
+                assert!(contrast(theme.ink, background) >= 4.5, "{name}: word at {alpha}");
+                // The word says it too, so under the mouse the icon may fade a little.
+                assert!(alpha > 0.2 || contrast(theme.leave, background) >= 3., "{name}: icon");
             }
         }
     }
