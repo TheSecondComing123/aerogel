@@ -562,7 +562,8 @@ test('the door hears us', async () => {
 	const page = await open(link());
 	// Chrome's own microphone beeps once a second.
 	await page.getByText('we can hear you').waitFor();
-	await page.locator('.meter .lit').first().waitFor();
+	// A beep is shorter than the time between two looks of waitFor.
+	await page.waitForFunction(() => document.querySelector('.meter .lit'));
 	if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/check.png` });
 	await page.setViewportSize({ width: 375, height: 700 });
 	if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/check-phone.png` });
