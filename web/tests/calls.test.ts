@@ -312,6 +312,29 @@ test('the buttons ask again for a camera or mic that was blocked', async () => {
 	await context.close();
 });
 
+test('a connection that is lost for two seconds is made again', async () => {
+	const url = link();
+	const [ana, ben] = await Promise.all([join(url, 'Ana'), join(url, 'Ben')]);
+	await ana.locator('.place .name', { hasText: 'Ben' }).waitFor();
+	await ana.waitForTimeout(1500);
+	// The browser says so soon, and that it failed only after 15 seconds.
+	const lost = (now: boolean) =>
+		ana.evaluate((now) => {
+			for (const peer of Reflect.get(window, 'testPeers') as RTCPeerConnection[]) {
+				if (now) for (const state of ['connectionState', 'iceConnectionState']) Object.defineProperty(peer, state, { value: 'disconnected', configurable: true });
+				else for (const state of ['connectionState', 'iceConnectionState']) Reflect.deleteProperty(peer, state);
+				peer.dispatchEvent(new Event('connectionstatechange'));
+			}
+		}, now);
+	await lost(true);
+	const note = ana.locator('.note', { hasText: 'reconnecting' });
+	await note.waitFor({ timeout: 5000 });
+	await lost(false);
+	await note.waitFor({ state: 'detached' });
+	await ana.locator('.place .name', { hasText: 'Ben' }).waitFor();
+	await Promise.all([ana, ben].map((page) => page.context().close()));
+});
+
 test('enter joins after clicking a switch', async () => {
 	const page = await open(link());
 	await page.keyboard.type('Ana');
