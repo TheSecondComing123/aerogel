@@ -2049,15 +2049,20 @@ impl Stage {
         };
         let button = match bar {
             // Why they can't is said below, and a button has one hint.
-            Some(window) if self.cramped(window) && !self.may_share() => self.button("share", icon::SHARE, "", look).py(px(8.)),
+            Some(window) if self.cramped(window) && !self.can_share() => self.button("share", icon::SHARE, "", look).py(px(8.)),
             Some(window) => self.short("share", icon::SHARE, word, look, window),
             None => self.button("share", icon::SHARE, word, look),
         };
         let button = match self.can_share() {
             true => button.on_click(cx.listener(|this, _, _, cx| this.toggle_share(cx))),
-            false => button.opacity(0.45).cursor_default().when(!self.may_share(), |button| {
-                button.tooltip(tools::tip("the host picks who can share", &self.theme))
-            }),
+            false => {
+                let why = match self.shares.first() {
+                    _ if !self.may_share() => Some("the host picks who can share".to_owned()),
+                    Some(share) => Some(format!("{} is sharing. one screen at a time.", share.name)),
+                    None => None,
+                };
+                button.opacity(0.45).cursor_default().when_some(why, |button, why| button.tooltip(tools::tip(why, &self.theme)))
+            }
         };
         let panel = bar.filter(|_| self.asking_share && self.can_share()).map(|window| self.share_panel(window, cx));
         div().relative().child(button).children(panel)

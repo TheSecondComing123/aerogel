@@ -38,9 +38,9 @@ impl Render for Tip {
     }
 }
 
-pub fn tip(words: &'static str, theme: &Theme) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    let theme = theme.clone();
-    move |_, cx| cx.new(|_| Tip(words.into(), theme.clone())).into()
+pub fn tip(words: impl Into<SharedString>, theme: &Theme) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let (words, theme) = (words.into(), theme.clone());
+    move |_, cx| cx.new(|_| Tip(words.clone(), theme.clone())).into()
 }
 
 impl Stage {
