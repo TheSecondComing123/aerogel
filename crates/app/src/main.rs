@@ -129,6 +129,8 @@ const TALKING: u8 = 2;
 
 /// How long the mouse rests before the bars fade, and how long they take to go and come back.
 const REST: Duration = Duration::from_secs(3);
+/// A camera that takes this long gets a word about it.
+const SLOW_CAMERA: Duration = Duration::from_millis(1500);
 const FADE_OUT: Duration = Duration::from_millis(600);
 const FADE_IN: Duration = Duration::from_millis(160);
 
@@ -210,6 +212,8 @@ struct Stage {
     weak: bool,
     /// We talked while muted.
     unheard: Option<note::Note>,
+    /// Since when our camera is on without a picture.
+    warming: Option<Instant>,
     /// The last way in we had to each call, by room: a locked one knows us by it.
     seats: std::collections::HashMap<String, Arc<std::sync::Mutex<Option<String>>>>,
     /// We were told who was here before us.
@@ -520,6 +524,7 @@ impl Stage {
             failed: None,
             weak: false,
             unheard: None,
+            warming: None,
             seats: Default::default(),
             shut: false,
             holds: false,
@@ -1526,8 +1531,8 @@ impl Stage {
     fn toggle_camera(&mut self) {
         self.camera = match self.camera {
             Device::On => Device::Off,
-            Device::Off => Device::On,
-            Device::Unavailable => return,
+            // It may be back, or allowed by now.
+            Device::Off | Device::Unavailable => Device::On,
         };
         self.call.set_camera(self.camera == Device::On);
         self.me.frame = None;
@@ -1578,6 +1583,18 @@ impl Render for Stage {
             window.set_background_appearance(self.background);
         }
         let now = Instant::now();
+        match self.camera == Device::On && self.me.frame.is_none() {
+            true if self.warming.is_none() => {
+                self.warming = Some(now);
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(SLOW_CAMERA).await;
+                    this.update(cx, |_, cx| cx.notify()).ok();
+                })
+                .detach();
+            }
+            true => {}
+            false => self.warming = None,
+        }
         let bars = self.bars.at(now);
         if !self.bars.settled(now) || !self.drawing.tools.settled(now) {
             window.request_animation_frame();
@@ -1969,6 +1986,11 @@ impl Stage {
                 div().max_w(px(260.)).text_center().text_color(theme.ink).child(why),
             )
         }));
+        // macOS can take a few seconds, the first time above all.
+        let cell = cell.when(mine && self.warming.is_some_and(|since| since.elapsed() >= SLOW_CAMERA), |cell| {
+            let word = div().text_center().text_color(theme.quiet).child("getting your camera ready");
+            cell.child(div().debug_selector(|| "warming".into()).absolute().inset_0().flex().items_center().justify_center().p(px(16.)).child(word))
+        });
         match large {
             true => {
                 let host = if mine { self.invite.as_ref().is_some_and(|link| link.secret.is_some()) } else { tile.host };
@@ -2159,9 +2181,10 @@ impl Stage {
             Device::Off => (icon::CAMERA_OFF, "start camera", Look::Off),
             Device::Unavailable => (icon::CAMERA_OFF, "no camera", Look::Off),
         };
-        let button = self.button("camera", svg, word, look);
+        let mut button = self.button("camera", svg, word, look);
         if self.camera == Device::Unavailable {
-            return button.cursor_default().tooltip(tools::tip("check camera access and choose a camera", &self.theme));
+            // The door says how to allow it.
+            button = button.when(self.in_call(), |button| button.tooltip(tools::tip("click to try it again", &self.theme)));
         }
         button.on_click(cx.listener(|this, _, _, cx| {
             this.toggle_camera();

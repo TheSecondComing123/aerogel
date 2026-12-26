@@ -926,6 +926,14 @@ fn escape_closes_one_thing_at_a_time(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_camera_that_went_away_can_be_tried_again(cx: &mut TestAppContext) {
+    let (stage, cx) = call(false, cx);
+    happens(call::Event::CameraUnavailable, &stage, cx);
+    click("camera", cx);
+    assert!(stage.read_with(cx, |stage, _| stage.camera == Device::On));
+}
+
+#[gpui::test]
 fn the_chat_is_still_there_after_coming_back(cx: &mut TestAppContext) {
     let (stage, cx) = call(false, cx);
     stage.update(cx, |stage, cx| {
