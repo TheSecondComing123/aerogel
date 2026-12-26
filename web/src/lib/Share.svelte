@@ -7,6 +7,7 @@
 
 	const id = $props.id();
 	const off = $derived(call.shareChanging || (!call.sharing && (call.remoteSharing || !call.mayShare)));
+	const why = $derived(!call.mayShare ? 'the host picks who can share' : call.sharer ? `${call.sharer.name} is sharing. one screen at a time.` : undefined);
 	let button = $state<HTMLElement>();
 	let menu = $state<HTMLElement>();
 	let open = $state(false);
@@ -23,12 +24,12 @@
 </script>
 
 {#if call.sharing || !call.canShareSound}
-	<button type="button" class={{ off: call.sharing }} disabled={off} title={call.mayShare ? undefined : 'the host picks who can share'} onclick={() => call.toggleShare()}>
+	<button type="button" class={{ off: call.sharing }} disabled={off} title={why} onclick={() => call.toggleShare()}>
 		<Icon svg={share} />
 		{call.sharing ? 'stop sharing' : 'share'}
 	</button>
 {:else}
-	<button type="button" class={{ on: open }} bind:this={button} disabled={off} title={call.mayShare ? undefined : 'the host picks who can share'} popovertarget={id}>
+	<button type="button" class={{ on: open }} bind:this={button} disabled={off} title={why} popovertarget={id}>
 		<Icon svg={share} />
 		share
 	</button>
