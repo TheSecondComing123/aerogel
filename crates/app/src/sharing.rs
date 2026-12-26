@@ -43,7 +43,7 @@ impl Stage {
     pub fn sound_button(&self, cx: &mut Context<Self>) -> Stateful<gpui::Div> {
         let (svg, look) = match self.share_heard {
             true => (icon::SPEAKER, Look::Plain),
-            false => (icon::SPEAKER_OFF, Look::Off),
+            false => (icon::SPEAKER_OFF, Look::Plain),
         };
         self.button("sound", svg, "sound", look).on_click(cx.listener(|this, _, _, cx| {
             this.share_heard = !this.share_heard;
