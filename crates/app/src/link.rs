@@ -75,7 +75,7 @@ impl Link {
         let (its, secret) = line.split_once(' ')?;
         let link = Self::of(host, secret, key);
         // Half a file is no link.
-        (its == host && Self::read(&link.web()).is_some()).then_some(link)
+        (its == host && Self::read(&link.web()).is_some_and(|read| read.key == link.key)).then_some(link)
     }
 
     /// Makes our own call another one. Whoever has the old link no longer finds us there.
@@ -89,15 +89,20 @@ impl Link {
         format!("{} {}\n{}", self.host, self.secret.as_deref().unwrap_or_default(), self.key)
     }
 
-    /// None if it isn't a call link, or not all of one.
+    /// The call link in `text`, whatever is around it. None if there isn't one, or not all of it.
     pub fn read(text: &str) -> Option<Self> {
-        let (scheme, rest) = text.trim().split_once("://")?;
+        text.split_whitespace().find_map(Self::read_word)
+    }
+
+    fn read_word(word: &str) -> Option<Self> {
+        let (before, rest) = word.split_once("://")?;
+        let scheme = before.rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '_').next()?.to_ascii_lowercase();
         let (host, rest) = rest.split_once("/r/")?;
         let (room, key) = rest.split_once('#')?;
         let of = |text: &str, more: &str| {
             text.chars().all(|c| c.is_ascii_alphanumeric() || more.contains(c))
         };
-        let whole = matches!(scheme, "aerogel" | "https" | "http")
+        let whole = matches!(&*scheme, "aerogel" | "https" | "http")
             && !host.is_empty()
             && of(host, ".-:[]")
             && (8..=64).contains(&room.len())
@@ -267,7 +272,7 @@ mod tests {
         let link = Link::fresh("call.example.com");
         assert_eq!(Link::mine_in(&link.lines(), "call.example.com"), Some(link.clone()));
         assert_eq!(Link::mine_in(&link.lines(), "other.example.com"), None);
-        for bad in ["", "call.example.com secret", "call.example.com secret\nshort", "\n\n"] {
+        for bad in ["", "call.example.com secret", "call.example.com secret\nshort", &format!("call.example.com secret\n{KEY}\nmore"), "\n\n"] {
             assert_eq!(Link::mine_in(bad, "call.example.com"), None, "{bad}");
         }
     }
@@ -303,6 +308,17 @@ mod tests {
         assert_eq!(site("localhost.example.com"), "https://localhost.example.com");
         let plain = format!("http://example.com/r/abcdefgh#{KEY}");
         assert_eq!(Link::read(&plain).unwrap().site(), "https://example.com");
+    }
+
+    /// web/src/lib/server.test.ts has the same cases.
+    #[test]
+    fn finds_the_call_in_what_someone_pasted() {
+        let link = format!("https://call.example.com/r/abcdefgh12#{KEY}");
+        let shout = link.replacen("https", "HTTPS", 1);
+        for text in [format!("join me: {link} ok?"), format!("aerogel\n{link}\nat 5"), format!("加入{link}"), format!("<{link}"), shout] {
+            assert_eq!(Link::read(&text).map(|found| found.web()).as_ref(), Some(&link), "{text}");
+        }
+        assert_eq!(Link::read(&format!("x{link}")), None);
     }
 
     #[test]
