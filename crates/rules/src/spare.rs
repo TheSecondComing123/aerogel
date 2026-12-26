@@ -37,6 +37,10 @@ const HELPS: f64 = 10_000.;
 const LEAVES: f64 = 120_000.;
 /// What was already on its way still breaks up the sound for about this long.
 const CLEARS: f64 = 1_500.;
+/// A sound that isn't heard of at all for this long was cut off, which no picture did.
+const CUT: f64 = 2_500.;
+/// How long after that what was missed is still counted, and sent again.
+const CATCHES_UP: f64 = 3_000.;
 
 /// What was heard of someone's microphone so far, in samples or packets.
 pub struct Sound {
@@ -93,13 +97,17 @@ pub struct Spare {
     /// How much was missing when the first went.
     was: f64,
     leave: f64,
+    /// What came of each sound so far, since when, and until when it says nothing about the line.
+    came: BTreeMap<String, (f64, f64, f64)>,
+    /// The pictures that went last, and which sizes they had.
+    went: BTreeMap<String, Option<u8>>,
 }
 
 impl Default for Spare {
     fn default() -> Self {
         Self {
             seen: VecDeque::new(), sizes: BTreeMap::new(), rest: REST, grows: GROWS, changed: 0., grew: None, stuck: None, room: None, usual: BTreeMap::new(),
-            deaf: 0., was: 0., leave: 0.,
+            deaf: 0., was: 0., leave: 0., came: BTreeMap::new(), went: BTreeMap::new(),
         }
     }
 }
@@ -118,7 +126,30 @@ impl Spare {
         Plan { away: of(AWAY), small: of(SMALL), middle: of(MIDDLE) }
     }
 
+    /// Whether someone was cut off, or only just came back. The first moments of that look like a slow line.
+    fn cut(&mut self, now: f64, line: Option<f64>, sound: &Sound, pictures: &[Picture]) -> bool {
+        let so_far = if line.is_none() { sound.all } else { sound.sign.0 };
+        let (came, since, until) = self.came.entry(sound.who.clone()).or_insert((so_far, now, 0.));
+        if now - *since >= CUT {
+            *until = now + CATCHES_UP;
+            if now - self.changed <= CUT + WHILE {
+                for picture in pictures.iter().filter(|picture| picture.who == sound.who) {
+                    match self.went.remove(&picture.id) {
+                        Some(Some(size)) => self.sizes.insert(picture.id.clone(), size),
+                        Some(None) => self.sizes.remove(&picture.id),
+                        None => None,
+                    };
+                }
+            }
+        }
+        if so_far != *came {
+            (*came, *since) = (so_far, now);
+        }
+        now < *until
+    }
+
     fn look(&mut self, now: f64, line: Option<f64>, sounds: &[Sound], pictures: &[Picture]) {
+        let sounds: Vec<_> = sounds.iter().filter(|sound| !self.cut(now, line, sound, pictures)).collect();
         let mut counts: Counts = sounds.iter().map(|sound| (format!("s{}", sound.who), (sound.missing, sound.all)))
             .chain(sounds.iter().map(|sound| (format!("a{}", sound.who), sound.sign)))
             .chain(pictures.iter().map(|picture| (format!("p{}", picture.id), (picture.again, picture.packets))))
@@ -198,6 +229,7 @@ impl Spare {
         if now < self.leave {
             return;
         }
+        let before = self.sizes.clone();
         let on: Vec<_> = pictures.iter()
             .filter(|picture| size(picture) != Some(AWAY) && (ours || broken.contains_key(picture.who.as_str())))
             .collect();
@@ -228,6 +260,7 @@ impl Spare {
             }
             return;
         }
+        self.went = self.sizes.iter().filter(|(id, size)| before.get(*id) != Some(size)).map(|(id, _)| (id.clone(), before.get(id).copied())).collect();
         (self.changed, self.deaf) = (now, now + CLEARS);
     }
 
@@ -425,6 +458,28 @@ mod tests {
         assert_eq!(say(0., 0, 0), "\n\n");
         assert_eq!(say(500., 0, 25), "\n\n");
         assert_eq!(say(1_000., 26, 50), "camera\n\n");
+    }
+
+    #[test]
+    fn a_cut_costs_no_picture() {
+        // Someone falls silent all at once, after a moment in which their sound broke up.
+        let mut spare = Spare::default();
+        let (mut missing, mut arrived) = (0, 0);
+        let plans: Vec<_> = (0..40).map(|i| {
+            let cut = (6..16).contains(&i);
+            missing += if i == 6 || i == 16 { 12_000 } else { 0 };
+            arrived += if cut { 0 } else { 24_000 };
+            spare.read(i as f64 * EVERY, &format!("line\t{arrived}\nsound\tann\t{missing}\t{}\t{arrived}\t{arrived}\npicture\tann\tann\t0\t0\t{i}", i * 24_000))
+        }).collect();
+        assert_eq!(plans[6], "ann\n\n");
+        assert!(plans[12..].iter().all(|plan| plan == "\n\n"), "{plans:?}");
+        // Of ours the first that is heard again is that all of it got lost.
+        let mut spare = Spare::default();
+        let (mut lost, mut all) = (0, 0);
+        for i in 0..40 {
+            (lost, all) = match i { 6..16 => (lost, all), 16 => (lost + 1_000, all + 1_000), _ => (lost, all + 1_000) };
+            assert_eq!(spare.read(i as f64 * EVERY, &format!("sound\tus\t{lost}\t{all}\t0\t0\npicture\tcamera\tus\t0\t0\t0")), "\n\n");
+        }
     }
 
     #[test]
