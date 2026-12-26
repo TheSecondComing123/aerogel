@@ -16,8 +16,6 @@
 	import down from '@phosphor-icons/core/assets/duotone/download-simple-duotone.svg?raw';
 	import { fileName } from './files.ts';
 	import { chatBlocks, editMark, editList, editLink, markActive, safeChatLink, type Run, type Edit } from './chat-format.ts';
-	import { load } from './rules.ts';
-	import url from './rules.wasm?url&no-inline';
 
 	let {
 		messages,
@@ -25,6 +23,7 @@
 		staged = $bindable(),
 		offering = $bindable(false),
 		ready,
+		ruled,
 		say,
 		attachmentsReady,
 		offer,
@@ -32,14 +31,10 @@
 		cancel,
 		close
 	}: {
-		messages: Message[]; draft: string; staged: File | undefined; offering: boolean; ready: boolean; say: (text: string) => void;
+		messages: Message[]; draft: string; staged: File | undefined; offering: boolean; ready: boolean; ruled: boolean; say: (text: string) => void;
 		attachmentsReady: boolean; offer: (file: File) => Promise<boolean>; download: (message: Message) => void;
 		cancel: (message: Message) => void; close: () => void;
 	} = $props();
-
-	/** Fetched with the chat, so joining doesn't wait for them. Without them messages stay as written. */
-	let ruled = $state(false);
-	load(fetch(url)).then(() => (ruled = true), () => {});
 
 	/** What the people keep, however wide the chat is made. As in the app. */
 	const PEOPLE = 360;

@@ -601,6 +601,30 @@ test('talking while muted is said, but only while muted', async () => {
 	await page.getByText("you're muted").waitFor({ state: 'detached' });
 });
 
+test('a message shows above the closed chat, and escape closes one thing at a time', async () => {
+	const url = link();
+	const [ana, ben] = await Promise.all([join(url, 'ana'), join(url, 'ben')]);
+	await click(ben, 'chat');
+	await ben.locator('textarea').fill('**lunch** at noon?\nor later');
+	await ben.keyboard.press('Enter');
+	const plate = ana.locator('.plate');
+	await plate.waitFor();
+	assert.equal((await plate.innerText()).replace(/\s+/g, ' '), 'ben lunch at noon?');
+	assert.equal(await ana.title(), '(1) aerogel');
+	if (process.env.SHOTS) await ana.screenshot({ path: `${process.env.SHOTS}/news.png` });
+	await ana.setViewportSize({ width: 375, height: 700 });
+	if (process.env.SHOTS) await ana.screenshot({ path: `${process.env.SHOTS}/news-phone.png` });
+	assert.equal(await ana.evaluate(() => document.documentElement.scrollWidth), 375);
+	await ana.setViewportSize({ width: 1280, height: 720 });
+	await plate.waitFor({ state: 'detached' });
+
+	await ben.getByRole('button', { name: 'react' }).click();
+	await ben.keyboard.press('Escape');
+	assert.equal(await ben.locator('textarea').count(), 1);
+	await ben.keyboard.press('Escape');
+	await ben.locator('textarea').waitFor({ state: 'detached' });
+});
+
 test('original sound changes nothing about the microphone', async () => {
 	const url = link();
 	const ana = await join(url, 'Ana');

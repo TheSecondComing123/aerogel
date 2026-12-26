@@ -11,11 +11,12 @@
 	import camera from '@phosphor-icons/core/assets/duotone/video-camera-duotone.svg?raw';
 	import cameraOff from '@phosphor-icons/core/assets/duotone/video-camera-slash-duotone.svg?raw';
 	import { untrack } from 'svelte';
-	import { Call } from '#lib/call.svelte.ts';
+	import { Call, type Message } from '#lib/call.svelte.ts';
 	import Block from '#lib/Block.svelte';
 	import Brand from '#lib/Brand.svelte';
 	import Chat from '#lib/Chat.svelte';
 	import Close from '#lib/Close.svelte';
+	import { chatBlocks } from '#lib/chat-format.ts';
 	import { color } from '#lib/color.ts';
 	import Drawing from '#lib/Drawing.svelte';
 	import Front from '#lib/Front.svelte';
@@ -29,6 +30,8 @@
 	import Paste from '#lib/Paste.svelte';
 	import Plate from '#lib/Plate.svelte';
 	import Record from '#lib/Record.svelte';
+	import { load } from '#lib/rules.ts';
+	import rules from '#lib/rules.wasm?url&no-inline';
 	import Share from '#lib/Share.svelte';
 	import Signs from '#lib/Signs.svelte';
 	import Start from '#lib/Start.svelte';
@@ -97,8 +100,28 @@
 		if (call?.stage.at === 'over') { chatting = false; staged = undefined; offering = false; }
 	});
 
+	/** Fetched once we're in, so joining doesn't wait for them. Without them messages stay as written. */
+	let ruled = $state(false);
+	$effect(() => {
+		if (!ruled && call?.stage.at === 'call') load(fetch(rules)).then(() => (ruled = true), () => {});
+	});
+
 	/** We talk while muted, and are told how to be heard. */
 	let unheard = $state(false);
+
+	/** The last thing written while the chat is closed, for a moment. */
+	let news = $state<Message>();
+	$effect(() => {
+		const last = unread > 0 && call?.stage.at === 'call' ? untrack(() => call.messages.at(-1)) : undefined;
+		news = last?.id ? last : undefined;
+		const timer = setTimeout(() => (news = undefined), 4000);
+		return () => clearTimeout(timer);
+	});
+	const line = $derived.by(() => {
+		if (news?.file) return news.file.name;
+		const first = news?.text.split('\n')[0] ?? '';
+		return ruled ? chatBlocks(first).flatMap((block) => (block.kind === 'list' ? block.items.flat() : block.runs)).map(({ text }) => text).join('') : first;
+	});
 
 	let name = $state(localStorage.getItem('name') ?? '');
 	let size = $state({ w: 0, h: 0 });
@@ -178,6 +201,8 @@
 		if (event.repeat && event.target instanceof HTMLButtonElement) event.preventDefault();
 		// macOS keeps the release of space to itself while cmd is held.
 		if (event.key === 'Meta') call?.talk(false);
+		// What a button opened closes first, by itself.
+		if (event.key === 'Escape' && !event.isComposing && !document.querySelector(':popover-open')) chatting = false;
 		if (event.code !== 'Space' || call?.stage.at !== 'call') return;
 		if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
 		if (!call.held && wanted(event)) return;
@@ -199,7 +224,7 @@
 	}
 </script>
 
-<svelte:head><title>aerogel</title></svelte:head>
+<svelte:head><title>{unread > 0 ? `(${unread}) aerogel` : 'aerogel'}</title></svelte:head>
 <svelte:window
 	onhashchange={() => (hash = location.hash)}
 	onmousedown={stay}
@@ -339,7 +364,7 @@
 			{/if}
 		</div>
 		{#if chatting}
-			<Chat bind:draft bind:staged bind:offering messages={call.messages} ready={call.stage.back}
+			<Chat bind:draft bind:staged bind:offering messages={call.messages} ready={call.stage.back} {ruled}
 				attachmentsReady={call.attachmentsReady}
 				say={(text) => call.say(text)}
 				offer={(file) => call.offer(file)}
@@ -353,14 +378,13 @@
 			<!-- Always here, so screen readers notice when it starts to say something. -->
 			<span class="note" role="status">
 				<!-- Everyone else sees the lock and our share on their buttons, and who shares on their screen. -->
-				<span class={{ loud: call.stage.back && (call.sharePaused || call.waiting.length) && !call.failed && !call.mismatch, hidden: call.stage.back && shown }}>
+				<span class={{ loud: !call.stage.back || ((call.sharePaused || call.waiting.length) && !call.failed && !call.mismatch), hidden: call.stage.back && shown }}>
 					{call.stage.back ? word : 'reconnecting'}
 				</span>
 				{#if call.stage.back && call.failed}<Close onclick={() => (call.failed = undefined)} />{/if}
 				{#if call.stage.back && (!word || shown) && !call.sharing && call.mic && !call.micOn && !unheard}<span class="hint">hold space to talk</span>{/if}
 			</span>
 			<div class="buttons">
-			<span class="hidden" role="status">{unread > 0 ? 'new message in the chat' : ''}</span>
 			{#if call.silent}
 				<button class="main" onclick={() => call.hear()}>turn on sound</button>
 			{/if}
@@ -380,11 +404,14 @@
 			{#if call.canShare}<Share {call} within={size.w} />{/if}
 			<span class="hidden" role="status">{call.raised}</span>
 			<Signs {call} />
+			<span class="holds">
+			<span role="status">{#if news}<Plate><b style:color="{color(news.tint)}">{news.name}</b><span class="line">{line}</span></Plate>{/if}</span>
 			<button class={{ on: chatting }} aria-expanded={chatting} onclick={() => (chatting = !chatting)}>
 				<!-- In place of the icon, so nothing beside it moves. -->
 				{#if unread > 0}<span class="count">{unread > 9 ? '9+' : unread}</span>{:else}<Icon svg={chat} />{/if}
 				<span class="longest" data-longest="chat">chat</span>
 			</button>
+			</span>
 			<Invite {call} within={size.w} />
 			<button class="end" onclick={() => call.leave()}><Icon svg={leave} /> leave</button>
 			</div>
@@ -775,6 +802,20 @@
 		position: relative;
 		display: flex;
 		gap: inherit;
+	}
+
+	.line {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	b {
+		flex: none;
+		max-width: 120px;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		font-weight: 650;
 	}
 
 	.count {
