@@ -39,6 +39,7 @@ mod link;
 mod math;
 mod menu;
 mod motion;
+mod note;
 mod notes;
 mod page;
 mod picker;
@@ -1027,6 +1028,9 @@ impl Stage {
                 let tile = self.tiles.iter().find(|tile| tile.id == by);
                 let name = if own { "you".into() } else { tile.map_or("someone".into(), |tile| SharedString::from(tile.name.clone())) };
                 self.chat.offer(by, own, name, tile.map_or(0, |tile| tile.tint), offer, cx);
+                if !own {
+                    self.news(cx);
+                }
                 self.stir(cx);
             }
             call::Event::FileReceived { by, id, request_id: _, data } => self.chat.received(&by, &id, data),
@@ -1041,7 +1045,11 @@ impl Stage {
                 if let Some((folder, at, _)) = self.taping_into() {
                     folder.message(from.as_ref().map(|(_, name, _)| name.as_ref()), &text, at);
                 }
+                let theirs = from.is_some();
                 self.chat.add(from, text, false, &self.theme, cx);
+                if theirs {
+                    self.news(cx);
+                }
                 self.stir(cx);
             }
             call::Event::Unsaid(text) => self.chat.add(None, text, true, &self.theme, cx),
@@ -1061,6 +1069,17 @@ impl Stage {
         self.scribe();
         if greet {
             self.greet();
+        }
+    }
+
+    /// Something new in the chat.
+    fn news(&mut self, cx: &mut Context<Self>) {
+        if self.chat.unread > 0 {
+            note::Note::say(&mut self.chat.fresh, cx);
+        }
+        // Once for all of them.
+        if self.chat.unread == 1 {
+            self.nudge();
         }
     }
 

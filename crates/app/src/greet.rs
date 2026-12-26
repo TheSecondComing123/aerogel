@@ -24,9 +24,15 @@ impl Stage {
         if self.chimes {
             self.ring();
         }
-        let app = NSApplication::sharedApplication(main);
-        if !self.folded && !app.isActive() {
-            app.requestUserAttention(NSRequestUserAttentionType::InformationalRequest);
+        if !self.folded {
+            bounce(main);
+        }
+    }
+
+    /// For a message: the small windows don't show it.
+    pub fn nudge(&self) {
+        if let Some(main) = MainThreadMarker::new().filter(|_| !crate::hidden()) {
+            bounce(main);
         }
     }
 
@@ -44,6 +50,14 @@ impl Stage {
         let speaker = self.using.as_ref().and_then(|using| call::uid(&using[1].as_ref()?.id));
         sound.setPlaybackDeviceIdentifier(speaker.map(|uid| NSString::from_str(&uid)).as_deref());
         sound.play();
+    }
+}
+
+/// Once, in the Dock, if we aren't in front.
+fn bounce(main: MainThreadMarker) {
+    let app = NSApplication::sharedApplication(main);
+    if !app.isActive() {
+        app.requestUserAttention(NSRequestUserAttentionType::InformationalRequest);
     }
 }
 

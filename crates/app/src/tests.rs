@@ -864,6 +864,20 @@ fn messages_are_counted_until_the_chat_opens(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_message_shows_above_the_closed_chat(cx: &mut TestAppContext) {
+    let (stage, cx) = call(false, cx);
+    let says = |text: &str| call::Event::Said { id: Some("ana".into()), text: text.into() };
+    assert!(place_of("news", cx).is_none());
+    happens(says("**hello**\nthere"), &stage, cx);
+    std::thread::sleep(Duration::from_millis(20));
+    assert!(place_of("news", cx).is_some());
+    click("chat", cx);
+    assert!(place_of("news", cx).is_none());
+    happens(says("again"), &stage, cx);
+    assert!(place_of("news", cx).is_none(), "it is in the open chat");
+}
+
+#[gpui::test]
 fn nobody_looks_muted_while_we_are_cut_off(cx: &mut TestAppContext) {
     let (stage, cx) = call(false, cx);
     let muted = |off| call::Event::Muted { id: "ana".into(), mic: off, camera: off };

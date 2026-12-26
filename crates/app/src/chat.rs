@@ -6,6 +6,7 @@ use gpui::{App, Canvas, Context, Div, Entity, ExternalPaths, FontStyle, FontWeig
 use crate::field::{self, Field, field};
 use crate::math::{self, Typeset};
 use crate::motion::Fade;
+use crate::note::Note;
 use crate::{Look, Stage, Theme, icon};
 use rules::rich;
 
@@ -104,6 +105,9 @@ pub struct Chat {
     turned: bool,
     /// How many came while it was closed.
     pub unread: usize,
+    /// The last of those: whose it is, their tint and what they say.
+    news: Option<(SharedString, usize, SharedString)>,
+    pub fresh: Option<Note>,
     scroll: ScrollHandle,
     generation: u64,
     staged: Option<Staged>,
@@ -125,6 +129,8 @@ impl Chat {
             slide: Fade::still(0.),
             turned: false,
             unread: 0,
+            news: None,
+            fresh: None,
             scroll: ScrollHandle::new(),
             generation: 0, staged: None, choosing: false, file_problem: None,
         }
@@ -141,6 +147,7 @@ impl Chat {
         // Meant for the people in that call.
         self.field.update(cx, |field, _| field.take());
         self.unread = 0;
+        self.fresh = None;
     }
 
     /// Out of the way, once the call is over.
@@ -163,8 +170,11 @@ impl Chat {
             }
         }
         let math = address(&text).is_none().then(|| math::typeset(&text, &theme.chat(), cx)).flatten();
+        if !self.open {
+            self.unread += 1;
+            self.news = Some((name.clone(), tint, rich::parse(text.lines().next().unwrap_or_default()).text.into()));
+        }
         self.messages.push(Message { from, name, tint, text: text.into(), math, lost, file: None });
-        self.unread += usize::from(!self.open);
         if ours || below < px(8.) {
             self.scroll.scroll_to_bottom();
         }
@@ -182,9 +192,12 @@ impl Chat {
         if self.messages.iter().any(|message| message.file.as_ref().is_some_and(|file| file.by == by && file.offer.id == offer.id)) { return; }
         if self.messages.len() == KEPT && let Some(math) = self.remove_oldest().math { math.drop(cx); }
         let below = self.scroll.max_offset().y + self.scroll.offset().y;
+        if !self.open && !own {
+            self.unread += 1;
+            self.news = Some((name.clone(), tint, offer.name.clone().into()));
+        }
         self.messages.push(Message { from: (!own).then(|| by.clone()), name, tint, text: "".into(), math: None, lost: false,
             file: Some(Attachment { by, offer, state: FileState::Offered }) });
-        self.unread += usize::from(!self.open && !own);
         if own || below < px(8.) { self.scroll.scroll_to_bottom(); }
     }
 
@@ -355,8 +368,25 @@ fn rich_text(i: usize, text: &str, theme: &Theme) -> impl IntoElement + use<> {
 impl Stage {
     pub fn chat_button(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let look = if self.chat.open { Look::Open } else { Look::Plain };
-        self.short("chat", icon::CHAT, "chat", look, window)
-            .on_click(cx.listener(|this, _, window, cx| this.toggle_chat(window, cx)))
+        let button = self.short("chat", icon::CHAT, "chat", look, window).on_click(cx.listener(|this, _, window, cx| this.toggle_chat(window, cx)));
+        let news = self.chat.news.as_ref().and_then(|(name, tint, line)| {
+            let words = div()
+                .debug_selector(|| "news".into())
+                .flex()
+                .gap(px(6.))
+                .child(div().flex_none().max_w(px(120.)).truncate().font_weight(FontWeight(650.)).text_color(self.theme.person(*tint)).child(name.clone()))
+                .child(div().min_w_0().truncate().child(line.clone()));
+            self.above(&self.chat.fresh, words, Instant::now(), window)
+        });
+        div().relative().child(button).children(news)
+    }
+
+    pub fn close_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let open = self.chat.open;
+        if open {
+            self.toggle_chat(window, cx);
+        }
+        open
     }
 
     fn toggle_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -370,6 +400,7 @@ impl Stage {
         }
         if chat.open {
             chat.unread = 0;
+            chat.fresh = None;
             chat.scroll.scroll_to_bottom();
             window.focus(&chat.field.read(cx).focus.clone(), cx);
         } else {
