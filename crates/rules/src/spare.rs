@@ -22,6 +22,11 @@ const FITS: f64 = 3_000.;
 const ADDS: [f64; 3] = [12_000., 30_000., 180_000.];
 /// If the sound breaks up this soon after pictures came back or grew, it was them.
 const EARLY: f64 = 20_000.;
+/// Where they may not fit, they go again at once if fewer of someone's packets arrive right after, before words get
+/// lost: less than this share of what did before. Over how long, and for how long to look.
+const ARRIVES: f64 = 0.8;
+const LATELY: f64 = 1_000.;
+const LOOKS: f64 = 6_000.;
 /// If it didn't help after this long, pictures stay for that long whatever happens.
 const HELPS: f64 = 10_000.;
 const LEAVES: f64 = 120_000.;
@@ -33,6 +38,8 @@ pub struct Sound {
     pub who: String,
     pub missing: f64,
     pub all: f64,
+    /// The packets of it that arrived, less those that had to be sent again.
+    pub packets: f64,
 }
 
 pub struct Picture {
@@ -72,6 +79,9 @@ pub struct Spare {
     stuck: Option<u8>,
     /// What the line carried in a second when it broke up, in bytes.
     room: Option<f64>,
+    /// When what last came back or grew may be too much for the line: how many
+    /// packets of each sound arrived in a second until then.
+    usual: BTreeMap<String, f64>,
     /// Until when what we hear is still from before.
     deaf: f64,
     /// How much was missing when the first went.
@@ -82,7 +92,7 @@ pub struct Spare {
 impl Default for Spare {
     fn default() -> Self {
         Self {
-            seen: VecDeque::new(), sizes: BTreeMap::new(), rest: REST, grows: GROWS, changed: 0., grew: None, stuck: None, room: None,
+            seen: VecDeque::new(), sizes: BTreeMap::new(), rest: REST, grows: GROWS, changed: 0., grew: None, stuck: None, room: None, usual: BTreeMap::new(),
             deaf: 0., was: 0., leave: 0.,
         }
     }
@@ -104,6 +114,7 @@ impl Spare {
 
     fn look(&mut self, now: f64, line: Option<f64>, sounds: &[Sound], pictures: &[Picture]) {
         let mut counts: Counts = sounds.iter().map(|sound| (format!("s{}", sound.who), (sound.missing, sound.all)))
+            .chain(sounds.iter().map(|sound| (format!("a{}", sound.who), (sound.packets, now / 1000.))))
             .chain(pictures.iter().map(|picture| (format!("p{}", picture.id), (picture.again, picture.packets))))
             .collect();
         counts.extend(line.map(|bytes| ("line".into(), (bytes, now / 1000.))));
@@ -118,10 +129,15 @@ impl Spare {
         let last = self.seen.back().map(|(_, counts)| counts);
         // Less than that is too short to tell.
         let long = self.seen.front().is_some_and(|(at, _)| now - at >= WHILE / 2.);
+        let looks = self.grew.is_some() && now - self.changed <= LOOKS;
+        let lately = self.seen.iter().find(|(at, _)| looks && *at >= self.changed.max(now - LATELY)).map(|(_, counts)| counts);
         let broken: BTreeMap<&str, f64> = sounds.iter().filter_map(|sound| {
             let key = format!("s{}", sound.who);
             let missing = share(first, &counts, &key);
-            (long && missing > BREAKS || share(last, &counts, &key) > BREAKS_NOW).then_some((sound.who.as_str(), missing))
+            // Someone muted sends nothing.
+            let arrives = Some(share(lately, &counts, &format!("a{}", sound.who))).filter(|arrives| *arrives > 0.);
+            let fewer = self.usual.get(&sound.who).zip(arrives).is_some_and(|(usual, arrives)| arrives < usual * ARRIVES);
+            (fewer || long && missing > BREAKS || share(last, &counts, &key) > BREAKS_NOW).then_some((sound.who.as_str(), missing))
         }).collect();
         // If only one person's sound breaks up it may be their line. If other pictures have trouble too it is ours.
         let ours = pictures.iter().any(|picture| {
@@ -129,6 +145,7 @@ impl Spare {
         });
         // What arrives in a second, over a while and since we last asked.
         let (arrives, arrives_now) = (share(first, &counts, "line"), share(last, &counts, "line"));
+        let usual = sounds.iter().map(|sound| (sound.who.clone(), share(first, &counts, &format!("a{}", sound.who)))).collect();
         self.seen.push_back((now, counts));
 
         let size = |picture: &&Picture| self.sizes.get(&picture.id).copied();
@@ -160,6 +177,7 @@ impl Spare {
                 if from == MIDDLE { self.sizes.remove(id); } else { self.sizes.insert(id.clone(), from + 1); }
             }
             (self.grew, self.changed) = (Some((ids, from)), now);
+            self.usual = if fits { BTreeMap::new() } else { usual };
             return;
         }
         if now < self.leave {
@@ -206,10 +224,11 @@ impl Spare {
         for about in text.lines() {
             match about.split('\t').collect::<Vec<_>>()[..] {
                 ["line", bytes] => line = Some(number(bytes)),
-                ["sound", who, missing, all] => sounds.push(Sound {
+                ["sound", who, missing, all, packets] => sounds.push(Sound {
                     who: who.into(),
                     missing: number(missing),
                     all: number(all),
+                    packets: number(packets),
                 }),
                 ["picture", id, who, rank, again, packets] => pictures.push(Picture {
                     id: id.into(),
@@ -238,11 +257,13 @@ mod tests {
         room: f64,
         line: f64,
         people: Vec<(&'static str, u8, [f64; 4])>,
+        /// How many packets of each sound arrive in half a second, and so far.
+        voice: (f64, f64),
     }
 
     impl Call {
         fn new(people: &[(&'static str, u8)]) -> Self {
-            let mut call = Self { spare: Spare::default(), now: 0., room: 0., line: 0., people: people.iter().map(|(who, rank)| (*who, *rank, [0.; 4])).collect() };
+            let mut call = Self { spare: Spare::default(), now: 0., room: 0., line: 0., voice: (25., 0.), people: people.iter().map(|(who, rank)| (*who, *rank, [0.; 4])).collect() };
             (0..5).for_each(|_| { call.goes(&[], &[]); });
             call
         }
@@ -251,6 +272,7 @@ mod tests {
         fn goes(&mut self, broken: &[(&str, f64)], trouble: &[&str]) -> String {
             self.now += EVERY;
             self.line += self.room / 2.;
+            self.voice.1 += self.voice.0;
             for (who, _, [missing, all, again, packets]) in &mut self.people {
                 *all += 24_000.;
                 *missing += broken.iter().find(|(id, _)| id == who).map_or(0., |(_, share)| (share * 24_000.).round());
@@ -258,7 +280,7 @@ mod tests {
                 *again += if trouble.contains(who) { 10. } else { 0. };
             }
             let text: String = self.people.iter().map(|(who, rank, [missing, all, again, packets])| {
-                format!("sound\t{who}\t{missing}\t{all}\npicture\t{who}\t{who}\t{rank}\t{again}\t{packets}\n")
+                format!("sound\t{who}\t{missing}\t{all}\t{}\npicture\t{who}\t{who}\t{rank}\t{again}\t{packets}\n", self.voice.1)
             }).collect();
             self.spare.read(self.now, &format!("line\t{}\n{text}", self.line)).replace('\t', " ").replace('\n', "/")
         }
@@ -316,6 +338,27 @@ mod tests {
     }
 
     #[test]
+    fn what_does_not_fit_goes_before_words_get_lost() {
+        let mut call = Call::new(&[("ann", 0)]);
+        call.room = 12_000.;
+        (0..5).for_each(|_| assert_eq!(call.goes(&[], &[]), "//"));
+        // Fewer packets say nothing while no picture just came back.
+        call.voice.0 = 15.;
+        assert_eq!(call.goes(&[], &[]), "//");
+        assert_eq!(call.goes(&[("ann", 0.5)], &["ann"]), "ann//");
+        (call.voice.0, call.room) = (25., 7_000.);
+        assert_eq!(call.waits(), (10., "/ann/".into()));
+        call.voice.0 = 17.;
+        assert_eq!(call.goes(&[], &[]), "ann//");
+        call.voice.0 = 20.;
+        assert_eq!(call.waits(), (20., "/ann/".into()));
+        // This time it does. That a fifth gets lost all the time says nothing.
+        (0..14).for_each(|_| assert_eq!(call.goes(&[], &[]), "/ann/"));
+        call.voice.0 = 15.;
+        assert_eq!(call.goes(&[], &[]), "/ann/");
+    }
+
+    #[test]
     fn a_little_for_long_is_as_bad_as_a_lot_at_once() {
         let mut call = Call::new(&[("ann", 0)]);
         let after = (1..).find(|_| call.goes(&[("ann", 0.25)], &["ann"]) != "//");
@@ -358,7 +401,7 @@ mod tests {
     #[test]
     fn what_we_send_has_no_line() {
         let mut spare = Spare::default();
-        let mut say = |now: f64, lost: u32, all: u32| spare.read(now, &format!("sound\tus\t{lost}\t{all}\npicture\tcamera\tus\t0\t0\t0"));
+        let mut say = |now: f64, lost: u32, all: u32| spare.read(now, &format!("sound\tus\t{lost}\t{all}\t0\npicture\tcamera\tus\t0\t0\t0"));
         assert_eq!(say(0., 0, 0), "\n\n");
         assert_eq!(say(500., 0, 1_000), "\n\n");
         assert_eq!(say(1_000., 850, 2_000), "camera\n\n");
