@@ -2088,6 +2088,8 @@ async fn hear_ourselves(mic: LocalAudioTrack, tx: mpsc::UnboundedSender<Event>) 
     // ponytail: one number for every voice; tune it on real ones if our name runs heavy or light.
     const PEAK: f32 = 6.;
     let mut voice = Voice::default();
+    // The one before may have gone in the middle of a word.
+    tx.send(Event::OwnVoice { step: 0 }).ok();
     loop {
         tokio::time::sleep(EVERY).await;
         let level = match mic.is_muted() {
