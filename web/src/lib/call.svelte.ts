@@ -786,6 +786,14 @@ export class Call {
 		await (this.shareSound && !this.sharePaused ? sound?.unmute() : sound?.mute());
 	}
 
+	/** Our own line is gone for a moment. */
+	get #adrift() {
+		return this.stage.at === 'call' && !this.stage.back;
+	}
+
+	/** Who went only because our line did. */
+	#dropped = new Set<string>();
+
 	#goOn() {
 		this.#still?.stop();
 		this.#still = undefined;
@@ -1195,13 +1203,14 @@ export class Call {
 		] as const)
 			room.on(event, look);
 		room
-			.on(kit.RoomEvent.ParticipantConnected, () => {
+			.on(kit.RoomEvent.ParticipantConnected, ({ identity }) => {
 				// Not when it was us who dropped.
-				if (current() && this.stage.at === 'call' && this.stage.back) new Audio(joined).play().catch(console.error);
+				if (current() && !this.#dropped.delete(identity) && this.stage.at === 'call' && this.stage.back) new Audio(joined).play().catch(console.error);
 			})
 			.on(kit.RoomEvent.ParticipantDisconnected, ({ identity }) => {
 				if (!current()) return;
-				this.#files?.left(identity);
+				// When our own line starts over everyone goes, and right after it says so.
+				queueMicrotask(() => (this.#adrift ? this.#dropped.add(identity) : this.#files?.left(identity)));
 				this.#locked.delete(identity);
 				this.#consent?.left(identity);
 				this.#answer();
@@ -1222,8 +1231,20 @@ export class Call {
 				if (current() && who) this.#check(room, who).catch(console.error);
 			})
 			.on(kit.RoomEvent.AudioPlaybackStatusChanged, () => { if (current()) this.silent = !room.canPlaybackAudio; })
-			.on(kit.RoomEvent.LocalTrackUnpublished, ({ source }) => {
-				if (source === kit.Track.Source.ScreenShare && !this.shareChanging) this.#unshared = Date.now();
+			.on(kit.RoomEvent.LocalTrackUnpublished, ({ source, track }) => {
+				if (source !== kit.Track.Source.ScreenShare) return;
+				if (!this.shareChanging) this.#unshared = Date.now();
+				// Our line starts over, and the SDK sends the screen itself anew: black until the picture is in its place.
+				if (this.#still && this.#adrift) track!.mediaStreamTrack.enabled = false;
+			})
+			.on(kit.RoomEvent.LocalTrackPublished, async ({ source, track }) => {
+				if (source !== kit.Track.Source.ScreenShare || !this.#still) return;
+				try {
+					await track!.sender!.replaceTrack(this.#still);
+					track!.mediaStreamTrack.enabled = true;
+				} catch (e) {
+					console.error(e);
+				}
 			})
 			// The host stops a share by taking away what allows it. The two come in any order.
 			.on(kit.RoomEvent.ParticipantPermissionsChanged, (before, who) => {
@@ -1244,6 +1265,7 @@ export class Call {
 			.on(kit.RoomEvent.Reconnected, () => {
 				if (!current()) return;
 				this.stage = { at: 'call', back: true };
+				for (const id of this.#dropped) if (!room.remoteParticipants.has(id)) this.#files?.left(id);
 				this.#look(room);
 				// We may have missed lines, and others may have missed ours.
 				this.strokes = this.strokes.filter((stroke) => stroke.by === room.localParticipant.identity);
@@ -1617,7 +1639,7 @@ export class Call {
 			this.aloneClosed = false;
 		}
 		this.sharing = room.localParticipant.isScreenShareEnabled;
-		if (!this.sharing) this.#goOn();
+		if (!this.sharing && !this.#adrift) this.#goOn();
 		const sound = room.localParticipant.getTrackPublication(kit.Track.Source.ScreenShareAudio);
 		this.shareSound = sound && (this.shareSound ?? true);
 		this.screen = room.localParticipant.getTrackPublication(kit.Track.Source.ScreenShare)?.track;
@@ -1716,6 +1738,7 @@ export class Call {
 		this.#talked = 0;
 		this.signed = {};
 		this.raised = '';
+		this.#dropped.clear();
 		for (const map of [this.#hands, this.#reacts, this.#told]) map.clear();
 		this.others = [];
 		this.met = false;

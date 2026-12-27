@@ -486,6 +486,51 @@ test('a paused share stays as it was', async () => {
 	await Promise.all([ana, ben, cleo].map((page) => page.context().close()));
 });
 
+test('a line that has to start over keeps a paused share paused, and the files', async () => {
+	const url = link();
+	const [ana, ben] = [await join(url, 'Ana'), await open(url)];
+	// The same call can't go on, so everything is sent anew.
+	let line: { close(): unknown } | undefined;
+	await ben.routeWebSocket(/\/rtc/, (socket) => {
+		if (/reconnect=1/.test(socket.url())) return void socket.close();
+		socket.connectToServer();
+		line = socket;
+	});
+	await ben.fill('#name', 'Ben');
+	await ben.keyboard.press('Enter');
+	await ben.locator('.bar').waitFor();
+	await share(ben);
+	/** The lightest the lower right of the screen has been, as Ana sees it. */
+	await ana.evaluate(() => {
+		const paint = Object.assign(document.createElement('canvas'), { width: 100, height: 100 }).getContext('2d', { willReadFrequently: true })!;
+		setInterval(() => {
+			const video = [...document.querySelectorAll('video')].find((video) => video.videoWidth > video.videoHeight * 3);
+			if (!video) return;
+			paint.drawImage(video, 0, 0, 100, 100);
+			const at = paint.getImageData(75, 75, 1, 1).data[0];
+			Object.assign(window, { looks: (Reflect.get(window, 'looks') ?? 0) + 1, lightest: Math.max(at, Reflect.get(window, 'lightest') ?? 0) });
+		}, 20);
+	});
+	await ana.waitForFunction(() => Reflect.get(window, 'looks') > 5);
+	for (const page of [ana, ben]) await click(page, 'chat');
+	await ana.locator('aside input[type=file]').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('notes') });
+	await click(ana, 'send');
+	await ben.locator('aside').getByText('notes.txt', { exact: true }).waitFor();
+	await click(ben, 'pause');
+	await ben.locator('.note', { hasText: 'paused' }).waitFor();
+	await ben.evaluate(() => (document.body.dataset.shade = '#fff'));
+	line!.close();
+	await ben.locator('.note', { hasText: 'reconnecting' }).waitFor();
+	await ben.locator('.note', { hasText: 'paused' }).waitFor({ timeout: 30_000 });
+	await ana.evaluate(() => Object.assign(window, { looks: 0 }));
+	await ana.waitForFunction(() => Reflect.get(window, 'looks') > 100);
+	assert.ok((await ana.evaluate(() => Reflect.get(window, 'lightest'))) < 100, 'the screen never shows');
+	await ben.locator('aside').getByRole('button', { name: /download/ }).waitFor();
+	await click(ben, 'go on');
+	await ana.waitForFunction(() => Reflect.get(window, 'lightest') > 150);
+	await Promise.all([ana, ben].map((page) => page.context().close()));
+});
+
 const tool = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 
 /** Draws from one place in the picture to another, and lets go. */
