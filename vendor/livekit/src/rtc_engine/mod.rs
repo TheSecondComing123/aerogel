@@ -819,6 +819,11 @@ impl EngineInner {
                 log::debug!("ignoring the close of a signal link a resume already replaced");
                 return;
             }
+            // Both connections go quiet when the line does, and each says so. That is one loss. If
+            // one doesn't come back it fails, which still counts.
+            if source == crate::rtc_engine::rtc_session::LOST && running_handle.reconnecting {
+                return;
+            }
             // ensure we release the lock from this scope, it'll be used again in reconnection_needed
         }
 

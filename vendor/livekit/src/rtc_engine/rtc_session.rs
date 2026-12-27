@@ -89,6 +89,8 @@ pub const ICE_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 pub const TRACK_PUBLISH_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long a peer connection may be disconnected before we do something about it.
 const LOST_AFTER: Duration = Duration::from_secs(2);
+/// What it is called when a connection has been quiet for that long.
+pub(crate) const LOST: &str = "pc_state lost";
 /// The server confirms join-time tracks before it answers the join offer, so the confirmation
 /// has normally arrived once the connection is up; this only bounds a missing one.
 const JOIN_TRACK_CONFIRM_TIMEOUT: Duration = Duration::from_secs(1);
@@ -1874,7 +1876,7 @@ impl SessionInner {
                         });
                         if lost && !inner.closed.load(Ordering::Acquire) {
                             inner.on_session_disconnected(
-                                "pc_state lost",
+                                LOST,
                                 DisconnectReason::UnknownReason,
                                 proto::ReconnectReason::RrUnknown,
                                 proto::leave_request::Action::Resume,
