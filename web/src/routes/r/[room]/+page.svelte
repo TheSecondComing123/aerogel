@@ -179,7 +179,7 @@
 	function wanted({ target, isComposing, keyCode }: KeyboardEvent) {
 		if (target instanceof HTMLTextAreaElement) return !!target.value || isComposing || keyCode === 229;
 		if (target instanceof HTMLInputElement) return !!target.value;
-		return target instanceof HTMLElement && target.matches('button, a');
+		return target instanceof HTMLElement && target.matches('button, a, summary');
 	}
 
 	/** A click leaves the keyboard where it was: in the message, or free for space to talk. */
