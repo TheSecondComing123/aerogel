@@ -150,14 +150,20 @@ pub struct Words {
     runs: Vec<(String, Instant, Instant)>,
 }
 
+/// How many words are in it. Chinese and Japanese put no spaces between them, and take about two signs for one.
+fn count(text: &str) -> f32 {
+    let signs = text.chars().filter(|sign| matches!(sign, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}')).count();
+    (text.split_whitespace().count() as f32).max(signs as f32 / 2.)
+}
+
 /// About how long it took to say, and how long ago that may have been.
 pub fn spoken(phrase: &Phrase) -> (Duration, Duration) {
     let ago = if phrase.late { 20. } else { LATE as f32 };
-    (Duration::from_secs_f32(A_WORD * phrase.text.split_whitespace().count() as f32), Duration::from_secs_f32(ago))
+    (Duration::from_secs_f32(A_WORD * count(&phrase.text)), Duration::from_secs_f32(ago))
 }
 
 fn long(phrase: &Phrase) -> Duration {
-    Duration::from_secs_f32(1. + (A_WORD * phrase.text.split_whitespace().count() as f32).max(STAY))
+    Duration::from_secs_f32(1. + (A_WORD * count(&phrase.text)).max(STAY))
 }
 
 impl Words {
@@ -291,7 +297,10 @@ impl Stage {
             return;
         }
         self.scribing = due;
-        self.cutter = Cutter::default();
+        if due {
+            // Not when it stops: the end of what we said still comes.
+            self.cutter = Cutter::default();
+        }
         *SPEECH.lock().unwrap() = None;
         let text = |text: Option<String>| text.map(|text| CString::new(text).unwrap());
         let (file, mic) = (text(file), text(self.join.mic_device.clone()));
@@ -315,7 +324,7 @@ impl Stage {
             }
             Heard::Bit { text, done, late } => {
                 let Some(phrase) = self.cutter.hear(&text, done, late, now) else { return };
-                if self.scribing {
+                if self.writing && self.state == call::State::Connected {
                     self.call.tell(phrase.clone());
                     self.tape_words(None, &phrase);
                     let me = self.me.clone();
@@ -506,6 +515,13 @@ mod tests {
 
     fn phrase(text: &str) -> Phrase {
         Phrase { text: text.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn chinese_takes_time_to_say_too() {
+        let long = |text: &str| spoken(&Phrase { text: text.into(), ..Default::default() }).0.as_secs_f32();
+        assert!((long("我们明天早上八点见面") - 5. * A_WORD).abs() < 0.01);
+        assert!((long("see you at eight") - 4. * A_WORD).abs() < 0.01);
     }
 
     #[test]

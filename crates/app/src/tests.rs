@@ -1140,7 +1140,7 @@ fn words_are_with_whoever_said_them(cx: &mut TestAppContext) {
     // Ours never show on our own picture.
     let hear = |stage: &Entity<Stage>, cx: &mut VisualTestContext| {
         stage.update(cx, |stage, cx| {
-            stage.scribing = true;
+            stage.writing = true;
             stage.heard(words::Heard::Bit { text: "can you hear me".into(), done: true, late: 1. }, Instant::now(), cx);
         });
     };
