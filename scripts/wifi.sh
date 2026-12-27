@@ -7,21 +7,22 @@ cd "$(dirname "$0")/.."
 ip=$(ipconfig getifaddr "$(route -n get default | awk '/interface:/ { print $2 }')")
 host=$ip:8443
 
-# The call server has to tell people where to send their video.
+# The call server has to tell people where to send their video. Everyone knows the usual key, so not that one on a Wi-Fi.
+password=$(openssl rand -hex 32)
 livekit() {
   docker rm -f aerogel-livekit > /dev/null 2>&1 || true
   docker run -d --name aerogel-livekit -p "$2:7880:7880" -p "$2:7881:7881" -p "$2:7882:7882/udp" \
-    -e LIVEKIT_CONFIG="$(sed "s/node_ip: .*/node_ip: $1/" dev/livekit.yaml)" livekit/livekit-server \
+    -e LIVEKIT_KEYS="$3" -e LIVEKIT_CONFIG="$(sed "s/node_ip: .*/node_ip: $1/" dev/livekit.yaml)" livekit/livekit-server \
     --dev --bind 0.0.0.0 > /dev/null
 }
 stop() {
   docker rm -f aerogel-wifi > /dev/null 2>&1 || true
-  livekit 127.0.0.1 127.0.0.1
+  livekit 127.0.0.1 127.0.0.1 "devkey: secret"
 }
 
 (cd web && pnpm build > /dev/null)
 trap stop EXIT
-livekit "$ip" 0.0.0.0
+livekit "$ip" 0.0.0.0 "wifi: $password"
 
 # Browsers only give a camera to https. Nobody signs an address like this one, so Caddy does.
 docker rm -f aerogel-wifi > /dev/null 2>&1 || true
@@ -51,5 +52,5 @@ fi
 set -a
 . web/.env
 set +a
-export SHUTDOWN_TIMEOUT=1 LIVEKIT_URL=wss://$host ORIGIN=https://$host HOST=127.0.0.1 PORT=4173 NODE_EXTRA_CA_CERTS=$root
+export SHUTDOWN_TIMEOUT=1 LIVEKIT_URL=wss://$host LIVEKIT_API_KEY=wifi LIVEKIT_API_SECRET=$password ORIGIN=https://$host HOST=127.0.0.1 PORT=4173 NODE_EXTRA_CA_CERTS=$root
 node web/build
