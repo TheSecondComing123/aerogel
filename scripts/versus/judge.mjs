@@ -52,9 +52,9 @@ export function voice(said, heard, from, to) {
 }
 
 /** How alike two gray pictures are, 1 is the same (SSIM, in squares of 8). The rows with the number don't count. */
-export function sharp(a, b, width = 640, height = 360) {
+export function sharp(a, b, width = 640, height = 360, rows = 32) {
 	let sum = 0, n = 0;
-	for (let y = 32; y + 8 <= height - 32; y += 8) for (let x = 0; x + 8 <= width; x += 8) {
+	for (let y = rows; y + 8 <= height - rows; y += 8) for (let x = 0; x + 8 <= width; x += 8) {
 		let sa = 0, sb = 0, saa = 0, sbb = 0, sab = 0;
 		for (let j = 0; j < 8; j++) for (let i = 0; i < 8; i++) { const p = a[(y + j) * width + x + i], q = b[(y + j) * width + x + i]; sa += p; sb += q; saa += p * p; sbb += q * q; sab += p * q; }
 		const [ma, mb] = [sa / 64, sb / 64], va = saa / 64 - ma * ma, vb = sbb / 64 - mb * mb, cov = sab / 64 - ma * mb;
