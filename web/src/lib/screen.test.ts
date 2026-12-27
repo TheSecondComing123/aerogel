@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { RemoteParticipant, Track, type RemoteVideoTrack } from 'livekit-client';
-import { captureScreen, publishScreen, subscriptions, wakeChip } from './screen.ts';
+import { captureScreen, publishScreen, smallScreen, subscriptions, wakeChip } from './screen.ts';
 
 const screen = (trackSid: string, isEncrypted = true, isMuted = false) => ({
 	trackSid, isEncrypted, isMuted, source: 'screen_share'
@@ -14,7 +14,7 @@ test('screen shares retain native text quality but offer a second adaptive layer
 	assert.equal(publishScreen.simulcast, true);
 	assert.equal(publishScreen.backupCodec, false);
 	assert.equal(publishScreen.degradationPreference, 'maintain-resolution');
-	assert.deepEqual(publishScreen.screenShareEncoding, { maxBitrate: 3_000_000, maxFramerate: 15 });
+	assert.deepEqual(publishScreen.screenShareEncoding, { maxBitrate: 6_000_000, maxFramerate: 15 });
 });
 
 test('concurrent shares subscribe to exactly one eligible screen and keep it stable', () => {
@@ -114,4 +114,12 @@ test('encoder warm-up releases its frame and encoder on every failure path', asy
 			else Reflect.deleteProperty(globalThis, key);
 		}
 	}
+});
+
+test('the small version of a screen keeps its shape', () => {
+	const size = (width: number, height: number) => smallScreen({ width, height }).slice(0, 2);
+	assert.deepEqual(size(2560, 1440), [1280, 720]);
+	assert.deepEqual(size(800, 1600), [640, 1280]);
+	assert.deepEqual(size(2560, 640), [1280, 320]);
+	assert.deepEqual(size(900, 600), [900, 600]);
 });

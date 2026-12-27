@@ -9,7 +9,7 @@ import { Consent, read as readRec, REC, type Rec, write as writeRec } from './re
 import { settledRoomUpdate, Speakers, visiblePicture } from './room-events.ts';
 import { get, send, type Way } from './hold.ts';
 import { anew, EVERY as SPARE, spare } from './rules.ts';
-import { captureScreen, captureSound, publishScreen, subscriptions, wakeChip } from './screen.ts';
+import { captureScreen, captureSound, publishScreen, smallScreen, subscriptions, wakeChip } from './screen.ts';
 import joined from './assets/join.m4a';
 import { address, mine, secretOf } from './link.ts';
 import { rank, read as readSign, type React, SIGN, type Sign, write as writeSign } from './sign.ts';
@@ -709,7 +709,9 @@ export class Call {
 					tracks.forEach(track => track.stop());
 					return;
 				}
-				const results = await Promise.allSettled(tracks.map(track => participant.publishTrack(track, publishScreen)));
+				const results = await Promise.allSettled(tracks.map(track => participant.publishTrack(track, {
+					...publishScreen, screenShareSimulcastLayers: [new kit.VideoPreset(...smallScreen(track.mediaStreamTrack.getSettings()))]
+				})));
 				const failed = results.find(result => result.status === 'rejected');
 				if (failed) {
 					await Promise.allSettled(tracks.map(track => participant.unpublishTrack(track)));
