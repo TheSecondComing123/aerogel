@@ -73,6 +73,10 @@ export class Glimpse {
 	/** The same page, if someone got that far. */
 	#fine?: Uint8Array<ArrayBuffer>;
 	#at = -Infinity;
+	/** What they are of. One of another screen, or of this one before a pause, is never given away. */
+	#of?: MediaStreamTrack;
+	/** What each is getting, so that nobody else's newer one cuts it short. */
+	#sending = new Map<string, { n: number; of: MediaStreamTrack; bytes: Uint8Array<ArrayBuffer> }>();
 	#making = Promise.resolve();
 	#busy = new Set<string>();
 	#watch?: Watch & { track: MediaStreamTrack; late?: ReturnType<typeof setTimeout> };
@@ -83,6 +87,11 @@ export class Glimpse {
 		if (this.#watch?.track !== track) {
 			this.stop();
 			this.#watch = { ...this.open(track), track };
+		}
+		if (this.#of !== track) {
+			this.#of = track;
+			this.#at = -Infinity;
+			this.#quick = this.#fine = undefined;
 		}
 		const watch = this.#watch!;
 		clearTimeout(watch.late);
@@ -106,18 +115,21 @@ export class Glimpse {
 	}
 
 	/** The piece someone asked for, or the first of a newer picture. Without bytes if they have it all. */
-	async piece({ n, at, most, fine }: Ask, track: MediaStreamTrack) {
+	async piece({ n, at, most, fine }: Ask, track: MediaStreamTrack, peer: string) {
 		// The first of a page that goes on changing would never be whole if it made way for the next.
-		if (!at || fine) {
-			// One after the other: someone else may be asking for the other kind.
-			const making = this.#making.then(() => this.#renew(track, fine && n === this.#n));
-			this.#making = making.catch(() => {});
-			await making;
-		}
+		const sending = this.#sending.get(peer);
+		if (at && !fine && sending?.n === n && sending.of === track && at < sending.bytes.length)
+			return { n, at, size: sending.bytes.length, fine, bytes: sending.bytes.slice(at, at + most) };
+		// One after the other: someone else may be asking for the other kind.
+		const making = this.#making.then(() => this.#renew(track, fine && n === this.#n));
+		this.#making = making.catch(() => {});
+		await making;
+		if (this.#of !== track) return;
 		const old = n === this.#n, bytes = (fine = fine && old) ? this.#fine : this.#quick;
 		if (!bytes?.length || bytes.length > MOST) return;
 		if (!at && old && !fine) return { n, at: 0, size: 0, fine, bytes: bytes.slice(0, 0) };
 		const from = old && at < bytes.length ? at : 0;
+		if (!fine) this.#sending.set(peer, { n: this.#n, of: track, bytes });
 		return { n: this.#n, at: from, size: bytes.length, fine, bytes: bytes.slice(from, from + most) };
 	}
 
@@ -127,7 +139,7 @@ export class Glimpse {
 		try {
 			const ask = parseAsk(await readControl(reader));
 			const track = ask && shared(ask.id);
-			const piece = track && await this.piece(ask, track);
+			const piece = track && await this.piece(ask, track, peer);
 			// It may have been stopped or paused meanwhile.
 			if (!piece || shared(ask.id) !== track || !room.remoteParticipants.has(peer)) return;
 			const { n, at, size, fine, bytes } = piece;
@@ -148,8 +160,11 @@ type Piece = { n: number; at: number; size: number; fine: boolean; bytes: Uint8A
 /** Asks for what someone shares, for as long as it doesn't come as video. */
 export class Glimpses {
 	#waits?: { peer: string; id: string; take: (piece: Piece | undefined) => void };
-	/** Video would be too much for the line. */
-	slow = true;
+	#slow = true;
+	#told = 0;
+	/** Video would be too much for the line, as far as we were told lately. */
+	get slow() { return this.#slow && performance.now() - this.#told < AGAIN; }
+	#tell(slow: boolean) { [this.#slow, this.#told] = [slow, performance.now()]; }
 
 	async take(reader: ByteStreamReader, peer: string) {
 		// Nothing at all has no size.
@@ -172,10 +187,10 @@ export class Glimpses {
 			const late = setTimeout(() => done(undefined), WAIT);
 			const done = (piece: Piece | undefined) => {
 				clearTimeout(late);
-				this.#waits = undefined;
+				if (this.#waits === waits) this.#waits = undefined;
 				take(piece);
 			};
-			this.#waits = { peer, id: ask.id, take: done };
+			const waits = this.#waits = { peer, id: ask.id, take: done };
 			room.localParticipant.sendText(JSON.stringify(ask), { topic: ASK, destinationIdentities: [peer], compress: false }).catch(() => done(undefined));
 		});
 	}
@@ -183,8 +198,9 @@ export class Glimpses {
 	async watch(room: Room, peer: string, id: string, wanted: () => boolean, show: (picture: Blob) => void) {
 		// The page we have, and whether as well as it gets.
 		let had = 0, best = false, silent = 0, most = FIRST, looked = 0, fine = false;
-		this.slow = true;
-		while (wanted() && silent < 3) {
+		this.#tell(true);
+		// Whoever answered once still can.
+		while (wanted() && (silent < 3 || had)) {
 			let tries: boolean = best && performance.now() - looked > AGAIN;
 			if (tries) fine = true;
 			let n = had, at = 0, size = 0;
@@ -203,8 +219,10 @@ export class Glimpses {
 				if (n !== had) tries = false;
 				looked = performance.now();
 				const { bytes: { length }, took } = piece;
-				if (length >= TELLS) this.slow = length / took < FAST;
 				const fits = (TAKES * length) / Math.max(took, 1);
+				// A small one that comes fast says nothing.
+				if (length >= TELLS) this.#tell(length / took < FAST);
+				else if (fits < TELLS / 4) this.#tell(true);
 				most = Math.round(Math.max(LEAST, Math.min(LARGEST, most * 2, fits)));
 				if (tries && (length >= TELLS || fits < length * 2)) break;
 				// Leaves the sound some of the time.

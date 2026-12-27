@@ -12,7 +12,7 @@ function pair(pages: (longest: number) => Uint8Array<ArrayBuffer>, answers = tru
 	const room = { localParticipant: { sendText: async (text: string) => {
 		const ask = parseAsk(JSON.parse(text))!;
 		asked.push(ask.at);
-		const piece = answers && await glimpse.piece(ask, track);
+		const piece = answers && await glimpse.piece(ask, track, 'ben');
 		if (!piece) return;
 		const { n, at, size, fine, bytes } = piece;
 		setTimeout(() => glimpses.take({
@@ -46,13 +46,38 @@ test('a page that changes takes the place of a better one of the last', async ()
 	let page = 1;
 	const glimpse = new Glimpse(() => ({ draw: async ([longest]) => new Uint8Array(longest > 1280 ? 9_000 : 5_000).fill(page), stop() {} }));
 	const ask = { id: 'screen', n: 0, at: 0, most: 4096, fine: false };
-	await glimpse.piece(ask, track);
-	const better = await glimpse.piece({ ...ask, n: 1, fine: true }, track);
+	await glimpse.piece(ask, track, 'ben');
+	const better = await glimpse.piece({ ...ask, n: 1, fine: true }, track, 'ben');
 	assert.deepEqual([better?.fine, better?.size], [true, 9_000]);
 	page = 2;
 	await new Promise((go) => setTimeout(go, 600));
-	const next = await glimpse.piece({ ...ask, n: 1, at: 4096, fine: true }, track);
+	const next = await glimpse.piece({ ...ask, n: 1, at: 4096, fine: true }, track, 'ben');
 	assert.deepEqual([next?.n, next?.at, next?.fine, next?.bytes[0]], [2, 0, false, 2]);
+	glimpse.stop();
+});
+
+const by = (what: Map<MediaStreamTrack, number>) => new Glimpse((track) => ({ draw: async () => new Uint8Array(9_000).fill(what.get(track)!), stop() {} }));
+const first = { id: 'screen', n: 0, at: 0, most: 4096, fine: false };
+
+test('nothing of a screen is left once it is paused or another is shared', async () => {
+	const still = {} as MediaStreamTrack, glimpse = by(new Map([[track, 1], [still, 2]]));
+	const live = await glimpse.piece(first, track, 'ben');
+	for (const ask of [{ ...first, at: 1 }, { ...first, n: live!.n, at: 4096 }, { ...first, n: live!.n, at: 4096, fine: true }])
+		assert.equal((await glimpse.piece(ask, still, 'ben'))?.bytes[0], 2);
+	// Asked for before the pause, drawn after it.
+	const [late, next] = await Promise.all([glimpse.piece(first, track, 'cy'), glimpse.piece(first, still, 'ben')]);
+	assert.deepEqual([late?.bytes[0], next?.bytes[0]], [1, 2]);
+	glimpse.stop();
+});
+
+test('a slower one gets all of a picture while another already has the next', async () => {
+	const pages = new Map([[track, 1]]), glimpse = by(pages);
+	const { n } = (await glimpse.piece(first, track, 'ben'))!;
+	pages.set(track, 2);
+	await new Promise((go) => setTimeout(go, 300));
+	assert.equal((await glimpse.piece(first, track, 'cy'))?.bytes[0], 2);
+	const rest = await glimpse.piece({ ...first, n, at: 4096 }, track, 'ben');
+	assert.deepEqual([rest?.n, rest?.at, rest?.bytes[0]], [n, 4096, 1]);
 	glimpse.stop();
 });
 
