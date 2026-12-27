@@ -39,6 +39,12 @@ mod web {
         answer(|text| crate::rich::parse(text).pack())
     }
 
+    /// Another call, maybe on another line.
+    #[unsafe(no_mangle)]
+    extern "C" fn anew() {
+        SPARE.take();
+    }
+
     #[unsafe(no_mangle)]
     extern "C" fn spare(now: f64, sending: usize) -> *const u8 {
         answer(|text| SPARE.with_borrow_mut(|spare| spare[sending & 1].read(now, text)).into_bytes())

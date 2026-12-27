@@ -1,5 +1,5 @@
 /** The rules the app has too, crates/rules. Made with scripts/rules.sh. */
-type Rules = { memory: WebAssembly.Memory; room(bytes: number): number; rich(): number; spare(now: number, sending: number): number };
+type Rules = { memory: WebAssembly.Memory; room(bytes: number): number; rich(): number; spare(now: number, sending: number): number; anew(): void };
 let rules: Rules | undefined;
 
 export async function load(from: Response | Promise<Response> | BufferSource) {
@@ -33,6 +33,9 @@ export function rich(text: string): [kind: string, text: string][] | undefined {
 
 /** How often to ask what to spare, in ms. */
 export const EVERY = 500;
+
+/** What was held back in the last call says nothing about the next. */
+export const anew = () => rules?.anew();
 
 /** The pictures to do without for now so that the sound has the line to itself, those to have small, and those a size up. */
 export function spare(now: number, heard: (string | number)[][], sending = false): Set<string>[] {
