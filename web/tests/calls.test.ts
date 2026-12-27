@@ -499,8 +499,10 @@ test('a line that has to start over keeps a paused share paused, and the files',
 	const [ana, ben] = [await join(url, 'Ana'), await open(url)];
 	// The same call can't go on, so everything is sent anew.
 	let line: { close(): unknown } | undefined;
-	await ben.routeWebSocket(/\/rtc/, (socket) => {
+	await ben.routeWebSocket(/\/rtc/, async (socket) => {
 		if (/reconnect=1/.test(socket.url())) return void socket.close();
+		// Not at once, or it is over before anyone sees it.
+		if (line) await new Promise((r) => setTimeout(r, 500));
 		socket.connectToServer();
 		line = socket;
 	});
