@@ -2,6 +2,7 @@
 	import { slide } from 'svelte/transition';
 	import Block from './Block.svelte';
 	import type { Call } from './call.svelte.ts';
+	import { color } from './color.ts';
 	import { names } from './recent.ts';
 	import { clock, extras, list } from './rec.ts';
 
@@ -50,7 +51,7 @@
 				<div class="tally">
 					<div>
 						{#each people.slice(0, 6) as { id, tint } (id)}
-							<span class={['block', { yet: !rec.yes.includes(id) }]} style:--color="var(--person-{tint})"><Block cube /></span>
+							<span class={['block', { yet: !rec.yes.includes(id) }]} style:--color={color(tint)}><Block cube /></span>
 						{/each}
 					</div>
 					<p>{people.length - waiting.length} of {people.length} said yes</p>
@@ -79,7 +80,7 @@
 			<ul>
 				{#each people.toReversed() as { id, name, tint } (id)}
 					<li>
-						<span class="block" style:--color="var(--person-{tint})"><Block cube /></span>
+						<span class="block" style:--color={color(tint)}><Block cube /></span>
 						<span class="name">{name}</span>
 						<span class="quiet">{rec.yes.includes(id) ? 'said yes' : 'not yet'}</span>
 					</li>
