@@ -213,22 +213,10 @@ impl Field {
 
     pub fn bullet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.marked.is_some() { return; }
-        let on = lines_of(&self.text, &self.selection());
-        let (from, back) = (self.selection().start - on.start, self.text.len() - self.selection().end);
-        let remove = self.bulleted();
-        let changed = self.text[on.clone()].split('\n').map(|line| match line.strip_prefix("- ") {
-            Some(rest) if remove => rest.into(),
-            Some(_) => line.into(),
-            None => format!("- {line}"),
-        }).collect::<Vec<String>>().join("\n");
-        let mut text = self.text.clone();
-        text.replace_range(on.clone(), &changed);
+        let (text, selection) = listed(&self.text, &self.selection());
         if text.encode_utf16().count() > self.most { return; }
-        let had = self.text[on.start..].starts_with("- ");
         self.text = text;
-        let first = if remove { from.saturating_sub(2) } else if had { from } else { from + 2 };
-        self.cursor = self.text.len() - back.min(self.text.len() - on.start);
-        self.anchor = (on.start + first).min(self.cursor);
+        (self.anchor, self.cursor) = (selection.start, selection.end);
         window.notify_text_input_changed(&self.focus);
         window.notify_text_selection_changed(&self.focus);
         cx.notify();
@@ -375,6 +363,31 @@ impl Field {
         (self.anchor, self.cursor, self.column) = (end, end, None);
         range.start..end
     }
+}
+
+/// Makes the lines of a selection a list, or no longer one, and says where the selection is then.
+fn listed(text: &str, selection: &Range<usize>) -> (String, Range<usize>) {
+    let on = lines_of(text, selection);
+    let lines: Vec<&str> = text[on.clone()].split('\n').collect();
+    let remove = lines.iter().all(|line| line.starts_with("- "));
+    let mut selected = selection.clone();
+    let mut start = on.start;
+    let changed: Vec<String> = lines.iter().map(|line| {
+        let move_to = |end: &mut usize, was: usize| match line.starts_with("- ") {
+            true if remove => *end -= was.saturating_sub(start).min(2),
+            false if was >= start => *end += 2,
+            _ => {}
+        };
+        move_to(&mut selected.start, selection.start);
+        move_to(&mut selected.end, selection.end);
+        start += line.len() + 1;
+        match line.strip_prefix("- ") {
+            Some(rest) if remove => rest.into(),
+            Some(_) => line.to_string(),
+            None => format!("- {line}"),
+        }
+    }).collect();
+    (format!("{}{}{}", &text[..on.start], changed.join("\n"), &text[on.end..]), selected)
 }
 
 /// The whole lines a selection touches.
@@ -772,5 +785,26 @@ impl Element for Line {
             window.paint_quad(fill(place, self.accent));
         }
         self.field.update(cx, |field, _| field.drawn = Some(drawn));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_list_keeps_the_selection_on_its_letters() {
+        let on = |text: &str, from: usize, to: usize| {
+            let (text, at) = listed(text, &(from..to));
+            assert!(text.is_char_boundary(at.start) && text.is_char_boundary(at.end));
+            (text.clone(), text[at].to_string())
+        };
+        // Up to the start of the last line, before its mark.
+        assert_eq!(on("- a😀\n- b", 0, 8), ("a😀\nb".into(), "a😀\n".into()));
+        assert_eq!(on("- a\n- b", 2, 7), ("a\nb".into(), "a\nb".into()));
+        assert_eq!(on("a\nb", 0, 3), ("- a\n- b".into(), "a\n- b".into()));
+        assert_eq!(on("- a\nb", 2, 5), ("- a\n- b".into(), "a\n- b".into()));
+        assert_eq!(on("x\n- a\ny", 3, 3), ("x\na\ny".into(), "".into()));
+        assert_eq!(on("", 0, 0), ("- ".into(), "".into()));
     }
 }
