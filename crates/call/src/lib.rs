@@ -1515,9 +1515,13 @@ fn look_at_queue(host: &Option<ask::Host>, tx: &mpsc::UnboundedSender<Event>) {
     let Some(host) = host.clone() else { return };
     let tx = tx.clone();
     tokio::spawn(async move {
-        match host.queue().await {
-            Ok(queue) => drop(tx.send(Event::Queue(queue))),
-            Err(e) => eprintln!("queue: {e}"),
+        // Nothing else asks until someone new comes.
+        while !tx.is_closed() {
+            match host.queue().await {
+                Ok(queue) => return drop(tx.send(Event::Queue(queue))),
+                Err(e) => eprintln!("queue: {e}"),
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
         }
     });
 }
