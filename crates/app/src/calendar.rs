@@ -105,11 +105,14 @@ pub struct When {
     /// Where that clock is. We may have travelled since.
     #[serde(default)]
     zone: Option<String>,
+    /// How many days later that is here than there. Months aren't all as long, so it matters where the day was picked.
+    #[serde(skip)]
+    later: i64,
 }
 
 impl When {
     pub fn new(day: i64, minute: i64) -> Self {
-        Self { day, minute, lasts: 30, repeat: Repeat::Never, until: None, zone: None }
+        Self { day, minute, lasts: 30, repeat: Repeat::Never, until: None, zone: None, later: 0 }
     }
 
     /// The same, on the clock here.
@@ -130,7 +133,7 @@ impl When {
         let ahead = clock_in(&zone, there) - there;
         let (moved, minute) = day_and_minute(clock_in(here, there - ahead));
         let shift = moved - day;
-        Self { day: self.day + shift, minute, until: self.until.map(|until| until + shift), zone: Some(name), ..self.clone() }
+        Self { day: self.day + shift, minute, until: self.until.map(|until| until + shift), zone: Some(name), later: self.later + shift, ..self.clone() }
     }
 
     fn on(&self, day: i64) -> bool {
@@ -139,7 +142,7 @@ impl When {
             Repeat::Daily => true,
             Repeat::Weekly => (day - self.day) % 7 == 0,
             // A month without that day is left out, as calendars do.
-            Repeat::Monthly => civil(day).2 == civil(self.day).2,
+            Repeat::Monthly => civil(day - self.later).2 == civil(self.day - self.later).2,
         };
         regular && day >= self.day && self.until.is_none_or(|until| day <= until)
     }
@@ -178,6 +181,7 @@ impl When {
             Repeat::Never => date_words(self.day),
             Repeat::Daily => "every day".into(),
             Repeat::Weekly => format!("every {}", weekday(self.day)),
+            Repeat::Monthly if self.later < 0 && civil(self.day - self.later).2 == 1 => "the last day of every month".into(),
             Repeat::Monthly => format!("day {} of every month", civil(self.day).2),
         };
         let until = self.until.filter(|_| self.repeat != Repeat::Never).map_or_else(String::new, |until| format!(", until {}", date_words(until)));
@@ -612,6 +616,12 @@ mod tests {
         assert_eq!(words("Asia/Shanghai"), "every friday at 5:00 am, for 30 minutes, until 22 january");
         let back = weekly.on_the_clock_in(&zone("Asia/Shanghai"), now).on_the_clock_in(&zone("America/New_York"), now);
         assert_eq!(back, weekly);
+        // The first of a month there is the last of one here, and those aren't all the 28th.
+        let monthly = When { repeat: Repeat::Monthly, until: None, zone: Some("Asia/Shanghai".into()), ..When::new(DAY + 1, 660) };
+        let ours = monthly.on_the_clock_in(&zone("America/New_York"), now);
+        assert_eq!(ours.days(DAY).take(4).map(date_words).collect::<Vec<_>>(), ["31 december", "31 january", "28 february", "31 march"]);
+        assert_eq!(ours.words(), "the last day of every month at 10:00 pm, for 30 minutes");
+        assert_eq!(ours.on_the_clock_in(&zone("Asia/Shanghai"), now), monthly);
         for made in ["America/New_York", "Asia/Shanghai"] {
             let made = When { zone: Some(made.into()), until: None, ..weekly.clone() };
             let form = Form::open(Some(made.clone()));
