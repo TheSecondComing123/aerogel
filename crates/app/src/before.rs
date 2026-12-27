@@ -9,8 +9,7 @@ use gpui::{
 use objc2_app_kit::NSWindowSharingType;
 
 use crate::bubbles::ns_window;
-use crate::link::Link;
-use crate::{Stage, ended, hidden, host};
+use crate::{Stage, ended, hidden};
 
 /// More than this many are only in the words.
 const MOST: usize = 5;
@@ -159,8 +158,9 @@ impl Render for Before {
                         window.activate_window();
                         stage.update(cx, |stage, cx| {
                             stage.away = false;
-                            if let Some(link) = Link::current_mine(&host()) {
-                                stage.wait_at(link, true, window, cx);
+                            if let Some(link) = stage.invite.clone() {
+                                let fresh = link.secret.is_some();
+                                stage.wait_at(link, fresh, window, cx);
                             } else {
                                 stage.go_home(window, cx);
                             }

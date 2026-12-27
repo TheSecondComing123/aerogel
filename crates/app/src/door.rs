@@ -73,7 +73,7 @@ impl Stage {
                                 return;
                             }
                         };
-                        if this.home {
+                        if this.home && this.space.is_none() {
                             this.invite = Some(link);
                             cx.notify();
                         } else if ours {

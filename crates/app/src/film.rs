@@ -89,6 +89,8 @@ impl Stage {
             // We know when we talk, and the button on it shouldn't jump.
             let slot = layout::small(None, false, self.room.0);
             self.me.motion.get_or_insert_with(|| Motion::enter(slot)).go(slot);
+        } else {
+            self.me.motion = None;
         }
     }
 

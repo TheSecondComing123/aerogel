@@ -1179,6 +1179,7 @@ impl Stage {
         self.sharing = false;
         self.paused = false;
         self.share_heard = false;
+        self.strip_closed = false;
         self.asking_share = false;
         self.tape.over();
         self.drawn.clear();
@@ -1197,6 +1198,8 @@ impl Stage {
         self.me.frame = None;
         self.me.voice = 0;
         self.me.motion = None;
+        self.me.small = false;
+        (self.me.away, self.me.gone) = (None, None);
         self.me.eyes = None;
         self.heard = None;
     }
