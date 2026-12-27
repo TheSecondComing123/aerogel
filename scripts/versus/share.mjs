@@ -67,7 +67,7 @@ async function once(kind, name) {
 	if (process.env.STATS) console.log(kind, name, 'drawn a second', (sent.filter(([at]) => at >= from && at < to).length * 1000) / (to - from), await sharer.page.evaluate(async () => { const out = []; for (const pc of window.seen.pcs) for (const s of (await pc.getStats()).values()) if (s.type === 'media-source' && s.kind === 'video') out.push(`source ${s.width} ${s.framesPerSecond}`); else if (s.type === 'outbound-rtp' && s.kind === 'video') out.push(`out ${s.rid} ${s.frameWidth} fps ${s.framesPerSecond} ${s.active} target ${Math.round(s.targetBitrate / 1000)} ${s.qualityLimitationReason} ms/frame ${(1000 * s.totalEncodeTime / s.framesEncoded).toFixed(1)} qp ${(s.qpSum / s.framesEncoded).toFixed(0)} key ${s.keyFramesEncoded} ${s.encoderImplementation}`); else if (s.type === 'candidate-pair' && s.nominated) out.push('line ' + Math.round(s.availableOutgoingBitrate / 1000)); return '\n   ' + out.join('\n   '); }));
 	net.set({});
 	for (const { page } of [sharer, viewer]) await page.context().close();
-	return { kind, name, whose, at: new Date().toISOString(), first: got.length ? (got[0][0] - pressed) / 1000 : Infinity, ...judgeScreen(kind, sent, got, from, to), missing: (100 * said.filter(([, , ok]) => !ok).length) / said.length };
+	return { kind, name, whose, at: new Date().toISOString(), first: got.length ? (got[0][0] - pressed) / 1000 : Infinity, ...judgeScreen(kind, sent, got, from, to), missing: (100 * said.filter(([, , ok]) => !ok).length) / said.length, gone: said.filter(([, , ok]) => !ok).map(([at]) => (at - from) / 1000) };
 }
 
 const pick = (all, some) => (some === 'all' ? all : some.split(','));

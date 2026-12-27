@@ -1,7 +1,7 @@
 /** Stands between callers and the call server, and makes one caller's connection as bad as told. */
 import dgram from 'node:dgram';
 import net from 'node:net';
-const GOOD = { loss: 0, kbps: 0, delay: 0, jitter: 0, cut: false };
+const GOOD = { loss: 0, kbps: 0, delay: 0, jitter: 0, cut: false, noudp: false };
 export function relay({ udp, udpTo, tcp, tcpTo }) {
 	const ways = { good: { ...GOOD }, bad: { ...GOOD } };
 	const lanes = {}, queues = {};
@@ -26,7 +26,7 @@ export function relay({ udp, udpTo, tcp, tcpTo }) {
 		const way = ways[who];
 		const at0 = lanes[who + ' ' + dir] ?? 0;
 		if (data) tell(who, dir, data, way.kbps && at0 - performance.now() > QUEUE ? 'lost' : 'ok');
-		if (way.cut || Math.random() < way.loss) return;
+		if (way.cut || way.noudp || Math.random() < way.loss) return;
 		const now = performance.now();
 		const key = who + ' ' + dir;
 		let at = now;
