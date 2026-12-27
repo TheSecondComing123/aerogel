@@ -568,6 +568,39 @@ test('a line that goes silent is left for another before the browser gives up on
 	await Promise.all([ana, ben].map((page) => page.context().close()));
 });
 
+test('a weak line does not turn on camera sizes that nobody watches', async () => {
+	const url = link();
+	const [ana, ben] = [await join(url, 'Ana'), await join(url, 'Ben')];
+	await ben.setViewportSize({ width: 320, height: 300 });
+	const sizes = () => ana.evaluate(() => (Reflect.get(window, 'testPeers') as RTCPeerConnection[])
+		.flatMap((peer) => peer.getSenders()).filter(({ track }) => track?.kind === 'video')
+		.map((sender) => sender.getParameters().encodings.map(({ active }) => +active!).join('')).join());
+	const until = async (how: (now: string) => boolean, ms: number) => {
+		for (const from = Date.now(); !how(await sizes()); await ana.waitForTimeout(100)) assert.ok(Date.now() - from < ms, await sizes());
+	};
+	await until((now) => now === '110', 20000);
+	await ana.evaluate(() => {
+		const all = RTCRtpSender.prototype.getStats, set = RTCRtpSender.prototype.setParameters, seen: string[] = [];
+		Object.assign(window, { seen, lost: 0.2 });
+		RTCRtpSender.prototype.setParameters = function (how) {
+			seen.push(how.encodings.map(({ active }) => +active!).join(''));
+			return set.call(this, how);
+		};
+		RTCRtpSender.prototype.getStats = async function () {
+			const stats = new Map<string, Record<string, unknown>>(await all.call(this) as unknown as Map<string, Record<string, unknown>>);
+			for (const [id, stat] of stats) if (stat.type === 'remote-inbound-rtp') stats.set(id, { ...stat, fractionLost: Reflect.get(window, 'lost'), timestamp: Date.now() });
+			return stats as unknown as RTCStatsReport;
+		};
+	});
+	await ana.waitForTimeout(4000);
+	await ana.evaluate(() => Reflect.set(window, 'lost', 0));
+	await ana.waitForTimeout(50000);
+	const seen = await ana.evaluate(() => Reflect.get(window, 'seen') as string[]);
+	assert.ok(seen.length > 1, 'it held back and let go');
+	assert.deepEqual(seen.filter((now) => now.endsWith('1')), []);
+	await Promise.all([ana, ben].map((page) => page.context().close()));
+});
+
 const tool = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 
 /** Draws from one place in the picture to another, and lets go. */

@@ -1522,7 +1522,8 @@ export class Call {
 	/** Holds our own pictures back while our voice breaks up on its way out. */
 	async #hold(room: Room) {
 		const ours = [kit.Track.Source.Microphone, kit.Track.Source.Camera, kit.Track.Source.ScreenShare]
-			.map((source, rank) => ({ source, rank, sender: room.localParticipant.getTrackPublication(source)?.track?.sender }))
+			.map((source, rank) => ({ source, rank, track: room.localParticipant.getTrackPublication(source)?.track }))
+			.map((ours) => ({ ...ours, sender: ours.track?.sender }))
 			.filter(({ sender }) => sender);
 		// The large sizes of our camera get lost first, and are heard of the soonest. Held back they only tell what was before.
 		let again = 0, packets = 0;
@@ -1541,7 +1542,7 @@ export class Call {
 		if (this.#room !== room || this.#gone) return;
 		const pictures = ours.filter(({ source }) => source !== kit.Track.Source.Microphone);
 		const [none, small, middle] = spare(performance.now(), [['sound', 'us', this.#sent.lost, this.#sent.all, again, packets], ...pictures.map(({ source, rank }) => ['picture', source, 'us', rank, 0, 0, 0, 0])], true);
-		for (const { source, sender } of pictures) {
+		for (const { source, sender, track } of pictures) {
 			const gentle = source === kit.Track.Source.Camera && small.has(source);
 			if (gentle) this.#gentle = performance.now();
 			const full = source === kit.Track.Source.Camera && performance.now() - this.#gentle < FULL;
@@ -1553,8 +1554,11 @@ export class Call {
 			const [least] = how.encodings ?? [];
 			if (source === kit.Track.Source.Camera) this.#least ??= least?.maxBitrate;
 			const rate = gentle ? GENTLE : source === kit.Track.Source.Camera ? this.#least : least?.maxBitrate;
-			if (!least || (least.maxBitrate === rate && !how.encodings.some((size, i) => size.active !== i < most))) continue;
-			how.encodings.forEach((size, i) => (size.active = i < most));
+			// The SDK turns off those that nobody watches. They stay off.
+			const wanted = (track as LocalVideoTrack)['subscribedCodecs']?.[0]?.qualities;
+			const sends = how.encodings.map((_, i) => i < most && wanted?.find(({ quality }: { quality: number }) => quality === i)?.enabled !== false);
+			if (!least || (least.maxBitrate === rate && !how.encodings.some((size, i) => size.active !== sends[i]))) continue;
+			how.encodings.forEach((size, i) => (size.active = sends[i]));
 			least.maxBitrate = rate;
 			await sender!.setParameters(how);
 		}
