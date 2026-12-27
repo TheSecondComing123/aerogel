@@ -4,10 +4,21 @@ import net from 'node:net';
 const GOOD = { loss: 0, kbps: 0, delay: 0, jitter: 0, cut: false };
 export function relay({ udp, udpTo, tcp, tcpTo }) {
 	const ways = { good: { ...GOOD }, bad: { ...GOOD } };
-	const lanes = {}, order = {};
+	const lanes = {}, queues = {};
 	const bytes = { 'good up': 0, 'good down': 0, 'bad up': 0, 'bad down': 0 };
 	let next = 'good';
 	const QUEUE = 300; let shut = false;
+	/** Late, but in order, as on real lines. A timer for each would let close ones swap places. */
+	function later(key, at, go) {
+		const queue = (queues[key] ??= []);
+		queue.push([Math.max(at, queue.at(-1)?.[0] ?? 0), go]);
+		if (queue.length > 1) return;
+		const run = () => {
+			while (queue.length && queue[0][0] - performance.now() < 0.5) { queue[0][1](); queue.shift(); }
+			if (queue.length) setTimeout(run, queue[0][0] - performance.now());
+		};
+		run();
+	}
 	// The first bytes of what is about the packets stay readable: 205/15 how packets arrived, 205/1 asks again, 200/201 reports.
 	const told = {};
 	const tell = (who, dir, data, what) => { const p = data[1]; if (process.env.TOLD && data[0] >> 6 === 2 && p >= 200 && p <= 206) { const s = Math.floor(performance.now() / 1000), k = `${who} ${dir} ${p}/${data[0] & 31} ${what}`; ((told[s] ??= {})[k] ??= 0, told[s][k]++); } };
@@ -25,11 +36,8 @@ export function relay({ udp, udpTo, tcp, tcpTo }) {
 			at = lanes[key] = free + (size * 8) / way.kbps;
 		}
 		at += way.delay + Math.random() * way.jitter;
-		// Late, but in order, as on real lines.
-		if (!process.env.SHUFFLE) at = order[key] = Math.max(at, (order[key] ?? 0) + 0.001);
 		bytes[key] += size;
-		if (at - now < 0.5) send();
-		else setTimeout(() => !way.cut && send(), at - now);
+		later(key, at, () => !way.cut && send());
 	}
 	const front = dgram.createSocket('udp4');
 	const flows = new Map();
@@ -53,12 +61,12 @@ export function relay({ udp, udpTo, tcp, tcpTo }) {
 	const server = net.createServer((a) => {
 		const who = next;
 		const b = net.connect(tcpTo, '127.0.0.1');
-		const line = { who, dead: false }; lines.add(line);
+		const line = { who, dead: false }, id = `tcp ${a.remotePort} `; lines.add(line);
 		for (const [x, y] of [[a, b], [b, a]]) {
 			x.on('data', (d) => {
 				if (line.dead) return;
 				const go = () => (ways[who].cut ? held.add(go) : !y.destroyed && y.write(d));
-				setTimeout(go, ways[who].delay);
+				later(id + (x === a ? 'up' : 'down'), performance.now() + ways[who].delay, go);
 			});
 			x.on('error', () => y.destroy());
 			x.on('close', () => { const go = () => (line.dead || (ways[who].cut ? held.add(go) : y.destroy())); go(); });
