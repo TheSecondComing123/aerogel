@@ -403,7 +403,6 @@ impl Files {
     pub fn left(&mut self, by: &str) {
         // Everyone goes when our own line starts over.
         if self.away { return }
-        self.epoch = self.epoch.wrapping_add(1);
         let expired: Vec<_> = self.remote.keys().filter(|(peer, _)| peer == by).cloned().collect();
         for (by, id) in expired {
             self.remote.remove(&(by.clone(), id.clone()));
