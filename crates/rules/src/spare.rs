@@ -45,6 +45,13 @@ const CUT_OURS: f64 = 4_500.;
 /// How long after that what was missed is still counted, and sent again.
 const CATCHES_UP: f64 = 3_000.;
 
+/// A large picture that has been arriving for this long, in at least so many packets, without being there yet is too much
+/// for the line. It would be asked for anew before the end each time, and never be seen.
+const ARRIVES: f64 = 1_500.;
+const STARTED: f64 = 100.;
+/// Of what stands still less than that comes at times.
+const STARTS: f64 = 10.;
+
 /// What was heard of someone's microphone so far, in samples or packets.
 pub struct Sound {
     pub who: String,
@@ -63,6 +70,10 @@ pub struct Picture {
     /// How often some of it was asked for again, and its packets, so far.
     pub again: f64,
     pub packets: f64,
+    /// How often it changed on our screen so far.
+    pub frames: f64,
+    /// Known to be too much for the line for now.
+    pub slow: bool,
 }
 
 /// The pictures to do without, those to ask for in their smallest size, and those in the one above.
@@ -104,13 +115,15 @@ pub struct Spare {
     came: BTreeMap<String, (f64, f64, f64)>,
     /// The pictures that went last, and which sizes they had.
     went: BTreeMap<String, Option<u8>>,
+    /// The frames of each picture so far, its packets by then, and when that was.
+    shown: BTreeMap<String, (f64, f64, f64)>,
 }
 
 impl Default for Spare {
     fn default() -> Self {
         Self {
             seen: VecDeque::new(), sizes: BTreeMap::new(), rest: REST, grows: GROWS, changed: 0., grew: None, stuck: None, room: None, usual: BTreeMap::new(),
-            deaf: 0., was: 0., leave: 0., came: BTreeMap::new(), went: BTreeMap::new(),
+            deaf: 0., was: 0., leave: 0., came: BTreeMap::new(), went: BTreeMap::new(), shown: BTreeMap::new(),
         }
     }
 }
@@ -159,6 +172,28 @@ impl Spare {
             .collect();
         counts.extend(line.map(|bytes| ("line".into(), (bytes, now / 1000.))));
         self.sizes.retain(|id, _| pictures.iter().any(|picture| picture.id == *id));
+        self.shown.retain(|id, _| pictures.iter().any(|picture| picture.id == *id));
+        for picture in pictures {
+            let shown = self.shown.entry(picture.id.clone()).or_insert((picture.frames, picture.packets, now));
+            let size = self.sizes.get(&picture.id).copied();
+            if picture.frames != shown.0 || size == Some(AWAY) {
+                *shown = (picture.frames, picture.packets, now);
+            } else if picture.packets - shown.1 < STARTS {
+                shown.2 = now;
+            } else if now - shown.2 >= ARRIVES && picture.packets - shown.1 >= STARTED {
+                *shown = (picture.frames, picture.packets, now);
+                if size.is_none() {
+                    self.sizes.insert(picture.id.clone(), MIDDLE);
+                    self.grows = (self.grows * 2.).min(GROWS_LAST);
+                    self.stuck = Some(MIDDLE);
+                } else {
+                    // Not even that. On the site a still picture takes its place.
+                    self.sizes.insert(picture.id.clone(), AWAY);
+                    self.rest = (self.rest * 2.).min(LONGEST);
+                }
+                (self.grew, self.room, self.changed) = (None, None, now);
+            }
+        }
         if now < self.deaf {
             self.seen.clear();
         }
@@ -207,13 +242,17 @@ impl Spare {
                 // What was too much before now fits, so the line is a better one.
                 (self.grows, self.stuck) = (GROWS, None);
             }
-            let Some(from) = self.sizes.values().copied().min() else {
+            let slow = |id: &String| pictures.iter().any(|picture| picture.slow && picture.id == *id);
+            if !self.sizes.is_empty() && self.sizes.keys().all(slow) {
+                return;
+            }
+            let Some(from) = self.sizes.iter().filter(|(id, _)| !slow(id)).map(|(_, size)| *size).min() else {
                 if waited >= EARLY {
                     (self.rest, self.grows, self.room) = (REST, GROWS, None);
                 }
                 return;
             };
-            let such: Vec<_> = pictures.iter().filter(|picture| size(picture) == Some(from)).collect();
+            let such: Vec<_> = pictures.iter().filter(|picture| size(picture) == Some(from) && !picture.slow).collect();
             let Some(rank) = such.iter().map(|picture| picture.rank).max() else { return };
             let ids = of(rank, such);
             let more = ADDS[from as usize] * ids.len() as f64;
@@ -283,12 +322,14 @@ impl Spare {
                     all: number(all),
                     sign: (number(bad), number(of)),
                 }),
-                ["picture", id, who, rank, again, packets] => pictures.push(Picture {
+                ["picture", id, who, rank, again, packets, frames, slow] => pictures.push(Picture {
                     id: id.into(),
                     who: who.into(),
                     rank: rank.parse().unwrap_or(0),
                     again: number(again),
                     packets: number(packets),
+                    frames: number(frames),
+                    slow: slow == "1",
                 }),
                 _ => {}
             }
@@ -312,11 +353,15 @@ mod tests {
         people: Vec<(&'static str, u8, [f64; 4])>,
         /// How many samples of each sound wait to be played.
         waits: f64,
+        /// Frames of each picture so far, and whether they go on coming.
+        frames: f64,
+        shows: bool,
+        slow: bool,
     }
 
     impl Call {
         fn new(people: &[(&'static str, u8)]) -> Self {
-            let mut call = Self { spare: Spare::default(), now: 0., room: 0., line: 0., waits: 9_600., people: people.iter().map(|(who, rank)| (*who, *rank, [0.; 4])).collect() };
+            let mut call = Self { spare: Spare::default(), now: 0., room: 0., line: 0., waits: 9_600., frames: 0., shows: true, slow: false, people: people.iter().map(|(who, rank)| (*who, *rank, [0.; 4])).collect() };
             (0..5).for_each(|_| { call.goes(&[], &[]); });
             call
         }
@@ -325,6 +370,7 @@ mod tests {
         fn goes(&mut self, broken: &[(&str, f64)], trouble: &[&str]) -> String {
             self.now += EVERY;
             self.line += self.room / 2.;
+            self.frames += if self.shows { 15. } else { 0. };
             for (who, _, [missing, all, again, packets]) in &mut self.people {
                 *all += 24_000.;
                 *missing += broken.iter().find(|(id, _)| id == who).map_or(0., |(_, share)| (share * 24_000.).round());
@@ -332,7 +378,7 @@ mod tests {
                 *again += if trouble.contains(who) { 10. } else { 0. };
             }
             let text: String = self.people.iter().map(|(who, rank, [missing, all, again, packets])| {
-                format!("sound\t{who}\t{missing}\t{all}\t{}\t{all}\npicture\t{who}\t{who}\t{rank}\t{again}\t{packets}\n", all + self.waits)
+                format!("sound\t{who}\t{missing}\t{all}\t{}\t{all}\npicture\t{who}\t{who}\t{rank}\t{again}\t{packets}\t{}\t{}\n", all + self.waits, self.frames, self.slow as u8)
             }).collect();
             self.spare.read(self.now, &format!("line\t{}\n{text}", self.line)).replace('\t', " ").replace('\n', "/")
         }
@@ -372,6 +418,29 @@ mod tests {
         // All was well for long, so this is something new.
         assert_eq!(call.goes(&[("ann", 0.5)], &["ann"]), "ann//");
         assert_eq!(call.after(), (5., "/ann/".into()));
+    }
+
+    #[test]
+    fn a_picture_that_never_gets_here_is_had_smaller() {
+        let mut call = Call::new(&[("ann", 2)]);
+        call.shows = false;
+        assert_eq!(call.after(), (1.5, "//ann".into()));
+        call.shows = true;
+        assert_eq!(call.after(), (40., "//".into()));
+        // Still too much, so it takes twice as long.
+        call.shows = false;
+        assert_eq!(call.after(), (1.5, "//ann".into()));
+        // Nor does the small one get here.
+        assert_eq!(call.after(), (1.5, "ann//".into()));
+        assert_eq!(call.after(), (10., "/ann/".into()));
+        assert_eq!(call.after(), (1.5, "ann//".into()));
+        // Not as long as we know it is too much.
+        call.slow = true;
+        (0..100).for_each(|_| assert_eq!(call.goes(&[], &[]), "ann//"));
+        call.slow = false;
+        assert_eq!(call.goes(&[], &[]), "/ann/");
+        call.shows = true;
+        assert_eq!(call.after(), (80., "//ann".into()));
     }
 
     #[test]
@@ -454,13 +523,13 @@ mod tests {
     #[test]
     fn what_we_send_has_no_line() {
         let mut spare = Spare::default();
-        let mut say = |now: f64, lost: u32, all: u32| spare.read(now, &format!("sound\tus\t{lost}\t{all}\t0\t0\npicture\tcamera\tus\t0\t0\t0"));
+        let mut say = |now: f64, lost: u32, all: u32| spare.read(now, &format!("sound\tus\t{lost}\t{all}\t0\t0\npicture\tcamera\tus\t0\t0\t0\t0\t0"));
         assert_eq!(say(0., 0, 0), "\n\n");
         assert_eq!(say(500., 0, 1_000), "\n\n");
         assert_eq!(say(1_000., 850, 2_000), "camera\n\n");
         // That it has to go again tells as much.
         let mut spare = Spare::default();
-        let mut say = |now: f64, again: u32, packets: u32| spare.read(now, &format!("sound\tus\t0\t0\t{again}\t{packets}\npicture\tcamera\tus\t0\t0\t0"));
+        let mut say = |now: f64, again: u32, packets: u32| spare.read(now, &format!("sound\tus\t0\t0\t{again}\t{packets}\npicture\tcamera\tus\t0\t0\t0\t0\t0"));
         assert_eq!(say(0., 0, 0), "\n\n");
         assert_eq!(say(500., 0, 25), "\n\n");
         assert_eq!(say(1_000., 26, 50), "camera\n\n");
@@ -475,7 +544,7 @@ mod tests {
             let cut = (6..16).contains(&i);
             missing += if i == 6 || i == 16 { 12_000 } else { 0 };
             arrived += if cut { 0 } else { 24_000 };
-            spare.read(i as f64 * EVERY, &format!("line\t{arrived}\nsound\tann\t{missing}\t{}\t{arrived}\t{arrived}\npicture\tann\tann\t0\t0\t{i}", i * 24_000))
+            spare.read(i as f64 * EVERY, &format!("line\t{arrived}\nsound\tann\t{missing}\t{}\t{arrived}\t{arrived}\npicture\tann\tann\t0\t0\t{i}\t{i}\t0", i * 24_000))
         }).collect();
         assert_eq!(plans[6], "ann\n\n");
         assert!(plans[12..].iter().all(|plan| plan == "\n\n"), "{plans:?}");
@@ -484,7 +553,7 @@ mod tests {
         let (mut lost, mut all) = (0, 0);
         for i in 0..40 {
             (lost, all) = match i { 6..16 => (lost, all), 16 => (lost + 1_000, all + 1_000), _ => (lost, all + 1_000) };
-            assert_eq!(spare.read(i as f64 * EVERY, &format!("sound\tus\t{lost}\t{all}\t0\t0\npicture\tcamera\tus\t0\t0\t0")), "\n\n");
+            assert_eq!(spare.read(i as f64 * EVERY, &format!("sound\tus\t{lost}\t{all}\t0\t0\npicture\tcamera\tus\t0\t0\t0\t0\t0")), "\n\n");
         }
     }
 
@@ -497,7 +566,7 @@ mod tests {
             if i % 2 == 0 && !(6..10).contains(&i) {
                 (lost, all) = (lost + if i < 4 { 300 } else { 170 }, all + 1_000);
             }
-            let plan = spare.read(i as f64 * EVERY, &format!("sound\tus\t{lost}\t{all}\t0\t0\npicture\tcamera\tus\t0\t0\t0"));
+            let plan = spare.read(i as f64 * EVERY, &format!("sound\tus\t{lost}\t{all}\t0\t0\npicture\tcamera\tus\t0\t0\t0\t0\t0"));
             assert_eq!(plan, if i < 2 { "\n\n" } else { "camera\n\n" }, "{i}");
         }
     }

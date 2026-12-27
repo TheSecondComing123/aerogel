@@ -8,13 +8,13 @@ const screen = (trackSid: string, isEncrypted = true, isMuted = false) => ({
 });
 
 test('screen shares retain native text quality but offer a second adaptive layer', () => {
-	assert.deepEqual(captureScreen, { contentHint: 'text', selfBrowserSurface: 'exclude',
-		resolution: { width: 2560, height: 1440, frameRate: 15 } });
+	assert.deepEqual(captureScreen, { contentHint: 'motion', selfBrowserSurface: 'exclude',
+		resolution: { width: 2560, height: 1440, frameRate: 30 } });
 	assert.equal(publishScreen.videoCodec, 'h264');
 	assert.equal(publishScreen.simulcast, true);
 	assert.equal(publishScreen.backupCodec, false);
 	assert.equal(publishScreen.degradationPreference, 'maintain-resolution');
-	assert.deepEqual(publishScreen.screenShareEncoding, { maxBitrate: 6_000_000, maxFramerate: 15 });
+	assert.deepEqual(publishScreen.screenShareEncoding, { maxBitrate: 10_000_000, maxFramerate: 30 });
 });
 
 test('concurrent shares subscribe to exactly one eligible screen and keep it stable', () => {

@@ -291,7 +291,7 @@
 		<div class="stage" bind:clientWidth={size.w} bind:clientHeight={size.h}>
 			{#if call.shown}
 				<div class="place" style:width="{screen.w}px" style:height="{screen.h}px">
-					<Tile video={call.shown.track} sharer={call.sharing ? undefined : call.sharer?.name}>
+					<Tile video={call.shown.track} glimpse={call.shown.glimpse} sharer={call.sharing ? undefined : call.sharer?.name}>
 						{#snippet over(w, h)}
 							{#key call.shown?.id}
 								<Drawing

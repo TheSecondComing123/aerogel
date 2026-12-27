@@ -10,7 +10,7 @@ test('a bad call says nothing about the next one', async () => {
 		now += 500;
 		all += 1000;
 		if (bad) lost += 600;
-		return spare(now, [['sound', 'us', lost, all, 0, all / 40], ['picture', 'camera', 'us', 0, 0, 0]], true).some((ids) => ids.size);
+		return spare(now, [['sound', 'us', lost, all, 0, all / 40], ['picture', 'camera', 'us', 0, 0, 0, 0, 0]], true).some((ids) => ids.size);
 	};
 	for (let i = 0; i < 20; i++) holds(i > 5);
 	assert.ok(holds(true));

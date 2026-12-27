@@ -25,6 +25,8 @@
 		video?: Track;
 		/** The picture stands still, so that the sound has the line to itself. */
 		away?: boolean;
+		/** A picture of it, while the video can't come. */
+		glimpse?: string;
 		/** Their camera is off, and not just late. */
 		off?: boolean;
 		mirrored?: boolean;
@@ -63,7 +65,7 @@
 		/** Whose turn it is. */
 		rank?: number;
 	};
-	let { name, video, away = false, off = false, mirrored = false, muted = false, weak = false, talking = false, tint = 0, host = false, eyes, voice = 1, remove, unshare, helps = false, cohost, locks = false, over, under, sharer, words, sign, rank }: Props = $props();
+	let { name, video, glimpse, away = false, off = false, mirrored = false, muted = false, weak = false, talking = false, tint = 0, host = false, eyes, voice = 1, remove, unshare, helps = false, cohost, locks = false, over, under, sharer, words, sign, rank }: Props = $props();
 
 	let picture = $state({ w: 0, h: 0 });
 	let tile = $state({ w: 0, h: 0 });
@@ -157,6 +159,9 @@
 			playsinline
 			onresize={(e) => (picture = { w: e.currentTarget.videoWidth, h: e.currentTarget.videoHeight })}
 		></video>
+		{#if glimpse}
+			<img class="glimpse" src={glimpse} alt="" style:height="{room}px" onload={({ currentTarget }) => { const { naturalWidth: w, naturalHeight: h } = currentTarget as HTMLImageElement; picture = { w, h }; }} />
+		{/if}
 		{#if over && picture.w}
 			<div class="over" style:width="{picture.w * scale}px" style:height="{picture.h * scale}px" style:top="{top}px">
 				{@render over(picture.w * scale, picture.h * scale)}
@@ -211,6 +216,13 @@
 		width: 100%;
 		height: 100%;
 		object-fit: cover;
+	}
+
+	.glimpse {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		object-fit: contain;
 	}
 
 	video.whole {

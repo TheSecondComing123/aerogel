@@ -77,8 +77,8 @@ fn sound(who: String, got: &InboundRtpStats) -> Sound {
 }
 
 fn picture(publication: &RemoteTrackPublication, who: String, rank: u8, got: Option<&InboundRtpStats>) -> Picture {
-    let (again, packets) = got.map_or((0, 0), |got| (got.inbound.nack_count, got.received.packets_received));
-    Picture { id: publication.sid().to_string(), who, rank, again: again as f64, packets: packets as f64 }
+    let (again, packets, frames) = got.map_or((0, 0, 0), |got| (got.inbound.nack_count, got.received.packets_received, got.inbound.frames_decoded));
+    Picture { id: publication.sid().to_string(), who, rank, again: again as f64, packets: packets as f64, frames: frames as f64, slow: false }
 }
 
 /// Holds our own pictures back while our voice breaks up on its way out.
@@ -120,7 +120,7 @@ impl Ours {
             })
             .collect();
         let pictures: Vec<_> = tracks.iter().map(|(id, source, _)| Picture {
-            id: id.clone(), who: "us".into(), rank: (*source == TrackSource::Screenshare) as u8, again: 0., packets: 0.,
+            id: id.clone(), who: "us".into(), rank: (*source == TrackSource::Screenshare) as u8, again: 0., packets: 0., frames: 0., slow: false,
         }).collect();
         let plan = self.spare.next(now, None, &[Sound { who: "us".into(), missing: self.lost, all: self.all, sign }], &pictures);
         self.held = plan != Plan::default();

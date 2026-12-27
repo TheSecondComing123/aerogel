@@ -7,9 +7,10 @@ import { COLORS, type Cut, Desk, DRAW, hear, isShape, type Look, type Mark, type
 import { EVERY, hearing, Patience } from './patience.ts';
 import { Consent, read as readRec, REC, type Rec, write as writeRec } from './rec.ts';
 import { settledRoomUpdate, Speakers, visiblePicture } from './room-events.ts';
+import { ASK, Glimpse, Glimpses, PIECE } from './glimpse.ts';
 import { get, send, type Way } from './hold.ts';
 import { anew, EVERY as SPARE, spare } from './rules.ts';
-import { captureScreen, captureSound, publishScreen, smallScreen, subscriptions, wakeChip } from './screen.ts';
+import { captureScreen, captureSound, hurry, publishScreen, smallScreen, subscriptions, wakeChip } from './screen.ts';
 import joined from './assets/join.m4a';
 import { address, mine, secretOf } from './link.ts';
 import { rank, read as readSign, type React, SIGN, type Sign, write as writeSign } from './sign.ts';
@@ -709,6 +710,7 @@ export class Call {
 					tracks.forEach(track => track.stop());
 					return;
 				}
+				await hurry(room);
 				const results = await Promise.allSettled(tracks.map(track => participant.publishTrack(track, {
 					...publishScreen, screenShareSimulcastLayers: [new kit.VideoPreset(...smallScreen(track.mediaStreamTrack.getSettings()))]
 				})));
@@ -808,10 +810,35 @@ export class Call {
 		this.sharePaused = false;
 	}
 
+	/** What there is of a shared screen while our line can't carry it as video. */
+	#glimpse = $state.raw<{ id: string; url: string }>();
+	#glimpses = new Glimpses();
+	/** Which screen we get that way, and how much of its video had come before. */
+	#glimpsed?: { id: string; frames: number };
+
+	/** Until the video is back on show. */
+	#peek(room: Room, away: Set<string>, frames: (id: string) => number) {
+		const id = this.#screenSid;
+		if (this.#glimpsed && (this.#glimpsed.id !== id || (!away.has(id) && frames(id) > this.#glimpsed.frames))) this.#unpeek();
+		if (!id || !away.has(id) || this.#glimpsed) return;
+		const peer = [...room.remoteParticipants.values()].find((person) => person.trackPublications.has(id))?.identity;
+		if (!peer) return;
+		const ours = this.#glimpsed = { id, frames: frames(id) };
+		this.#glimpses.watch(room, peer, id, () => this.#room === room && this.#glimpsed === ours, (picture) => {
+			if (this.#glimpse) URL.revokeObjectURL(this.#glimpse.url);
+			this.#glimpse = { id, url: URL.createObjectURL(picture) };
+		}).catch(console.error);
+	}
+
+	#unpeek() {
+		if (this.#glimpse) URL.revokeObjectURL(this.#glimpse.url);
+		this.#glimpse = this.#glimpsed = undefined;
+	}
+
 	/** The screen on show, and whose it is. */
 	readonly shown = $derived(
 		this.sharer
-			? { id: this.sharer.id, track: this.sharer.screen! }
+			? { id: this.sharer.id, track: this.sharer.screen!, glimpse: this.#glimpse?.url }
 			: this.screen && { id: this.#room!.localParticipant.identity, track: this.screen }
 	);
 
@@ -1352,6 +1379,15 @@ export class Call {
 			room.registerTextStreamHandler(topic, (reader, { identity }) => { void files.control(topic, reader, identity).catch(console.error); });
 		room.registerByteStreamHandler(BYTES, (reader, { identity }) => { void files.bytes(reader, identity).catch(console.error); });
 
+		const glimpse = new Glimpse();
+		// What goes out right now, which is a still picture while paused.
+		const shared = (id: string) => {
+			const screen = room.localParticipant.getTrackPublication(kit.Track.Source.ScreenShare);
+			return this.#room === room && !this.#gone && screen?.trackSid === id && !screen.isMuted ? screen.track?.sender?.track ?? undefined : undefined;
+		};
+		room.registerTextStreamHandler(ASK, (reader, { identity }) => { void glimpse.answer(room, reader, identity, shared).catch(console.error); });
+		room.registerByteStreamHandler(PIECE, (reader, { identity }) => { void this.#glimpses.take(reader, identity).catch(console.error); });
+
 		room.registerTextStreamHandler(DRAW, (reader, { identity }) =>
 			hear(reader, identity, (said) => this.#room === room && !this.#gone ? this.#hear(identity, said) : undefined).catch(console.error)
 		);
@@ -1427,7 +1463,7 @@ export class Call {
 				pictures.set(track.trackSid, track);
 				if (track.source === kit.Track.Source.Camera) this.#follow(track, stat?.framesReceived ?? 0);
 				const rank = track.source === kit.Track.Source.ScreenShare ? 2 : person.identity === this.#lately ? 1 : 0;
-				return [['picture', track.trackSid, person.identity, rank, stat?.nackCount ?? 0, stat?.packetsReceived ?? 0]];
+				return [['picture', track.trackSid, person.identity, rank, stat?.nackCount ?? 0, stat?.packetsReceived ?? 0, stat?.framesDecoded ?? 0, +(this.#glimpsed?.id === track.trackSid && !!this.#glimpse && this.#glimpses.slow)]];
 			}));
 			const [away, small, middle] = spare(performance.now(), [['line', line], ...heard]);
 			for (const [id, track] of pictures) {
@@ -1443,6 +1479,7 @@ export class Call {
 			const changed = [...pictures.keys()].some((id) => away.has(id) !== this.#away.has(id) || stopped.has(id) !== this.#stopped.has(id));
 			this.#away = away;
 			this.#stopped = stopped;
+			this.#peek(room, away, (id) => got.get(pictures.get(id)?.track?.receiver?.track.id)?.framesDecoded ?? 0);
 			if (changed) this.#look(room);
 			const ways = [...pictures].flatMap(([id, { track }]): [RTCRtpReceiver, Way][] => (track?.receiver ? [[track.receiver, away.has(id) ? 'once' : 'whole']] : []));
 			if (room.engine.pcManager) await get(room.engine.pcManager, new Map(ways));
@@ -1479,7 +1516,7 @@ export class Call {
 			}
 		if (this.#room !== room || this.#gone) return;
 		const pictures = ours.filter(({ source }) => source !== kit.Track.Source.Microphone);
-		const [none, small, middle] = spare(performance.now(), [['sound', 'us', this.#sent.lost, this.#sent.all, again, packets], ...pictures.map(({ source, rank }) => ['picture', source, 'us', rank, 0, 0])], true);
+		const [none, small, middle] = spare(performance.now(), [['sound', 'us', this.#sent.lost, this.#sent.all, again, packets], ...pictures.map(({ source, rank }) => ['picture', source, 'us', rank, 0, 0, 0, 0])], true);
 		for (const { source, sender } of pictures) {
 			const gentle = source === kit.Track.Source.Camera && small.has(source);
 			if (gentle) this.#gentle = performance.now();
@@ -1731,6 +1768,7 @@ export class Call {
 		this.lift();
 		this.screen = undefined;
 		this.#screenSid = undefined;
+		this.#unpeek();
 		this.shareChanging = this.#shareRevoked = false;
 		this.#goOn();
 		this.strokes = [];
