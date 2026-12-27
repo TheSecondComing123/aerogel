@@ -28,6 +28,7 @@ test('whoever talks gets a place, and nobody else moves', () => {
 	const heard = new Map([['a', 3], ['c', 2], ['e', 4]]);
 	assert.deepEqual(forward(['a', 'b', 'c', 'd', 'e'], ['a', 'e'], heard, 3), ['a', 'e', 'c', 'd', 'b']);
 	assert.deepEqual(forward(['a', 'b'], ['b'], heard, 3), ['a', 'b']);
+	assert.deepEqual(forward(['b', 'a'], ['a'], heard, 0), ['b', 'a'], 'no room beside a shared screen');
 	assert.deepEqual(forward(['b', 'd', 'e'], ['e'], heard, 2), ['b', 'e', 'd'], 'the latest of those who never did');
 });
 

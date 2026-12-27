@@ -19,6 +19,8 @@ export const SHOWN = 8;
  */
 export function forward(order: string[], talking: string[], heard: Map<string, number>, places: number) {
 	const now = [...order];
+	// No room for anyone, as when a shared screen is there before the window is measured.
+	if (places < 1) return now;
 	for (const id of talking) {
 		const at = now.indexOf(id);
 		if (at < places) continue;
