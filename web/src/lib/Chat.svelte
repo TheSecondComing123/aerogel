@@ -402,7 +402,7 @@
 	}
 
 	a {
-		color: var(--accent);
+		color: inherit;
 	}
 
 	.lost {
