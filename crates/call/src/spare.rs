@@ -14,20 +14,27 @@ const STOPPED: f64 = 2_000.;
 /// WebRTC asks the server every 2.5 s whether it is still there. When nothing has come for this long, in ms, not even
 /// the answer, the way is gone. It says so itself only after twice as long. As on the site.
 const SILENT: f64 = 3_000.;
+/// Something comes all the time if it does this often, in ms.
+const STEADY: f64 = 1_200.;
 
 /// Tells once when nothing comes from the server anymore.
 #[derive(Default)]
 struct Quiet {
     much: u64,
     since: Option<f64>,
+    /// How many times in a row something came soon after the last.
+    steady: u32,
 }
 
 impl Quiet {
     fn lost(&mut self, now: f64, much: u64) -> bool {
         if much != self.much {
-            *self = Quiet { much, since: Some(now) };
+            let soon = self.since.is_some_and(|since| now - since < STEADY);
+            *self = Quiet { much, since: Some(now), steady: if soon { self.steady + 1 } else { 0 } };
         }
-        let lost = much > 0 && self.since.is_some_and(|since| now - since > SILENT);
+        // With nothing but those answers, one may get lost.
+        let patience = if self.steady > 4 { SILENT } else { 2. * SILENT };
+        let lost = much > 0 && self.since.is_some_and(|since| now - since > patience);
         if lost {
             self.since = None;
         }
@@ -174,10 +181,13 @@ mod tests {
         let mut quiet = Quiet::default();
         assert!(!quiet.lost(0., 0) && !quiet.lost(9_000., 0), "nothing has come yet");
         assert!(!quiet.lost(10_000., 5));
-        assert!(!quiet.lost(12_900., 5));
-        assert!(quiet.lost(13_100., 5));
-        assert!(!quiet.lost(17_000., 5), "it is already being looked for");
-        assert!(!quiet.lost(18_000., 6));
-        assert!(quiet.lost(21_100., 6));
+        assert!(!quiet.lost(15_900., 5), "with only an answer now and then, one may get lost");
+        assert!(quiet.lost(16_100., 5));
+        assert!(!quiet.lost(23_000., 5), "it is already being looked for");
+        for tick in 0..8 {
+            assert!(!quiet.lost(24_000. + tick as f64 * 500., 6 + tick));
+        }
+        assert!(!quiet.lost(30_400., 13));
+        assert!(quiet.lost(30_600., 13));
     }
 }

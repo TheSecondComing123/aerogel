@@ -186,6 +186,8 @@ const STILL = 3000;
 /** The browser asks the server every 2.5 s whether it is still there. When nothing has come for this long, in ms, not even
  * the answer, the way is gone. The browser itself says so only after twice as long. */
 const SILENT = 3000;
+/** Something comes all the time if it does this often, in ms. */
+const STEADY = 1200;
 
 /** One visit to a call: getting ready, being in it, and how it ended. */
 export class Call {
@@ -823,7 +825,7 @@ export class Call {
 	/** Which screen we get that way, and how much of its video had come before. */
 	#glimpsed?: { id: string; frames: number };
 	/** How much has come from the server, and since when no more. */
-	#reached = { much: 0, at: 0 };
+	#reached = { much: 0, at: 0, steady: 0 };
 	/** How much of the video of a screen has come, and since when no more. */
 	#moved = { id: '', frames: 0, at: 0 };
 
@@ -837,6 +839,7 @@ export class Call {
 		if (!peer) return;
 		const ours = this.#glimpsed = { id, frames: frames(id) };
 		this.#glimpses.watch(room, peer, id, () => this.#room === room && this.#glimpsed === ours, (picture) => {
+			if (this.#glimpsed !== ours) return;
 			if (this.#glimpse) URL.revokeObjectURL(this.#glimpse.url);
 			this.#glimpse = { id, url: URL.createObjectURL(picture) };
 		}).catch(console.error);
@@ -850,7 +853,7 @@ export class Call {
 	/** The screen on show, and whose it is. */
 	readonly shown = $derived(
 		this.sharer
-			? { id: this.sharer.id, track: this.sharer.screen!, glimpse: this.#glimpse?.url }
+			? { id: this.sharer.id, track: this.sharer.screen!, glimpse: this.#glimpse?.id === this.#screenSid ? this.#glimpse?.url : undefined }
 			: this.screen && { id: this.#room!.localParticipant.identity, track: this.screen }
 	);
 
@@ -1459,9 +1462,11 @@ export class Call {
 	#quiet(room: Room, stats?: RTCStatsReport) {
 		const much = [...stats?.values() ?? []].reduce((sum, stat) => sum + (stat.type === 'candidate-pair' ? stat.bytesReceived + stat.responsesReceived : 0), 0);
 		const now = performance.now();
-		if (much !== this.#reached.much) this.#reached = { much, at: now };
-		else if (much && now - this.#reached.at > SILENT) {
-			this.#reached.at = Infinity;
+		const { at, steady } = this.#reached;
+		if (much !== this.#reached.much) this.#reached = { much, at: now, steady: now - at < STEADY ? steady + 1 : 0 };
+		// With nothing but those answers, one may get lost.
+		else if (much && now - at > (steady > 4 ? SILENT : 2 * SILENT)) {
+			this.#reached = { much, at: Infinity, steady: 0 };
 			(room.engine.pcManager as { onLost?: () => void } | undefined)?.onLost?.();
 		}
 	}
