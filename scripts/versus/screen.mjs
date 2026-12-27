@@ -102,7 +102,7 @@ export function screen(SHARE) {
 	function clear(video, n) {
 		const kind = window.screenKind, { w, h } = KINDS[kind], [x, y] = kind === 'small' ? [200, 150] : kind === 'slides' ? [240, 380] : [w * 0.2, h * 0.4];
 		if (last !== kind + n) { if (whole?.canvas.width !== w) whole = new OffscreenCanvas(w, h).getContext('2d'); draw(whole, kind, n); ask(whole.canvas, w, h, x, y); gray = grays(right); last = kind + n; }
-		const [sx, sy] = [video.videoWidth / w, video.videoHeight / h];
+		const [sx, sy] = [(video.videoWidth ?? video.naturalWidth) / w, (video.videoHeight ?? video.naturalHeight) / h];
 		theirs.imageSmoothingQuality = 'high'; theirs.drawImage(video, x * sx, y * sy, CW * sx, CH * sy, 0, 0, CW, CH);
 		return SHARE.sharp(gray, grays(theirs), CW, CH, 0);
 	}
@@ -111,7 +111,9 @@ export function screen(SHARE) {
 	let looked = 0, best = [-1, 0];
 	const watch = (video) => {
 		const look = () => {
-			video.requestVideoFrameCallback(look);
+			video.requestVideoFrameCallback?.(look);
+			// Under a still picture nobody sees the video.
+			if (video.srcObject && document.querySelector('img.glimpse')?.naturalWidth) return;
 			if (video.srcObject?.getVideoTracks().some((track) => mine.has(track.id))) return;
 			const now = Date.now(), n = number(video);
 			if (n < 0) return;
@@ -119,9 +121,10 @@ export function screen(SHARE) {
 			const due = KINDS[window.screenKind].each ? n !== best[0] || best[1] < 0.97 : now - looked > 400;
 			let how = null;
 			if (due) { how = clear(video, n); looked = now; best = [n, how]; }
-			record.got.push([now, n, video.videoWidth, how]);
+			record.got.push([now, n, video.videoWidth ?? video.naturalWidth, how]);
 		};
-		video.requestVideoFrameCallback(look);
+		if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(look);
+		else video.addEventListener('load', look), video.naturalWidth && look();
 	};
-	setInterval(() => { for (const video of document.querySelectorAll('video')) if (!watched.has(video)) { watched.add(video); watch(video); } }, 20);
+	setInterval(() => { for (const video of document.querySelectorAll('video, img.glimpse')) if (!watched.has(video)) { watched.add(video); watch(video); } }, 20);
 }

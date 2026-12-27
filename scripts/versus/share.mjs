@@ -30,12 +30,20 @@ function judgeScreen(kind, sent, got, from, to) {
 	return { width, fps: (fresh.length * 1000) / (to - from), freeze: freeze / 1000, late: median(fresh.map(([at, n]) => { const was = sent.findLast(([t, m]) => m === n && t <= at); return was ? at - was[0] : NaN; })), how: median(hows) };
 }
 
+/** What a viewer has got of the largest picture so far. */
+const came = (who) => who.page.evaluate(async () => {
+	const all = [];
+	for (const pc of window.seen.pcs) for (const s of (await pc.getStats()).values()) if (s.type === 'inbound-rtp' && s.kind === 'video') all.push(s);
+	const s = all.sort((a, b) => (b.frameWidth ?? 0) - (a.frameWidth ?? 0))[0];
+	return s && { at: s.timestamp, received: s.framesReceived, decoded: s.framesDecoded, dropped: s.framesDropped, bytes: s.bytesReceived, decoding: s.totalDecodeTime, by: s.decoderImplementation, lost: s.packetsLost, asked: s.pliCount };
+});
+
 async function once(kind, name) {
 	const { way, early, bad } = LINES[name], { net } = call;
 	net.set(early ? way : {});
 	const url = call.url(), init = `(${screen})(${about.replace("'text'", `'${kind}'`)})`;
 	const [sharer, viewer] = [await call.join(whose === 'sharer' ? 'bad' : 'good', url, init), await call.join(whose === 'sharer' ? 'good' : 'bad', url, init)];
-	await wait(3000);
+	await wait(+(process.env.EARLIER ?? 3000));
 	const press = (text) => sharer.page.locator('button', { hasText: text }).first().click({ timeout: 8000 });
 	await press('share');
 	const pressed = Date.now();
@@ -44,14 +52,18 @@ async function once(kind, name) {
 	const began = Date.now();
 	net.set(way);
 	if (bad) { await wait(bad); net.set({}); }
-	const from = Date.now();
+	const from = Date.now(), before = await came(viewer);
 	await wait(LOOK);
-	const to = Date.now();
+	const to = Date.now(), after = await came(viewer);
 	await wait(1000);
 	const [{ sent }, { got }] = [await sharer.page.evaluate(() => window.shared), await viewer.page.evaluate(() => window.shared)];
 	if (process.env.PIECES) writeFileSync(`${process.env.PIECES}${kind}-${name.replace(/\W/g, '')}.png`, Buffer.from(await viewer.page.evaluate(() => window.piece()), 'base64'));
 	if (process.env.RAW) writeFileSync(`${process.env.RAW}${kind}-${name.replace(/\W/g, '')}.json`, JSON.stringify({ sent, got, from, to, began }));
 	const [s, v] = [await tell(sharer), await tell(viewer)], said = voice(s.mic, v.heard, from, to);
+	if (process.env.STATS && before && after) {
+		const secs = (after.at - before.at) / 1000, each = (key) => ((after[key] - before[key]) / secs).toFixed(1);
+		console.log(`   came a second: received ${each('received')} decoded ${each('decoded')} dropped ${each('dropped')} kbit ${((after.bytes - before.bytes) / secs / 125).toFixed(0)} | ms/decode ${((1000 * (after.decoding - before.decoding)) / (after.decoded - before.decoded)).toFixed(1)} ${after.by} | lost ${after.lost - before.lost} asked anew ${after.asked - before.asked}`);
+	}
 	if (process.env.STATS) console.log(kind, name, 'drawn a second', (sent.filter(([at]) => at >= from && at < to).length * 1000) / (to - from), await sharer.page.evaluate(async () => { const out = []; for (const pc of window.seen.pcs) for (const s of (await pc.getStats()).values()) if (s.type === 'media-source' && s.kind === 'video') out.push(`source ${s.width} ${s.framesPerSecond}`); else if (s.type === 'outbound-rtp' && s.kind === 'video') out.push(`out ${s.rid} ${s.frameWidth} fps ${s.framesPerSecond} ${s.active} target ${Math.round(s.targetBitrate / 1000)} ${s.qualityLimitationReason} ms/frame ${(1000 * s.totalEncodeTime / s.framesEncoded).toFixed(1)} qp ${(s.qpSum / s.framesEncoded).toFixed(0)} key ${s.keyFramesEncoded} ${s.encoderImplementation}`); else if (s.type === 'candidate-pair' && s.nominated) out.push('line ' + Math.round(s.availableOutgoingBitrate / 1000)); return '\n   ' + out.join('\n   '); }));
 	net.set({});
 	for (const { page } of [sharer, viewer]) await page.context().close();
