@@ -17,6 +17,15 @@ pub struct Rich {
     pub marks: Vec<(Range<usize>, Mark)>,
 }
 
+/// Where the bracket around an address closes. Wikipedia's have brackets of their own.
+fn closing(text: &str) -> Option<usize> {
+    let mut open = 0;
+    text.find(|c| {
+        open += i32::from(c == '(') - i32::from(c == ')');
+        open < 0
+    })
+}
+
 pub fn web_url(text: &str) -> bool {
     let Some((scheme, rest)) = text.split_once("://") else { return false };
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
@@ -57,7 +66,8 @@ pub fn parse(text: &str) -> Rich {
             if matched.is_none()
                 && let Some(after) = rest.strip_prefix('[')
                 && let Some((label, destination)) = after.split_once("](")
-                && let Some((url, tail)) = destination.split_once(')')
+                && let Some(end) = closing(destination)
+                && let (url, tail) = (&destination[..end], &destination[end + 1..])
                 && !label.trim().is_empty() && !label.contains(['[', ']']) && web_url(url)
             {
                 matched = Some((label, Mark::Link(url.to_owned()), tail));
@@ -130,6 +140,8 @@ mod tests {
         assert_eq!(parse("**inside `code`**").text, "inside `code`");
         assert_eq!(parse("[A](HTTPS://a.test)").text, "A");
         assert_eq!(parse("[[a](https://a.test)").text, "[a");
+        let wiki = parse("([a](https://a.test/b_(c)) d)");
+        assert_eq!((wiki.text.as_str(), &wiki.marks[0].1), ("(a d)", &Mark::Link("https://a.test/b_(c)".into())));
         assert_eq!(parse("a **b**").pack(), b"t\x02\0\0\0a b\x01\0\0\0b");
     }
 }
