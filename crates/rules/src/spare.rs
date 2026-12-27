@@ -12,9 +12,10 @@ const AGAIN_LONG: f64 = 0.5;
 const WHILE: f64 = 2_000.;
 /// Of a picture's packets, the share asked for again when its line has trouble too.
 const TROUBLE: f64 = 0.02;
-/// How long pictures stay away. Twice as long each time they come back too early.
+/// How long pictures stay away. Twice as long each time they come back too early, if that cost words.
 const REST: f64 = 10_000.;
 const LONGEST: f64 = 96_000.;
+const COSTS: f64 = 0.02;
 /// How long before they grow. Twice as long each time that was too early.
 const GROWS: f64 = 20_000.;
 const GROWS_LAST: f64 = 320_000.;
@@ -245,7 +246,9 @@ impl Spare {
                 self.sizes.insert(id, AWAY);
             }
             if from == AWAY {
-                self.rest = (self.rest * 2.).min(LONGEST);
+                if worst > COSTS {
+                    self.rest = (self.rest * 2.).min(LONGEST);
+                }
             } else {
                 self.grows = (self.grows * 2.).min(GROWS_LAST);
                 self.stuck = Some(from);
@@ -399,7 +402,8 @@ mod tests {
         assert_eq!(call.after(), (10., "/ann/".into()));
         call.waits = 8_640.;
         assert_eq!(call.goes(&[], &[]), "ann//");
-        assert_eq!(call.after(), (20., "/ann/".into()));
+        // That cost no words, so there is no harm in trying again as soon.
+        assert_eq!(call.after(), (10., "/ann/".into()));
         // This time it does. A little less says nothing, nor does more of it later on.
         call.waits = 4_800.;
         (0..14).for_each(|_| assert_eq!(call.goes(&[], &[]), "/ann/"));
