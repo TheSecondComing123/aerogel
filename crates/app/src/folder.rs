@@ -33,8 +33,9 @@ pub struct Folder {
     messages: usize,
     phrases: usize,
     drawings: usize,
-    /// The page that is being drawn on, for each screen.
+    /// The page that is being drawn on, for each screen, and how many there were.
     pages: HashMap<Option<String>, usize>,
+    turned: usize,
 }
 
 fn all() -> PathBuf {
@@ -77,6 +78,7 @@ impl Folder {
             phrases: 0,
             drawings: 0,
             pages: HashMap::new(),
+            turned: 0,
         }
     }
 
@@ -131,8 +133,10 @@ impl Folder {
 
     /// Where what is on `on`'s screen goes, if drawings are kept.
     pub fn page(&mut self, on: &Option<String>) -> Option<PathBuf> {
-        let next = self.pages.values().copied().max().unwrap_or(0).max(self.drawings) + 1;
-        let page = *self.pages.entry(on.clone()).or_insert(next);
+        let page = *self.pages.entry(on.clone()).or_insert_with(|| {
+            self.turned += 1;
+            self.turned
+        });
         self.keep.drawings.then(|| self.path.join(format!("drawings/{page}.png")))
     }
 
@@ -426,6 +430,8 @@ fn pages_turn() {
     };
     assert_eq!([page(&ours, false), page(&ours, false), page(&theirs, false)], ["1", "1", "2"]);
     assert_eq!([page(&ours, true), page(&theirs, false)], ["3", "2"]);
+    // The last one is over, and its number stays taken.
+    assert_eq!(page(&ours, true), "4");
 }
 
 #[test]
