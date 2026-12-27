@@ -1694,6 +1694,8 @@ export class Call {
 		this.mic?.stop();
 		this.camera?.stop();
 		this.mic = this.camera = undefined;
+		// Or they would come back on when plugged in again.
+		this.#unplugged.clear();
 		this.micOn = this.cameraOn = this.sharing = this.held = false;
 		this.lift();
 		this.screen = undefined;
