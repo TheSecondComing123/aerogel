@@ -130,12 +130,13 @@ pub struct Files {
     receive: Option<Download>,
     recent: VecDeque<(String, String)>,
     epoch: u64,
+    away: bool,
     pub jobs: JoinSet<Done>,
 }
 
 impl Files {
     pub fn new(room: Arc<Room>, tx: mpsc::UnboundedSender<Event>, sealed: bool) -> Self {
-        Self { room, tx, sealed, local: HashMap::new(), remote: HashMap::new(), send: None, receive: None, recent: VecDeque::new(), epoch: 0, jobs: JoinSet::new() }
+        Self { room, tx, sealed, local: HashMap::new(), remote: HashMap::new(), send: None, receive: None, recent: VecDeque::new(), epoch: 0, away: false, jobs: JoinSet::new() }
     }
 
     fn encrypted(&self) -> bool {
@@ -400,6 +401,8 @@ impl Files {
     }
 
     pub fn left(&mut self, by: &str) {
+        // Everyone goes when our own line starts over.
+        if self.away { return }
         self.epoch = self.epoch.wrapping_add(1);
         let expired: Vec<_> = self.remote.keys().filter(|(peer, _)| peer == by).cloned().collect();
         for (by, id) in expired {
@@ -418,6 +421,7 @@ impl Files {
 
     /// Offers survive a temporary reconnect; requests do not.
     pub fn reconnecting(&mut self) {
+        self.away = true;
         self.epoch = self.epoch.wrapping_add(1);
         if let Some(send) = self.send.as_ref() { send.stop.send_replace(true); }
         if let Some(download) = self.receive.as_ref() {
@@ -427,6 +431,12 @@ impl Files {
                 self.fail(Some(download.transfer.by), download.offer.id, Some(download.transfer.request.request_id), "connection dropped during download.");
             }
         }
+    }
+
+    pub fn reconnected(&mut self) {
+        self.away = false;
+        let gone: Vec<_> = self.remote.keys().map(|(peer, _)| peer.clone()).filter(|peer| !self.peer(peer)).collect();
+        for peer in gone { self.left(&peer); }
     }
 
     pub fn stop(&mut self) {

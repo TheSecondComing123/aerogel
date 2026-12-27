@@ -1153,6 +1153,7 @@ async fn run(
                 Some(event) => {
                     if let RoomEvent::ParticipantDisconnected(who) = &event { files.left(who.identity().as_str()); }
                     if matches!(&event, RoomEvent::Reconnecting) { files.reconnecting(); }
+                    if matches!(&event, RoomEvent::Reconnected) { files.reconnected(); }
                     match handle(studio.notice(event), &tx, &mut tasks, sealed, started) {
                         Some(input) => input,
                         None => continue,
