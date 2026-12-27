@@ -704,6 +704,18 @@ fn waiting_happens_on_the_door_page(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn nothing_of_one_call_is_left_in_the_next(cx: &mut TestAppContext) {
+    let (stage, cx) = call(false, cx);
+    stage.update(cx, |stage, cx| {
+        (stage.strip_closed, stage.unfoldable, stage.me.small) = (true, true, true);
+        (stage.me.away, stage.me.gone) = (Some(Instant::now()), Some(Fade::still(0.)));
+        stage.clear(cx);
+        assert!(!stage.strip_closed && !stage.unfoldable && !stage.me.small);
+        assert!(stage.me.away.is_none() && stage.me.gone.is_none());
+    });
+}
+
+#[gpui::test]
 fn the_host_sees_who_waits(cx: &mut TestAppContext) {
     use call::Event;
     let (stage, cx) = call(false, cx);
