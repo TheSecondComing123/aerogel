@@ -287,6 +287,8 @@ struct Stage {
     window: Option<AnyWindowHandle>,
     /// Whether to fold into bubbles while another app is in front.
     folds: bool,
+    /// The bubbles didn't open in this call.
+    unfoldable: bool,
     /// Another app is in front.
     away: bool,
     /// No part of the window is on a screen: behind others, minimized or on another desktop.
@@ -584,6 +586,7 @@ impl Stage {
             chat: Chat::new(cx),
             window: None,
             folds: true,
+            unfoldable: false,
             away: false,
             covered: false,
             folded: false,
@@ -1175,6 +1178,7 @@ impl Stage {
         self.tiles.clear();
         self.bubbled.clear();
         self.bubble_pin = None;
+        self.unfoldable = false;
         self.shares.clear();
         self.sharing = false;
         self.paused = false;

@@ -47,7 +47,7 @@ impl Stage {
         self.strip(cx);
         self.before(cx);
         let calling = matches!(self.state, call::State::Connected | call::State::Reconnecting);
-        let fold = self.away && self.folds && calling && !self.tiles.is_empty();
+        let fold = self.away && self.folds && !self.unfoldable && calling && !self.tiles.is_empty();
         if fold == self.folded {
             return;
         }
@@ -254,7 +254,7 @@ fn settle(stage: Entity<Stage>, cx: &mut App) {
         if folded {
             // No display for the popup: leave the main window available rather than hiding both.
             stage.update(cx, |stage, cx| {
-                stage.folds = false;
+                stage.unfoldable = true;
                 stage.refold(cx);
             });
         }
@@ -270,7 +270,7 @@ fn settle(stage: Entity<Stage>, cx: &mut App) {
                     // Better the window than nothing.
                     stage
                         .update(cx, |stage, cx| {
-                            stage.folds = false;
+                            stage.unfoldable = true;
                             stage.refold(cx);
                         })
                         .ok();
