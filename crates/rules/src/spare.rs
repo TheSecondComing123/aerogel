@@ -13,7 +13,7 @@ const WHILE: f64 = 2_000.;
 /// Of a picture's packets, the share asked for again when its line has trouble too.
 const TROUBLE: f64 = 0.02;
 /// How long pictures stay away. Twice as long each time they come back too early, if that cost words.
-const REST: f64 = 10_000.;
+const REST: f64 = 5_000.;
 const LONGEST: f64 = 96_000.;
 const COSTS: f64 = 0.02;
 /// How long before they grow. Twice as long each time that was too early.
@@ -357,21 +357,21 @@ mod tests {
             assert_eq!(call.goes(&[("ann", 0.14)], &["ann"]), "//");
         }
         assert_eq!(call.goes(&[("ann", 0.5)], &["ann"]), "ann//");
-        assert_eq!(call.after(), (10., "/ann/".into()));
+        assert_eq!(call.after(), (5., "/ann/".into()));
         // Too early, so it takes twice as long.
         assert_eq!(call.goes(&[("ann", 0.5)], &["ann"]), "ann//");
-        assert_eq!(call.after(), (20., "/ann/".into()));
+        assert_eq!(call.after(), (10., "/ann/".into()));
         assert_eq!(call.after(), (20., "//ann".into()));
         // Too large, but small it was fine for long.
         assert_eq!(call.goes(&[("ann", 0.5)], &["ann"]), "ann//");
-        assert_eq!(call.after(), (20., "/ann/".into()));
+        assert_eq!(call.after(), (10., "/ann/".into()));
         assert_eq!(call.after(), (40., "//ann".into()));
         // Now it fits, so the line got better.
         assert_eq!(call.after(), (20., "//".into()));
         call.after();
         // All was well for long, so this is something new.
         assert_eq!(call.goes(&[("ann", 0.5)], &["ann"]), "ann//");
-        assert_eq!(call.after(), (10., "/ann/".into()));
+        assert_eq!(call.after(), (5., "/ann/".into()));
     }
 
     #[test]
@@ -399,11 +399,11 @@ mod tests {
         assert_eq!(call.goes(&[], &[]), "//");
         assert_eq!(call.goes(&[("ann", 0.5)], &["ann"]), "ann//");
         (call.waits, call.room) = (14_400., 7_000.);
-        assert_eq!(call.after(), (10., "/ann/".into()));
+        assert_eq!(call.after(), (5., "/ann/".into()));
         call.waits = 8_640.;
         assert_eq!(call.goes(&[], &[]), "ann//");
         // That cost no words, so there is no harm in trying again as soon.
-        assert_eq!(call.after(), (10., "/ann/".into()));
+        assert_eq!(call.after(), (5., "/ann/".into()));
         // This time it does. A little less says nothing, nor does more of it later on.
         call.waits = 4_800.;
         (0..14).for_each(|_| assert_eq!(call.goes(&[], &[]), "/ann/"));
@@ -427,7 +427,7 @@ mod tests {
         assert_eq!(call.goes(&[("ben", 0.5)], &all), "ann cat//");
         assert_eq!(call.goes(&[("ben", 0.5)], &all), "ann cat//");
         assert_eq!(call.goes(&[("ben", 0.5)], &all), "ann ben cat//");
-        assert_eq!(call.after(), (10., "ann cat/ben/".into()));
+        assert_eq!(call.after(), (5., "ann cat/ben/".into()));
         assert_eq!(call.after(), (3., "/ann ben cat/".into()));
         assert_eq!(call.after(), (20., "/ann cat/ben".into()));
         assert_eq!(call.after(), (3., "//ann ben cat".into()));
@@ -494,7 +494,7 @@ mod tests {
         let mut spare = Spare::default();
         let (mut lost, mut all) = (0, 0);
         for i in 0..24 {
-            if i % 2 == 0 && !(12..16).contains(&i) {
+            if i % 2 == 0 && !(6..10).contains(&i) {
                 (lost, all) = (lost + if i < 4 { 300 } else { 170 }, all + 1_000);
             }
             let plan = spare.read(i as f64 * EVERY, &format!("sound\tus\t{lost}\t{all}\t0\t0\npicture\tcamera\tus\t0\t0\t0"));
