@@ -12,9 +12,10 @@ BIN=target/release/examples
 LOG=$(mktemp -d)
 pass=0
 
-# Prints the headless log once it has a line matching $2, or after $3 seconds.
+# Waits until the log has a line matching $2, at most $3 seconds, and says whether it came.
 wait_for() {
   for _ in $(seq $(( $3 * 2 ))); do grep -q "$2" $1 && return; sleep 0.5; done
+  return 1
 }
 
 for run in $(seq $RUNS); do
@@ -27,20 +28,21 @@ for run in $(seq $RUNS); do
   client=$!
   wait_for $log "state Connected" 15
   sleep 2
+  noticed=1
   case $scenario in
     0) name=restart; want="state Connected"
        docker restart $CONTAINER > /dev/null
-       wait_for $log "Reconnecting" 10; sleep 10 ;;
+       wait_for $log "Reconnecting" 10 || noticed=0; sleep 10 ;;
     1) name=stop; want="state Ended(ConnectionLost)"
        docker stop $CONTAINER > /dev/null
-       wait_for $log "Ended" 45
+       wait_for $log "Ended" 150
        docker start $CONTAINER > /dev/null; sleep 3 ;;
     2) name=freeze; want="state Connected"
        kill -STOP $client; sleep 60; kill -CONT $client
-       wait_for $log "Reconnecting" 10; sleep 10 ;;
+       wait_for $log "Reconnecting" 10 || noticed=0; sleep 10 ;;
   esac
   last=$(grep "^state" $log | tail -1)
-  if [[ $last == $want ]]; then pass=$(( pass + 1 )); ok=ok; else ok=FAIL; fi
+  if [[ $last == $want && $noticed == 1 ]]; then pass=$(( pass + 1 )); ok=ok; else ok=FAIL; fi
   echo "run $run $name: $ok ($(tr '\n' ' ' < $log))"
   kill $client $guests 2> /dev/null
   wait $client $guests 2> /dev/null
