@@ -1,0 +1,12 @@
+import {C} from './hold.ts';
+import {setPublishingLayersForSender as dyn} from './dyn.mjs';
+let p={encodings:[{rid:'q',active:true,maxBitrate:80000},{rid:'h',active:true,maxBitrate:300000},{rid:'f',active:true,maxBitrate:1700000}]};
+const sender={getParameters:()=>structuredClone(p),setParameters:async n=>{p=structuredClone(n)}};
+const show=s=>console.log(s.padEnd(52),p.encodings.map(e=>e.rid+'='+(e.active?'ON':'off')).join(' '));
+const lock={lock:async()=>()=>{}},log={debug(){},warn(){}};
+await dyn(sender,p.encodings,[{quality:0,enabled:true},{quality:1,enabled:false},{quality:2,enabled:false}],lock,false,log,{});
+show('dynacast: the only viewer wants LOW');
+const c=new C(), pics=[{source:'camera',sender}], on=new Set(['camera']), no=new Set();
+await c.hold(pics,on,no,no); show('#hold: camera away (voice breaking up)');
+await c.hold(pics,no,no,no); show('#hold: line recovered, released');
+await c.hold(pics,no,no,no); show('#hold: later ticks');

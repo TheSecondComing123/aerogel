@@ -1,0 +1,12 @@
+import { devices, tick, opened } from './env.mjs';
+const { Call } = await import('../../../web/src/lib/call.svelte.ts');
+const kit = await import('./fake-kit.mjs');
+const call = new Call('abcdefgh', 'k'.repeat(22));
+await call.prepare(); await call.join('guest'); await tick();
+devices.videoinput = []; const cam = call.camera; cam.mediaStreamTrack.unplug(); await cam.restartTrack().catch(() => cam.mute()); await tick();
+kit.Room.last.canPlaybackAudio = false; kit.Room.last.emit(kit.RoomEvent.AudioPlaybackStatusChanged);
+call.leave(); await tick(); devices.videoinput = ['cam1'];
+await call.again('guest'); await tick();
+console.log('rejoined: camera live =', call.cameraOn, '| status:', call.failed, '| "turn on sound" shown =', call.silent, 'but this room canPlaybackAudio =', kit.Room.last.canPlaybackAudio);
+call.leave(); await tick(); console.log('left again, live:', opened.filter((t) => t.readyState === 'live').map((t) => t.kind + ':' + t.deviceId));
+process.exit(0);
