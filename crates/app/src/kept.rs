@@ -52,11 +52,7 @@ impl Kept {
     }
 
     pub fn save(&self) {
-        let file = file();
-        let text = toml::to_string(self).unwrap();
-        if let Err(e) = std::fs::create_dir_all(file.parent().unwrap()).and_then(|_| std::fs::write(&file, text)) {
-            eprintln!("kept: {e}");
-        }
+        crate::link::keep(&file(), &toml::to_string(self).unwrap());
     }
 }
 
