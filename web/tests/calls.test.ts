@@ -1283,6 +1283,25 @@ test('people wait at the door until the host lets them in', async () => {
 	await Promise.all([ana, ben, eve, dan].map((page) => page.context().close()));
 });
 
+test('the host sees who waits, also when asking fails once', async () => {
+	const secret = randomBytes(16).toString('hex');
+	const room = `w${createHash('sha256').update(secret).digest('hex').slice(0, 20)}`;
+	const ana = await open(link(room));
+	await ana.evaluate((kept) => localStorage.setItem('hosted', JSON.stringify([kept])), [room, secret]);
+	await ana.reload();
+	await ana.fill('#name', 'Ana');
+	await ana.keyboard.press('Enter');
+	await ana.locator('.bar').waitFor();
+	let failed = 0;
+	await ana.route('**/api/host', (route) => (route.request().postDataJSON().queue && !failed++ ? route.abort() : route.continue()));
+	const ben = await open(link(room));
+	await ben.fill('#name', 'Ben');
+	await ben.locator('button', { hasText: 'ask to join' }).click();
+	await ana.locator('.note', { hasText: 'Ben is waiting' }).waitFor();
+	assert.ok(failed > 1);
+	await Promise.all([ana, ben].map((page) => page.context().close()));
+});
+
 test('changing the link abandons the previous waiting request', async () => {
 	const page = await open(link(`w${randomBytes(8).toString('hex')}`));
 	let requests = 0;
@@ -1887,6 +1906,17 @@ test('a Mac records once everyone said yes, and stops when one takes it back', {
 		host.kill();
 	}
 	for (const page of [ana, ben]) await page.context().close();
+});
+
+test('a file dropped beside the chat does not open in place of the call', async () => {
+	const ana = await join(link(), 'Ana');
+	const kept = await ana.evaluate(() => {
+		const data = new DataTransfer();
+		data.items.add(new File(['plan'], 'plan.txt'));
+		return ['dragover', 'drop'].map((type) => !document.querySelector('.stage')!.dispatchEvent(new DragEvent(type, { dataTransfer: data, bubbles: true, cancelable: true })));
+	});
+	assert.deepEqual(kept, [true, true]);
+	await ana.context().close();
 });
 
 test('chat files wait for send and an explicit download, save intact, and expire', async () => {
