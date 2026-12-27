@@ -329,6 +329,7 @@ test('a camera or mic that is unplugged goes on once there is another', async ()
 			made.push(...stream.getTracks());
 			return stream;
 		};
+		Reflect.set(window, 'live', () => made.filter((track) => track.readyState === 'live').length);
 		Reflect.set(window, 'plug', (there: boolean) => {
 			gone = !there;
 			// A page can't end a track the way a cable does.
@@ -356,6 +357,13 @@ test('a camera or mic that is unplugged goes on once there is another', async ()
 	await says(page, 'mute');
 	await page.locator('.bar button', { hasText: 'stop camera' }).waitFor();
 	await page.locator('.note', { hasText: 'is gone' }).waitFor({ state: 'detached' });
+	await plug(false);
+	await page.locator('.note', { hasText: 'is gone' }).waitFor();
+	await page.getByRole('button', { name: 'leave' }).click();
+	await page.getByText('you left').waitFor();
+	await plug(true);
+	await page.waitForTimeout(500);
+	assert.equal(await page.evaluate(() => Reflect.get(window, 'live')()), 0, 'nothing turns on after leaving');
 	await context.close();
 });
 

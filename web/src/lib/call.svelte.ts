@@ -8,7 +8,7 @@ import { EVERY, hearing, Patience } from './patience.ts';
 import { Consent, read as readRec, REC, type Rec, write as writeRec } from './rec.ts';
 import { settledRoomUpdate, Speakers, visiblePicture } from './room-events.ts';
 import { get, send, type Way } from './hold.ts';
-import { EVERY as SPARE, spare } from './rules.ts';
+import { anew, EVERY as SPARE, spare } from './rules.ts';
 import { captureScreen, captureSound, publishScreen, subscriptions, wakeChip } from './screen.ts';
 import joined from './assets/join.m4a';
 import { address, mine, secretOf } from './link.ts';
@@ -436,8 +436,11 @@ export class Call {
 	}
 
 	async #queue() {
+		const room = this.#room;
 		const response = await this.#host({ queue: true }).catch(console.error);
 		if (response?.ok) this.waiting = await response.json();
+		// Nothing else asks until someone new comes.
+		else setTimeout(() => this.#room === room && this.leads && this.waits && this.#queue(), 2000);
 	}
 
 	#host(what: object) {
@@ -650,6 +653,9 @@ export class Call {
 		for (const [kind, gone] of this.#unplugged) if (gone === track) this.#unplugged.delete(kind);
 		if (this.mic === track) this.mic = undefined;
 		if (this.camera === track) this.camera = undefined;
+		// Or others go on looking at this one, and not at the next.
+		this.#room?.localParticipant.unpublishTrack(track).catch(console.error);
+		this.#lookForMissing();
 		this.#lookAtUs();
 	}
 
@@ -1165,6 +1171,7 @@ export class Call {
 		// The app reads the key as text too; bytes would be stretched another way.
 		await keyProvider.setKey(this.key);
 		if (this.#gone) return;
+		anew();
 		const room = new kit.Room({
 			encryption: { keyProvider, worker: new E2EEWorker() },
 			dataStream: { maxPayloadByteLength: MAX_FILE, maxOpenStreamsPerParticipant: 24 },
@@ -1738,6 +1745,7 @@ export class Call {
 		this.#talked = 0;
 		this.signed = {};
 		this.raised = '';
+		this.silent = false;
 		this.#dropped.clear();
 		for (const map of [this.#hands, this.#reacts, this.#told]) map.clear();
 		this.others = [];
