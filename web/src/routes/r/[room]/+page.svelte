@@ -196,6 +196,11 @@
 		if (matchMedia('(pointer: fine)').matches) input.focus();
 	}
 
+	/** A file that misses the chat would open in place of the call. */
+	function keep(event: DragEvent) {
+		if (event.dataTransfer?.types.includes('Files')) event.preventDefault();
+	}
+
 	function press(event: KeyboardEvent) {
 		// Held since before the button had the keyboard, so it isn't meant for it.
 		if (event.repeat && event.target instanceof HTMLButtonElement) event.preventDefault();
@@ -233,6 +238,8 @@
 	onpagehide={() => call?.park()}
 	onfocus={() => call?.look()}
 	onblur={() => call?.talk(false)}
+	ondragover={keep}
+	ondrop={keep}
 />
 
 {#snippet switches(call: Call)}
