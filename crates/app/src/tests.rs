@@ -983,6 +983,21 @@ fn a_camera_that_went_away_can_be_tried_again(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_wait_for_the_camera_starts_with_the_call(cx: &mut TestAppContext) {
+    let (stage, cx) = call(false, cx);
+    for (home, waits) in [(true, false), (false, true)] {
+        stage.update(cx, |stage, cx| {
+            stage.home = home;
+            stage.camera = Device::On;
+            stage.me.frame = None;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(stage.read_with(cx, |stage, _| stage.warming.is_some()), waits);
+    }
+}
+
+#[gpui::test]
 fn the_chat_is_still_there_after_coming_back(cx: &mut TestAppContext) {
     let (stage, cx) = call(false, cx);
     stage.update(cx, |stage, cx| {

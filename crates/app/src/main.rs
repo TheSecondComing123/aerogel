@@ -1644,7 +1644,7 @@ impl Render for Stage {
             window.set_background_appearance(self.background);
         }
         let now = Instant::now();
-        match self.camera == Device::On && self.me.frame.is_none() {
+        match self.live() && self.camera == Device::On && self.me.frame.is_none() {
             true if self.warming.is_none() => {
                 self.warming = Some(now);
                 cx.spawn(async move |this, cx| {
