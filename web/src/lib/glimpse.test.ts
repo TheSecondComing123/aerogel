@@ -6,17 +6,17 @@ import { parseAsk, Glimpse, Glimpses } from './glimpse.ts';
 const track = {} as MediaStreamTrack;
 
 /** Two sides without a call between them. */
-function pair(pages: () => Uint8Array<ArrayBuffer>, answers = true) {
-	const glimpse = new Glimpse(async () => pages()), glimpses = new Glimpses();
+function pair(pages: (longest: number) => Uint8Array<ArrayBuffer>, answers = true) {
+	const glimpse = new Glimpse(() => ({ draw: async ([longest]) => pages(longest), stop() {} })), glimpses = new Glimpses();
 	const asked: number[] = [];
 	const room = { localParticipant: { sendText: async (text: string) => {
 		const ask = parseAsk(JSON.parse(text))!;
 		asked.push(ask.at);
 		const piece = answers && await glimpse.piece(ask, track);
 		if (!piece) return;
-		const { n, at, size, bytes } = piece;
+		const { n, at, size, fine, bytes } = piece;
 		setTimeout(() => glimpses.take({
-			info: { size: bytes.length || undefined, encryptionType: 1, attributes: { id: ask.id, n: `${n}`, at: `${at}`, size: `${size}` } },
+			info: { size: bytes.length || undefined, encryptionType: 1, attributes: { id: ask.id, n: `${n}`, at: `${at}`, size: `${size}`, fine: fine ? '1' : '' } },
 			withAbortSignal: async function* () { if (bytes.length) yield bytes; }
 		} as never, 'ann'));
 	} } } as unknown as Room;
@@ -32,18 +32,33 @@ test('a glimpse comes in pieces and is put together as it was', async () => {
 	assert.deepEqual(asked, [0, 4096]);
 });
 
-test('a page that stays the same is not sent again, a new one is', async () => {
-	let page = new Uint8Array(5_000).fill(1), looks = 0;
-	const { room, glimpses } = pair(() => { if (++looks === 3) page = new Uint8Array(5_000).fill(2); return page; });
+test('a page that stays gets better once, and a new one comes quickly again', async () => {
+	let page = 1;
+	const { room, glimpses } = pair((longest) => new Uint8Array(longest > 1280 ? 9_000 : 5_000).fill(page));
 	const shown: Blob[] = [];
-	await glimpses.watch(room, 'ann', 'screen', () => shown.length < 2, (picture) => shown.push(picture));
-	const first = await Promise.all(shown.map(async (picture) => new Uint8Array(await picture.arrayBuffer())[0]));
-	assert.deepEqual([first, looks], [[1, 2], 3]);
+	const watching = glimpses.watch(room, 'ann', 'screen', () => shown.length < 3, (picture) => shown.push(picture));
+	setTimeout(() => (page = 2), 2_500);
+	await watching;
+	assert.deepEqual(await Promise.all(shown.map(async (picture) => [picture.size, new Uint8Array(await picture.arrayBuffer())[0]])), [[5_000, 1], [9_000, 1], [5_000, 2]]);
+});
+
+test('a page that changes takes the place of a better one of the last', async () => {
+	let page = 1;
+	const glimpse = new Glimpse(() => ({ draw: async ([longest]) => new Uint8Array(longest > 1280 ? 9_000 : 5_000).fill(page), stop() {} }));
+	const ask = { id: 'screen', n: 0, at: 0, most: 4096, fine: false };
+	await glimpse.piece(ask, track);
+	const better = await glimpse.piece({ ...ask, n: 1, fine: true }, track);
+	assert.deepEqual([better?.fine, better?.size], [true, 9_000]);
+	page = 2;
+	await new Promise((go) => setTimeout(go, 600));
+	const next = await glimpse.piece({ ...ask, n: 1, at: 4096, fine: true }, track);
+	assert.deepEqual([next?.n, next?.at, next?.fine, next?.bytes[0]], [2, 0, false, 2]);
+	glimpse.stop();
 });
 
 test('only what makes sense is answered', () => {
-	const ask = { id: 'a', n: 1, at: 0, most: 4096 };
+	const ask = { id: 'a', n: 1, at: 0, most: 4096, fine: false };
 	assert.deepEqual(parseAsk(ask), ask);
-	for (const bad of [null, 'a', {}, { ...ask, n: -1 }, { ...ask, at: 1.5 }, { ...ask, id: 'a'.repeat(65) }, { ...ask, at: 1e9 }, { ...ask, most: 0 }, { ...ask, most: 1e9 }])
+	for (const bad of [null, 'a', {}, { ...ask, n: -1 }, { ...ask, at: 1.5 }, { ...ask, id: 'a'.repeat(65) }, { ...ask, at: 1e9 }, { ...ask, most: 0 }, { ...ask, most: 1e9 }, { ...ask, fine: 1 }])
 		assert.equal(parseAsk(bad), undefined);
 });

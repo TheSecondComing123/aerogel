@@ -8,8 +8,9 @@ import { readControl, reject } from './files.ts';
 export const ASK = 'glimpse-ask';
 export const PIECE = 'glimpse-piece';
 
-const LONGEST = 1280;
-const QUALITY = 0.03;
+/** The longest side and the quality: of what comes first, and of what follows if the page stays. */
+const QUICK = [1280, 0.03] as const;
+const FINE = [1920, 0.1] as const;
 /** Of the first piece and the least and most of each, in bytes. */
 const FIRST = 4096;
 const LEAST = 2048;
@@ -19,72 +20,105 @@ const TAKES = 150;
 /** The line carries video again once a piece this large comes this fast, in bytes and bytes a ms. */
 const TELLS = 32_768;
 const FAST = 320;
-/** How often to have a page again that stays the same, in ms, to see if the line got better. */
+/** How often to have some of a page again that stays the same, in ms, to see if the line got better. */
 const AGAIN = 15_000;
 const MOST = 1_000_000;
 /** How old a picture may be when someone asks for a new one, in ms, and how long until they ask again if it is the same. */
-const FRESH = 500;
+const FRESH = 250;
+const SAME = 500;
+/** How long we stay ready to make another once nobody asks, in ms. */
+const UNASKED = 10_000;
 /** How long a piece may take. An app that doesn't know about these never answers. */
 const WAIT = 6_000;
 
-type Ask = { id: string; n: number; at: number; most: number };
+type Ask = { id: string; n: number; at: number; most: number; fine: boolean };
 const whole = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 const pause = (ms: number) => new Promise((go) => setTimeout(go, ms));
 
 export function parseAsk(value: unknown): Ask | undefined {
 	if (!value || typeof value !== 'object') return;
-	const { id, n, at, most } = value as Partial<Ask>;
-	if (typeof id === 'string' && id.length <= 64 && whole(n) && whole(at) && at < MOST && whole(most) && most && most <= LARGEST) return { id, n, at, most };
+	const { id, n, at, most, fine } = value as Partial<Ask>;
+	if (typeof id === 'string' && id.length <= 64 && whole(n) && whole(at) && at < MOST && whole(most) && most && most <= LARGEST && typeof fine === 'boolean') return { id, n, at, most, fine };
 }
 
-async function draw(track: MediaStreamTrack) {
+/** Shows a track where nobody sees it, to take pictures of. */
+function watch(track: MediaStreamTrack) {
 	const video = document.createElement('video');
 	video.muted = true;
 	video.srcObject = new MediaStream([track]);
-	try {
-		await video.play();
-		const less = Math.min(1, LONGEST / Math.max(video.videoWidth, video.videoHeight));
-		const canvas = new OffscreenCanvas(Math.round(video.videoWidth * less), Math.round(video.videoHeight * less));
-		const pen = canvas.getContext('2d')!;
-		pen.imageSmoothingQuality = 'high';
-		pen.drawImage(video, 0, 0, canvas.width, canvas.height);
-		// Safari makes a PNG of it when asked for WebP, which is far too large.
-		const blob = await canvas.convertToBlob({ type: 'image/webp', quality: QUALITY });
-		return new Uint8Array(await (blob.type === 'image/webp' ? blob : await canvas.convertToBlob({ type: 'image/jpeg', quality: QUALITY })).arrayBuffer());
-	} finally {
-		video.srcObject = null;
-	}
+	const plays = video.play();
+	return {
+		async draw([longest, quality]: readonly [number, number]) {
+			await plays;
+			const less = Math.min(1, longest / Math.max(video.videoWidth, video.videoHeight));
+			const canvas = new OffscreenCanvas(Math.round(video.videoWidth * less), Math.round(video.videoHeight * less));
+			const pen = canvas.getContext('2d')!;
+			pen.imageSmoothingQuality = 'high';
+			pen.drawImage(video, 0, 0, canvas.width, canvas.height);
+			// Safari makes a PNG of it when asked for WebP, which is far too large.
+			const blob = await canvas.convertToBlob({ type: 'image/webp', quality });
+			return new Uint8Array(await (blob.type === 'image/webp' ? blob : await canvas.convertToBlob({ type: 'image/jpeg', quality })).arrayBuffer());
+		},
+		stop: () => void (video.srcObject = null)
+	};
 }
+type Watch = ReturnType<typeof watch>;
 
 const same = (a: Uint8Array, b?: Uint8Array) => a.length === b?.length && a.every((byte, i) => byte === b[i]);
 
 /** Answers those who ask for what we share. */
 export class Glimpse {
 	#n = 0;
-	#bytes?: Uint8Array<ArrayBuffer>;
+	#quick?: Uint8Array<ArrayBuffer>;
+	/** The same page, if someone got that far. */
+	#fine?: Uint8Array<ArrayBuffer>;
 	#at = -Infinity;
-	#making?: Promise<void>;
+	#making = Promise.resolve();
 	#busy = new Set<string>();
-	private make: (track: MediaStreamTrack) => Promise<Uint8Array<ArrayBuffer>>;
-	constructor(make = draw) { this.make = make; }
+	#watch?: Watch & { track: MediaStreamTrack; late?: ReturnType<typeof setTimeout> };
+	private open: (track: MediaStreamTrack) => Watch;
+	constructor(open = watch) { this.open = open; }
 
-	async #renew(track: MediaStreamTrack) {
-		if (performance.now() - this.#at < FRESH) return;
-		const bytes = await this.make(track);
-		this.#at = performance.now();
-		if (same(bytes, this.#bytes)) return;
-		this.#bytes = bytes;
-		this.#n++;
+	async #renew(track: MediaStreamTrack, fine: boolean) {
+		if (this.#watch?.track !== track) {
+			this.stop();
+			this.#watch = { ...this.open(track), track };
+		}
+		const watch = this.#watch!;
+		clearTimeout(watch.late);
+		watch.late = setTimeout(() => this.#watch === watch && this.stop(), UNASKED);
+		if (performance.now() - this.#at >= FRESH) {
+			const bytes = await watch.draw(QUICK);
+			this.#at = performance.now();
+			if (!same(bytes, this.#quick)) {
+				this.#quick = bytes;
+				this.#fine = undefined;
+				this.#n++;
+			}
+		}
+		if (fine) this.#fine ??= await watch.draw(FINE);
+	}
+
+	stop() {
+		clearTimeout(this.#watch?.late);
+		this.#watch?.stop();
+		this.#watch = undefined;
 	}
 
 	/** The piece someone asked for, or the first of a newer picture. Without bytes if they have it all. */
-	async piece({ n, at, most }: Ask, track: MediaStreamTrack) {
-		if (!at) await (this.#making ??= this.#renew(track).finally(() => (this.#making = undefined)));
-		const bytes = this.#bytes;
+	async piece({ n, at, most, fine }: Ask, track: MediaStreamTrack) {
+		// The first of a page that goes on changing would never be whole if it made way for the next.
+		if (!at || fine) {
+			// One after the other: someone else may be asking for the other kind.
+			const making = this.#making.then(() => this.#renew(track, fine && n === this.#n));
+			this.#making = making.catch(() => {});
+			await making;
+		}
+		const old = n === this.#n, bytes = (fine = fine && old) ? this.#fine : this.#quick;
 		if (!bytes?.length || bytes.length > MOST) return;
-		if (!at && n === this.#n) return { n, at: 0, size: 0, bytes: bytes.slice(0, 0) };
-		const from = n === this.#n && at < bytes.length ? at : 0;
-		return { n: this.#n, at: from, size: bytes.length, bytes: bytes.slice(from, from + most) };
+		if (!at && old && !fine) return { n, at: 0, size: 0, fine, bytes: bytes.slice(0, 0) };
+		const from = old && at < bytes.length ? at : 0;
+		return { n: this.#n, at: from, size: bytes.length, fine, bytes: bytes.slice(from, from + most) };
 	}
 
 	async answer(room: Room, reader: TextStreamReader, peer: string, shared: (id: string) => MediaStreamTrack | undefined) {
@@ -96,10 +130,10 @@ export class Glimpse {
 			const piece = track && await this.piece(ask, track);
 			// It may have been stopped or paused meanwhile.
 			if (!piece || shared(ask.id) !== track || !room.remoteParticipants.has(peer)) return;
-			const { n, at, size, bytes } = piece;
+			const { n, at, size, fine, bytes } = piece;
 			const writer = await room.localParticipant.streamBytes({
 				topic: PIECE, name: 'glimpse', totalSize: bytes.length, destinationIdentities: [peer],
-				attributes: { id: ask.id, n: `${n}`, at: `${at}`, size: `${size}` }
+				attributes: { id: ask.id, n: `${n}`, at: `${at}`, size: `${size}`, fine: fine ? '1' : '' }
 			});
 			if (bytes.length) await writer.write(bytes);
 			await writer.close();
@@ -109,7 +143,7 @@ export class Glimpse {
 	}
 }
 
-type Piece = { n: number; at: number; size: number; bytes: Uint8Array<ArrayBuffer>; took: number };
+type Piece = { n: number; at: number; size: number; fine: boolean; bytes: Uint8Array<ArrayBuffer>; took: number };
 
 /** Asks for what someone shares, for as long as it doesn't come as video. */
 export class Glimpses {
@@ -130,7 +164,7 @@ export class Glimpses {
 			bytes.set(part, used);
 			used += part.length;
 		}
-		if (used === size && this.#waits === waits) waits.take({ n, at, size: all, bytes, took: performance.now() - from });
+		if (used === size && this.#waits === waits) waits.take({ n, at, size: all, fine: about.fine === '1', bytes, took: performance.now() - from });
 	}
 
 	#ask(room: Room, peer: string, ask: Ask) {
@@ -147,34 +181,44 @@ export class Glimpses {
 	}
 
 	async watch(room: Room, peer: string, id: string, wanted: () => boolean, show: (picture: Blob) => void) {
-		let had = 0, silent = 0, most = FIRST, looked = 0;
+		// The page we have, and whether as well as it gets.
+		let had = 0, best = false, silent = 0, most = FIRST, looked = 0, fine = false;
 		this.slow = true;
 		while (wanted() && silent < 3) {
-			if (performance.now() - looked > AGAIN) had = 0;
+			let tries: boolean = best && performance.now() - looked > AGAIN;
+			if (tries) fine = true;
 			let n = had, at = 0, size = 0;
 			const parts: Uint8Array<ArrayBuffer>[] = [];
 			do {
-				const piece = await this.#ask(room, peer, { id, n, at, most });
+				const piece = await this.#ask(room, peer, { id, n, at, most, fine });
 				if (!wanted()) return;
 				if (!piece) { silent++; break; }
 				silent = 0;
-				({ n, size } = piece);
+				({ n, size, fine } = piece);
 				if (!piece.at) parts.length = 0;
 				else if (piece.at !== at) break;
 				parts.push(piece.bytes);
 				at = piece.at + piece.bytes.length;
 				if (!size) break;
+				if (n !== had) tries = false;
 				looked = performance.now();
 				const { bytes: { length }, took } = piece;
 				if (length >= TELLS) this.slow = length / took < FAST;
-				most = Math.round(Math.max(LEAST, Math.min(LARGEST, most * 2, (TAKES * length) / Math.max(took, 1))));
+				const fits = (TAKES * length) / Math.max(took, 1);
+				most = Math.round(Math.max(LEAST, Math.min(LARGEST, most * 2, fits)));
+				if (tries && (length >= TELLS || fits < length * 2)) break;
 				// Leaves the sound some of the time.
 				await pause(took / 3);
 			} while (at < size);
 			if (size && at === size) {
-				had = n;
+				[had, best] = [n, fine];
 				show(new Blob(parts));
-			} else await pause(FRESH);
+				fine = false;
+			} else {
+				// The page is the same, and there is time for a better one.
+				fine = !size && !best && !silent && !tries;
+				if (!fine) await pause(SAME);
+			}
 		}
 	}
 }
