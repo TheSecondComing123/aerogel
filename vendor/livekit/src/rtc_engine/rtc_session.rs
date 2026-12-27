@@ -1126,6 +1126,19 @@ impl RtcSession {
         Ok(SessionStats { publisher_stats, subscriber_stats })
     }
 
+    pub fn lost(&self) {
+        if !self.inner.closed.load(Ordering::Acquire) {
+            self.inner.on_session_disconnected(
+                LOST,
+                DisconnectReason::UnknownReason,
+                proto::ReconnectReason::RrUnknown,
+                proto::leave_request::Action::Resume,
+                false,
+                None,
+            );
+        }
+    }
+
     pub fn publisher(&self) -> &PeerTransport {
         &self.inner.publisher_pc
     }

@@ -1152,6 +1152,11 @@ impl Room {
         self.inner.rtc_engine.get_stats().await
     }
 
+    /// Looks for another way to the server: the one there is brings nothing anymore.
+    pub fn lost(&self) {
+        self.inner.rtc_engine.session().lost();
+    }
+
     pub fn subscribe(&self) -> mpsc::UnboundedReceiver<RoomEvent> {
         self.inner.dispatcher.register()
     }

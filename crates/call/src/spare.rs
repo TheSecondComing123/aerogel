@@ -11,6 +11,29 @@ use tokio::sync::mpsc::UnboundedSender;
 
 /// How long nothing of a camera comes before it has stopped, in ms. It may be held back over there. As on the site.
 const STOPPED: f64 = 2_000.;
+/// WebRTC asks the server every 2.5 s whether it is still there. When nothing has come for this long, in ms, not even
+/// the answer, the way is gone. It says so itself only after twice as long. As on the site.
+const SILENT: f64 = 3_000.;
+
+/// Tells once when nothing comes from the server anymore.
+#[derive(Default)]
+struct Quiet {
+    much: u64,
+    since: Option<f64>,
+}
+
+impl Quiet {
+    fn lost(&mut self, now: f64, much: u64) -> bool {
+        if much != self.much {
+            *self = Quiet { much, since: Some(now) };
+        }
+        let lost = much > 0 && self.since.is_some_and(|since| now - since > SILENT);
+        if lost {
+            self.since = None;
+        }
+        lost
+    }
+}
 
 /// Says which, and which cameras stopped, when that changes, until nobody asks.
 pub async fn watch(room: Arc<Room>, tell: UnboundedSender<(Plan, Vec<String>)>) {
@@ -18,10 +41,18 @@ pub async fn watch(room: Arc<Room>, tell: UnboundedSender<(Plan, Vec<String>)>) 
     let (start, mut talks, mut told) = (Instant::now(), String::new(), <(Plan, Vec<String>)>::default());
     // How much of each camera has come, and when that last grew.
     let mut came = HashMap::<String, (u64, f64)>::new();
+    let mut quiet = Quiet::default();
     while !tell.is_closed() {
         tokio::time::sleep(Duration::from_millis(EVERY as u64)).await;
         let Ok(stats) = room.get_stats().await else { continue };
         let now = start.elapsed().as_millis() as f64;
+        let much = stats.subscriber_stats.iter().map(|stat| match stat {
+            RtcStats::CandidatePair(pair) => pair.candidate_pair.bytes_received + pair.candidate_pair.responses_received,
+            _ => 0,
+        }).sum();
+        if quiet.lost(now, much) {
+            room.lost();
+        }
         let got: HashMap<_, _> = stats.subscriber_stats.iter().filter_map(|stat| match stat {
             RtcStats::InboundRtp(got) => Some((got.inbound.track_identifier.as_str(), got)),
             _ => None,
@@ -131,5 +162,22 @@ impl Ours {
             }
         }
         plan.away
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_silent_line_is_lost_once_until_something_comes_again() {
+        let mut quiet = Quiet::default();
+        assert!(!quiet.lost(0., 0) && !quiet.lost(9_000., 0), "nothing has come yet");
+        assert!(!quiet.lost(10_000., 5));
+        assert!(!quiet.lost(12_900., 5));
+        assert!(quiet.lost(13_100., 5));
+        assert!(!quiet.lost(17_000., 5), "it is already being looked for");
+        assert!(!quiet.lost(18_000., 6));
+        assert!(quiet.lost(21_100., 6));
     }
 }
