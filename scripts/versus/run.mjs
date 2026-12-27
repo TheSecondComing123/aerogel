@@ -21,13 +21,16 @@ const counts = ({ page }) =>
 		}
 		return o;
 	});
+const calls = [];
 async function once(name) {
 	const { way, early, bad } = LINES[name];
 	net.set(early ? way : {});
 	const url = room();
 	const good = await join('good', url);
+	calls.push(good);
 	await wait(3000);
 	const poor = await join('bad', url);
+	calls.push(poor);
 	await wait(8000);
 	net.set(way);
 	if (bad) { await wait(bad); net.set({}); }
@@ -38,7 +41,6 @@ async function once(name) {
 	await wait(1500);
 	const [g, b] = [await tell(good), await tell(poor)];
 	net.set({});
-	for (const { page } of [good, poor]) await page.context().close();
 	const browsers = [0, 1].map((i) => ({ made: (100 * (after[i].made - before[i].made)) / (after[i].all - before[i].all), fps: (1000 * (after[i].frames - before[i].frames)) / (to - from) }));
 	return { name, at: new Date().toISOString(), first: (b.first - poor.clicked) / 1000, up: { ...judge(b, g, from, to, frames), browser: browsers[0] }, down: { ...judge(g, b, from, to, frames), browser: browsers[1] } };
 }
@@ -54,6 +56,7 @@ for (const name of todo) {
 		console.log(name, 'FAILED', String(e).slice(0, 300));
 		net.set({});
 	}
+	for (const { page } of calls.splice(0)) await page.context().close();
 }
 await close();
 process.exit(0);

@@ -7,7 +7,7 @@ pid=$1 seconds=$2; shift 2
 [ "$(id -u)" = 0 ] || { echo "needs sudo"; exit 1; }
 # Only what the app and its helpers have open. A call that moves to another port needs this again.
 all=$pid; for child in $(pgrep -P "$pid" || true); do all+=",$child"; done
-ports=$(lsof -nP -a -p "$all" -iUDP -Fn | sed -nE 's/^n[^:]*:([0-9]+).*/\1/p' | sort -un | paste -sd, -)
+ports=$(lsof -nP -a -p "$all" -iUDP -Fn | sed -nE 's/->.*//; s/^n.*:([0-9]+)$/\1/p' | sort -un | paste -sd, -)
 [ -n "$ports" ] || { echo "no call found in $pid"; exit 1; }
 token=
 good() {
