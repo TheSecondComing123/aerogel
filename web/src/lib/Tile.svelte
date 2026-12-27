@@ -87,8 +87,9 @@
 
 	let menu = $state<HTMLElement>();
 	function offer(x: number, y: number) {
-		menu!.style.translate = `${x}px calc(${y}px - 100%)`;
 		menu!.showPopover();
+		const { offsetWidth, offsetHeight } = menu!;
+		menu!.style.translate = `${Math.max(8, Math.min(x, innerWidth - offsetWidth - 8))}px ${Math.max(8, y - offsetHeight)}px`;
 	}
 	function byName(event: MouseEvent & { currentTarget: HTMLElement }) {
 		const { left, top } = event.currentTarget.getBoundingClientRect();
