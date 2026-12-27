@@ -159,6 +159,16 @@ impl Stage {
         );
         cx.spawn_in(window, async move |this, cx| {
             if answer.await == Ok(0) {
+                // A recording is only whole once the call is over.
+                let over = this.update(cx, |this, _| this.in_call().then(|| {
+                    let (tell, over) = futures_channel::oneshot::channel();
+                    this.over = Some(tell);
+                    this.call.leave();
+                    over
+                }));
+                if let Ok(Some(over)) = over && over.await.is_err() {
+                    return;
+                }
                 this.update_in(cx, |this, window, cx| {
                     let fresh = link.secret.is_some();
                     this.wait_at(link, fresh, window, cx)

@@ -322,6 +322,8 @@ struct Stage {
     looking: Option<Task<()>>,
     /// Whether to leave is being asked.
     asking: bool,
+    /// Waits for the end of this call.
+    over: Option<futures_channel::oneshot::Sender<()>>,
     /// Takes the keys that no text field wants.
     focus: FocusHandle,
     /// Unmuted only for as long as the space bar is down.
@@ -603,6 +605,7 @@ impl Stage {
             pressed: None,
             looking: None,
             asking: false,
+            over: None,
             focus: cx.focus_handle(),
             held_open: false,
             drawing: draw::Drawing::new(&Default::default()),
@@ -864,6 +867,7 @@ impl Stage {
                         self.lasted = self.connected.map(|at| at.elapsed());
                         self.space_over();
                         self.close(cx);
+                        self.over.take().map(|over| over.send(()));
                     }
                     call::State::Connecting if self.state == call::State::Knocking => self.let_in(cx),
                     call::State::Waiting | call::State::Knocking | call::State::Connecting => {}

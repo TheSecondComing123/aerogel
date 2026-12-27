@@ -1866,6 +1866,25 @@ fn a_recorded_call_ends_with_its_folder(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn another_link_lets_a_recording_end_first(cx: &mut TestAppContext) {
+    use call::{At, Event, Reason, State};
+    let (stage, cx) = call(false, cx);
+    happens(Event::Us("us".into()), &stage, cx);
+    stage.update(cx, |stage, _| stage.tape.folder = Some(crate::folder::Folder::new("Piano lessons", Default::default())));
+    happens(rec("us", At::On, &["us", "ana"]), &stage, cx);
+    let other = Link::fresh("localhost:1");
+    stage.update_in(cx, |stage, window, cx| stage.visit(&other.web(), window, cx));
+    cx.simulate_prompt_answer("Leave");
+    cx.run_until_parked();
+    assert!(stage.read_with(cx, |stage, _| stage.tape.folder.is_some()), "still being written");
+    happens(Event::Recorded { ms: 5000, trouble: None }, &stage, cx);
+    assert!(stage.read_with(cx, |stage, _| stage.tape.folder.is_none() && stage.tape.done.len() == 1), "it is whole");
+    happens(Event::State(State::Ended(Reason::HungUp)), &stage, cx);
+    cx.run_until_parked();
+    assert!(stage.read_with(cx, |stage, _| stage.invite.as_ref().is_some_and(|link| link.same(&other))));
+}
+
+#[gpui::test]
 fn bubbles_ask_and_say_that_it_records(cx: &mut TestAppContext) {
     use call::{At, Event};
     let (stage, cx) = call(false, cx);
