@@ -514,8 +514,7 @@ impl Stage {
         let picker = cx.prompt_for_new_path(&home.join("Downloads"), Some(&name));
         cx.spawn(async move |this, cx| {
             let path = match picker.await { Ok(Ok(Some(path))) => Some(path), _ => None };
-            let current = this.update(cx, |this, _| this.chat.generation == generation).unwrap_or(false);
-            if !current { return; }
+            // Also when the call has ended by now: they said where they want it.
             let (state, problem) = if let Some(path) = path {
                 let (data, saved) = cx.background_executor().spawn(async move {
                     let saved = save(&path, &data);
