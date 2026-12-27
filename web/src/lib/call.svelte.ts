@@ -183,6 +183,10 @@ function lastUsed(): Used {
 /** A shared screen shows something every second, also when nothing on it moves. After this long, in ms, it is stuck. */
 const STILL = 3000;
 
+/** The browser asks the server every 2.5 s whether it is still there. When nothing has come for this long, in ms, not even
+ * the answer, the way is gone. The browser itself says so only after twice as long. */
+const SILENT = 3000;
+
 /** One visit to a call: getting ready, being in it, and how it ended. */
 export class Call {
 	stage = $state<Stage>({ at: 'door' });
@@ -818,6 +822,8 @@ export class Call {
 	#glimpses = new Glimpses();
 	/** Which screen we get that way, and how much of its video had come before. */
 	#glimpsed?: { id: string; frames: number };
+	/** How much has come from the server, and since when no more. */
+	#reached = { much: 0, at: 0 };
 	/** How much of the video of a screen has come, and since when no more. */
 	#moved = { id: '', frames: 0, at: 0 };
 
@@ -1449,6 +1455,17 @@ export class Call {
 		}
 	}
 
+	/** Looks for another way to the server as soon as this one is silent. */
+	#quiet(room: Room, stats?: RTCStatsReport) {
+		const much = [...stats?.values() ?? []].reduce((sum, stat) => sum + (stat.type === 'candidate-pair' ? stat.bytesReceived + stat.responsesReceived : 0), 0);
+		const now = performance.now();
+		if (much !== this.#reached.much) this.#reached = { much, at: now };
+		else if (much && now - this.#reached.at > SILENT) {
+			this.#reached.at = Infinity;
+			(room.engine.pcManager as { onLost?: () => void } | undefined)?.onLost?.();
+		}
+	}
+
 	/** Has the server stop pictures while the sound needs the line to itself. */
 	async #spare(room: Room) {
 		if (this.#sparingNow) return;
@@ -1458,6 +1475,7 @@ export class Call {
 			this.#lately = people.find((person) => person.isSpeaking)?.identity ?? this.#lately;
 			const stats = await room.engine.pcManager?.subscriber?.getStats();
 			if (this.#room !== room || this.#gone) return;
+			this.#quiet(room, stats);
 			const got = new Map([...stats?.values() ?? []].filter((stat) => stat.type === 'inbound-rtp').map((stat) => [stat.trackIdentifier, stat]));
 			const pictures = new Map<string, RemoteTrackPublication>();
 			const line = [...got.values()].reduce((sum, stat) => sum + stat.bytesReceived + (stat.headerBytesReceived ?? 0), 0);

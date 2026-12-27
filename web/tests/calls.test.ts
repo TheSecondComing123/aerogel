@@ -541,6 +541,33 @@ test('a line that has to start over keeps a paused share paused, and the files',
 	await Promise.all([ana, ben].map((page) => page.context().close()));
 });
 
+test('a line that goes silent is left for another before the browser gives up on it', async () => {
+	const url = link();
+	const [ana, ben] = [await join(url, 'Ana'), await join(url, 'Ben')];
+	/** What the server is known by. It changes when the way there is looked for anew. */
+	const way = () => ben.evaluate(() => (Reflect.get(window, 'testPeers') as RTCPeerConnection[])
+		.filter((peer) => peer.connectionState === 'connected')
+		.map((peer) => peer.remoteDescription?.sdp.match(/ice-ufrag:(\S+)/)?.[1]).join());
+	await ben.waitForFunction(() => (Reflect.get(window, 'testPeers') as RTCPeerConnection[]).every((peer) => peer.connectionState === 'connected'));
+	const before = await way();
+	await ben.waitForTimeout(4000);
+	assert.equal(await way(), before, 'a line that works stays');
+	// As if nothing came anymore. The browser itself sees no fault.
+	await ben.evaluate(() => {
+		const all = RTCPeerConnection.prototype.getStats, last = new WeakMap<RTCPeerConnection, Promise<RTCStatsReport>>();
+		RTCPeerConnection.prototype.getStats = function (this: RTCPeerConnection) {
+			if (!last.has(this)) last.set(this, all.call(this));
+			return last.get(this)!;
+		} as typeof all;
+	});
+	const from = Date.now();
+	while ((await way()) === before) {
+		assert.ok(Date.now() - from < 6000, 'it still waits');
+		await ben.waitForTimeout(100);
+	}
+	await Promise.all([ana, ben].map((page) => page.context().close()));
+});
+
 const tool = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 
 /** Draws from one place in the picture to another, and lets go. */
