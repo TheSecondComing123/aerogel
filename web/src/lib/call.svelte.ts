@@ -180,6 +180,9 @@ function lastUsed(): Used {
 	}
 }
 
+/** A shared screen shows something every second, also when nothing on it moves. After this long, in ms, it is stuck. */
+const STILL = 3000;
+
 /** One visit to a call: getting ready, being in it, and how it ended. */
 export class Call {
 	stage = $state<Stage>({ at: 'door' });
@@ -815,12 +818,15 @@ export class Call {
 	#glimpses = new Glimpses();
 	/** Which screen we get that way, and how much of its video had come before. */
 	#glimpsed?: { id: string; frames: number };
+	/** How much of the video of a screen has come, and since when no more. */
+	#moved = { id: '', frames: 0, at: 0 };
 
-	/** Until the video is back on show. */
+	/** Until the video is back on show. Their line can be the weak one, and then it just stops. */
 	#peek(room: Room, away: Set<string>, frames: (id: string) => number) {
-		const id = this.#screenSid;
+		const id = this.#screenSid, now = performance.now();
+		if (id && (this.#moved.id !== id || this.#moved.frames !== frames(id))) this.#moved = { id, frames: frames(id), at: now };
 		if (this.#glimpsed && (this.#glimpsed.id !== id || (!away.has(id) && frames(id) > this.#glimpsed.frames))) this.#unpeek();
-		if (!id || !away.has(id) || this.#glimpsed) return;
+		if (!id || this.#glimpsed || (!away.has(id) && now - this.#moved.at < STILL)) return;
 		const peer = [...room.remoteParticipants.values()].find((person) => person.trackPublications.has(id))?.identity;
 		if (!peer) return;
 		const ours = this.#glimpsed = { id, frames: frames(id) };
