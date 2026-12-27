@@ -149,16 +149,21 @@ for name in words.count > 1 ? Array(words.dropFirst()) : APPS {
 // In turns, so that whatever else the Mac is doing hits them all. The first time is
 // told apart: macOS has yet to read the app from disk, if it wasn't open since the Mac started.
 var times: [String: [Double]] = [:]
+// Still open, so it can't be opened anew.
+var stuck: Set<String> = []
 for round in 0...TIMES {
     print(round == 0 ? "opening each for the first time" : "round \(round) of \(TIMES)")
-    for (name, url) in apps {
+    for (name, url) in apps where !stuck.contains(name) {
         guard let (app, took) = open(url) else {
             print("  \(name): no window")
             continue
         }
         if round > 0 { times[name, default: []].append(took) } else { print(String(format: "  \(name): %.2f s", took)) }
         Thread.sleep(forTimeInterval: 0.5)
-        if !quit(app) { print("  \(name) doesn't want to quit") }
+        if !quit(app) {
+            print("  \(name) doesn't want to quit, so it isn't opened again")
+            stuck.insert(name)
+        }
     }
 }
 print("\nhands off the mouse and keyboard now, until this is done")
