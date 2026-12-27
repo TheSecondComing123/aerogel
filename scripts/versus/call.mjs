@@ -14,6 +14,7 @@ export const LOOK = 30_000;
 /** `way` from `after` on, `early` from the start, and `bad` for how long before it is good again. */
 export const LINES = {
 	good: { way: {} },
+	'2m': { way: { kbps: 2000, delay: 20, jitter: 5 } },
 	'250k': { way: { kbps: 250, delay: 20, jitter: 5 } },
 	'100k': { way: { kbps: 100, delay: 20, jitter: 5 } },
 	'10% lost': { way: { loss: 0.1, delay: 20, jitter: 5 } },
