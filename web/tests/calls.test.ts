@@ -312,6 +312,36 @@ test('the buttons ask again for a camera or mic that was blocked', async () => {
 	await context.close();
 });
 
+test('a mic that was blocked and then allowed is not called blocked once it is unplugged', async () => {
+	const context = await browser.newContext({ viewport: { width: 1100, height: 600 } });
+	const page = await context.newPage();
+	page.setDefaultTimeout(9000);
+	page.on('pageerror', (e) => errors.push(String(e)));
+	await page.addInitScript(() => {
+		const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+		let allowed = false;
+		const mics: MediaStreamTrack[] = [];
+		navigator.mediaDevices.getUserMedia = async (what) => {
+			if (!allowed) throw new DOMException('no', 'NotAllowedError');
+			const stream = await real(what);
+			mics.push(...stream.getAudioTracks());
+			return stream;
+		};
+		Reflect.set(window, 'allow', () => (allowed = true));
+		// A page can't end a track the way a cable does.
+		Reflect.set(window, 'unplug', () => mics.forEach((track) => (track.stop(), track.dispatchEvent(new Event('ended')))));
+	});
+	await page.goto(link());
+	await page.getByText('camera and mic blocked. allow them').waitFor();
+	await page.evaluate(() => Reflect.get(window, 'allow')());
+	await click(page, 'no mic');
+	await says(page, 'mute');
+	await page.evaluate(() => Reflect.get(window, 'unplug')());
+	await page.getByText('no mic found').waitFor({ timeout: 3000 });
+	assert.equal(await page.getByText('blocked').count(), 0);
+	await context.close();
+});
+
 test('a camera or mic that is unplugged goes on once there is another', async () => {
 	const context = await browser.newContext({ viewport: { width: 1100, height: 600 }, permissions: ['camera', 'microphone'] });
 	const page = await context.newPage();

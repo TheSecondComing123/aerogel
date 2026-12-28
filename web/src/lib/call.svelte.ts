@@ -522,6 +522,7 @@ export class Call {
 		// Or whatever else there is, if that one is gone.
 		const audio = !this.mic && this.#sound(this.used.audioinput);
 		const video = !this.camera && { deviceId: this.used.videoinput, resolution: kit.VideoPresets.h720.resolution };
+		this.#blocked = false;
 		// Together, so the browser asks once. One of them missing must not cost us the other.
 		const tracks = await kit.createLocalTracks({ audio, video }).catch(async () => {
 			const each = await Promise.allSettled([
