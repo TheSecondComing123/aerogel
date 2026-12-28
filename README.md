@@ -98,7 +98,7 @@ In a call it stays out of the way. Switch to another app and the window folds in
 
 - **Twelve color themes, or your own from two colors.** Pick one in the settings, or write a config file that counts the moment you save it.
 - **Keys you can change.** Mute, draw, raise your hand, all without the mouse.
-- **A bar in your order.** Drag anything in it to the left, middle or right, and it stays there.
+- **A bar the way you want it.** Drag anything in it to where you like, put away what you never use, and have it at the bottom or on top, with words or only icons.
 
 <p align="center">
   <img src=".github/readme/theme-dusk.png" width="400" alt="The home screen in dusk">
