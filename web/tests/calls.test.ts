@@ -1003,7 +1003,7 @@ test('a message shows above the closed chat, and escape closes one thing at a ti
 	if (process.env.SHOTS) await ana.screenshot({ path: `${process.env.SHOTS}/news.png` });
 	await ana.setViewportSize({ width: 375, height: 700 });
 	if (process.env.SHOTS) await ana.screenshot({ path: `${process.env.SHOTS}/news-phone.png` });
-	assert.equal(await ana.evaluate(() => document.documentElement.scrollWidth), 375);
+	await ana.waitForFunction(() => document.documentElement.scrollWidth === 375, undefined, { timeout: 2000 });
 	await ana.setViewportSize({ width: 1280, height: 720 });
 	await plate.waitFor({ state: 'detached' });
 
@@ -2299,7 +2299,8 @@ test('files go both ways between a Mac and a browser, and a cancelled or left on
 	let said = '';
 	host.stdout.on('data', (text) => (said += text));
 	const hears = async (what: RegExp) => {
-		for (let i = 0; i < 300 && !what.test(said); i++) await ana.waitForTimeout(100);
+		// Not by the page's clock, as it is closed before the last of these.
+		for (let i = 0; i < 300 && !what.test(said); i++) await new Promise((done) => setTimeout(done, 100));
 		assert.match(said, what);
 	};
 	try {
