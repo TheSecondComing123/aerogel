@@ -1232,17 +1232,16 @@ export class Call {
 		if (this.#blocked) this.failed = this.missing;
 	}
 
-	async #publish(track?: LocalTrack) {
-		const room = this.#room;
-		if (!track || !room || this.stage.at !== 'call') return;
+	async #publish(track?: LocalTrack, room = this.stage.at === 'call' ? this.#room : undefined) {
+		if (!track || !room) return;
 		try {
 			// The pauses in music are part of it.
 			const music = track === this.mic && this.used.original && { dtx: false, audioPreset: kit.AudioPresets.musicHighQuality };
 			await room.localParticipant.publishTrack(track, music || (track === this.mic ? { audioPreset: VOICE } : undefined));
 		} catch (e) {
 			console.error(e);
-			// Better to say there is none than to look live while nobody hears us.
-			this.#drop(track);
+			// Better to say there is none than to look live while nobody hears us. A join that fails keeps what the door shows.
+			if (this.stage.at === 'call') this.#drop(track);
 		}
 	}
 
@@ -1502,6 +1501,9 @@ export class Call {
 		if (this.#gone) return;
 		// Asked for as soon as we hear who is here: their sound and picture are set up while our connection still is.
 		room.once(kit.RoomEvent.SignalConnected, () => current() && this.#take(room));
+		// What we have by now is sent off once the server answers, not once our connection is up. What the browser still asks about follows, see join.
+		void this.#publish(this.mic, room);
+		void this.#publish(this.camera, room);
 		// We pick what to take ourselves, see #take.
 		await room.connect(url, token, { autoSubscribe: false });
 		if (!current()) return void room.disconnect();
