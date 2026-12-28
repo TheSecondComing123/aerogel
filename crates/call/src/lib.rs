@@ -683,6 +683,10 @@ pub fn join(join: Join) -> (Call, Events) {
         // ponytail: dev switch so receive-side tests run without a camera prompt; the
         // source then sends its black keepalive frames. Goes when the app gets real settings.
         let (camera_orders, orders) = std::sync::mpsc::channel();
+        if join.idle {
+            // macOS takes 70 ms to find the cameras the first time. Found at home, the first call doesn't wait for it.
+            std::thread::spawn(cameras);
+        }
         if std::env::var_os("AEROGEL_NO_CAMERA").is_none() {
             let sink = camera::Sink { source: source.clone(), own };
             // Own thread: starting blocks on the permission prompt, which must not hold up
