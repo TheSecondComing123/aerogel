@@ -1,17 +1,35 @@
 //! The window for what stays the same from call to call.
+use std::time::Duration;
+
 use gpui::{
-    App, Bounds, Context, Entity, FontWeight, IntoElement, Pixels, PromptButton, PromptLevel, Rgba, Stateful,
+    App, Bounds, Context, Entity, FontWeight, IntoElement, Pixels, Point, PromptButton, PromptLevel, Rgba, Stateful,
     TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowOptions, div, point, prelude::*, px, size,
 };
 
-use crate::theme::{PALETTES, Style, Theme};
-use crate::words::Able;
-use crate::{Device, Stage, hidden, icon, recent};
+use objc2::MainThreadMarker;
+use objc2_app_kit::{NSColor, NSColorPanel, NSColorSpace};
 
-const WIDTH: Pixels = px(520.);
-/// Of the names of its parts.
+use crate::ended::hex;
+use crate::theme::{OWN, PALETTES, Style, Theme};
+use crate::words::Able;
+use crate::{Device, Stage, ended, hidden, icon, recent, theme};
+
+const WIDTH: Pixels = px(760.);
+/// Of the list of its parts.
+const LIST: Pixels = px(148.);
+/// Of the names of what is in a part.
 const NAMES: Pixels = px(104.);
 const SIZES: [(&str, Option<f32>); 3] = [("small", Some(12.)), ("normal", None), ("large", Some(15.))];
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Part {
+    Calls,
+    Look,
+    Links,
+}
+
+const PARTS: [(Part, &str, &[u8]); 3] =
+    [(Part::Calls, "calls", icon::PHONE), (Part::Look, "look", icon::PALETTE), (Part::Links, "links", icon::LINK)];
 
 pub struct Settings(Entity<Stage>);
 
@@ -116,29 +134,54 @@ impl Stage {
         ))
     }
 
-    /// The colors as they are in a call: someone, and their name.
-    fn palette(&self, i: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// A theme as a small call: three people, and the bar under them.
+    fn palette(&self, name: &'static str, words: &'static str, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = &self.theme;
-        let (name, _) = PALETTES[i];
-        let used = self.style.palette() == i;
-        let its = Style { colors: Some(name.into()), ..Default::default() }.theme();
+        let its = Style { colors: Some(name.into()), text: None, clear: false, ..self.style.clone() };
+        let used = self.style.own() == its.own() && self.style.palette() == its.palette();
+        let its = its.theme();
+        let people = ["you", "ana", "ben"].into_iter().enumerate().map(|(i, who)| {
+            let color = its.person(i);
+            div()
+                .flex_1()
+                .h_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_end()
+                .pb(px(2.))
+                .gap(px(1.))
+                .bg(its.tints[0])
+                .child(ended::person(color, i == 1, if i == 1 { 20. } else { 26. }, Point::default()))
+                .child(div().text_size(px(9.)).map(|word| match i {
+                    2 => word.text_color(color).font_weight(FontWeight(800.)),
+                    _ => word.text_color(its.ink),
+                }).child(who))
+        });
+        let button = |svg: &'static [u8], ink: Rgba| div().px(px(4.)).py(px(1.5)).rounded(px(2.)).child(icon(svg, 10., ink));
+        let bar = div()
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .child(button(icon::MIC, its.ink))
+            .child(button(icon::CAMERA_OFF, its.leave).bg(Rgba { a: 0.2, ..its.leave }))
+            .child(div().flex_1())
+            .child(button(icon::LEAVE, its.dark).px(px(7.)).bg(its.leave));
         let picture = div()
-            .h(px(52.))
-            .p(px(5.))
+            .p(px(4.))
+            .flex()
+            .flex_col()
+            .gap(px(4.))
             .rounded(px(5.))
             .bg(its.base)
             .border_1()
             .border_color(Rgba { a: 0.25, ..theme.ink })
-            .child(
-                div().size_full().p(px(4.)).flex().items_end().justify_between().rounded(px(2.)).bg(its.tints[0]).children(
-                    [(px(26.), its.accent), (px(12.), its.leave)]
-                        .map(|(width, color)| div().w(width).h(px(8.)).rounded(px(2.)).bg(color)),
-                ),
-            );
+            .child(div().h(px(54.)).flex().gap(px(2.)).children(people))
+            .child(bar);
         div()
             .id(name)
             .debug_selector(|| name.into())
-            .flex_1()
+            .w(px(140.))
             .p(px(3.))
             .rounded(px(8.))
             .border_2()
@@ -152,11 +195,96 @@ impl Stage {
                     .flex()
                     .justify_center()
                     .when(used, |word| word.font_weight(FontWeight(650.)))
-                    .child(name),
+                    .child(words),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.pick_style(|style| style.colors = Some(name.into()), cx);
             }))
+    }
+
+    fn themes(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = &self.theme;
+        let picked = self.style.picked();
+        let well = |i: usize, id: &'static str, words: &'static str| {
+            let swatch = div().size(px(18.)).rounded(px(3.)).bg(picked[i]).border_1().border_color(Rgba { a: 0.4, ..theme.ink });
+            let used = self.dyeing == Some(i);
+            self.act(id, words, true)
+                .flex()
+                .flex_row_reverse()
+                .items_center()
+                .gap(px(8.))
+                .pl(px(7.))
+                .when(used, |well| well.border_color(theme.ink))
+                .child(swatch)
+                .on_click(cx.listener(move |this, _, _, cx| this.dye(i, cx)))
+        };
+        let words = match (self.style.own(), self.style.theme().base, picked[0]) {
+            (true, used, picked) if hex(used) != hex(picked) => match used.r + used.g + used.b < picked.r + picked.g + picked.b {
+                true => "that background made a little darker, so words can be read.",
+                false => "that background made a little lighter, so words can be read.",
+            },
+            _ => "pick two colors. the rest follow, so words can always be read.",
+        };
+        let wells = div().flex().gap(px(8.)).child(well(0, "own background", "background")).child(well(1, "own color", "your color"));
+        let own = div().flex().items_center().gap(px(12.)).child(self.palette(OWN, "your own", cx)).child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(wells)
+                .child(div().text_color(theme.quiet).child(words)),
+        );
+        div()
+            .ml(px(-5.))
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(div().flex().flex_wrap().gap(px(5.)).children(PALETTES.map(|(name, _)| self.palette(name, name, cx))))
+            .child(own)
+    }
+
+    /// Changes one of our own two colors in the panel macOS has for that.
+    fn dye(&mut self, i: usize, cx: &mut Context<Self>) {
+        let [base, accent] = self.style.picked().map(hex);
+        let picked = [base.clone(), accent.clone()][i].clone();
+        self.pick_style(|style| (style.colors, style.base, style.accent) = (Some(OWN.into()), Some(base), Some(accent)), cx);
+        let running = self.dyeing.replace(i).is_some();
+        let (Some(main), false) = (MainThreadMarker::new(), hidden()) else { return };
+        let panel = NSColorPanel::sharedColorPanel(main);
+        let color = Rgba::try_from(picked.as_str()).unwrap();
+        panel.setShowsAlpha(false);
+        panel.setColor(&NSColor::colorWithSRGBRed_green_blue_alpha(color.r.into(), color.g.into(), color.b.into(), 1.));
+        panel.makeKeyAndOrderFront(None);
+        if running {
+            return;
+        }
+        // ponytail: asks it a few times a second, as being told takes an object of our own.
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(60)).await;
+                let on = this.update(cx, |this, cx| {
+                    let open = this.settings.is_some_and(|window| cx.windows().contains(&window));
+                    if !panel.isVisible() || !open || !this.style.own() {
+                        this.dyeing = None;
+                        cx.notify();
+                        return false;
+                    }
+                    let color = panel.color().colorUsingColorSpace(&NSColorSpace::sRGBColorSpace());
+                    if let (Some(color), Some(i)) = (color, this.dyeing) {
+                        let part = |part: f64| part.clamp(0., 1.) as f32;
+                        let now = hex(Rgba { r: part(color.redComponent()), g: part(color.greenComponent()), b: part(color.blueComponent()), a: 1. });
+                        if now != hex(this.style.picked()[i]) {
+                            this.pick_style(|style| *(if i == 0 { &mut style.base } else { &mut style.accent }) = Some(now), cx);
+                        }
+                    }
+                    true
+                });
+                if !on.unwrap_or(false) {
+                    return panel.orderOut(None);
+                }
+            }
+        })
+        .detach();
     }
 
     /// One of a few next to each other.
@@ -241,12 +369,91 @@ impl Stage {
         }
     }
 
-    fn settings(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn part_list(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = &self.theme;
+        div().flex_none().w(LIST).px(px(8.)).flex().flex_col().gap(px(2.)).children(PARTS.map(|(part, name, svg)| {
+            let used = self.part == part;
+            div()
+                .id(name)
+                .debug_selector(|| name.into())
+                .px(px(10.))
+                .py(px(6.))
+                .flex()
+                .items_center()
+                .gap(px(9.))
+                .rounded(px(5.))
+                .cursor_pointer()
+                .map(|row| match used {
+                    true => row.bg(Rgba { a: 0.12, ..theme.ink }).font_weight(FontWeight(650.)),
+                    false => row.hover(|row| row.bg(Rgba { a: 0.08, ..theme.ink })),
+                })
+                .child(icon(svg, theme.text + 5., theme.ink))
+                .child(name)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.part = part;
+                    cx.notify();
+                }))
+        }))
+    }
+
+    fn settings(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        match self.part {
+            Part::Calls => self.calls_part(cx).into_any_element(),
+            Part::Look => self.look_part(cx).into_any_element(),
+            Part::Links => self.links_part(cx).into_any_element(),
+        }
+    }
+
+    fn calls_part(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = &self.theme;
         let part = |name: &'static str| {
             div().flex().child(div().flex_none().w(NAMES).py(px(5.)).text_color(theme.quiet).child(name))
         };
         let side = || div().flex_1().min_w_0().flex().flex_col();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(20.))
+            .child(
+                part("joining").child(
+                    side()
+                        .child(self.check("start muted", self.muted, "start muted", |this, on, _, _| this.start_muted(on), cx))
+                        .child(self.check("start unseen", self.unseen, "start with the camera off", |this, on, _, _| this.start_unseen(on), cx)),
+                ),
+            )
+            .child(
+                part("during calls").child(
+                    side()
+                        .child(self.check("fold", self.folds, "fold into bubbles when i switch apps", |this, on, _, _| this.folds = on, cx))
+                        .child(self.check("film", self.film, "show whoever is talking instead of a grid", |this, on, _, cx| this.set_film(on, cx), cx))
+                        .child(self.words_row(cx))
+                        .child(self.check("chime", self.chimes, "play a sound when someone joins", |this, on, _, _| this.chimes = on, cx)),
+                ),
+            )
+    }
+
+    fn look_part(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let held = theme::held();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .when(!held.is_empty(), |look| {
+                let words = format!("your theme.toml sets {}, so that stays whatever you pick here.", recent::names(&held));
+                look.child(div().text_color(self.theme.quiet).child(words))
+            })
+            .child(self.themes(cx))
+            .child(div().pt(px(6.)).child(self.sizes(cx)))
+            .child(self.check(
+                "clear",
+                self.style.clear,
+                "let the desktop show through",
+                |this, on, _, cx| this.pick_style(|style| style.clear = on, cx),
+                cx,
+            ))
+    }
+
+    fn links_part(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let renew = self.act("renew link", "get a new link", !self.in_call()).when(!self.in_call(), |button| {
             // It asks first, and in the window that shows the link.
             button.on_click(cx.listener(|this, _, _, cx| {
@@ -280,63 +487,20 @@ impl Stage {
             }))
         });
         div()
-            .px(px(24.))
-            .pt(px(10.))
-            .pb(px(24.))
             .flex()
             .flex_col()
-            .gap(px(20.))
-            .child(
-                part("joining").child(
-                    side()
-                        .child(self.check("start muted", self.muted, "start muted", |this, on, _, _| this.start_muted(on), cx))
-                        .child(self.check("start unseen", self.unseen, "start with the camera off", |this, on, _, _| this.start_unseen(on), cx)),
-                ),
-            )
-            .child(
-                part("look").child(
-                    side()
-                        .gap(px(8.))
-                        .child(div().ml(px(-5.)).flex().gap(px(4.)).children((0..PALETTES.len()).map(|i| self.palette(i, cx))))
-                        .child(self.sizes(cx))
-                        .child(self.check(
-                            "clear",
-                            self.style.clear,
-                            "let the desktop show through",
-                            |this, on, _, cx| this.pick_style(|style| style.clear = on, cx),
-                            cx,
-                        ))
-                        .when(Theme::path().exists(), |side| {
-                            side.child(div().text_color(theme.quiet).child("your theme.toml has the last word."))
-                        }),
-                ),
-            )
-            .child(
-                part("during calls").child(
-                    side()
-                        .child(self.check("fold", self.folds, "fold into bubbles when i switch apps", |this, on, _, _| this.folds = on, cx))
-                        .child(self.check("film", self.film, "show whoever is talking instead of a grid", |this, on, _, cx| this.set_film(on, cx), cx))
-                        .child(self.words_row(cx))
-                        .child(self.check("chime", self.chimes, "play a sound when someone joins", |this, on, _, _| this.chimes = on, cx)),
-                ),
-            )
-            .child(
-                part("links").child(
-                    side()
-                        .gap(px(6.))
-                        .child(div().flex().gap(px(8.)).child(renew).child(clear))
-                        .child(self.check("waits", self.waits, "show who's at my link over other apps", |this, on, _, cx| {
-                            this.waits = on;
-                            this.before(cx);
-                        }, cx)),
-                ),
-            )
+            .gap(px(8.))
+            .child(div().flex().gap(px(8.)).child(renew).child(clear))
+            .child(self.check("waits", self.waits, "show who's at my link over other apps", |this, on, _, cx| {
+                this.waits = on;
+                this.before(cx);
+            }, cx))
     }
 }
 
 impl Render for Settings {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (settings, theme) = self.0.update(cx, |stage, cx| (stage.settings(cx), stage.theme.clone()));
+        let (list, settings, theme) = self.0.update(cx, |stage, cx| (stage.part_list(cx).into_any_element(), stage.settings(cx), stage.theme.clone()));
         let header = div()
             .h(px(36.))
             .flex()
@@ -357,6 +521,8 @@ impl Render for Settings {
                     window.set_bounds(Bounds::new(now.origin, size(WIDTH, height)), None);
                 }
             })
-            .child(div().w_full().child(header).child(settings))
+            .child(div().w_full().child(header).child(
+                div().pt(px(6.)).pb(px(24.)).min_h(px(260.)).flex().child(list).child(div().flex_1().min_w_0().pl(px(12.)).pr(px(20.)).child(settings)),
+            ))
     }
 }

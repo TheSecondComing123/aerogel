@@ -1514,7 +1514,7 @@ fn settings_change_what_they_say(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let window = stage.read_with(cx, |stage, _| stage.settings).unwrap();
     let cx = &mut VisualTestContext::from_window(window, cx);
-    for id in ["start muted", "start unseen", "ember", "large", "clear", "fold", "film", "chime"] {
+    for id in ["start muted", "start unseen", "fold", "film", "chime", "look", "ember", "large", "clear"] {
         click(id, cx);
     }
     let kept = stage.read_with(cx, |stage, _| stage.kept());
@@ -1529,17 +1529,33 @@ fn settings_change_what_they_say(cx: &mut TestAppContext) {
         stage.able = words::Able::Yes;
         cx.notify();
     });
-    for id in ["start unseen says", "clear says", "fold says", "film says", "words says", "chime says", "waits says"] {
-        place(id, cx);
-        let at = cx.debug_bounds(id).unwrap();
-        assert!(at.right() <= px(520. - 24.), "{id} {at:?}");
+    for (part, all) in [
+        ("look", vec!["clear says", "blush", "own", "own color"]),
+        ("links", vec!["waits says", "clear recent"]),
+        ("calls", vec!["start unseen says", "fold says", "film says", "words says", "chime says"]),
+    ] {
+        click(part, cx);
+        for id in all {
+            place(id, cx);
+            let at = cx.debug_bounds(id).unwrap();
+            assert!(at.right() <= px(760. - 20.), "{id} {at:?}");
+        }
     }
+    // Any color picked keeps the words readable, and both are kept as they were picked.
+    click("look", cx);
+    click("own background", cx);
+    let kept = stage.read_with(cx, |stage, _| stage.kept().style);
+    assert_eq!((kept.colors.as_deref(), kept.base.as_deref(), kept.accent.as_deref()), (Some("own"), Some("#203e46"), Some("#e0457b")));
+    click("paper", cx);
+    assert!(stage.read_with(cx, |stage, _| stage.theme.base == gpui::rgb(0xf1f3f6) && stage.kept().style.base == kept.base));
+    click("calls", cx);
     // In a call it is about the next one.
     stage.update(cx, |stage, _| stage.state = call::State::Connected);
     click("start muted", cx);
     assert_eq!(stage.read_with(cx, |stage, _| (stage.muted, stage.mic)), (false, Device::Off));
     stage.update(cx, |stage, _| stage.state = call::State::Waiting);
 
+    click("links", cx);
     click("clear recent", cx);
     cx.simulate_prompt_answer("Clear");
     cx.run_until_parked();

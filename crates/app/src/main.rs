@@ -88,6 +88,8 @@ mod icon {
     pub const HOME: &[u8] = include_bytes!("../icons/house-duotone.svg");
     pub const SETTINGS: &[u8] = include_bytes!("../icons/gear-duotone.svg");
     pub const LINK: &[u8] = include_bytes!("../icons/link-simple-duotone.svg");
+    pub const PHONE: &[u8] = include_bytes!("../icons/phone-duotone.svg");
+    pub const PALETTE: &[u8] = include_bytes!("../icons/palette-duotone.svg");
     pub const MORE: &[u8] = include_bytes!("../icons/dots-three-bold.svg");
     pub const CHAT: &[u8] = include_bytes!("../icons/chat-duotone.svg");
     pub const SHARE: &[u8] = include_bytes!("../icons/monitor-arrow-up-duotone.svg");
@@ -231,6 +233,10 @@ struct Stage {
     /// What of `theme` was picked in the settings.
     style: theme::Style,
     settings: Option<gpui::AnyWindowHandle>,
+    /// What it shows.
+    part: settings::Part,
+    /// Which color the panel of macOS changes, by its place in `Style::picked`, while that is open.
+    dyeing: Option<usize>,
     chime: greet::Chime,
     /// What we are told while nobody is here.
     alone: Fade,
@@ -549,6 +555,8 @@ impl Stage {
             unseen: !join.camera,
             style: Default::default(),
             settings: None,
+            part: settings::Part::Calls,
+            dyeing: None,
             chime: None,
             alone: Fade::still(0.),
             around: Fade::still(1.),

@@ -364,6 +364,12 @@ impl Theme {
     }
 }
 
+/// The colors that `theme.toml` sets, which no pick in the settings changes.
+pub fn held() -> Vec<String> {
+    let file: toml::Table = std::fs::read_to_string(Theme::path()).ok().and_then(|text| toml::from_str(&text).ok()).unwrap_or_default();
+    ["base", "ink", "quiet", "leave", "accent", "others", "dark", "label", "tints"].iter().filter(|key| file.contains_key(**key)).map(|key| key.to_string()).collect()
+}
+
 /// How much light a color gives, 0 to 1, as WCAG counts it.
 fn glow(c: Rgba) -> f32 {
     let line = |c: f32| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
