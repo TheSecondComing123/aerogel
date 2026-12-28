@@ -2346,3 +2346,26 @@ test('on a phone, the menu for the rest is closed when drawing is done', async (
 	await ben.getByRole('button', { name: 'done', exact: true }).click();
 	assert.equal(await more.getAttribute('aria-expanded'), 'false', 'it opens again by itself, over the picture');
 });
+
+test('our microphone and camera live on when getting in takes long', async () => {
+	const ana = await open(link());
+	const since = Date.now();
+	// What livekit is given before it is connected, it stops after 15 s.
+	await ana.routeWebSocket(/\/rtc/, async (socket) => {
+		await new Promise((done) => setTimeout(done, since + 16_000 - Date.now()));
+		socket.connectToServer();
+	});
+	await ana.fill('#name', 'Ana');
+	const live = () => {
+		const peers = Reflect.get(window, 'testPeers') as RTCPeerConnection[];
+		const sent = peers.filter((peer) => peer.connectionState === 'connected').flatMap((peer) => peer.getSenders()).flatMap(({ track }) => track ?? []);
+		return sent.map((track) => `${track.kind} ${track.readyState}`).sort().join();
+	};
+	const [bar, failed] = [ana.locator('.bar'), ana.getByText("couldn't get in. try again in a moment.")];
+	while (!(await bar.count())) {
+		await ana.keyboard.press('Enter');
+		await bar.or(failed).waitFor({ timeout: 40_000 });
+	}
+	for (let i = 0; i < 50 && !(await ana.evaluate(live)).includes('video'); i++) await ana.waitForTimeout(100);
+	assert.equal(await ana.evaluate(live), 'audio live,video live');
+});

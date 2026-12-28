@@ -1499,11 +1499,14 @@ export class Call {
 		);
 
 		if (this.#gone) return;
-		// Asked for as soon as we hear who is here: their sound and picture are set up while our connection still is.
-		room.once(kit.RoomEvent.SignalConnected, () => current() && this.#take(room));
-		// What we have by now is sent off once the server answers, not once our connection is up. What the browser still asks about follows, see join.
-		void this.#publish(this.mic, room);
-		void this.#publish(this.camera, room);
+		// Not only once our connection is up: the others' sound and picture are set up while it still is, and ours follows
+		// right behind it. No earlier either, as livekit stops what it has had to hold for 15 s.
+		room.once(kit.RoomEvent.SignalConnected, () => {
+			if (!current()) return;
+			this.#take(room);
+			void this.#publish(this.mic, room);
+			void this.#publish(this.camera, room);
+		});
 		// We pick what to take ourselves, see #take.
 		await room.connect(url, token, { autoSubscribe: false });
 		if (!current()) return void room.disconnect();
