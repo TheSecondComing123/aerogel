@@ -842,17 +842,25 @@ for (const sharer of [false, true])
 		await tool(its, 'pen').click();
 		await stroke(its, [0.1, 0.2, 0.4, 0.7]);
 		await Promise.all([lines(ana, 1), lines(ben, 1)]);
+		// On a screen whose sharer goes, the others' lines are theirs to keep too.
+		const drawn = sharer ? 2 : 1;
+		if (sharer) {
+			await click(ben, 'draw');
+			await tool(ben, 'pen').click();
+			await stroke(ben, [0.6, 0.2, 0.8, 0.7]);
+			await Promise.all([lines(ana, 2), lines(ben, 2)]);
+		}
 		// Longer than a line that fades.
 		await its.waitForTimeout(4200);
-		await Promise.all([lines(ana, 1), lines(ben, 1)]);
+		await Promise.all([lines(ana, drawn), lines(ben, drawn)]);
 		line!.close();
 		await its.locator('.note', { hasText: 'reconnecting' }).waitFor();
 		await its.locator('.note', { hasText: 'reconnecting' }).waitFor({ state: 'detached', timeout: 30_000 });
 		await Promise.all([ana, ben].map((page) => page.locator('.over svg[role=presentation]').waitFor()));
 		await its.waitForTimeout(1500);
-		assert.equal(await its.locator('.over g').count(), 1, 'whoever drew still has the line');
-		assert.equal(await (sharer ? ben : ana).locator('.over g').count(), 1, 'and so does the other');
-		// Gone for real, the sharer takes the lines along, also for when they are back.
+		assert.equal(await its.locator('.over g').count(), drawn, 'whoever drew still has the lines');
+		assert.equal(await (sharer ? ben : ana).locator('.over g').count(), drawn, 'and so does the other');
+		// Gone for real, the sharer takes the lines along, also for another screen soon after.
 		await click(ana, 'leave');
 		await ben.locator('.over').waitFor({ state: 'detached' });
 		await click(ana, 'rejoin');

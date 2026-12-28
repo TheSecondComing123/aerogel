@@ -114,6 +114,10 @@ const STROKES = 400;
 const KEEPS = 100;
 /** How often someone can have us send everything again. */
 const AGAIN = 5000;
+/** How long the lines on a screen are kept aside after it went, in case it is back. The same in the app. */
+const ASIDE = 5000;
+/** How the track of a screen is named, with something new for each capture. The same in the app. */
+const CAPTURE = 'screen ';
 
 /** More than anyone scrolls back, and a limit on what someone can fill our memory with. */
 const KEPT = 500;
@@ -327,8 +331,10 @@ export class Call {
 	/** Counts our lines, and everyone's. */
 	#drawn = 0;
 	#strokes = 0;
-	/** Whose screens were shared when we last looked. */
-	#shared = new Set<string>();
+	/** Whose screens were shared when we last looked, and what each capture is called. */
+	#shared = new Map<string, string>();
+	/** Screens that went, whose lines we keep for a moment. */
+	#aside = new Map<string, { name: string; timer?: ReturnType<typeof setTimeout> }>();
 	/** When we last sent someone our lines. */
 	#answered = new Map<string, number>();
 	/** Who gets them once our line is done. */
@@ -733,8 +739,9 @@ export class Call {
 					return;
 				}
 				await hurry(room);
+				const name = CAPTURE + crypto.randomUUID().slice(0, 8);
 				const results = await Promise.allSettled(tracks.map(track => participant.publishTrack(track, {
-					...publishScreen, screenShareSimulcastLayers: [new kit.VideoPreset(...smallScreen(track.mediaStreamTrack.getSettings()))]
+					...publishScreen, name: track.kind === kit.Track.Kind.Video ? name : undefined, screenShareSimulcastLayers: [new kit.VideoPreset(...smallScreen(track.mediaStreamTrack.getSettings()))]
 				})));
 				const failed = results.find(result => result.status === 'rejected');
 				if (failed) {
@@ -933,10 +940,10 @@ export class Call {
 		if (tell) this.#desk?.cut(on, cut);
 	}
 
-	/** Sends our lines that stay to someone new, or to all. */
+	/** Sends our lines that stay to someone new, or to all. Those kept aside only to whose screen it is: they ask before we see it. */
 	#again(to?: string) {
 		for (const { by, look, on, line, points } of this.strokes)
-			if (look.keep && by === this.#desk?.us.identity) this.#desk.again({ on, line, look }, points, to);
+			if (look.keep && by === this.#desk?.us.identity && (!this.#aside.has(on) || on === to)) this.#desk.again({ on, line, look }, points, to);
 	}
 
 	#hear(by: string, said: Said) {
@@ -953,19 +960,47 @@ export class Call {
 	#tidy(room: Room) {
 		// Everyone seems gone while our line starts over. Who really is shows once we are back.
 		if (this.#adrift) return;
-		const sharing = new Set(
-			[room.localParticipant, ...room.remoteParticipants.values()]
-				.filter((person) => person.getTrackPublication(kit.Track.Source.ScreenShare))
-				.map((person) => person.identity)
+		const sharing = new Map(
+			[room.localParticipant, ...room.remoteParticipants.values()].flatMap((person) => {
+				const screen = person.getTrackPublication(kit.Track.Source.ScreenShare);
+				return screen ? [[person.identity, screen.trackName] as const] : [];
+			})
 		);
-		const ended = [...this.#shared].filter((id) => !sharing.has(id));
+		const ended: string[] = [];
+		let went = false, back = false;
+		// Whether they left shows only after their screen is gone, so that is not asked.
+		for (const [id, name] of this.#shared) {
+			if (sharing.get(id) === name) continue;
+			went = true;
+			if (!sharing.has(id) && name.startsWith(CAPTURE)) this.#setAside(id, name);
+			else ended.push(id);
+		}
+		for (const [id, { name, timer }] of this.#aside) {
+			if (!sharing.has(id)) continue;
+			clearTimeout(timer);
+			this.#aside.delete(id);
+			if (sharing.get(id) === name) back = true;
+			else ended.push(id);
+		}
 		const stays = ({ on, by }: Stroke) =>
-			!ended.includes(on) && (by === room.localParticipant.identity || room.remoteParticipants.has(by));
+			!ended.includes(on) && (by === room.localParticipant.identity || room.remoteParticipants.has(by) || (by === on && this.#aside.has(on)));
 		if (!this.strokes.every(stays)) this.strokes = this.strokes.filter(stays);
-		if (ended.length) this.putDown();
+		if (went) this.putDown();
 		// Of the lines on it, only those to come would reach us.
-		if ([...sharing].some((id) => id !== room.localParticipant.identity && !this.#shared.has(id))) this.#desk?.ask();
+		if ([...sharing].some(([id, name]) => id !== room.localParticipant.identity && this.#shared.get(id) !== name)) this.#desk?.ask();
 		this.#shared = sharing;
+		// Whoever lost ours meanwhile gets them now.
+		if (back) this.#again();
+	}
+
+	/** Its lines are on no picture until it is back, and are forgotten if that takes long. */
+	#setAside(id: string, name: string) {
+		clearTimeout(this.#aside.get(id)?.timer);
+		const timer = setTimeout(() => {
+			this.#aside.delete(id);
+			this.strokes = this.strokes.filter((stroke) => stroke.on !== id);
+		}, ASIDE);
+		this.#aside.set(id, { name, timer });
 	}
 
 	/** A new line, to add points to. Unless it stays, it goes once nothing has been added for a while. */
@@ -1347,11 +1382,18 @@ export class Call {
 				if (current() && who === room.localParticipant) this.weak = bad(quality);
 				else look();
 			})
-			.on(kit.RoomEvent.Reconnecting, () => { if (current()) { this.#files?.interrupt(); this.stage = { at: 'call', back: false }; } })
+			.on(kit.RoomEvent.Reconnecting, () => {
+				if (!current()) return;
+				this.#files?.interrupt();
+				this.stage = { at: 'call', back: false };
+				// The wait for a screen to be back doesn't run while we can't see it.
+				for (const { timer } of this.#aside.values()) clearTimeout(timer);
+			})
 			.on(kit.RoomEvent.Reconnected, () => {
 				if (!current()) return;
 				this.stage = { at: 'call', back: true };
 				for (const id of this.#dropped) if (!room.remoteParticipants.has(id)) this.#files?.left(id);
+				for (const [id, { name }] of this.#aside) this.#setAside(id, name);
 				this.#look(room);
 				// We may have missed lines, and others may have missed ours.
 				this.strokes = this.strokes.filter((stroke) => stroke.by === room.localParticipant.identity);
@@ -1844,6 +1886,8 @@ export class Call {
 		this.putDown();
 		this.captioned = false;
 		this.#shared.clear();
+		for (const { timer } of this.#aside.values()) clearTimeout(timer);
+		this.#aside.clear();
 		this.#answered.clear();
 		clearInterval(this.#listening);
 		clearInterval(this.#sparing);
