@@ -2332,3 +2332,16 @@ test('files go both ways between a Mac and a browser, and a cancelled or left on
 		host.kill();
 	}
 });
+
+test('on a phone, the menu for the rest is closed when drawing is done', async () => {
+	const room = link();
+	const ana = await join(room, 'Ana');
+	const ben = await join(room, 'Ben');
+	await share(ana);
+	await ben.setViewportSize({ width: 375, height: 700 });
+	const more = ben.getByRole('button', { name: 'more', exact: true });
+	await more.click();
+	await ben.locator('button[title="draw on the screen"]').click();
+	await ben.getByRole('button', { name: 'done', exact: true }).click();
+	assert.equal(await more.getAttribute('aria-expanded'), 'false', 'it opens again by itself, over the picture');
+});

@@ -134,6 +134,9 @@
 	/** A phone held upright: one row of what is pressed most, and the rest behind one button. */
 	const thumb = $derived(wide <= 560 && !call?.tooling);
 	let more = $state(false);
+	$effect(() => {
+		if (!thumb || call?.stage.at !== 'call') more = false;
+	});
 	const places = $derived(call?.shown ? beside(size.w, size.h, 1) - 1 : SHOWN);
 	$effect(() => {
 		if (call) call.places = places;
