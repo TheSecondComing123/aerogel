@@ -731,6 +731,30 @@ fn alone_there_is_a_link_to_send(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_panel_closes_with_its_button(cx: &mut TestAppContext) {
+    use call::Event;
+    let (stage, cx) = call(false, cx);
+    click("share", cx);
+    assert!(stage.read_with(cx, |stage, _| stage.asking_share));
+    // Ana shares first: the draw button takes the share button's place, and the panel with it.
+    share(&stage, cx);
+    assert!(place_of("choose", cx).is_none());
+    assert!(!stage.read_with(cx, |stage, _| stage.asking_share), "or it opens by itself when ana stops, and the bars never fade");
+}
+
+#[gpui::test]
+fn everyone_left_shows_over_a_list_that_is_gone(cx: &mut TestAppContext) {
+    use call::Event;
+    let (stage, cx) = call(false, cx);
+    happens(Event::Shut(false), &stage, cx);
+    stage.update(cx, |stage, _| stage.missing = true);
+    happens(Event::ParticipantLeft { id: "ana".into() }, &stage, cx);
+    place("chat", cx);
+    assert!(place_of("missed", cx).is_none(), "its button went with ana");
+    assert!(stage.read_with(cx, |stage, _| stage.alone()), "nothing is over the picture");
+}
+
+#[gpui::test]
 fn a_call_that_is_over_says_who_was_in_it(cx: &mut TestAppContext) {
     let (stage, cx) = call(false, cx);
     happens(call::Event::ParticipantJoined { id: "ben".into(), name: "Ben".into(), host: false }, &stage, cx);

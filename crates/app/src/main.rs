@@ -1316,6 +1316,8 @@ impl Stage {
         self.asked.take_if(|(asked, _)| asked == id);
         self.held.take_if(|held| held == id);
         self.tiles.retain(|t| t.id != id);
+        // Its button goes with the last of them.
+        self.missing &= !self.tiles.is_empty();
         self.chat.sender_left(id);
         self.drawing.forget(id);
         // Their tracks were removed just before this, so the current tile is already
@@ -1695,6 +1697,8 @@ impl Render for Stage {
             self.background = self.theme.appearance();
             window.set_background_appearance(self.background);
         }
+        // Its button is gone or takes no click, as when someone else shares, and so is the panel.
+        self.asking_share &= self.can_share();
         let now = Instant::now();
         match self.live() && self.camera == Device::On && self.me.frame.is_none() {
             true if self.warming.is_none() => {
