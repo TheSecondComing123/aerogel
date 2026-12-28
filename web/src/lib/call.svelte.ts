@@ -1140,6 +1140,7 @@ export class Call {
 
 	async join(name: string) {
 		this.stage = { at: 'joining' };
+		this.failed = undefined;
 		try {
 			await this.#connect(name);
 		} catch (e) {

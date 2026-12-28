@@ -2117,6 +2117,24 @@ test('a file dropped beside the chat does not open in place of the call', async 
 	await ana.context().close();
 });
 
+test('what went wrong is not said again after leaving and coming back', async () => {
+	const ana = await join(link(), 'Ana');
+	await click(ana, 'chat');
+	// One more than anyone can offer in a call.
+	for (let i = 0; i < 6; i++) {
+		await ana.locator('aside input[type=file]').setInputFiles({ name: `${i}.txt`, mimeType: 'text/plain', buffer: Buffer.from('notes') });
+		await click(ana, 'send');
+		if (i < 5) await ana.locator('aside .staged').waitFor({ state: 'detached' });
+	}
+	const failed = ana.locator('.note', { hasText: "couldn't share that file" });
+	await failed.waitFor();
+	await click(ana, 'leave');
+	await click(ana, 'rejoin');
+	await ana.locator('.bar').waitFor();
+	assert.equal(await failed.count(), 0);
+	await ana.context().close();
+});
+
 test('chat files wait for send and an explicit download, save intact, and expire', async () => {
 	const url = link();
 	const [ana, ben, eve] = await Promise.all([
