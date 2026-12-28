@@ -849,7 +849,8 @@
 		align-items: center;
 		gap: 2px 8px;
 		min-height: 44px;
-		padding: 0 8px env(safe-area-inset-bottom);
+		/* Only a second row needs it above and below. */
+		padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
 	}
 
 	.ours,
@@ -870,7 +871,7 @@
 
 	@media (pointer: coarse) {
 		.bar {
-			padding-bottom: calc(6px + env(safe-area-inset-bottom));
+			padding-top: 0;
 		}
 	}
 
@@ -966,6 +967,11 @@
 
 		.bar {
 			position: relative;
+		}
+
+		/* Our own picture is there. Under captions there is no room but over it. */
+		.call:has(.place.corner):not(:has(.said :global(p))) :global(.plate) {
+			bottom: calc(100% + 110px);
 		}
 	}
 

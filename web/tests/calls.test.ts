@@ -608,7 +608,7 @@ test('a line that goes silent is left for another before the browser gives up on
 test('a weak line does not turn on camera sizes that nobody watches', async () => {
 	const url = link();
 	const [ana, ben] = [await join(url, 'Ana'), await join(url, 'Ben')];
-	await ben.setViewportSize({ width: 320, height: 300 });
+	await ben.setViewportSize({ width: 320, height: 312 });
 	const sizes = () => ana.evaluate(() => (Reflect.get(window, 'testPeers') as RTCPeerConnection[])
 		.flatMap((peer) => peer.getSenders()).filter(({ track }) => track?.kind === 'video')
 		.map((sender) => sender.getParameters().encodings.map(({ active }) => +active!).join('')).join());
