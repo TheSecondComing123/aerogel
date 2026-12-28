@@ -180,15 +180,15 @@ pub fn small_call(its: &Theme, theme: &Theme, bar: impl IntoElement) -> Div {
             .flex_col()
             .items_center()
             .justify_end()
-            .pb(px(7.))
-            .gap(px(3.))
-            .rounded(px(CORNER_SMALL))
+            .pb(theme.px(7.))
+            .gap(theme.px(3.))
+            .rounded(theme.px(CORNER_SMALL))
             .bg(its.tints[0])
-            .child(ended::person(color, i == 1, if i == 1 { 46. } else { 58. }, Point::default()))
+            .child(ended::person(color, i == 1, theme.size * if i == 1 { 46. } else { 58. }, Point::default()))
             .child(div().map(|word| if i == 2 { word.text_color(color).font_weight(FontWeight(800.)) } else { word }).child(who))
     });
-    let people = div().h(px(136.)).flex().gap(px(3.)).children(people);
-    let call = div().p(px(5.)).flex().flex_col().gap(px(4.)).rounded(px(CORNER_LARGE)).bg(its.base).text_color(its.ink).border_1().border_color(Rgba { a: 0.22, ..theme.ink });
+    let people = div().h(theme.px(136.)).flex().gap(theme.px(3.)).children(people);
+    let call = div().p(theme.px(5.)).flex().flex_col().gap(theme.px(4.)).rounded(theme.px(CORNER_LARGE)).bg(its.base).text_color(its.ink).border_1().border_color(Rgba { a: 0.22, ..theme.ink });
     match its.bar_at {
         Edge::Top => call.child(bar).child(people),
         Edge::Bottom => call.child(people).child(bar),
@@ -391,13 +391,13 @@ impl Stage {
         let face = div()
             .id(("small", item as usize))
             .debug_selector(move || format!("bar {}", item.face().0))
-            .w(px(56.))
-            .py(px(7.))
+            .w(theme.px(56.))
+            .py(theme.px(7.))
             .flex()
             .flex_col()
             .items_center()
-            .gap(px(4.))
-            .rounded(px(CORNER))
+            .gap(theme.px(4.))
+            .rounded(theme.px(CORNER))
             .cursor_grab()
             .map(|face| match item {
                 Item::Leave => face.bg(theme.leave).text_color(theme.dark).font_weight(FontWeight(600.)),
@@ -420,14 +420,14 @@ impl Stage {
         let room = Rgba { a: if held.is_some() { 0.07 } else { 0. }, ..theme.ink };
         let [left, middle, right, away] = [0, 1, 2, SHELF].map(|i| {
             let tiles: Vec<_> = self.bar[i].iter().map(|&item| self.small(item, i == SHELF || !self.bare || item.stays(), cx)).collect();
-            self.bar_part_at(1, i).debug_selector(move || format!("part {i}")).flex_none().items_start().min_w(px(40.)).min_h(px(44.)).p(px(3.)).gap(px(2.)).rounded(px(CORNER_LARGE)).bg(room).children(tiles)
+            self.bar_part_at(1, i).debug_selector(move || format!("part {i}")).flex_none().items_start().min_w(theme.px(40.)).min_h(theme.px(44.)).p(theme.px(3.)).gap(theme.px(2.)).rounded(theme.px(CORNER_LARGE)).bg(room).children(tiles)
         });
         // As the one in a call: the middle stays in the middle while there is room.
         let row = div()
             .debug_selector(|| "small bar".into())
             .w_full()
             .flex()
-            .gap(px(6.))
+            .gap(theme.px(6.))
             .child(div().flex_1().flex().child(left))
             .child(middle)
             .child(div().flex_1().flex().justify_end().child(right));
@@ -443,15 +443,15 @@ impl Stage {
         let across = held.is_some() && self.carry.as_ref().is_some_and(|carry| carry.from.x < self.spots[1].borrow().parts[1].center().x);
         let shelf = away
             .debug_selector(|| "shelf".into())
-            .min_h(px(70.))
-            .rounded(px(CORNER_LARGE))
+            .min_h(theme.px(70.))
+            .rounded(theme.px(CORNER_LARGE))
             .bg(Rgba { a: 0., ..theme.ink })
             .border_1()
             .border_dashed()
             .border_color(edge)
             .items_center()
-            .child(div().flex_1().min_w_0().px(px(12.)).text_color(theme.quiet).when(across, |words| words.text_right()).child(words));
-        div().flex().flex_col().gap(px(8.)).child(call).child(shelf)
+            .child(div().flex_1().min_w_0().px(theme.px(12.)).text_color(theme.quiet).when(across, |words| words.text_right()).child(words));
+        div().flex().flex_col().gap(theme.px(8.)).child(call).child(shelf)
     }
 
     /// Something in the bar was put elsewhere without being carried there.

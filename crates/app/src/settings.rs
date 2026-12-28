@@ -2,7 +2,7 @@
 use std::time::Duration;
 
 use gpui::{
-    App, Bounds, Context, Entity, FontWeight, IntoElement, Pixels, Point, PromptButton, PromptLevel, Rgba, ScrollHandle, SharedString, Stateful,
+    App, Bounds, Context, Entity, FontWeight, IntoElement, Point, PromptButton, PromptLevel, Rgba, ScrollHandle, SharedString, Stateful,
     TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowOptions, div, point, prelude::*, px, size,
 };
 
@@ -18,9 +18,9 @@ use crate::words::Able;
 use crate::{Device, Stage, hidden, icon, keys, recent, theme};
 
 /// Of the list of its parts.
-const LIST: Pixels = px(184.);
+const LIST: f32 = 184.;
 /// Of what is in a part. More would only be further to look.
-const WIDTH: Pixels = px(660.);
+const WIDTH: f32 = 660.;
 const SIZES: [(&str, Option<f32>); 3] = [("small", Some(12.)), ("normal", None), ("large", Some(15.))];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -175,16 +175,16 @@ impl Stage {
         let mark = div()
             .flex_none()
             // As wide as an icon with this, so the words line up with those of other rows.
-            .m(px(1.))
+            .m(self.theme.px(1.))
             .size(px(theme.icon()))
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(CORNER_SMALL))
+            .rounded(self.theme.px(CORNER_SMALL))
             .border_1()
             .border_color(if on { theme.accent } else { Rgba { a: 0.5, ..theme.ink } })
             .when(on, |mark| mark.bg(theme.accent).child(icon(icon::CHECK, theme.icon_small(), theme.dark)));
-        self.choice(id).debug_selector(|| id.into()).ml(px(-8.)).child(mark).child(div().debug_selector(|| format!("{id} says")).min_w_0().child(words)).on_click(cx.listener(
+        self.choice(id).debug_selector(|| id.into()).ml(self.theme.px(-8.)).child(mark).child(div().debug_selector(|| format!("{id} says")).min_w_0().child(words)).on_click(cx.listener(
             move |this, _, window, cx| {
                 set(this, !on, window, cx);
                 this.keep();
@@ -212,33 +212,33 @@ impl Stage {
         let its = self.painted(name);
         let used = self.style.own() == its.own() && self.style.palette() == its.palette();
         let its = its.theme();
-        let people = (0..4).map(|i| div().flex_1().h_full().bg(its.person(i)).when(i == 0, |first| first.rounded_bl(px(CORNER - 1.))).when(i == 3, |last| last.rounded_br(px(CORNER - 1.))));
+        let people = (0..4).map(|i| div().flex_1().h_full().bg(its.person(i)).when(i == 0, |first| first.rounded_bl(self.theme.px(CORNER - 1.))).when(i == 3, |last| last.rounded_br(self.theme.px(CORNER - 1.))));
         let paint = div()
-            .h(px(46.))
+            .h(self.theme.px(46.))
             .flex()
             .flex_col()
             .justify_end()
-            .rounded(px(CORNER))
+            .rounded(self.theme.px(CORNER))
             .bg(its.base)
             .border_1()
             .border_color(Rgba { a: 0.2, ..theme.ink })
-            .child(div().h(px(12.)).flex().children(people));
+            .child(div().h(self.theme.px(12.)).flex().children(people));
         div()
             .id(name)
             .debug_selector(|| name.into())
-            .w(px(105.))
+            .w(self.theme.px(105.))
             .flex_none()
             .cursor_pointer()
             .child(
                 div()
-                    .p(px(2.))
-                    .rounded(px(CORNER + 4.))
+                    .p(self.theme.px(2.))
+                    .rounded(self.theme.px(CORNER + 4.))
                     .border_2()
                     .border_color(if used { theme.ink } else { Rgba { a: 0., ..theme.ink } })
                     .when(!used && self.pointed == Some(name), |ring| ring.border_color(Rgba { a: 0.3, ..theme.ink }))
                     .child(paint),
             )
-            .child(div().pl(px(4.)).pt(px(1.)).map(|word| if used { word.font_weight(FontWeight(650.)) } else { word.text_color(theme.quiet) }).child(words))
+            .child(div().pl(self.theme.px(4.)).pt(self.theme.px(1.)).map(|word| if used { word.font_weight(FontWeight(650.)) } else { word.text_color(theme.quiet) }).child(words))
             .on_hover(cx.listener(move |this, on, _, cx| this.point(name, *on, cx)))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.pick_style(|style| style.colors = Some(name.into()), cx);
@@ -247,11 +247,11 @@ impl Stage {
 
     /// A call in the theme the mouse is on, or else ours.
     fn painted_call(&self) -> impl IntoElement + use<> {
-        let its = self.pointed.map_or(self.theme.clone(), |name| self.painted(name).theme());
+        let its = self.pointed.map_or(self.theme.clone(), |name| self.painted(name).theme().grown(self.theme.size));
         let button = |svg: &'static [u8], word: &'static str, ink: Rgba| {
-            div().flex().items_center().gap(px(6.)).px(px(9.)).py(px(5.)).rounded(px(CORNER)).text_color(ink).child(icon(svg, its.icon_large(), ink)).child(word)
+            div().flex().items_center().gap(self.theme.px(6.)).px(self.theme.px(9.)).py(self.theme.px(5.)).rounded(self.theme.px(CORNER)).text_color(ink).child(icon(svg, its.icon_large(), ink)).child(word)
         };
-        let part = || div().flex_1().flex().gap(px(2.));
+        let part = || div().flex_1().flex().gap(self.theme.px(2.));
         let bar = div()
             .flex()
             .items_center()
@@ -260,7 +260,7 @@ impl Stage {
                     .child(button(icon::MIC, "mute", its.ink))
                     .child(button(icon::CAMERA_OFF, "camera", its.leave).text_color(its.ink).bg(Rgba { a: 0.2, ..its.leave })),
             )
-            .child(div().flex().gap(px(2.)).child(button(icon::SHARE, "share", its.ink)).child(button(icon::HAND, "hand", its.ink)).child(button(icon::CHAT, "chat", its.ink)))
+            .child(div().flex().gap(self.theme.px(2.)).child(button(icon::SHARE, "share", its.ink)).child(button(icon::HAND, "hand", its.ink)).child(button(icon::CHAT, "chat", its.ink)))
             .child(part().justify_end().child(button(icon::LEAVE, "leave", its.dark).bg(its.leave).font_weight(FontWeight(600.))));
         small_call(&its, &self.theme, bar)
     }
@@ -269,14 +269,14 @@ impl Stage {
         let theme = &self.theme;
         let picked = self.style.picked();
         let well = |i: usize, id: &'static str, words: &'static str| {
-            let swatch = div().size(px(18.)).rounded(px(CORNER_SMALL)).bg(picked[i]).border_1().border_color(Rgba { a: 0.4, ..theme.ink });
+            let swatch = div().size(self.theme.px(18.)).rounded(self.theme.px(CORNER_SMALL)).bg(picked[i]).border_1().border_color(Rgba { a: 0.4, ..theme.ink });
             let used = self.dyeing == Some(i);
             self.act(id, words, true)
                 .flex()
                 .flex_row_reverse()
                 .items_center()
-                .gap(px(8.))
-                .pl(px(7.))
+                .gap(self.theme.px(8.))
+                .pl(self.theme.px(7.))
                 .when(used, |well| well.border_color(theme.ink))
                 .child(swatch)
                 .on_click(cx.listener(move |this, _, _, cx| this.dye(i, cx)))
@@ -288,28 +288,28 @@ impl Stage {
             },
             _ => "pick two colors. the rest follow, so words can always be read.",
         };
-        let wells = div().flex().gap(px(8.)).child(well(0, "own background", "background")).child(well(1, "own color", "your color"));
-        let own = div().flex().items_start().gap(px(12.)).child(self.palette(OWN, "your own", cx)).child(
+        let wells = div().flex().gap(self.theme.px(8.)).child(well(0, "own background", "background")).child(well(1, "own color", "your color"));
+        let own = div().flex().items_start().gap(self.theme.px(12.)).child(self.palette(OWN, "your own", cx)).child(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(8.))
+                .gap(self.theme.px(8.))
                 .child(wells)
                 .child(div().text_color(theme.quiet).child(words)),
         );
         div()
             .flex()
             .flex_col()
-            .gap(px(14.))
+            .gap(self.theme.px(14.))
             .child(self.painted_call())
             // The rings are around what lines up with the rest.
             .child(
                 div()
-                    .mx(px(-4.))
+                    .mx(self.theme.px(-4.))
                     .flex()
                     .flex_col()
-                    .gap(px(10.))
-                    .child(div().flex().flex_wrap().gap_x(px(7.6)).gap_y(px(10.)).children(PALETTES.map(|(name, _)| self.palette(name, name, cx))))
+                    .gap(self.theme.px(10.))
+                    .child(div().flex().flex_wrap().gap_x(self.theme.px(7.5)).gap_y(self.theme.px(10.)).children(PALETTES.map(|(name, _)| self.palette(name, name, cx))))
                     .child(own),
             )
     }
@@ -364,9 +364,9 @@ impl Stage {
         div()
             .id(name)
             .debug_selector(|| name.into())
-            .px(px(9.))
-            .py(px(3.))
-            .rounded(px(CORNER))
+            .px(self.theme.px(9.))
+            .py(self.theme.px(3.))
+            .rounded(self.theme.px(CORNER))
             .cursor_pointer()
             .map(|size| match used {
                 true => size.bg(theme.ink).text_color(theme.dark).font_weight(FontWeight(650.)),
@@ -376,7 +376,7 @@ impl Stage {
     }
 
     fn sizes(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        div().flex().gap(px(4.)).children(SIZES.map(|(name, text)| {
+        div().flex().gap(self.theme.px(4.)).children(SIZES.map(|(name, text)| {
             self.segment(name, self.style.text == text).on_click(cx.listener(move |this, _, _, cx| this.pick_style(|style| style.text = text, cx)))
         }))
     }
@@ -423,20 +423,20 @@ impl Stage {
         div()
             .flex()
             .flex_col()
-            .gap(px(8.))
+            .gap(self.theme.px(8.))
             .child(div().text_size(px(theme.head())).font_weight(FontWeight(650.)).child(name))
-            .child(div().rounded(px(CORNER_LARGE)).overflow_hidden().bg(theme.tints[0]).children(rows))
+            .child(div().rounded(self.theme.px(CORNER_LARGE)).overflow_hidden().bg(theme.tints[0]).children(rows))
     }
 
     /// What it is, more about it in quiet, and what changes it.
     fn entry(&self, words: impl IntoElement, more: &'static str, change: impl IntoElement) -> gpui::Div {
         div()
-            .px(px(14.))
-            .py(px(10.))
-            .min_h(px(44.))
+            .px(self.theme.px(14.))
+            .py(self.theme.px(10.))
+            .min_h(self.theme.px(44.))
             .flex()
             .items_center()
-            .gap(px(20.))
+            .gap(self.theme.px(20.))
             .child(
                 div()
                     .flex_1()
@@ -457,14 +457,14 @@ impl Stage {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let theme = &self.theme;
-        let knob = div().size(px(14.)).rounded(px(CORNER_SMALL)).bg(if on { theme.dark } else { theme.ink }).into_any_element();
+        let knob = div().size(self.theme.px(14.)).rounded(self.theme.px(CORNER_SMALL)).bg(if on { theme.dark } else { theme.ink }).into_any_element();
         let track = div()
-            .w(px(36.))
-            .h(px(20.))
-            .px(px(3.))
+            .w(self.theme.px(36.))
+            .h(self.theme.px(20.))
+            .px(self.theme.px(3.))
             .flex()
             .items_center()
-            .rounded(px(CORNER))
+            .rounded(self.theme.px(CORNER))
             .bg(if on { theme.accent } else { Rgba { a: 0.2, ..theme.ink } })
             .when(on, |track| track.justify_end())
             .child(Slide { id: "knob".into(), child: knob, spot: None, held: None, moves: !self.still });
@@ -506,17 +506,17 @@ impl Stage {
 
     fn part_list(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = &self.theme;
-        div().flex_none().w(LIST).h_full().bg(theme.tints[0]).pt(px(48.)).px(px(10.)).flex().flex_col().gap(px(2.)).children(PARTS.map(|(part, name, svg)| {
+        div().flex_none().w(self.theme.px(LIST)).h_full().bg(theme.tints[0]).pt(self.theme.px(48.)).px(self.theme.px(10.)).flex().flex_col().gap(self.theme.px(2.)).children(PARTS.map(|(part, name, svg)| {
             let used = self.part == part;
             div()
                 .id(name)
                 .debug_selector(|| name.into())
-                .px(px(10.))
-                .py(px(7.))
+                .px(self.theme.px(10.))
+                .py(self.theme.px(7.))
                 .flex()
                 .items_center()
-                .gap(px(9.))
-                .rounded(px(CORNER))
+                .gap(self.theme.px(9.))
+                .rounded(self.theme.px(CORNER))
                 .cursor_pointer()
                 .map(|row| match used {
                     true => row.bg(Rgba { a: 0.12, ..theme.ink }).font_weight(FontWeight(650.)),
@@ -558,7 +558,7 @@ impl Stage {
         div()
             .flex()
             .flex_col()
-            .gap(px(26.))
+            .gap(self.theme.px(26.))
             .child(self.group("when you join", joining))
             .child(self.group("during a call", during))
             .child(self.group("while you're in another app", away))
@@ -566,7 +566,7 @@ impl Stage {
     }
 
     fn bar_part(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let places = div().flex().gap(px(4.)).children([("bottom", false), ("top", true)].map(|(name, top)| {
+        let places = div().flex().gap(self.theme.px(4.)).children([("bottom", false), ("top", true)].map(|(name, top)| {
             self.segment(name, self.style.top == top).on_click(cx.listener(move |this, _, _, cx| this.pick_style(|style| style.top = top, cx)))
         }));
         let looks = vec![
@@ -576,10 +576,10 @@ impl Stage {
         div()
             .flex()
             .flex_col()
-            .gap(px(14.))
+            .gap(self.theme.px(14.))
             .child(div().text_color(self.theme.quiet).child("this is your bar in a call. drag things to where you want them, here or in the call itself."))
             .child(self.small_bar(window, cx))
-            .child(self.group("how it looks", looks).mt(px(12.)))
+            .child(self.group("how it looks", looks).mt(self.theme.px(12.)))
     }
 
     /// Beside the name of a part: everything in it as it was at first.
@@ -611,7 +611,7 @@ impl Stage {
         div()
             .flex()
             .flex_col()
-            .gap(px(22.))
+            .gap(self.theme.px(22.))
             .when(!held.is_empty(), |look| {
                 let words = format!("your theme.toml sets {}, so that stays whatever you pick here.", recent::names(&held));
                 look.child(div().text_color(self.theme.quiet).child(words))
@@ -642,8 +642,8 @@ impl Stage {
             div()
                 .id(SharedString::from(id.clone()))
                 .debug_selector(move || id)
-                .p(px(4.))
-                .rounded(px(CORNER))
+                .p(self.theme.px(4.))
+                .rounded(self.theme.px(CORNER))
                 .cursor_pointer()
                 .hover(|back| back.bg(Rgba { a: 0.08, ..theme.ink }))
                 .tooltip(tip(format!("back to {}", keys::show(&key.usual())), theme))
@@ -656,15 +656,15 @@ impl Stage {
         div()
             .id(SharedString::from(id.clone()))
             .debug_selector(move || id)
-            .h(px(36.))
-            .px(px(8.))
+            .h(self.theme.px(36.))
+            .px(self.theme.px(8.))
             .flex()
             .items_center()
-            .gap(px(10.))
-            .rounded(px(CORNER))
+            .gap(self.theme.px(10.))
+            .rounded(self.theme.px(CORNER))
             .cursor_pointer()
             .when(eyed, |row| row.bg(Rgba { a: 0.08, ..theme.ink }))
-            .child(div().flex_none().p(px(3.)).rounded(px(CORNER)).bg(color).child(icon(key.picture(), theme.icon(), theme.dark)))
+            .child(div().flex_none().p(self.theme.px(3.)).rounded(self.theme.px(CORNER)).bg(color).child(icon(key.picture(), theme.icon(), theme.dark)))
             .child(div().flex_1().min_w_0().child(name))
             .children(back)
             .child(div().text_color(theme.quiet).child(now.unwrap_or("none".into())))
@@ -689,12 +689,12 @@ impl Stage {
                 .flex()
                 .justify_center()
                 .items_end()
-                .pb(px(4.))
+                .pb(self.theme.px(4.))
                 .bg(color)
-                .when(i == 0, |cap| cap.rounded_l(px(CORNER)))
-                .when(i == last, |cap| cap.rounded_r(px(CORNER)))
+                .when(i == 0, |cap| cap.rounded_l(self.theme.px(CORNER)))
+                .when(i == last, |cap| cap.rounded_r(self.theme.px(CORNER)))
                 .when(faint, |cap| cap.opacity(0.3))
-                .child(icon(key.picture(), 18., theme.dark))
+                .child(icon(key.picture(), 18. * theme.size, theme.dark))
                 .on_hover(cx.listener(move |this, on, _, cx| this.point(name, *on, cx)))
                 .when(!learning, |cap| cap.on_click(cx.listener(move |this, _, _, cx| this.learn(name, cx))))
         });
@@ -707,20 +707,20 @@ impl Stage {
             .debug_selector(move || format!("letter {letter}"))
             .relative()
             .flex_grow(wide)
-            .flex_basis(px(wide * 38.))
+            .flex_basis(self.theme.px(wide * 38.))
             .min_w_0()
-            .h(px(42.))
-            .rounded(px(CORNER))
+            .h(self.theme.px(42.))
+            .rounded(self.theme.px(CORNER))
             .bg(Rgba { a: if lit { 0.3 } else { 0.07 }, ..theme.ink })
             .when(used || learning, |cap| cap.cursor_pointer())
             .when(learning && !used, |cap| cap.hover(|cap| cap.bg(Rgba { a: 0.2, ..theme.ink })))
-            .child(div().absolute().inset_0().flex().gap(px(1.)).children(uses))
+            .child(div().absolute().inset_0().flex().gap(self.theme.px(1.)).children(uses))
             .child(
                 div()
                     .absolute()
-                    .top(px(3.))
-                    .left(px(6.))
-                    .text_size(px(11.))
+                    .top(self.theme.px(3.))
+                    .left(self.theme.px(6.))
+                    .text_size(self.theme.px(11.))
                     .text_color(if used && !faded { theme.dark } else if lit { theme.ink } else { theme.quiet })
                     .child(word),
             )
@@ -743,21 +743,21 @@ impl Stage {
             .collect();
         let bottom = [("⌃", 1.3, held.control), ("⌥", 1.3, held.alt), ("⌘", 1.6, held.platform), ("hold space to talk while muted", 6.6, false), ("⌘", 1.6, held.platform), ("⌥", 1.3, held.alt), ("⌃", 1.3, held.control)];
         rows.push(bottom.map(|(sign, wide, lit)| self.cap(sign, wide, lit, cx)).into());
-        div().p(px(9.)).flex().flex_col().gap(px(4.)).rounded(px(CORNER_LARGE)).bg(theme.tints[0]).children(rows.into_iter().map(|row| div().flex().gap(px(4.)).children(row)))
+        div().p(self.theme.px(9.)).flex().flex_col().gap(self.theme.px(4.)).rounded(self.theme.px(CORNER_LARGE)).bg(theme.tints[0]).children(rows.into_iter().map(|row| div().flex().gap(self.theme.px(4.)).children(row)))
     }
 
     /// Beside what the keyboard shows: what to do now.
     fn key_words(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = &self.theme;
-        let line = div().flex_1().min_w_0().flex().items_center().justify_end().gap(px(6.));
+        let line = div().flex_1().min_w_0().flex().items_center().justify_end().gap(self.theme.px(6.));
         let Some(learning) = &self.learning else {
             return line.text_color(theme.quiet).child("click one to change it.");
         };
         match (&learning.taken, &learning.no) {
             (Some((stroke, rival)), _) => line
                 .child(div().min_w_0().text_color(theme.leave).child(format!("{} is \u{201c}{}\u{201d} now.", keys::show(stroke), rival.name)))
-                .child(self.act("take key", "take it", true).flex_none().px(px(8.)).py(px(2.)).on_click(cx.listener(|this, _, _, cx| this.take_key(cx))))
-                .child(self.act("leave key", "leave it", true).flex_none().px(px(8.)).py(px(2.)).on_click(cx.listener(|this, _, _, cx| {
+                .child(self.act("take key", "take it", true).flex_none().px(self.theme.px(8.)).py(self.theme.px(2.)).on_click(cx.listener(|this, _, _, cx| this.take_key(cx))))
+                .child(self.act("leave key", "leave it", true).flex_none().px(self.theme.px(8.)).py(self.theme.px(2.)).on_click(cx.listener(|this, _, _, cx| {
                     this.learning = None;
                     cx.notify();
                 }))),
@@ -768,7 +768,7 @@ impl Stage {
 
     fn keys_part(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = &self.theme;
-        let which = div().flex_none().flex().gap(px(4.)).children([("in a call", false), ("while you draw", true)].map(|(name, draws)| {
+        let which = div().flex_none().flex().gap(self.theme.px(4.)).children([("in a call", false), ("while you draw", true)].map(|(name, draws)| {
             self.segment(name, self.draw_keys == draws).on_click(cx.listener(move |this, _, _, cx| {
                 (this.draw_keys, this.learning, this.pointed) = (draws, None, None);
                 cx.notify();
@@ -780,10 +780,10 @@ impl Stage {
         div()
             .flex()
             .flex_col()
-            .gap(px(12.))
-            .child(div().min_h(px(28.)).flex().items_center().gap(px(16.)).child(which).child(self.key_words(cx)))
+            .gap(self.theme.px(12.))
+            .child(div().min_h(self.theme.px(28.)).flex().items_center().gap(self.theme.px(16.)).child(which).child(self.key_words(cx)))
             .child(self.keyboard(cx))
-            .child(div().mx(px(-8.)).flex().gap(px(16.)).child(column(rows)).child(column(right)))
+            .child(div().mx(self.theme.px(-8.)).flex().gap(self.theme.px(16.)).child(column(rows)).child(column(right)))
             .when(self.draw_keys, |part| part.child(div().text_color(theme.quiet).child("these work by themselves while you draw. ⌘Z takes back a line, and esc puts the tools away.")))
     }
 
@@ -833,15 +833,18 @@ impl Stage {
 
 impl Render for Settings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // In a large window everything is larger, so the room is used and nothing is far to read.
+        let room = window.viewport_size();
+        let by = ((room.width.as_f32() - LIST) / (WIDTH + 96.)).min(room.height.as_f32() / 700.).clamp(1., 1.5);
         let (list, settings, usual, theme, part) = self.stage.update(cx, |stage, cx| {
-            (stage.part_list(cx).into_any_element(), stage.settings(window, cx), stage.usual(cx), stage.theme.clone(), stage.part)
+            stage.grown(by, |stage| (stage.part_list(cx).into_any_element(), stage.settings(window, cx), stage.usual(cx), stage.theme.clone(), stage.part))
         });
         if part != self.part {
             self.part = part;
             self.scroll.set_offset(Point::default());
         }
         let (_, name, _) = PARTS.into_iter().find(|(its, ..)| *its == part).unwrap();
-        let title = div().text_size(px(theme.text + 11.)).font_weight(FontWeight(theme.light)).child(name);
+        let title = div().text_size(px(theme.text + 11. * theme.size)).font_weight(FontWeight(theme.light)).child(name);
         let title = div().flex().items_center().justify_between().child(title).children(usual);
         let page = div()
             .id("page")
@@ -851,10 +854,10 @@ impl Render for Settings {
             .flex_1()
             .min_w_0()
             .h_full()
-            .px(px(28.))
-            .pt(px(38.))
-            .pb(px(32.))
-            .child(div().w_full().max_w(WIDTH).mx_auto().flex().flex_col().gap(px(20.)).child(title).child(settings));
+            .px(theme.px(28.))
+            .pt(theme.px(38.))
+            .pb(theme.px(32.))
+            .child(div().w_full().max_w(theme.px(WIDTH)).mx_auto().flex().flex_col().gap(theme.px(20.)).child(title).child(settings));
         div()
             .size_full()
             .flex()
