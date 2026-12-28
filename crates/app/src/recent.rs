@@ -146,14 +146,16 @@ impl Stage {
             .group("recent")
             .relative()
             .pr(theme.px(8.))
-            .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight(600.)).child(names(&call.who)))
+            .py(theme.px(3.))
+            // Behind us, so quieter than what is ahead. Someone there now is not.
+            .child(div().flex_1().min_w_0().truncate().when(there.is_some(), |names| names.font_weight(FontWeight(600.))).child(names(&call.who)))
             .child(div().flex_none().text_color(color).group_hover("recent", |words| words.opacity(0.)).child(words))
             .child(
                 self.close_button(("forget", i), "forget")
                     .debug_selector(move || format!("forget {i}"))
                     .absolute()
                     .right(px(2.))
-                    .py(theme.px(5.))
+                    .py(theme.px(3.))
                     .opacity(0.)
                     .group_hover("recent", |close| close.opacity(1.))
                     .on_click(cx.listener(move |this, _, _, cx| {

@@ -231,13 +231,21 @@ impl Stage {
                 .child(self.name_box(naming, window, cx))
                 .child(make)
         });
-        let rows: Vec<_> = (0..self.spaces.len()).map(|i| self.space_row(i, cx).into_any_element()).collect();
+        // What is on or comes next is on top, and what has no time keeps its place below.
+        let now = calendar::now();
+        let mut order: Vec<_> = (0..self.spaces.len()).collect();
+        order.sort_by_key(|&i| {
+            let space = &self.spaces[i];
+            let on = self.there.get(&space.link().room).copied().and_then(recent::at_ours).is_some();
+            if on { i64::MIN } else { space.when.as_ref().and_then(|when| when.here().until_next(now)).unwrap_or(i64::MAX) }
+        });
+        let rows: Vec<_> = order.into_iter().map(|i| self.space_row(i, cx).into_any_element()).collect();
         let none = self.spaces.is_empty() && self.naming.is_none();
         div()
-            .child(div().flex().items_center().justify_between().text_color(theme.quiet).child("your spaces").child(new.text_color(theme.ink)))
+            .child(div().flex().items_center().justify_between().font_weight(FontWeight(600.)).child("your spaces").child(new.font_weight(FontWeight(400.))))
             .children(naming)
             .when(none, |list| list.child(div().mt(theme.px(4.)).text_color(theme.quiet).child("a call that comes back, with its own link.")))
-            .child(div().mt(theme.px(4.)).ml(theme.px(-8.)).children(rows))
+            .child(div().mt(theme.px(6.)).ml(theme.px(-8.)).flex().flex_col().gap(theme.px(2.)).children(rows))
             .into_any_element()
     }
 
@@ -265,19 +273,28 @@ impl Stage {
         let theme = &self.theme;
         let space = &self.spaces[i];
         let there = self.there.get(&space.link().room).copied().and_then(recent::at_ours);
+        let soon = there.is_some() || space.when.as_ref().is_some_and(|when| when.here().soon(calendar::now()));
+        // A time is worth reading, and one that is near stands out. "any time" is not news.
         let (color, words) = match (&there, &space.when) {
             (Some(there), _) => (theme.accent, there.clone()),
-            (None, Some(when)) => (theme.quiet, when.here().next_words(calendar::now()).unwrap_or_else(|| "it's over".into())),
+            (None, Some(when)) => match when.here().next_words(calendar::now()) {
+                Some(next) => (if soon { theme.accent } else { theme.ink }, next),
+                None => (theme.quiet, "it's over".into()),
+            },
             (None, None) => (theme.quiet, "any time".into()),
         };
-        let soon = there.is_some() || space.when.as_ref().is_some_and(|when| when.here().soon(calendar::now()));
         let blocks = (0..space.who.len().min(3)).map(|i| ended::person(theme.person(i + 1), false, 18. * theme.size, Point::default()));
         let link = space.link();
         let here = self.there.get(&link.room).is_some_and(|crowd| crowd.here > 0);
         let word = if here { "join" } else { "start" };
+        // Only the one that is near is filled. The others show their edge once the mouse is on the row.
         let start = match soon {
             true => self.main_act("start space", word),
-            false => self.act("start space", word, true),
+            false => self
+                .act("start space", word, true)
+                .border_color(Rgba { a: 0., ..theme.ink })
+                .text_color(theme.quiet)
+                .group_hover("space", |start| start.border_color(Rgba { a: 0.4, ..theme.ink }).text_color(theme.ink)),
         };
         // As wide either way, and in both weights.
         let start = start
@@ -293,13 +310,16 @@ impl Stage {
             }));
         self.choice(("space", i))
             .debug_selector(move || format!("space {i}"))
-            .pr(theme.px(0.))
+            .group("space")
+            .pr(theme.px(8.))
+            .py(theme.px(7.))
+            .when(soon, |row| row.bg(Rgba { a: 0.14, ..theme.accent }))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(div().truncate().font_weight(FontWeight(600.)).child(space.name.clone()))
-                    .child(div().text_color(color).child(words)),
+                    .child(div().truncate().text_size(px(theme.head())).font_weight(FontWeight(600.)).child(space.name.clone()))
+                    .child(div().truncate().text_color(color).when(soon, |words| words.font_weight(FontWeight(600.))).child(words)),
             )
             .child(div().flex().flex_none().gap(theme.px(2.)).children(blocks))
             .child(start)

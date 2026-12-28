@@ -171,9 +171,14 @@ impl When {
         Some(format!("{name} at {}", clock(self.minute)))
     }
 
+    /// How many minutes until the next one starts. Below zero, it is on.
+    pub fn until_next(&self, now: Local) -> Option<i64> {
+        self.next(now).map(|day| (day - now.0) * 1440 + self.minute - now.1)
+    }
+
     /// Within the hour, or on now.
     pub fn soon(&self, now: Local) -> bool {
-        self.next(now).is_some_and(|day| (day - now.0) * 1440 + self.minute - now.1 <= 60)
+        self.until_next(now).is_some_and(|minutes| minutes <= 60)
     }
 
     pub fn words(&self) -> String {

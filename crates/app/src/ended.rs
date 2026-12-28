@@ -29,7 +29,7 @@ pub struct Fit {
 /// picture takes what they leave.
 pub fn fit(window: Size<Pixels>, spaces: usize) -> Fit {
     let (width, height) = (window.width.as_f32(), window.height.as_f32());
-    let tall = (510. + 52. * spaces as f32).max(715.);
+    let tall = (510. + 60. * spaces as f32).max(715.);
     let words = (width / 1144.).min(height / tall).clamp(1., 1.6);
     let left = width * 0.8 - (WORDS + GAP) * words;
     let picture = (left / WHOLE.width.as_f32()).min(height * 0.55 / WHOLE.height.as_f32()).max(1.);
