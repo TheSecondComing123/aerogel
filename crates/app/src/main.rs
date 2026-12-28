@@ -2726,7 +2726,7 @@ fn shot(window: &mut Window, cx: &mut App) {
                     continue;
                 }
                 // "720x480" is how large the window gets.
-                if let Some((w, h)) = at.split_once('x') {
+                if let Some((w, h)) = at.split_once('x').filter(|_| !at.contains(':')) {
                     let size = size(px(w.parse().unwrap()), px(h.parse().unwrap()));
                     cx.update(|window, _| window.resize(size)).unwrap();
                     continue;
@@ -2820,6 +2820,12 @@ fn shot(window: &mut Window, cx: &mut App) {
                                 })
                                 .unwrap();
                         }
+                        continue;
+                    }
+                    // "settings:900x460" is how large they get.
+                    if let Some((w, h)) = at.split_once('x') {
+                        let size = size(px(w.parse().unwrap()), px(h.parse().unwrap()));
+                        settings.update(cx, |_, window, _| window.resize(size)).unwrap();
                         continue;
                     }
                     settings
