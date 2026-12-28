@@ -617,6 +617,20 @@ impl EngineInner {
                             publish_tracks,
                         )
                         .await?;
+                    // aerogel: where we choose what to take, what is encrypted is asked for now. It is set up
+                    // while our own connection still is, not two round trips after it.
+                    if !options.signal_options.auto_subscribe {
+                        for person in &join_response.other_participants {
+                            let sealed = person.tracks.iter().filter(|track| track.encryption() != proto::encryption::Type::None);
+                            let track_sids: Vec<_> = sealed.map(|track| track.sid.clone()).collect();
+                            if track_sids.is_empty() {
+                                continue;
+                            }
+                            let participant_tracks = vec![proto::ParticipantTracks { participant_sid: person.sid.clone(), track_sids: track_sids.clone() }];
+                            let ask = proto::UpdateSubscription { track_sids, subscribe: true, participant_tracks };
+                            session.signal_client().send(proto::signal_request::Message::Subscription(ask)).await;
+                        }
+                    }
                     if let Err(err) = session.wait_pc_connection().await {
                         session.close(DisconnectReason::JoinFailure).await;
                         for (track, _) in publish_tracks {
