@@ -2224,6 +2224,10 @@ fn the_bar_is_in_the_order_you_put_it(cx: &mut TestAppContext) {
     click("take out", cx);
     assert!(place_of("hand", cx).is_none() && order(cx)[bar::SHELF] == [Hand]);
     assert_eq!(bar::read(stage.read_with(cx, |stage, _| stage.kept().bar)), order(cx));
+    stage.update(cx, |stage, cx| { stage.toggle_hand(); cx.notify() });
+    assert!(place_of("hand", cx).is_some(), "while it is up there has to be a way to take it down");
+    stage.update(cx, |stage, cx| { stage.toggle_hand(); cx.notify() });
+    assert!(place_of("hand", cx).is_none());
     right("mic", cx);
     assert!(place_of("take out", cx).is_none(), "a call needs that one");
     click("back hand", cx);

@@ -136,7 +136,7 @@ enum Question {
 
 impl Stage {
     /// Whether it is ours.
-    fn ours(&self, rec: &Rec) -> bool {
+    pub fn ours(&self, rec: &Rec) -> bool {
         rec.by == self.drawing.us
     }
 

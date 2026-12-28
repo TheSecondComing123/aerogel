@@ -109,10 +109,14 @@ fn put(order: &mut Order, item: Item, part: usize, before: Option<Item>) {
     order[part].insert(at, item);
 }
 
+/// The part it usually is in.
+pub fn home(item: Item) -> usize {
+    usual().iter().position(|part| part.contains(&item)).unwrap()
+}
+
 /// Where it usually is, before what usually comes after it.
 fn put_back(order: &mut Order, item: Item) {
-    let usual = usual();
-    let part = usual.iter().position(|part| part.contains(&item)).unwrap();
+    let (usual, part) = (usual(), home(item));
     let before = usual[part].iter().skip_while(|there| **there != item).skip(1).copied().find(|next| order[part].contains(next));
     put(order, item, part, before);
 }

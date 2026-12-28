@@ -1944,7 +1944,20 @@ impl Stage {
 
     fn laid_out(&self, window: &Window, cx: &mut Context<Self>) -> [Vec<AnyElement>; 3] {
         self.spots[0].borrow_mut().items.clear();
-        [0, 1, 2].map(|part| self.bar[part].iter().filter_map(|&item| Some(self.slot(item, 0, self.in_bar(item, window, cx)?, cx))).collect())
+        [0, 1, 2].map(|part| {
+            let on = self.bar[bar::SHELF].iter().filter(|item| self.on(**item) && bar::home(**item) == part);
+            self.bar[part].iter().chain(on).filter_map(|&item| Some(self.slot(item, 0, self.in_bar(item, window, cx)?, cx))).collect()
+        })
+    }
+
+    /// Something that was put away is in the bar while it is on, or it couldn't be stopped.
+    fn on(&self, item: bar::Item) -> bool {
+        match item {
+            bar::Item::Share => self.sharing,
+            bar::Item::Record => self.tape.rec.as_ref().is_some_and(|rec| self.ours(rec)),
+            bar::Item::Hand => self.me.hand.is_some(),
+            _ => false,
+        }
     }
 
     /// While the tools have the middle: only what can't wait, at the ends.
