@@ -1500,6 +1500,8 @@ export class Call {
 		);
 
 		if (this.#gone) return;
+		// Asked for as soon as we hear who is here: their sound and picture are set up while our connection still is.
+		room.once(kit.RoomEvent.SignalConnected, () => current() && this.#take(room));
 		// We pick what to take ourselves, see #take.
 		await room.connect(url, token, { autoSubscribe: false });
 		if (!current()) return void room.disconnect();
