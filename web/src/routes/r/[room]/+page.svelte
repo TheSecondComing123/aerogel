@@ -124,6 +124,7 @@
 	});
 
 	let name = $state(localStorage.getItem('name') ?? '');
+	let wide = $state(1100);
 	let size = $state({ w: 0, h: 0 });
 	const places = $derived(call?.shown ? beside(size.w, size.h, 1) - 1 : SHOWN);
 	$effect(() => {
@@ -231,6 +232,7 @@
 
 <svelte:head><title>{unread > 0 ? `(${unread}) aerogel` : 'aerogel'}</title></svelte:head>
 <svelte:window
+	bind:innerWidth={wide}
 	onhashchange={() => (hash = location.hash)}
 	onmousedown={stay}
 	onkeydown={press}
@@ -383,7 +385,9 @@
 		{/if}
 		</div>
 		<Record {call} ask />
-		<div class="bar">
+		<div class={['bar', { folds: wide <= (call.sharing ? 1000 : 800) }]}>
+			<div class="ours">
+			<span class="holds"><Unheard {call} bind:shown={unheard} />{@render switches(call)}</span>
 			<!-- Always here, so screen readers notice when it starts to say something. -->
 			<span class="note" role="status">
 				<!-- Everyone else sees the lock and our share on their buttons, and who shares on their screen. -->
@@ -393,11 +397,11 @@
 				{#if call.stage.back && call.failed}<Close onclick={() => (call.failed = undefined)} />{/if}
 				{#if call.stage.back && (!word || shown) && !call.sharing && call.mic && !call.micOn && !unheard}<span class="hint">hold space to talk</span>{/if}
 			</span>
+			</div>
 			<div class="buttons">
 			{#if call.silent}
 				<button class="main" onclick={() => call.hear()}>turn on sound</button>
 			{/if}
-			<span class="holds"><Unheard {call} bind:shown={unheard} />{@render switches(call)}</span>
 			{#if call.sharing}
 				<button class={{ on: call.sharePaused }} title={call.sharePaused ? 'show it live again' : 'they keep the last picture'} disabled={call.shareChanging} onclick={() => call.pauseShare()}>
 					<Icon svg={call.sharePaused ? play : pause} />
@@ -421,12 +425,14 @@
 				<span class="longest" data-longest="chat">chat</span>
 			</button>
 			</span>
-			<Invite {call} within={size.w} />
-			<button class="end" onclick={() => call.leave()}><Icon svg={leave} /> leave</button>
 			</div>
+			<div class="going">
 			{#if call.others.length > others}
 				<button class="more" title="show the others" onclick={() => call.turn()}>+{call.others.length - others} more</button>
 			{/if}
+			<Invite {call} within={size.w} />
+			<button class="end" onclick={() => call.leave()}><Icon svg={leave} /> leave</button>
+			</div>
 		</div>
 	</main>
 {:else}
@@ -784,26 +790,35 @@
 		letter-spacing: 0;
 	}
 
-	/* The words get the sides, so the buttons hold still when they change. */
+	/* Us at one end and leaving at the other, where they stay whatever the middle holds. */
 	.bar {
 		display: grid;
 		grid-template-columns: 1fr auto 1fr;
 		align-items: center;
+		gap: 2px 8px;
 		min-height: 44px;
-		padding-bottom: env(safe-area-inset-bottom);
+		padding: 0 8px env(safe-area-inset-bottom);
 	}
 
-	.buttons {
+	.ours,
+	.buttons,
+	.going {
 		display: flex;
-		flex-wrap: wrap;
 		align-items: center;
-		justify-content: center;
 		gap: 2px 8px;
 	}
 
+	.going {
+		justify-content: end;
+	}
+
+	.bar :global(button) {
+		white-space: nowrap;
+	}
+
 	@media (pointer: coarse) {
-		.buttons {
-			padding-bottom: 6px;
+		.bar {
+			padding-bottom: calc(6px + env(safe-area-inset-bottom));
 		}
 	}
 
@@ -811,6 +826,11 @@
 		position: relative;
 		display: flex;
 		gap: inherit;
+	}
+
+	/* Empty most of the time, and no gap for it then. */
+	.holds > :global([role='status']) {
+		display: contents;
 	}
 
 	.line {
@@ -857,22 +877,15 @@
 		font-weight: 850;
 	}
 
-	.end {
-		margin-left: 8px;
-	}
-
 	.note,
 	.more {
 		padding-inline: 10px;
 		color: var(--quiet);
 	}
 
-	.more {
-		justify-self: end;
-	}
-
 	.note {
 		display: flex;
+		min-width: 0;
 		align-items: center;
 		line-height: 1.25;
 	}
@@ -897,27 +910,40 @@
 		.bar {
 			position: relative;
 		}
+	}
 
+	/* No room beside the buttons for words that come and go. */
+	@media (max-width: 1060px) {
 		.hint {
 			display: none;
 		}
 
-		.bar {
-			grid-template-columns: 1fr;
-			text-align: center;
+		.ours {
+			display: contents;
 		}
 
 		.note {
+			grid-area: 1 / 1 / auto / -1;
+			order: -1;
+			flex-basis: 100%;
 			justify-content: center;
-		}
-
-		.more {
-			justify-self: center;
+			text-align: center;
 		}
 
 		/* Still read out by a screen reader. */
 		.note:not(:has(span:not(:empty, .hint, .hidden))) {
 			position: absolute;
+		}
+	}
+
+	.folds {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+
+		& .buttons,
+		& .going {
+			display: contents;
 		}
 	}
 </style>

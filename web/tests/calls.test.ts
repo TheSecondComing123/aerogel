@@ -452,6 +452,43 @@ test('the buttons hold still', async () => {
 	await Promise.all([ana.context().close(), ben.context().close()]);
 });
 
+test('mute and leave keep to their ends of the bar', async () => {
+	const url = link();
+	const [ana, ben] = await Promise.all([join(url, 'Ana'), join(url, 'Ben')]);
+	await ana.locator('.place .name', { hasText: 'Ben' }).waitFor();
+	await says(ana, 'mute');
+	const check = async (what: string) => {
+		for (const width of [1280, 1100, 1001, 820, 390]) {
+			await ana.setViewportSize({ width, height: 700 });
+			await ana.waitForTimeout(150);
+			if (process.env.SHOTS) await ana.screenshot({ path: `${process.env.SHOTS}/bar-${what}-${width}.png` });
+			const boxes = await ana.locator('.bar button:not(.arrow, [popover] *), .note').evaluateAll((all) => all.filter((one) => getComputedStyle(one).position !== 'absolute').map((one) => one.getBoundingClientRect()).filter((box) => box.width).map(({ left, right, top, bottom }) => ({ left, right, top, bottom })));
+			for (const [i, a] of boxes.entries()) {
+				assert.ok(a.left >= 0 && a.right <= width, `${what}, ${width}: all of it is in the window`);
+				for (const b of boxes.slice(i + 1)) assert.ok(a.right <= b.left + 1 || b.right <= a.left + 1 || a.bottom <= b.top + 1 || b.bottom <= a.top + 1, `${what}, ${width}: nothing overlaps`);
+			}
+			if (await ana.locator('.folds').count()) continue;
+			const mute = await ana.locator('.mic > button:first-child').boundingBox();
+			const leave = await ana.locator('.bar .end').boundingBox();
+			assert.equal(mute!.x, 8, `${what}, ${width}: mute`);
+			assert.equal(leave!.x + leave!.width, width - 8, `${what}, ${width}: leave`);
+		}
+		await ana.setViewportSize({ width: 1100, height: 700 });
+	};
+	await check('talking');
+	await click(ana, 'mute');
+	await check('muted');
+	await share(ben);
+	await ana.locator('.note', { hasText: 'Ben is sharing' }).waitFor({ state: 'attached' });
+	await check('watching');
+	await click(ben, 'stop sharing');
+	await ana.locator('.note', { hasText: 'Ben is sharing' }).waitFor({ state: 'detached' });
+	await share(ana, true);
+	await click(ana, 'pause');
+	await check('sharing');
+	await Promise.all([ana.context().close(), ben.context().close()]);
+});
+
 test('the video chip is woken at the door', async () => {
 	const ana = await open(link());
 	await ana.addInitScript(() => {
