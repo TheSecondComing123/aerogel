@@ -1620,8 +1620,7 @@ fn settings_change_what_they_say(cx: &mut TestAppContext) {
     for (part, all) in [
         ("look", vec!["clear", "blush", "own", "own color"]),
         ("bar", vec!["bar leave", "usual bar"]),
-        ("links", vec!["renew link", "clear recent"]),
-        ("calls", vec!["start unseen", "fold", "waits", "film", "words", "chime"]),
+        ("calls", vec!["start unseen", "fold", "waits", "film", "words", "chime", "renew link", "clear recent"]),
     ] {
         click(part, cx);
         for id in all {
@@ -1644,6 +1643,15 @@ fn settings_change_what_they_say(cx: &mut TestAppContext) {
     let (from, to) = (place("bar record", cx), place("bar leave", cx));
     carry(from, to + point(px(20.), px(0.)), cx);
     assert_eq!(stage.read_with(cx, |stage, _| stage.bar[2].clone()), [bar::Item::Invite, bar::Item::Leave, bar::Item::Record]);
+    // A part that was emptied can be filled again.
+    for id in ["bar share", "bar hand", "bar everyone", "bar missed that", "bar chat"] {
+        let (from, to) = (place(id, cx), place("bar mute", cx));
+        carry(from, to, cx);
+    }
+    assert!(stage.read_with(cx, |stage, _| stage.bar[1].is_empty()));
+    let (from, to) = (place("bar chat", cx), place("part 1", cx));
+    carry(from, to, cx);
+    assert_eq!(stage.read_with(cx, |stage, _| stage.bar[1].clone()), [bar::Item::Chat]);
     click("usual bar", cx);
     assert_eq!(stage.read_with(cx, |stage, _| (stage.bar.clone(), stage.kept().bar)), (bar::usual(), None));
     click("calls", cx);
@@ -1653,7 +1661,6 @@ fn settings_change_what_they_say(cx: &mut TestAppContext) {
     assert_eq!(stage.read_with(cx, |stage, _| (stage.muted, stage.mic)), (false, Device::Off));
     stage.update(cx, |stage, _| stage.state = call::State::Waiting);
 
-    click("links", cx);
     click("clear recent", cx);
     cx.simulate_prompt_answer("Clear");
     cx.run_until_parked();
@@ -2165,11 +2172,34 @@ fn the_bar_is_in_the_order_you_put_it(cx: &mut TestAppContext) {
     click("chat", cx);
     assert!(stage.read_with(cx, |stage, _| stage.chat.open), "it still does what it did");
     click("chat", cx);
-    // Into the middle, past the end and out of the window.
-    let to = place("mic", cx);
-    carry(leave, to, cx);
+    // A hand that slips a little still clicks.
+    let (left, none) = (MouseButton::Left, Modifiers::default());
+    let mic = place("mic", cx);
+    cx.simulate_mouse_down(mic, left, none);
+    cx.simulate_mouse_move(mic + point(px(4.), px(0.)), left, none);
+    cx.simulate_mouse_up(mic + point(px(4.), px(0.)), left, none);
+    assert!(stage.read_with(cx, |stage, _| stage.mic == Device::Off));
+    // Past the end, out of the window, and off the bar.
+    let was = order(cx);
+    carry(leave, mic, cx);
     assert!(order(cx)[0].contains(&Leave));
     let from = place("leave", cx);
-    carry(from, point(px(5000.), px(-200.)), cx);
-    assert_eq!(order(cx)[2], [Invite, Leave]);
+    carry(from, point(px(5000.), leave.y), cx);
+    assert_eq!(order(cx), was);
+    carry(leave, mic - point(px(0.), px(200.)), cx);
+    assert_eq!(order(cx), was);
+    // Escape puts it back, and letting go after that does nothing.
+    let from = place("leave", cx);
+    cx.simulate_mouse_down(from, left, none);
+    cx.simulate_mouse_move(mic, left, none);
+    assert!(order(cx)[0].contains(&Leave));
+    cx.simulate_keystrokes("escape");
+    assert_eq!(order(cx), was);
+    cx.simulate_mouse_move(mic + point(px(9.), px(0.)), left, none);
+    cx.simulate_mouse_up(mic, left, none);
+    assert_eq!((order(cx), stage.read_with(cx, |stage, _| stage.mic == Device::Off)), (was, true));
+    let at = place("chat", cx) + point(px(60.), px(0.));
+    cx.simulate_mouse_down(at, MouseButton::Right, none);
+    click("reset bar", cx);
+    assert_eq!(order(cx), bar::usual());
 }

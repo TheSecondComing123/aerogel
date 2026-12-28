@@ -225,7 +225,7 @@ impl Stage {
 
     /// Closes whatever a button opened. Whether anything was.
     pub fn put_away(&mut self, cx: &mut Context<Self>) -> bool {
-        let picked = self.picker.take().is_some() | self.asked.take().is_some();
+        let picked = self.picker.take().is_some() | self.asked.take().is_some() | self.bar_asked.take().is_some();
         let open = [
             &mut self.inviting,
             &mut self.asking_share,

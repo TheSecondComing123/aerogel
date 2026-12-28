@@ -38,7 +38,7 @@ pub struct Kept {
     /// Of `call::Tool::ALL`, the one beside the pen and the laser.
     pub third: Option<usize>,
     /// The left, middle and right of the bar, if anything in it was moved.
-    pub bar: Option<[Vec<String>; 3]>,
+    pub bar: Option<Vec<Vec<String>>>,
     pub style: crate::theme::Style,
     pub keys: crate::keys::Keys,
 }

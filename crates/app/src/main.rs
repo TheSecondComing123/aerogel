@@ -91,7 +91,7 @@ mod icon {
     pub const SETTINGS: &[u8] = include_bytes!("../icons/gear-duotone.svg");
     pub const LINK: &[u8] = include_bytes!("../icons/link-simple-duotone.svg");
     pub const PHONE: &[u8] = include_bytes!("../icons/phone-duotone.svg");
-    pub const BAR: &[u8] = include_bytes!("../icons/hand-grabbing-duotone.svg");
+    pub const BAR: &[u8] = include_bytes!("../icons/dots-three-outline-duotone.svg");
     pub const KEYBOARD: &[u8] = include_bytes!("../icons/keyboard-duotone.svg");
     pub const BACK: &[u8] = include_bytes!("../icons/arrow-counter-clockwise-duotone.svg");
     pub const PALETTE: &[u8] = include_bytes!("../icons/palette-duotone.svg");
@@ -243,8 +243,10 @@ struct Stage {
     part: settings::Part,
     /// What is where in the bar.
     bar: bar::Order,
-    /// What of it is held.
+    /// What of it the mouse is down on.
     carry: Option<bar::Carry>,
+    /// Where it was right clicked.
+    bar_asked: Option<Point<Pixels>>,
     /// When it was last let go.
     shifted: Option<Instant>,
     /// Of the bar here, and of the one in the settings.
@@ -574,6 +576,7 @@ impl Stage {
             part: settings::Part::Calls,
             bar: bar::usual(),
             carry: None,
+            bar_asked: None,
             shifted: None,
             spots: Default::default(),
             keys: Default::default(),
@@ -1443,7 +1446,8 @@ impl Stage {
             || self.asked.is_some()
             || self.promoted.is_some()
             || self.drawing.open
-            || self.carry.is_some()
+            || self.carrying()
+            || self.bar_asked.is_some()
             || self.state != call::State::Connected
     }
 
@@ -1661,7 +1665,6 @@ fn stay(_: &MouseDownEvent, window: &mut Window, _: &mut App) {
 impl Render for Stage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.still = cx.reduce_motion();
-        self.put_back(cx);
         self.renders.fetch_add(1, Relaxed);
         if self.folded {
             // Nobody sees it.
@@ -1875,7 +1878,7 @@ impl Render for Stage {
             .children(self.column(now, window, cx))
             .when(pair, |stage| stage.child(self.follow_mouse(cx)));
         let apart = px(if self.cramped(window) { 2. } else { 6. });
-        let part = || div().flex().items_center().gap(apart);
+        let part = |i| self.bar_part_at(0, i).gap(apart);
         let drawing = self.shares.first().filter(|_| self.drawing.open);
         let [left, middle, right] = match drawing {
             Some(_) => self.put_by(window, cx),
@@ -1887,18 +1890,23 @@ impl Render for Stage {
             .opacity(bars)
             .h(px(theme.bar))
             .on_mouse_down(MouseButton::Left, stay)
+            .on_mouse_down(MouseButton::Right, cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                this.bar_asked = Some(event.position);
+                this.stir(cx);
+                cx.notify();
+            }))
             .flex()
             .items_center()
             .gap(apart)
             .px(px(8.))
-            .relative()
-            .child(part().flex_1().children(left).children(self.hint(window).filter(|_| drawing.is_none())))
+            .child(part(0).flex_1().children(left).children(self.hint(window).filter(|_| drawing.is_none())))
             .child(match drawing {
                 Some(share) => self.tools(&share.id, window, cx),
-                None => part().children(middle),
+                None => part(1).children(middle),
             })
-            .child(part().flex_1().justify_end().children(clear).children(right));
-        let bar = self.takes(bar, cx);
+            .child(part(2).flex_1().justify_end().children(clear).children(right))
+            .children(self.bar_menu(window, cx));
+        let bar = self.takes(bar, 0, window, cx);
         let question = self.question_line(question, window, cx);
         match theme.bar_at {
             Edge::Top => root.child(bar).children(question).child(stage),
@@ -1931,17 +1939,15 @@ impl Stage {
     }
 
     fn laid_out(&self, window: &Window, cx: &mut Context<Self>) -> [Vec<AnyElement>; 3] {
-        self.spots[0].borrow_mut().clear();
-        self.bar.clone().map(|part| {
-            part.into_iter().filter_map(|item| Some(self.slot(item, &self.spots[0], self.in_bar(item, window, cx)?, cx))).collect()
-        })
+        self.spots[0].borrow_mut().items.clear();
+        self.bar.each_ref().map(|part| part.iter().filter_map(|&item| Some(self.slot(item, 0, self.in_bar(item, window, cx)?, cx))).collect())
     }
 
     /// While the tools have the middle: only what can't wait, at the ends.
     fn put_by(&self, window: &Window, cx: &mut Context<Self>) -> [Vec<AnyElement>; 3] {
         use bar::Item::{Chat, Leave, Mic};
-        let [left, middle, right] = self.bar.clone().map(|part| {
-            part.into_iter().filter(|item| [Mic, Chat, Leave].contains(item)).filter_map(|item| self.in_bar(item, window, cx)).collect::<Vec<_>>()
+        let [left, middle, right] = self.bar.each_ref().map(|part| {
+            part.iter().filter(|item| [Mic, Chat, Leave].contains(item)).filter_map(|&item| self.in_bar(item, window, cx)).collect::<Vec<_>>()
         });
         [left.into_iter().chain(middle).collect(), Vec::new(), right]
     }
@@ -2382,6 +2388,7 @@ impl Stage {
                     .bg(Rgba { a: 0.2, ..theme.leave })
                     .hover(|button| button.bg(Rgba { a: 0.28, ..theme.leave }))
                     .active(|button| button.bg(Rgba { a: 0.36, ..theme.leave })),
+                Look::Leave if self.carrying() => button.bg(theme.leave),
                 Look::Leave => button.bg(theme.leave).hover(|button| button.opacity(0.88)).active(|button| button.opacity(0.76)),
                 Look::Open => button.bg(Rgba { a: 0.12, ..theme.ink }),
                 _ => button.hover(|button| button.bg(Rgba { a: 0.08, ..theme.ink })).active(|button| button.bg(Rgba { a: 0.16, ..theme.ink })),

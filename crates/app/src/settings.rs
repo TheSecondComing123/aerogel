@@ -29,15 +29,13 @@ pub enum Part {
     Bar,
     Look,
     Keys,
-    Links,
 }
 
-const PARTS: [(Part, &str, &[u8]); 5] = [
+const PARTS: [(Part, &str, &[u8]); 4] = [
     (Part::Calls, "calls", icon::PHONE),
     (Part::Bar, "bar", icon::BAR),
     (Part::Look, "look", icon::PALETTE),
     (Part::Keys, "keys", icon::KEYBOARD),
-    (Part::Links, "links", icon::LINK),
 ];
 
 pub struct Settings {
@@ -45,6 +43,42 @@ pub struct Settings {
     scroll: ScrollHandle,
     /// Whose top it is scrolled from.
     part: Part,
+    shown: Option<Shown>,
+}
+
+/// Everything in the stage that the settings show.
+#[derive(PartialEq)]
+struct Shown {
+    kept: crate::kept::Kept,
+    part: Part,
+    colors: [Rgba; 3],
+    text: f32,
+    able: Able,
+    /// The key being changed, what is wrong with it and what was pressed.
+    learning: Option<(&'static str, Option<String>, Option<gpui::Keystroke>)>,
+    dyeing: Option<usize>,
+    in_call: bool,
+    recent: usize,
+    /// Something in the bar is on its way.
+    moving: bool,
+}
+
+impl Shown {
+    fn of(stage: &Stage) -> Self {
+        let theme = &stage.theme;
+        Self {
+            kept: stage.kept(),
+            part: stage.part,
+            colors: [theme.base, theme.ink, theme.accent],
+            text: theme.text,
+            able: stage.able,
+            learning: stage.learning.as_ref().map(|key| (key.name, key.no.clone(), key.taken.as_ref().map(|(stroke, _)| stroke.clone()))),
+            dyeing: stage.dyeing,
+            in_call: stage.in_call(),
+            recent: stage.recent.len(),
+            moving: stage.carrying() || stage.shifting(),
+        }
+    }
 }
 
 /// Opens it, or brings it to the front.
@@ -73,9 +107,17 @@ pub fn open(stage: Entity<Stage>, cx: &mut App) {
             stage.hark(false, cx);
         });
         cx.new(|cx| {
-            cx.observe(&stage, |_, _, cx| cx.notify()).detach();
+            // The stage changes with every picture in a call, and hardly ever anything here.
+            cx.observe(&stage, |this: &mut Settings, stage, cx| {
+                let shown = Shown::of(stage.read(cx));
+                if shown.moving || this.shown.as_ref() != Some(&shown) {
+                    this.shown = Some(shown);
+                    cx.notify();
+                }
+            })
+            .detach();
             let part = stage.read(cx).part;
-            Settings { stage, scroll: ScrollHandle::new(), part }
+            Settings { stage, scroll: ScrollHandle::new(), part, shown: None }
         })
     })
     .detach_and_log_err(cx);
@@ -410,7 +452,7 @@ impl Stage {
             .rounded(px(5.))
             .bg(if on { theme.accent } else { Rgba { a: 0.2, ..theme.ink } })
             .when(on, |track| track.justify_end())
-            .child(Slide { id: "knob".into(), child: knob, spot: None, moves: !self.still });
+            .child(Slide { id: "knob".into(), child: knob, spot: None, held: None, moves: !self.still });
         self.entry(div().debug_selector(|| format!("{id} says")).child(words), more, track)
             .id(id)
             .debug_selector(|| id.into())
@@ -475,13 +517,12 @@ impl Stage {
         }))
     }
 
-    fn settings(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn settings(&self, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         match self.part {
             Part::Calls => self.calls_part(cx).into_any_element(),
-            Part::Bar => self.bar_part(cx).into_any_element(),
+            Part::Bar => self.bar_part(window, cx).into_any_element(),
             Part::Look => self.look_part(cx).into_any_element(),
             Part::Keys => self.keys_part(cx).into_any_element(),
-            Part::Links => self.links_part(cx).into_any_element(),
         }
     }
 
@@ -497,10 +538,6 @@ impl Stage {
         ];
         let away = vec![
             self.switch("fold", self.folds, "fold the call into bubbles", "small pictures of everyone, over your other apps.", |this, on, _, _| this.folds = on, cx),
-            self.switch("waits", self.waits, "show who's at your link", "at the edge of the screen, before you're in a call.", |this, on, _, cx| {
-                this.waits = on;
-                this.before(cx);
-            }, cx),
         ];
         div()
             .flex()
@@ -509,9 +546,10 @@ impl Stage {
             .child(self.group("when you join", joining))
             .child(self.group("during a call", during))
             .child(self.group("while you're in another app", away))
+            .child(self.group("your link", self.links(cx)))
     }
 
-    fn bar_part(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn bar_part(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = &self.theme;
         let moved = self.moved_bar();
         let back = self.act("usual bar", "back to the usual order", moved).flex_none().when(moved, |button| button.on_click(cx.listener(|this, _, _, cx| this.usual_bar(cx))));
@@ -520,7 +558,7 @@ impl Stage {
             .flex_col()
             .gap(px(14.))
             .child(div().text_color(theme.quiet).child("drag anything to where you want it: left, middle or right. you can do the same in the bar during a call."))
-            .child(self.small_bar(cx))
+            .child(self.small_bar(window, cx))
             .child(div().flex().child(back))
     }
 
@@ -539,7 +577,7 @@ impl Stage {
                 look.child(div().text_color(self.theme.quiet).child(words))
             })
             .child(self.themes(cx))
-            .child(self.group("window", rest))
+            .child(self.group("text and window", rest))
     }
 
     fn key_row(&self, key: &'static Key, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -613,14 +651,18 @@ impl Stage {
 
     fn keys_part(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = &self.theme;
+        let stays = [("talk while muted", "hold space"), ("undo a line", "⌘Z"), ("put the tools away", "esc")];
         let mut column = |title: &'static str, draws: bool| {
             let rows: Vec<_> = KEYS.iter().filter(|key| key.draws == draws).map(|key| self.key_row(key, cx)).collect();
-            div().flex_1().min_w_0().flex().flex_col().gap(px(4.)).child(div().pb(px(4.)).text_size(px(theme.text + 2.)).font_weight(FontWeight(650.)).child(title)).children(rows)
+            div().flex_1().min_w_0().flex().flex_col().gap(px(4.)).child(div().pb(px(4.)).text_size(px(theme.text + 2.)).font_weight(FontWeight(650.)).child(title)).child(
+                div().flex().flex_col().gap(px(4.)).p(px(12.)).rounded(px(6.)).bg(theme.tints[0]).children(rows).when(!draws, |rows| {
+                    rows.child(div().pt(px(12.)).flex().flex_col().children(stays.map(|(does, key)| {
+                        div().h(px(22.)).flex().justify_between().text_color(theme.quiet).child(does).child(key)
+                    })))
+                }),
+            )
         };
         let (call, draw) = (column("in a call", false), column("while you draw", true));
-        let stays = [("talk while muted", "hold space"), ("undo a line", "⌘Z"), ("put the tools away", "esc")]
-            .map(|(does, key)| div().h(px(22.)).flex().justify_between().text_color(theme.quiet).child(does).child(key));
-        let call = call.child(div().pt(px(12.)).flex().flex_col().children(stays));
         let any = !self.keys.is_empty();
         let back = self.act("usual keys", "back to the usual keys", any).flex_none().when(any, |button| {
             button.on_click(cx.listener(|this, _, _, cx| {
@@ -632,13 +674,13 @@ impl Stage {
             .flex()
             .flex_col()
             .gap(px(18.))
-            .child(div().flex().gap(px(32.)).child(call).child(draw))
+            .child(div().flex().items_start().gap(px(20.)).child(call).child(draw))
             .child(div().flex().items_center().gap(px(12.)).child(back).child(
                 div().min_w_0().text_color(theme.quiet).child("click a key to change it. the single letters only work while you draw."),
             ))
     }
 
-    fn links_part(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn links(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         let renew = self.act("renew link", "get a new link", !self.in_call()).when(!self.in_call(), |button| {
             // It asks first, and in the window that shows the link.
             button.on_click(cx.listener(|this, _, _, cx| {
@@ -671,17 +713,21 @@ impl Stage {
                 .detach();
             }))
         });
-        let link = self.entry("your link", "with a new one, the old one stops working. not during a call.", renew);
-        let calls = self.entry("recent calls", "the ones at home. only this mac knows them.", clear);
-        self.group("what this mac remembers", vec![link.into_any_element(), calls.into_any_element()])
+        let waits = self.switch("waits", self.waits, "show who's at your link", "at the edge of the screen, before you're in a call.", |this, on, _, cx| {
+            this.waits = on;
+            this.before(cx);
+        }, cx);
+        let more = if self.in_call() { "you can't change it during a call." } else { "the old one stops working." };
+        let link = self.entry("your link", more, renew);
+        let calls = self.entry("recent calls", "the list on the home screen. only this mac keeps it.", clear);
+        vec![waits, link.into_any_element(), calls.into_any_element()]
     }
 }
 
 impl Render for Settings {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (list, settings, theme, part) = self.stage.update(cx, |stage, cx| {
-            stage.put_back(cx);
-            (stage.part_list(cx).into_any_element(), stage.settings(cx), stage.theme.clone(), stage.part)
+            (stage.part_list(cx).into_any_element(), stage.settings(window, cx), stage.theme.clone(), stage.part)
         });
         if part != self.part {
             self.part = part;
