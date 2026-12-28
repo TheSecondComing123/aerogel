@@ -111,6 +111,11 @@ impl Drawing {
         self.close();
     }
 
+    /// What was drawn on screens that are not shared any more. Not what is on ours.
+    pub fn forget_unshared(&mut self, shared: impl Fn(&str) -> bool) {
+        self.lines.retain(|line| line.on.as_deref().is_none_or(&shared));
+    }
+
     /// The next line is one that stays.
     pub fn close(&mut self) {
         (self.open, self.laser, self.inking, self.more, self.down) = (false, false, false, false, None);

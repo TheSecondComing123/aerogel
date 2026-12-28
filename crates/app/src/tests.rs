@@ -627,6 +627,35 @@ fn lines_go_when_they_should(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn our_lines_stay_when_our_line_starts_over(cx: &mut TestAppContext) {
+    use call::{Event, State, Tool};
+    let (stage, cx) = call(false, cx);
+    share(&stage, cx);
+    happens(Event::Drawn(line(1, None, Some("ana"), Tool::Pen, true)), &stage, cx);
+    assert_eq!(count(&stage, cx).0, 1);
+    // A full reconnect takes everyone's tracks and everyone away, then brings them back.
+    happens(Event::State(State::Reconnecting), &stage, cx);
+    happens(Event::VideoRemoved { participant: "ana".into(), track: "screen".into() }, &stage, cx);
+    happens(Event::ParticipantLeft { id: "ana".into() }, &stage, cx);
+    happens(Event::ParticipantJoined { id: "ana".into(), name: "Ana".into(), host: false }, &stage, cx);
+    happens(Event::State(State::Connected), &stage, cx);
+    assert_eq!(count(&stage, cx).0, 1, "nobody else has it to send again");
+    // Nothing to do with it, and it needs the main thread.
+    stage.update(cx, |stage, _| stage.looking = None);
+    share(&stage, cx);
+    cx.executor().advance_clock(Duration::from_secs(6));
+    cx.run_until_parked();
+    assert_eq!(count(&stage, cx).0, 1, "the screen came back");
+    // She stopped sharing while we were cut off, and stayed.
+    happens(Event::State(State::Reconnecting), &stage, cx);
+    happens(Event::VideoRemoved { participant: "ana".into(), track: "screen".into() }, &stage, cx);
+    happens(Event::State(State::Connected), &stage, cx);
+    cx.executor().advance_clock(Duration::from_secs(6));
+    cx.run_until_parked();
+    assert_eq!(count(&stage, cx).0, 0, "that screen stayed away");
+}
+
+#[gpui::test]
 fn a_late_batch_still_grows_evenly(cx: &mut TestAppContext) {
     let (stage, cx) = call(false, cx);
     // Asks macOS which app is in front.

@@ -816,7 +816,11 @@ impl Stage {
         }
         if let Some(i) = self.shares.iter().position(|t| t.track.as_deref() == Some(track)) {
             let mut share = self.shares.remove(i);
-            self.drawing.forget_screen(&share.id);
+            // A reconnect takes every screen away and gives it back, and nobody else may have our lines.
+            match self.state {
+                call::State::Reconnecting => self.drawing.close(),
+                _ => self.drawing.forget_screen(&share.id),
+            }
             self.turn_page(&Some(share.id.clone()));
             if let Some(motion) = &mut share.motion {
                 motion.leave();
@@ -901,6 +905,9 @@ impl Stage {
                                 let missing = this.tiles.iter().filter(|t| t.missing);
                                 let missing: Vec<_> = missing.map(|t| t.id.clone()).collect();
                                 missing.iter().for_each(|id| this.depart(id));
+                                if again {
+                                    this.drawing.forget_unshared(|on| this.shares.iter().any(|share| share.id == on));
+                                }
                                 cx.notify();
                             })
                             .ok();
