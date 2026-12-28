@@ -1998,6 +1998,41 @@ test('a hand is seen by all, also by who comes later, and keeps its place in lin
 	await Promise.all([ana, ben, cay].map((page) => page.context().close()));
 });
 
+test('a raised hand is still seen after our line was lost twice in a row', async () => {
+	const url = link();
+	const [ana, ben] = await Promise.all([join(url, 'Ana'), join(url, 'Ben')]);
+	// Talking with a hand up would take it down, and the fake mic beeps.
+	await click(ana, 'mute');
+	await ana.locator('.signs button', { hasText: 'hand' }).click();
+	const hand = ben.locator('.place .name', { hasText: 'Ana' }).getByText('hand up');
+	await hand.waitFor();
+	await ben.waitForTimeout(1500);
+	// As in the test of a line that is lost for two seconds.
+	const lost = (now: boolean) =>
+		ben.evaluate((now) => {
+			for (const peer of Reflect.get(window, 'testPeers') as RTCPeerConnection[]) {
+				if (now) for (const state of ['connectionState', 'iceConnectionState']) Object.defineProperty(peer, state, { value: 'disconnected', configurable: true });
+				else for (const state of ['connectionState', 'iceConnectionState']) Reflect.deleteProperty(peer, state);
+				peer.dispatchEvent(new Event('connectionstatechange'));
+			}
+		}, now);
+	const note = ben.locator('.note', { hasText: 'reconnecting' });
+	for (let i = 0; i < 2; i++) {
+		await lost(true);
+		await note.waitFor();
+		await lost(false);
+		await note.waitFor({ state: 'detached' });
+	}
+	// Longer than anyone makes us wait for an answer. Then anything that has everyone looked at again.
+	await ben.waitForTimeout(7000);
+	await click(ana, 'stop camera');
+	await ben.waitForTimeout(1000);
+	// She still has it up herself.
+	await ana.locator('.place .name', { hasText: 'you' }).getByText('hand up').waitFor();
+	assert.equal(await hand.count(), 1);
+	await Promise.all([ana, ben].map((page) => page.context().close()));
+});
+
 test('a call goes into a calendar with its whole link', async () => {
 	const url = link();
 	const ana = await join(url, 'Ana');

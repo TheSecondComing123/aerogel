@@ -381,6 +381,9 @@ export class Call {
 	#reacts = new Map<string, { react: React; at: number }>();
 	/** When we last told someone that our hand is up. */
 	#told = new Map<string, number>();
+	/** When we last asked who has a hand up, and the next time, if that has to wait. */
+	#asked = 0;
+	#asking?: ReturnType<typeof setTimeout>;
 	/** How long we have talked with our hand up, and since when we do. */
 	#talked = 0;
 	#floor?: { since: number; timer: ReturnType<typeof setTimeout> };
@@ -1095,6 +1098,17 @@ export class Call {
 		return true;
 	}
 
+	/** Forgets the others' hands and has them say again, once they would answer. Until then they stay. */
+	#askHands(room: Room) {
+		clearTimeout(this.#asking);
+		this.#asking = setTimeout(() => {
+			if (this.#room !== room || this.#adrift) return;
+			this.#hands.clear();
+			this.#asked = Date.now();
+			this.#sign('ask');
+		}, this.#asked + AGAIN + 500 - Date.now());
+	}
+
 	#see(room: Room, id: string, sign: Sign) {
 		if (sign === 'ask') {
 			if (!this.hand || Date.now() - (this.#told.get(id) ?? 0) < AGAIN) return;
@@ -1345,9 +1359,8 @@ export class Call {
 				this.#desk?.ask();
 				this.#consent?.away();
 				this.#answer();
-				this.#hands.clear();
 				if (this.hand) this.#sign({ up: this.hand });
-				this.#sign('ask');
+				this.#askHands(room);
 			})
 			.on(kit.RoomEvent.Disconnected, (reason) => { if (current()) this.#over(reason); });
 
@@ -1439,6 +1452,7 @@ export class Call {
 		this.#helps(room);
 		this.#rules(room);
 		this.#look(room);
+		this.#asked = Date.now();
 		this.#sign('ask');
 		clearInterval(this.#listening);
 		this.#listening = setInterval(() => this.#wait(room).catch(console.error), EVERY);
@@ -1839,6 +1853,7 @@ export class Call {
 		clearTimeout(this.#floor?.timer);
 		this.#floor = this.hand = undefined;
 		this.#talked = 0;
+		clearTimeout(this.#asking);
 		this.signed = {};
 		this.raised = '';
 		this.silent = false;
