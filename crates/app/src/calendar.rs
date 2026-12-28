@@ -2,7 +2,7 @@
 //! web/src/lib/calendar.ts.
 use std::time::UNIX_EPOCH;
 
-use gpui::{Context, Div, FontWeight, IntoElement, MouseButton, Rgba, ScrollHandle, SharedString, Window, anchored, deferred, div, point, prelude::*, px};
+use gpui::{Context, Div, FontWeight, IntoElement, MouseButton, Rgba, ScrollHandle, SharedString, Window, anchored, deferred, div, point, prelude::*, px, rgb};
 use objc2::rc::Retained;
 use objc2_foundation::{NSDate, NSString, NSTimeZone};
 use serde::{Deserialize, Serialize};
@@ -433,7 +433,7 @@ impl Stage {
             .flex()
             .items_center()
             .justify_center()
-            .bg(Rgba { a: 0.55, ..theme.dark })
+            .bg(Rgba { a: 0.55, ..rgb(0x11181f) })
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| close(this, cx)))
             .child(panel.on_mouse_down(
                 MouseButton::Left,
