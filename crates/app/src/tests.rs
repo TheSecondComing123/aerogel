@@ -1710,7 +1710,7 @@ fn the_whole_bar_fits_the_smallest_window(cx: &mut TestAppContext) {
             cx.simulate_resize(size(px(width as f32), px(600.)));
             place("leave", cx);
             let (mic, leave) = (cx.debug_bounds("mic").unwrap(), cx.debug_bounds("leave").unwrap());
-            assert!(mic.left() >= px(6.) && leave.right() <= px(width as f32 - 6.), "{width} {sharing}: {mic:?} {leave:?}");
+            assert_eq!((mic.left(), leave.right()), (px(8.), px(width as f32 - 8.)), "{width} {sharing}");
         }
     }
 }

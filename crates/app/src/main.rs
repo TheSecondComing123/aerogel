@@ -1840,29 +1840,32 @@ impl Render for Stage {
             .children(self.captions(now, window))
             .children(self.column(now, window, cx))
             .when(pair, |stage| stage.child(self.follow_mouse(cx)));
+        let apart = px(if self.cramped(window) { 2. } else { 6. });
+        let part = || div().flex().items_center().gap(apart);
+        // Us at one end and leaving at the other, where they stay whatever the middle holds.
         let bar = div()
             .opacity(bars)
             .h(px(theme.bar))
             .on_mouse_down(MouseButton::Left, stay)
             .flex()
             .items_center()
-            .justify_center()
-            .gap(px(if self.cramped(window) { 2. } else { 6. }))
+            .gap(apart)
+            .px(px(8.))
             .relative()
-            .child(div().absolute().left(px(6.)).children(self.wiper(cx)))
-            .children(self.hint(window))
-            .children(self.switches(now, window, cx))
-            .child(self.share_button(Some(window), cx))
-            .children(self.record_button(window, cx))
-            .child(self.hand_button(window, cx))
-            .children(self.everyone_button(window, cx))
-            .children(self.missed_button(window, cx))
-            .child(self.chat_button(window, cx))
-            .children(self.invite_button(window, cx))
+            .child(part().flex_1().children(self.switches(now, window, cx)).children(self.hint(window)))
             .child(
-                self.button("leave", icon::LEAVE, "leave", Look::Leave)
-                    .ml(px(16.))
-                    .on_click(cx.listener(|this, _, _, _| this.call.leave())),
+                part()
+                    .child(self.share_button(Some(window), cx))
+                    .children(self.record_button(window, cx))
+                    .child(self.hand_button(window, cx))
+                    .children(self.everyone_button(window, cx))
+                    .children(self.missed_button(window, cx))
+                    .child(self.chat_button(window, cx)),
+            )
+            .child(
+                part().flex_1().justify_end().children(self.wiper(self.cramped(window), cx)).children(self.invite_button(window, cx)).child(
+                    self.button("leave", icon::LEAVE, "leave", Look::Leave).ml(px(8.)).on_click(cx.listener(|this, _, _, _| this.call.leave())),
+                ),
             );
         let question = self.question_line(question, window, cx);
         match theme.bar_at {
@@ -2125,11 +2128,11 @@ impl Stage {
 
     /// Beside the buttons, if there is room.
     fn hint(&self, window: &Window) -> Option<Div> {
-        let wide = window.viewport_size().width >= px(900.);
+        let wide = window.viewport_size().width >= px(self.theme.wordy() * 1.2);
         // The one who shares may have a button there.
         let said = self.unheard.is_some_and(|note| note.shows(Instant::now()));
         (wide && !said && !self.sharing && self.mic == Device::Off && self.state == call::State::Connected).then(|| {
-            div().absolute().left(px(16.)).text_color(self.theme.quiet).child("hold space to talk")
+            div().ml(px(8.)).text_color(self.theme.quiet).child("hold space to talk")
         })
     }
 

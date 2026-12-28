@@ -98,7 +98,7 @@ impl Render for Strip {
                 .gap(px(2.))
                 // Only the rest of it moves it.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .children(stage.wiper(cx))
+                .children(stage.wiper(false, cx))
                 .child(stage.mic_button(cx))
                 .child(div().w(stage.mic_slack(window)))
                 .child(stage.camera_button(cx))

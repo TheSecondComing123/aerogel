@@ -177,7 +177,7 @@ impl Stage {
     }
 
     /// For whoever shares their screen, in the bar: they have no picture of it here.
-    pub fn wiper(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+    pub fn wiper(&self, short: bool, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let theme = &self.theme;
         self.drawing.marked().then(|| {
             div()
@@ -188,7 +188,12 @@ impl Stage {
                 .rounded(px(5.))
                 .cursor_pointer()
                 .hover(|button| button.bg(Rgba { a: 0.08, ..theme.ink })).active(|button| button.bg(Rgba { a: 0.16, ..theme.ink }))
-                .child("clear drawings")
+                // Beside the buttons it clears for, which hold still.
+                .mr_auto()
+                .map(|button| match short {
+                    true => button.child("clear").tooltip(tip("clear drawings", theme)),
+                    false => button.child("clear drawings"),
+                })
                 .on_click(cx.listener(|this, _, _, cx| this.clear_lines(None, cx)))
         })
     }
