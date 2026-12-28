@@ -319,6 +319,17 @@ fn sharing_starts_with_a_pick(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn picking_after_someone_else_began_to_share_shares_nothing(cx: &mut TestAppContext) {
+    let (stage, cx) = call(false, cx);
+    click("share", cx);
+    click("choose", cx);
+    // Ana is faster, while the system's picker is still open here.
+    share(&stage, cx);
+    happens(call::Event::Sharing(true), &stage, cx);
+    assert!(!stage.read_with(cx, |stage, _| stage.sharing), "everyone sees ana's screen, and nobody ours");
+}
+
+#[gpui::test]
 fn the_header_has_room_for_who_waits(cx: &mut TestAppContext) {
     let (stage, cx) = call(false, cx);
     happens(call::Event::Sharing(true), &stage, cx);

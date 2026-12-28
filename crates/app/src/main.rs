@@ -220,7 +220,7 @@ struct Stage {
     /// Who does, if we are the host: the id and the name of each.
     queue: Vec<(String, String)>,
     /// What we asked for as the host and didn't get.
-    failed: Option<&'static str>,
+    failed: Option<SharedString>,
     /// Our own connection is what makes it bad.
     weak: bool,
     /// We talked while muted.
@@ -1006,6 +1006,12 @@ impl Stage {
                     picker.fill(mics, cameras, speakers);
                 }
             }
+            // Someone else began while the picker was open.
+            call::Event::Sharing(true) if !self.sharing && !self.shares.is_empty() => {
+                self.call.share(false, false);
+                self.failed = Some(format!("{} is sharing already, so yours didn't start.", self.shares[0].name).into());
+                self.stir(cx);
+            }
             call::Event::Sharing(sharing) => {
                 self.sharing = sharing;
                 match sharing {
@@ -1053,7 +1059,7 @@ impl Stage {
                 self.stir(cx);
             }
             call::Event::Failed(what) => {
-                self.failed = Some(what);
+                self.failed = Some(what.into());
                 self.stir(cx);
             }
             call::Event::Crowd { room, crowd } => {
@@ -2455,7 +2461,7 @@ impl Stage {
                 Some(word.child("connecting").into_any_element())
             }
             _ if self.failed.is_some() => {
-                Some(word.text_color(self.theme.leave).children(self.failed).into_any_element())
+                Some(word.text_color(self.theme.leave).children(self.failed.clone()).into_any_element())
             }
             _ if !self.queue.is_empty() => {
                 let who = div()

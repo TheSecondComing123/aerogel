@@ -172,7 +172,7 @@ impl Stage {
                     self.failed = Some(match old.at {
                         At::Asking => "someone said no, so it isn't recorded",
                         _ => "someone took back their yes, so recording stopped",
-                    });
+                    }.into());
                 }
             }
             _ => {}
@@ -236,7 +236,7 @@ impl Stage {
     pub fn recorded(&mut self, ms: u64, trouble: Option<String>) {
         if let Some(e) = &trouble {
             eprintln!("record: {e}");
-            self.failed = Some("your mac couldn't write any more of the recording, so it stopped");
+            self.failed = Some("your mac couldn't write any more of the recording, so it stopped".into());
         }
         if let Some(mut folder) = self.tape.folder.take() {
             folder.finish(ms, trouble.is_some());
