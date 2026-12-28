@@ -97,6 +97,8 @@ pub enum Event {
         track: String,
         /// Their screen, not their camera.
         screen: bool,
+        /// The track's name. A screen's is new with each pick, and stays when it is sent again.
+        name: String,
         stream: NativeVideoStream,
     },
     VideoRemoved {
@@ -1583,7 +1585,7 @@ fn publish_share(
         let size = source.video_resolution();
         // At most 1280 on the longest side.
         let small = |side: u32| (side * 1280 / size.width.max(size.height).max(1280)).max(2);
-        let track = LocalVideoTrack::create_video_track("screen", RtcVideoSource::Native(source));
+        let track = LocalVideoTrack::create_video_track(&format!("screen {}", uuid::Uuid::new_v4().simple()), RtcVideoSource::Native(source));
         let options = TrackPublishOptions {
             source: TrackSource::Screenshare,
             video_codec: VideoCodec::H264,
@@ -1793,6 +1795,7 @@ fn handle(
                 participant: participant.identity().to_string(),
                 track: track.sid().to_string(),
                 screen: publication.source() == TrackSource::Screenshare,
+                name: publication.name(),
                 stream: NativeVideoStream::new(track.rtc_track()),
             })
             .ok();

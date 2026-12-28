@@ -447,6 +447,8 @@ struct Tile {
     helps: bool,
     /// It is what they share, not them.
     screen: bool,
+    /// The name of that share's track.
+    capture: String,
     /// They stand in front of the large picture.
     small: bool,
     /// The camera track subscribed, if any.
@@ -720,13 +722,14 @@ impl Stage {
         let frame_stats = self.stats.clone();
         let events = cx.spawn(async move |this, cx| {
             while let Some(event) = events.recv().await {
-                let (participant, track, screen, mut stream) = match event {
+                let (participant, track, screen, name, mut stream) = match event {
                     call::Event::VideoAdded {
                         participant,
                         track,
                         screen,
+                        name,
                         stream,
-                    } => (participant, track, screen, stream),
+                    } => (participant, track, screen, name, stream),
                     event => {
                         let alive = this.update(cx, |this, cx| {
                             this.apply(event, cx);
@@ -740,7 +743,7 @@ impl Stage {
                 };
                 let frame_stats = frame_stats.clone();
                 let added = this.update(cx, |this, cx| {
-                    this.attach_video(&participant, &track, screen);
+                    this.attach_video(&participant, &track, screen, &name);
                     let sid = track.clone();
                     let task = cx.spawn(async move |this, cx| {
                         while let Some(frame) = stream.next().await {
@@ -786,7 +789,7 @@ impl Stage {
     }
 
     /// A replacement stops its old listener even when no more frames will arrive.
-    fn attach_video(&mut self, participant: &str, track: &str, screen: bool) {
+    fn attach_video(&mut self, participant: &str, track: &str, screen: bool, capture: &str) {
         self.videos.remove(track);
         let tile = self.tile(participant);
         if screen {
@@ -795,7 +798,8 @@ impl Stage {
                 self.showed.push(id.clone());
             }
             if !self.shares.iter().any(|share| share.track.as_deref() == Some(track)) {
-                self.shares.push(Tile { id, name, track: Some(track.into()), screen, ..Default::default() });
+                self.screen_back(&id, capture);
+                self.shares.push(Tile { id, name, track: Some(track.into()), screen, capture: capture.into(), ..Default::default() });
             }
             self.call.ask();
             self.call.watch_shares(!self.folded && !self.covered);
@@ -821,11 +825,7 @@ impl Stage {
         }
         if let Some(i) = self.shares.iter().position(|t| t.track.as_deref() == Some(track)) {
             let mut share = self.shares.remove(i);
-            // A reconnect takes every screen away and gives it back, and nobody else may have our lines.
-            match self.state {
-                call::State::Reconnecting => self.drawing.close(),
-                _ => self.drawing.forget_screen(&share.id),
-            }
+            self.screen_gone(&share.id, &share.capture);
             self.turn_page(&Some(share.id.clone()));
             if let Some(motion) = &mut share.motion {
                 motion.leave();
@@ -910,9 +910,6 @@ impl Stage {
                                 let missing = this.tiles.iter().filter(|t| t.missing);
                                 let missing: Vec<_> = missing.map(|t| t.id.clone()).collect();
                                 missing.iter().for_each(|id| this.depart(id));
-                                if again {
-                                    this.drawing.forget_unshared(|on| this.shares.iter().any(|share| share.id == on));
-                                }
                                 cx.notify();
                             })
                             .ok();
@@ -1167,6 +1164,7 @@ impl Stage {
         if greet {
             self.greet();
         }
+        self.time_held(cx);
     }
 
     /// Something new in the chat.

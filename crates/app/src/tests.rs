@@ -658,7 +658,7 @@ fn our_lines_stay_when_our_line_starts_over(cx: &mut TestAppContext) {
     assert_eq!(count(&stage, cx).0, 1, "nobody else has it to send again");
     // Nothing to do with it, and it needs the main thread.
     stage.update(cx, |stage, _| stage.looking = None);
-    share(&stage, cx);
+    stage.update(cx, |stage, _| stage.attach_video("ana", "screen", true, ""));
     cx.executor().advance_clock(Duration::from_secs(6));
     cx.run_until_parked();
     assert_eq!(count(&stage, cx).0, 1, "the screen came back");
@@ -669,6 +669,47 @@ fn our_lines_stay_when_our_line_starts_over(cx: &mut TestAppContext) {
     cx.executor().advance_clock(Duration::from_secs(6));
     cx.run_until_parked();
     assert_eq!(count(&stage, cx).0, 0, "that screen stayed away");
+}
+
+#[gpui::test]
+fn lines_wait_for_a_sharer_whose_line_starts_over(cx: &mut TestAppContext) {
+    use call::{Event, Tool};
+    let (stage, cx) = call(false, cx);
+    stage.update(cx, |stage, _| stage.looking = None);
+    let shows = |track: &str, capture: &str, cx: &mut VisualTestContext| stage.update(cx, |stage, _| stage.attach_video("ana", track, true, capture));
+    let goes = |track: &str, cx: &mut VisualTestContext| happens(Event::VideoRemoved { participant: "ana".into(), track: track.into() }, &stage, cx);
+    let draws = |cx: &mut VisualTestContext| happens(Event::Drawn(line(1, Some("ben"), Some("ana"), Tool::Pen, true)), &stage, cx);
+    let later = |cx: &mut VisualTestContext| {
+        cx.executor().advance_clock(Duration::from_secs(6));
+        cx.run_until_parked();
+    };
+
+    shows("a", "screen 1", cx);
+    draws(cx);
+    happens(Event::Drawn(line(2, None, Some("ana"), Tool::Pen, true)), &stage, cx);
+    goes("a", cx);
+    let ours = |to: Option<&str>, cx: &mut VisualTestContext| stage.read_with(cx, |stage, _| stage.staying(to).len());
+    assert_eq!((ours(None, cx), ours(Some("ben"), cx), ours(Some("ana"), cx)), (0, 0, 1), "only she has it while it waits");
+    happens(Event::ParticipantLeft { id: "ana".into() }, &stage, cx);
+    happens(Event::ParticipantJoined { id: "ana".into(), name: "Ana".into(), host: false }, &stage, cx);
+    shows("b", "screen 1", cx);
+    later(cx);
+    assert_eq!(count(&stage, cx).0, 2, "the same screen, sent again");
+
+    goes("b", cx);
+    shows("c", "screen 2", cx);
+    assert_eq!(count(&stage, cx).0, 0, "not on another picture");
+
+    draws(cx);
+    goes("c", cx);
+    later(cx);
+    assert_eq!(count(&stage, cx).0, 0, "it stayed away");
+
+    // An older build names every screen alike.
+    shows("d", "screen", cx);
+    draws(cx);
+    goes("d", cx);
+    assert_eq!(count(&stage, cx).0, 0, "can't tell, so at once");
 }
 
 #[gpui::test]
@@ -2239,7 +2280,7 @@ fn pending_video(stage: &Entity<Stage>, cx: &mut VisualTestContext,
                  participant: &str, track: &str, screen: bool, dropped: &Arc<AtomicU64>) {
     let sink = PendingVideo(dropped.clone());
     stage.update(cx, |stage, cx| {
-        stage.attach_video(participant, track, screen);
+        stage.attach_video(participant, track, screen, "");
         let task = cx.spawn(async move |_, _| {
             std::future::pending::<()>().await;
             drop(sink);

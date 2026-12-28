@@ -15,7 +15,7 @@ use objc2_core_foundation::{CGPoint, CGRect};
 
 use crate::bubbles::ns_window;
 use crate::kept::Kept;
-use crate::{Stage, hidden};
+use crate::{COME_BACK, Stage, hidden};
 
 /// Seen on anything, and told apart. The same in web/src/lib/draw.ts.
 pub const COLORS: [u32; call::COLORS] = [0xfe640b, 0x1e66f5, 0x40a02b, 0xea76cb, 0xdf8e1d, 0x179299];
@@ -58,6 +58,8 @@ pub struct Drawing {
     answered: HashMap<String, Instant>,
     /// Who gets them once our line is done.
     waiting: Vec<String>,
+    /// Screens that went and may be back: whose, the name of its track, and the wait until what is on it is forgotten.
+    held: HashMap<String, (String, Option<Task<()>>)>,
     /// Takes lines away again. None without any that fade.
     fading: Option<Task<()>>,
     /// Lets the lines of others grow. None once all of them is on show.
@@ -85,6 +87,7 @@ impl Drawing {
             us: String::new(),
             answered: HashMap::new(),
             waiting: Vec::new(),
+            held: HashMap::new(),
             fading: None,
             gliding: None,
             cover: None,
@@ -99,21 +102,22 @@ impl Drawing {
         self.close();
         self.answered.clear();
         self.waiting.clear();
+        self.held.clear();
     }
 
-    /// Someone is gone, and so is what they drew.
+    /// Someone is gone, and so is what they drew. What is on their screen waits, if that may be back.
     pub fn forget(&mut self, id: &str) {
-        self.lines.retain(|line| line.by.as_deref() != Some(id) && line.on.as_deref() != Some(id));
+        let held = self.held.contains_key(id);
+        self.lines.retain(|line| line.by.as_deref() != Some(id) && (held || line.on.as_deref() != Some(id)));
     }
 
     pub fn forget_screen(&mut self, on: &str) {
-        self.lines.retain(|line| line.on.as_deref() != Some(on));
+        self.drop_lines(on);
         self.close();
     }
 
-    /// What was drawn on screens that are not shared any more. Not what is on ours.
-    pub fn forget_unshared(&mut self, shared: impl Fn(&str) -> bool) {
-        self.lines.retain(|line| line.on.as_deref().is_none_or(&shared));
+    fn drop_lines(&mut self, on: &str) {
+        self.lines.retain(|line| line.on.as_deref() != Some(on));
     }
 
     /// The next line is one that stays.
@@ -432,14 +436,15 @@ impl Stage {
         // The line being drawn would be cut short.
         if self.drawing.pen.is_none() {
             for by in std::mem::take(&mut self.drawing.waiting) {
-                self.call.again(Some(by), self.staying());
+                self.call.again(Some(by.clone()), self.staying(Some(&by)));
             }
         }
     }
 
-    /// Our lines that stay.
-    fn staying(&self) -> Vec<call::Mark> {
-        let ours = self.drawing.lines.iter().filter(|line| line.look.keep && line.by.is_none());
+    /// Our lines that stay, for `to` or for everyone. What waits for a screen is only for its owner.
+    pub fn staying(&self, to: Option<&str>) -> Vec<call::Mark> {
+        let waits = |on: &str| self.drawing.held.contains_key(on) && to != Some(on);
+        let ours = self.drawing.lines.iter().filter(|line| line.look.keep && line.by.is_none() && !line.on.as_deref().is_some_and(waits));
         ours.map(|line| call::Mark {
             line: line.id,
             by: None,
@@ -454,8 +459,52 @@ impl Stage {
     /// We were cut off, and may have missed lines, as others may have missed ours.
     pub fn catch_up(&mut self) {
         self.drawing.lines.retain(|line| line.by.is_none());
-        self.call.again(None, self.staying());
+        self.call.again(None, self.staying(None));
         self.call.ask();
+    }
+
+    /// A screen is gone. That may be its owner's connection starting over, or ours, so what is on it
+    /// waits, shown on nothing, for a screen of theirs under the same name.
+    pub fn screen_gone(&mut self, on: &str, capture: &str) {
+        // Older builds name every screen alike, and only while we are cut off is that enough.
+        if self.state == call::State::Reconnecting || capture.starts_with("screen ") {
+            self.drawing.close();
+            self.drawing.held.insert(on.into(), (capture.into(), None));
+        } else {
+            self.drawing.forget_screen(on);
+        }
+    }
+
+    pub fn screen_back(&mut self, on: &str, capture: &str) {
+        let Some((was, _)) = self.drawing.held.remove(on) else { return };
+        if was != capture {
+            self.drawing.drop_lines(on);
+        } else if self.state == call::State::Connected {
+            // We didn't send these again before we knew it was the same screen.
+            let mut ours = self.staying(None);
+            ours.retain(|line| line.on.as_deref() == Some(on));
+            self.call.again(None, ours);
+        }
+    }
+
+    /// Starts the wait for what is held. It does not run while we are cut off.
+    pub fn time_held(&mut self, cx: &mut Context<Self>) {
+        let cut_off = self.state == call::State::Reconnecting;
+        for (on, (_, wait)) in &mut self.drawing.held {
+            if cut_off {
+                *wait = None;
+            } else if wait.is_none() {
+                let on = on.clone();
+                *wait = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(COME_BACK).await;
+                    this.update(cx, |this, _| {
+                        this.drawing.held.remove(&on);
+                        this.drawing.drop_lines(&on);
+                    })
+                    .ok();
+                }));
+            }
+        }
     }
 
     pub fn known_as(&mut self, us: String) {
