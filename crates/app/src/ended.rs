@@ -44,7 +44,7 @@ pub const GAP: f32 = 72.;
 /// were cut off. The site draws the same, web/src/lib/Picture.svelte. Before a call it has no eyes: `eyes` go on top.
 pub fn picture(reason: Option<&Reason>, theme: &Theme, grown: f32) -> Div {
     let (big, small) = (hex(theme.accent), hex(theme.tints[0]));
-    let still = if reason.is_some() { EYES } else { "" };
+    let still = |color| if reason.is_some() { ahead(color) } else { String::new() };
     let turn = match reason {
         None => "",
         _ => r#"transform="rotate(7 536 343) translate(18 14)""#,
@@ -52,14 +52,14 @@ pub fn picture(reason: Option<&Reason>, theme: &Theme, grown: f32) -> Div {
     let (ours, gap) = match reason {
         Some(Reason::Removed | Reason::HungUp) => (String::new(), String::new()),
         _ => {
-            let block = figure(theme.accent, still);
+            let block = figure(theme.accent, &still(theme.accent));
             let ours = format!(
                 r##"<g {turn} clip-path="url(#small)"><rect x="378" y="220" width="316" height="246" fill="{small}"/><svg x="378" y="220" width="316" height="246" viewBox="-40 340 930 704">{block}</svg></g>"##
             );
             (ours, format!(r#"<rect {turn} x="368" y="210" width="336" height="266" rx="18"/>"#))
         }
     };
-    let theirs = block("#fff", "#eaf3fb", &hex(shade(theme.accent)), still);
+    let theirs = block("#fff", "#eaf3fb", &hex(shade(theme.accent)), &still(WHITE));
     // Few sizes, as each stays in memory.
     let drawn = [1., 1.5, 2.25].into_iter().find(|&drawn| grown <= drawn).unwrap_or(3.4);
     let (width, height) = (WHOLE.width.as_f32() * drawn, WHOLE.height.as_f32() * drawn);
@@ -77,14 +77,34 @@ pub fn picture(reason: Option<&Reason>, theme: &Theme, grown: f32) -> Div {
 
 const HAT: &str = r##"<g fill="#121820"><ellipse cx="515" cy="528" rx="215" ry="58"/><path d="M369 253 382 519A133 36 0 0 0 648 519L661 253Z" fill="#f08a72"/><path d="M369 253 379 464A136 36 0 0 0 651 464L661 253Z"/><ellipse cx="515" cy="253" rx="146" ry="36" fill="#2b3846"/></g>"##;
 
-const EYES: &str = r##"<g fill="#121820"><rect x="416" y="664" width="72" height="142" rx="36"/><rect x="572" y="664" width="72" height="142" rx="36"/></g>"##;
+/// The front of the block that isn't ours in `picture`.
+const WHITE: Rgba = Rgba { r: 1., g: 1., b: 1., a: 1. };
 
-/// Both blocks' eyes, on `gaze`, a place in the window. Without one they look ahead, as in `EYES`.
-pub fn eyes(gaze: Option<Point<Pixels>>) -> impl IntoElement {
+/// Whether a color is so dark that what is on it has to be light, as people's are in a light theme.
+fn deep(color: Rgba) -> bool {
+    0.21 * color.r * color.r + 0.72 * color.g * color.g + 0.07 * color.b * color.b < 0.2
+}
+
+/// Of the eyes on a block.
+fn eye(block: Rgba) -> Rgba {
+    if deep(block) { rgb(0xfbfcfe) } else { rgb(0x121820) }
+}
+
+/// Eyes that look ahead, on a block of `color`.
+fn ahead(color: Rgba) -> String {
+    format!(
+        r##"<g fill="{}"><rect x="416" y="664" width="72" height="142" rx="36"/><rect x="572" y="664" width="72" height="142" rx="36"/></g>"##,
+        hex(eye(color))
+    )
+}
+
+/// Both blocks' eyes, on `gaze`, a place in the window. Without one they look `ahead`.
+pub fn eyes(gaze: Option<Point<Pixels>>, theme: &Theme) -> impl IntoElement {
+    let colors = [WHITE, WHITE, theme.accent, theme.accent];
     canvas(
         |_, _, _| {},
         move |picture, _, window, _| {
-            looking(picture, gaze).into_iter().for_each(|eye| paint(eye, window));
+            looking(picture, gaze).into_iter().zip(colors).for_each(|(eye, on)| paint(eye, on, window));
         },
     )
     .absolute()
@@ -93,8 +113,8 @@ pub fn eyes(gaze: Option<Point<Pixels>>) -> impl IntoElement {
     .size_full()
 }
 
-fn paint(eye: Bounds<Pixels>, window: &mut Window) {
-    window.paint_quad(fill(eye, rgb(0x121820)).corner_radii(eye.size.width / 2.));
+fn paint(place: Bounds<Pixels>, block: Rgba, window: &mut Window) {
+    window.paint_quad(fill(place, eye(block)).corner_radii(place.size.width / 2.));
 }
 
 /// Someone with their camera off: a block of `color`, `height` high without the hat that whoever
@@ -112,7 +132,7 @@ pub fn person(color: Rgba, hat: bool, height: f32, toward: Point<f32>) -> Div {
         |_, _, _| {},
         move |place, _, window, _| {
             let face = place.origin + point(px(270. * unit), px((735. - top) * unit));
-            pair(face, unit, toward).into_iter().for_each(|eye| paint(eye, window));
+            pair(face, unit, toward).into_iter().for_each(|eye| paint(eye, color, window));
         },
     );
     div()
@@ -164,10 +184,13 @@ fn figure(color: Rgba, eyes: &str) -> String {
 
 /// Its side, which gets less light but keeps its hue.
 fn shade(color: Rgba) -> Rgba {
-    Rgba { r: 0.8 * color.r * color.r, g: 0.8 * color.g * color.g, b: 0.8 * color.b * color.b, a: 1. }
+    // A deep one would come out black.
+    let least = if deep(color) { 0.75 } else { 0. };
+    let less = |part: f32| 0.8 * part * part.max(least);
+    Rgba { r: less(color.r), g: less(color.g), b: less(color.b), a: 1. }
 }
 
-fn hex(color: Rgba) -> String {
+pub fn hex(color: Rgba) -> String {
     format!("#{:06x}", u32::from(color) >> 8)
 }
 

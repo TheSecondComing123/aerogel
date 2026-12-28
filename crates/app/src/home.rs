@@ -122,6 +122,6 @@ impl Stage {
             .pb(px(theme.header))
             .on_mouse_down(gpui::MouseButton::Left, crate::stay)
             .child(words)
-            .child(ended::picture(None, theme, ended::fit(window.viewport_size(), self.spaces.len()).picture).child(ended::eyes(self.gaze.map(|gaze| gaze.bounds().origin))))
+            .child(ended::picture(None, theme, ended::fit(window.viewport_size(), self.spaces.len()).picture).child(ended::eyes(self.gaze.map(|gaze| gaze.bounds().origin), theme)))
     }
 }
