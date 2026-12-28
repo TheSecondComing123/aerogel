@@ -268,6 +268,20 @@ fn a_message_waits_for_the_connection(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_file_is_still_there_after_our_line_started_over(cx: &mut TestAppContext) {
+    use call::{Event, State};
+    let (stage, cx) = call(false, cx);
+    let offer = call::FileOffer { id: "f1".into(), name: "notes.txt".into(), size: 3, mime: "text/plain".into(), sha256: String::new() };
+    happens(Event::FileOffered { by: "ana".into(), offer }, &stage, cx);
+    // What a full reconnect looks like: everyone "leaves" after Reconnecting and is back before Connected.
+    happens(Event::State(State::Reconnecting), &stage, cx);
+    happens(Event::ParticipantLeft { id: "ana".into() }, &stage, cx);
+    happens(Event::ParticipantJoined { id: "ana".into(), name: "Ana".into(), host: false }, &stage, cx);
+    happens(Event::State(State::Connected), &stage, cx);
+    assert_eq!(stage.read_with(cx, |stage, _| stage.chat.expired_files()), 0, "ana never left, and still offers it");
+}
+
+#[gpui::test]
 fn enter_joins_after_clicking_a_switch(cx: &mut TestAppContext) {
     let (stage, cx) = door(cx);
     stage.update_in(cx, |stage, window, cx| stage.wait_at(Link::fresh("localhost:1"), true, window, cx));

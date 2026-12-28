@@ -965,7 +965,6 @@ impl Stage {
                 }
             }
             call::Event::ParticipantLeft { id } => {
-                self.chat.sender_left(&id);
                 if self.state == call::State::Reconnecting {
                     self.remove_participant_video(&id);
                     // Losing their tracks also marked them muted, which we can't know.
@@ -1311,6 +1310,7 @@ impl Stage {
         self.asked.take_if(|(asked, _)| asked == id);
         self.held.take_if(|held| held == id);
         self.tiles.retain(|t| t.id != id);
+        self.chat.sender_left(id);
         self.drawing.forget(id);
         // Their tracks were removed just before this, so the current tile is already
         // blank and muted. They fade out as they last looked.

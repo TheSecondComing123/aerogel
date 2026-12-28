@@ -269,6 +269,11 @@ impl Chat {
     }
 
     #[cfg(test)]
+    pub fn expired_files(&self) -> usize {
+        self.messages.iter().filter(|message| message.file.as_ref().is_some_and(|file| matches!(file.state, FileState::Expired))).count()
+    }
+
+    #[cfg(test)]
     pub fn typed(&self, cx: &App) -> String {
         self.field.read(cx).text().to_string()
     }
