@@ -377,7 +377,7 @@
 			{/if}
 			{#each seats as { x, y, w, h, person }, i (person?.id ?? 'us')}
 				<div
-					class={['place', { corner: !person && seats.length === 2 && w < size.w / 2 && !call.shown }]}
+					class={['place', { corner: !person && seats.length === 2 && w <= size.w / 2 && !call.shown }]}
 					style:width="{w}px"
 					style:height="{h}px"
 					style:translate="{x}px {y}px"
