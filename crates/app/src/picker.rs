@@ -98,6 +98,7 @@ impl Stage {
             unwarned: !self.waits,
             third: Some(self.drawing.third as usize),
             bar: crate::bar::names(&self.bar),
+            bare: self.bare,
             style: self.style.clone(),
             keys: self.keys.clone(),
         }

@@ -6,12 +6,13 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     Anchor, AnyElement, App, Bounds, Context, CursorStyle, Div, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement, LayoutId,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Rgba, Size, Subscription, Window, anchored, canvas, deferred, div, point,
-    prelude::*, px,
+    FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Rgba, SharedString, Size, Subscription, Window, anchored, canvas,
+    deferred, div, point, prelude::*, px,
 };
 
 use crate::theme::Edge;
-use crate::{Stage, icon, settings};
+use crate::tools::tip;
+use crate::{Stage, ended, icon, settings};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Item {
@@ -41,8 +42,10 @@ const ITEMS: [(Item, &str, &[u8]); 10] = [
     (Item::Leave, "leave", icon::LEAVE),
 ];
 
-/// Left, middle and right.
-pub type Order = [Vec<Item>; 3];
+/// Left, middle and right, and what was put away.
+pub type Order = [Vec<Item>; 4];
+
+pub const SHELF: usize = 3;
 
 /// How long the others take to make room.
 const SLIDE: Duration = Duration::from_millis(220);
@@ -55,13 +58,23 @@ const AWAY: Pixels = px(60.);
 
 pub fn usual() -> Order {
     use Item::*;
-    [vec![Mic, Camera], vec![Share, Record, Hand, Everyone, Missed, Chat], vec![Invite, Leave]]
+    [vec![Mic, Camera], vec![Share, Record, Hand, Everyone, Missed, Chat], vec![Invite, Leave], Vec::new()]
 }
 
 impl Item {
     fn face(self) -> (&'static str, &'static [u8]) {
         let &(_, name, svg) = ITEMS.iter().find(|(item, ..)| *item == self).unwrap();
         (name, svg)
+    }
+
+    /// It has a word in the narrowest bar too.
+    fn worded(self) -> bool {
+        matches!(self, Item::Mic | Item::Camera | Item::Leave)
+    }
+
+    /// A call can't do without it, so it can't be put away.
+    fn stays(self) -> bool {
+        matches!(self, Item::Mic | Item::Leave)
     }
 }
 
@@ -74,9 +87,9 @@ pub fn names(order: &Order) -> Option<Vec<Vec<String>>> {
 pub fn read(names: Option<Vec<Vec<String>>>) -> Order {
     let Some(names) = names else { return usual() };
     let mut order = Order::default();
-    for (part, names) in names.iter().take(3).enumerate() {
+    for (part, names) in names.iter().take(4).enumerate() {
         for name in names {
-            let item = ITEMS.iter().find(|(_, known, _)| known == name).map(|(item, ..)| *item);
+            let item = ITEMS.iter().find(|(_, known, _)| known == name).map(|(item, ..)| *item).filter(|item| part != SHELF || !item.stays());
             order[part].extend(item.filter(|item| !order.iter().flatten().any(|there| there == item)));
         }
     }
@@ -94,6 +107,14 @@ fn put(order: &mut Order, item: Item, part: usize, before: Option<Item>) {
     order.iter_mut().for_each(|part| part.retain(|there| *there != item));
     let at = before.and_then(|before| order[part].iter().position(|there| *there == before)).unwrap_or(order[part].len());
     order[part].insert(at, item);
+}
+
+/// Where it usually is, before what usually comes after it.
+fn put_back(order: &mut Order, item: Item) {
+    let usual = usual();
+    let part = usual.iter().position(|part| part.contains(&item)).unwrap();
+    let before = usual[part].iter().skip_while(|there| **there != item).skip(1).copied().find(|next| order[part].contains(next));
+    put(order, item, part, before);
 }
 
 /// The part that something held at `x` belongs in, and what it goes before. `others` are the ones
@@ -119,7 +140,7 @@ fn spot(others: &[(Item, usize, f32, f32)], empty: [f32; 3], x: f32) -> (usize, 
 #[derive(Default)]
 pub struct Seen {
     pub items: Vec<(Item, Bounds<Pixels>)>,
-    parts: [Bounds<Pixels>; 3],
+    parts: [Bounds<Pixels>; 4],
 }
 
 pub type Spots = Rc<RefCell<Seen>>;
@@ -142,6 +163,8 @@ struct Held {
     /// Where the others were when it was picked up, so they can move without changing what is meant.
     others: Vec<(Item, usize, f32, f32)>,
     empty: [f32; 3],
+    /// What is put away, each with its middle.
+    shelved: Vec<(Item, f32)>,
     /// Escape was pressed, and only the mouse is still down.
     gone: bool,
     _escape: Subscription,
@@ -196,7 +219,9 @@ impl Stage {
         let others = seen.items.iter().filter(|(other, _)| *other != item);
         let mut others: Vec<_> = others.map(|(other, at)| (*other, part(*other), f32::from(at.left()), f32::from(at.right()))).collect();
         others.sort_by(|a, b| a.2.total_cmp(&b.2));
-        let [left, middle, right] = seen.parts;
+        let shelved = others.iter().filter(|other| other.1 == SHELF).map(|other| (other.0, (other.2 + other.3) / 2.)).collect();
+        others.retain(|other| other.1 != SHELF);
+        let [left, middle, right, _] = seen.parts;
         let stage = cx.entity().downgrade();
         let _escape = cx.intercept_keystrokes(move |event, _, cx| {
             if event.keystroke.key == "escape" {
@@ -204,7 +229,7 @@ impl Stage {
                 cx.stop_propagation();
             }
         });
-        Held { others, empty: [left.left(), middle.center().x, right.right()].map(f32::from), gone: false, _escape }
+        Held { others, empty: [left.left(), middle.center().x, right.right()].map(f32::from), shelved, gone: false, _escape }
     }
 
     fn take_back(&mut self, cx: &mut Context<Self>) {
@@ -231,8 +256,14 @@ impl Stage {
         }
         carry.at = at;
         self.bar.clone_from(&carry.was);
-        if at.y > room.top() - AWAY && at.y < room.bottom() + AWAY {
-            let (part, before) = spot(&held.others, held.empty, at.x.into());
+        let x = f32::from(at.x);
+        if self.spots[carry.bar].borrow().parts[SHELF].contains(&at) {
+            if !carry.item.stays() {
+                let before = held.shelved.iter().find(|(_, middle)| x < *middle).map(|(item, _)| *item);
+                put(&mut self.bar, carry.item, SHELF, before);
+            }
+        } else if at.y > room.top() - AWAY && at.y < room.bottom() + AWAY {
+            let (part, before) = spot(&held.others, held.empty, x);
             put(&mut self.bar, carry.item, part, before);
         }
         cx.notify();
@@ -283,92 +314,154 @@ impl Stage {
         row.relative().child(follow.absolute().inset_0()).children(over)
     }
 
-    /// What a right click on the bar offers.
+    /// What a right click on the bar offers: first about the button under it, then about all of it.
     pub fn bar_menu(&self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let spot = self.bar_asked?;
+        let (spot, under) = self.bar_asked?;
         let theme = &self.theme;
-        let row = |id: &'static str, words: &'static str| {
-            div()
-                .id(id)
-                .debug_selector(|| id.into())
-                .px(px(12.))
-                .py(px(5.))
-                .rounded(px(4.))
-                .cursor_pointer()
-                .hover(|row| row.bg(Rgba { a: 0.08, ..theme.ink }))
-                .active(|row| row.bg(Rgba { a: 0.16, ..theme.ink }))
-                .child(words)
+        let row = |id: String, svg: Option<&'static [u8]>, words: String| {
+            let picture = div().flex_none().size(px(theme.text + 5.)).children(svg.map(|svg| icon(svg, theme.text + 5., theme.ink)));
+            self.choice(SharedString::from(id.clone())).debug_selector(move || id).child(picture).child(words)
         };
-        let change = row("change bar", "change the order").on_click(cx.listener(|this, _, _, cx| {
+        let line = || div().my(px(4.)).h(px(1.)).bg(Rgba { a: 0.14, ..theme.ink });
+        let out = under.filter(|item| !item.stays()).map(|item| {
+            let (name, svg) = item.face();
+            let out = row("take out".into(), Some(svg), format!("take {name} out of the bar"));
+            div().child(out.on_click(cx.listener(move |this, _, _, cx| this.change_bar(|bar| put(bar, item, SHELF, None), cx)))).child(line())
+        });
+        let back: Vec<_> = self.bar[SHELF]
+            .iter()
+            .map(|&item| {
+                let (name, svg) = item.face();
+                row(format!("back {name}"), Some(svg), format!("put {name} back")).on_click(cx.listener(move |this, _, _, cx| this.change_bar(|bar| put_back(bar, item), cx)))
+            })
+            .collect();
+        let any = !back.is_empty();
+        let bare = row("bare bar".into(), self.bare.then_some(icon::CHECK), "only icons".into()).on_click(cx.listener(|this, _, _, cx| {
+            this.bare = !this.bare;
+            this.change_bar(|_| (), cx);
+        }));
+        let change = row("change bar".into(), Some(icon::SETTINGS), "change the bar".into()).on_click(cx.listener(|this, _, _, cx| {
             this.bar_asked = None;
             this.part = settings::Part::Bar;
             let stage = cx.entity();
             cx.defer(move |cx| settings::open(stage, cx));
             cx.notify();
         }));
-        let back = self.moved_bar().then(|| {
-            row("reset bar", "back to the usual order").on_click(cx.listener(|this, _, _, cx| {
-                this.bar_asked = None;
-                this.usual_bar(cx);
-            }))
-        });
-        let hint = div().px(px(12.)).py(px(5.)).text_color(theme.quiet).child("you can also drag what's in it");
+        let usual = self.moved_bar().then(|| row("reset bar".into(), Some(icon::BACK), "back to the usual".into()).on_click(cx.listener(|this, _, _, cx| this.usual_bar(cx))));
         let corner = if theme.bar_at == Edge::Bottom { Anchor::BottomLeft } else { Anchor::TopLeft };
-        let menu = anchored().anchor(corner).position(spot).snap_to_window_with_margin(px(8.)).child(self.panel().child(change).children(back).child(hint));
+        let list = self.panel().children(out).children(back).when(any, |list| list.child(line())).child(bare).child(change).children(usual);
+        let menu = anchored().anchor(corner).position(spot).snap_to_window_with_margin(px(8.)).child(list);
         Some(div().absolute().child(deferred(self.backdrop(window, cx))).child(deferred(menu).priority(1)))
     }
 
-    /// The bar as it is in the settings: every part is there to put something in.
+    /// Something in the bar as it is in the settings: its picture, over its name if the bar has words.
+    fn small(&self, item: Item, named: bool, cx: &mut Context<Self>) -> AnyElement {
+        let theme = &self.theme;
+        let (name, svg) = item.face();
+        let name = if item == Item::Missed { "missed" } else { name };
+        let face = div()
+            .id(("small", item as usize))
+            .debug_selector(move || format!("bar {}", item.face().0))
+            .w(px(56.))
+            .py(px(7.))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(4.))
+            .rounded(px(5.))
+            .cursor_grab()
+            .map(|face| match item {
+                Item::Leave => face.bg(theme.leave).text_color(theme.dark).font_weight(FontWeight(600.)),
+                _ => face.hover(|face| face.bg(Rgba { a: 0.08, ..theme.ink })),
+            })
+            .child(icon(svg, theme.text + 7., if item == Item::Leave { theme.dark } else { theme.ink }))
+            .map(|face| match named {
+                true => face.child(div().text_size(px(theme.text - 2.5)).whitespace_nowrap().child(name)),
+                false => face.when(self.carry.is_none(), |face| face.tooltip(tip(name, theme))),
+            });
+        self.slot(item, 1, face, cx)
+    }
+
+    /// The bar as it is in the settings: in a small call, over what was put away. Every part is
+    /// there to put something in.
     pub fn small_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = &self.theme;
         self.spots[1].borrow_mut().items.clear();
-        let mut parts = (0..3).map(|i| {
-            let items: Vec<_> = self.bar[i]
-                .iter()
-                .map(|&item| {
-                    let (name, svg) = item.face();
-                    let ink = if item == Item::Leave { theme.leave } else { theme.ink };
-                    let face = div()
-                        .debug_selector(move || format!("bar {name}"))
-                        .w(px(56.))
-                        .py(px(7.))
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap(px(4.))
-                        .rounded(px(5.))
-                        .cursor_grab()
-                        .hover(|face| face.bg(Rgba { a: 0.08, ..theme.ink }))
-                        .child(icon(svg, theme.text + 7., ink))
-                        .child(div().text_size(px(theme.text - 2.5)).whitespace_nowrap().child(if item == Item::Missed { "missed" } else { name }));
-                    self.slot(item, 1, face, cx)
-                })
-                .collect();
-            self.bar_part_at(1, i).debug_selector(move || format!("part {i}")).flex_none().min_w(px(40.)).h(px(62.)).p(px(3.)).rounded(px(6.)).bg(theme.tints[0]).children(items)
+        let held = self.carry.as_ref().filter(|carry| carry.bar == 1 && carry.held.as_ref().is_some_and(|held| !held.gone)).map(|carry| carry.item);
+        let room = Rgba { a: if held.is_some() { 0.07 } else { 0. }, ..theme.ink };
+        let [left, middle, right, away] = [0, 1, 2, SHELF].map(|i| {
+            let tiles: Vec<_> = self.bar[i].iter().map(|&item| self.small(item, i == SHELF || !self.bare || item.worded(), cx)).collect();
+            self.bar_part_at(1, i).debug_selector(move || format!("part {i}")).flex_none().items_start().min_w(px(40.)).min_h(px(44.)).p(px(3.)).gap(px(2.)).rounded(px(6.)).bg(room).children(tiles)
         });
-        let (left, middle, right) = (parts.next(), parts.next(), parts.next());
-        drop(parts);
         // As the one in a call: the middle stays in the middle while there is room.
         let row = div()
             .debug_selector(|| "small bar".into())
             .w_full()
             .flex()
             .gap(px(6.))
-            .child(div().flex_1().flex().children(left))
-            .children(middle)
-            .child(div().flex_1().flex().justify_end().children(right));
-        self.takes(row, 1, window, cx)
+            .child(div().flex_1().flex().child(left))
+            .child(middle)
+            .child(div().flex_1().flex().justify_end().child(right));
+        let row = self.takes(row, 1, window, cx);
+        let people = ["you", "ana", "ben"].into_iter().enumerate().map(|(i, who)| {
+            let color = theme.person(i);
+            div()
+                .flex_1()
+                .h_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_end()
+                .pb(px(7.))
+                .gap(px(3.))
+                .rounded(px(3.))
+                .bg(theme.tints[0])
+                .child(ended::person(color, i == 1, if i == 1 { 46. } else { 58. }, Point::default()))
+                .child(div().map(|word| if i == 2 { word.text_color(color).font_weight(FontWeight(800.)) } else { word }).child(who))
+        });
+        let people = div().h(px(136.)).flex().gap(px(3.)).children(people);
+        let call = div().p(px(5.)).flex().flex_col().gap(px(4.)).rounded(px(8.)).border_1().border_color(Rgba { a: 0.22, ..theme.ink });
+        let call = match theme.bar_at {
+            Edge::Top => call.child(row).child(people),
+            Edge::Bottom => call.child(people).child(row),
+        };
+        let (words, edge) = match held {
+            Some(item) if item.stays() => ("mute and leave always stay in the bar.", theme.leave),
+            Some(_) => ("let go here to put it away.", theme.accent),
+            None if self.bar[SHELF].is_empty() => ("nothing is put away. drag down here what you never use.", Rgba { a: 0.3, ..theme.ink }),
+            None => ("put away. to use one again, drag it back up or right click the bar in a call.", Rgba { a: 0.3, ..theme.ink }),
+        };
+        let shelf = away
+            .debug_selector(|| "shelf".into())
+            .min_h(px(70.))
+            .rounded(px(8.))
+            .bg(Rgba { a: 0., ..theme.ink })
+            .border_1()
+            .border_dashed()
+            .border_color(edge)
+            .items_center()
+            .child(div().flex_1().min_w_0().px(px(12.)).text_color(theme.quiet).child(words));
+        div().flex().flex_col().gap(px(8.)).child(call).child(shelf)
     }
 
-    pub fn usual_bar(&mut self, cx: &mut Context<Self>) {
-        self.bar = usual();
+    /// Something in the bar was put elsewhere without being carried there.
+    fn change_bar(&mut self, change: impl FnOnce(&mut Order), cx: &mut Context<Self>) {
+        self.bar_asked = None;
+        change(&mut self.bar);
         self.shifted = Some(Instant::now());
         self.keep();
         cx.notify();
     }
 
+    pub fn usual_bar(&mut self, cx: &mut Context<Self>) {
+        self.bare = false;
+        self.style.top = false;
+        self.change_bar(|bar| *bar = usual(), cx);
+        self.restyle(cx);
+    }
+
     pub fn moved_bar(&self) -> bool {
-        self.bar != usual()
+        self.bar != usual() || self.bare || self.style.top
     }
 }
 
@@ -385,7 +478,7 @@ pub struct Slide {
 /// Where it goes, and how far off it started and when.
 #[derive(Clone, Copy)]
 struct Way {
-    to: Pixels,
+    to: Point<Pixels>,
     off: Point<Pixels>,
     since: Instant,
     /// Everything moves when the window changes, and nothing should slide then.
@@ -419,11 +512,13 @@ impl Element for Slide {
         if let Some((item, spots)) = &self.spot {
             spots.borrow_mut().items.push((*item, bounds));
         }
-        let (now, to, size) = (Instant::now(), bounds.left(), window.viewport_size());
+        let (now, to, size) = (Instant::now(), bounds.origin, window.viewport_size());
+        // Only what is in a bar goes up and down: the rest would lag behind a page that is scrolled.
+        let tall = self.spot.is_some();
         let off = window.with_element_state(id.unwrap(), |way: Option<Way>, _| {
             let off = match (self.held, way) {
                 (Some(at), _) => at - bounds.origin,
-                (None, Some(way)) if self.moves && way.window == size => way.off(now) + point(way.to - to, px(0.)),
+                (None, Some(way)) if self.moves && way.window == size => way.off(now) + point(way.to.x - to.x, if tall { way.to.y - to.y } else { px(0.) }),
                 _ => Point::default(),
             };
             let way = match way {
@@ -457,6 +552,14 @@ mod tests {
         let odd = read(Some(vec![vec!["leave".into(), "leave".into(), "a thing of the past".into()], vec![], vec!["mute".into()]]));
         assert_eq!((&odd[0], &odd[2]), (&vec![Item::Leave, Item::Camera], &vec![Item::Mic, Item::Invite]));
         assert_eq!(odd.iter().flatten().count(), ITEMS.len());
+        // What was put away stays away, but a file can't put away what a call needs, and one from before has nothing put away.
+        put(&mut order, Item::Hand, SHELF, None);
+        assert_eq!(read(names(&order)), order);
+        let away = |names: &[&str]| read(Some(vec![vec![], vec![], vec![], names.iter().map(|name| name.to_string()).collect()]));
+        assert_eq!((away(&["mute", "leave", "record"])[SHELF].clone(), away(&["mute"])), (vec![Item::Record], usual()));
+        assert_eq!(read(Some(vec![vec!["mute".into()]; 3])), usual());
+        put_back(&mut order, Item::Hand);
+        assert_eq!(order[1], [Item::Share, Item::Record, Item::Hand, Item::Everyone, Item::Missed]);
     }
 
     #[test]

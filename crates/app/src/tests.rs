@@ -1619,7 +1619,7 @@ fn settings_change_what_they_say(cx: &mut TestAppContext) {
     });
     for (part, all) in [
         ("look", vec!["clear", "blush", "own", "own color"]),
-        ("bar", vec!["bar leave", "usual bar"]),
+        ("bar", vec!["bar leave", "usual bar", "shelf", "bare", "top"]),
         ("calls", vec!["start unseen", "fold", "waits", "film", "words", "chime", "renew link", "clear recent"]),
     ] {
         click(part, cx);
@@ -1652,8 +1652,21 @@ fn settings_change_what_they_say(cx: &mut TestAppContext) {
     let (from, to) = (place("bar chat", cx), place("part 1", cx));
     carry(from, to, cx);
     assert_eq!(stage.read_with(cx, |stage, _| stage.bar[1].clone()), [bar::Item::Chat]);
+    // What isn't used can be put away under it and taken out again, but not what a call needs.
+    for id in ["bar record", "bar leave", "bar hand"] {
+        let (from, to) = (place(id, cx), place("shelf", cx));
+        carry(from, to, cx);
+    }
+    let (from, to) = (place("bar record", cx), place("part 1", cx));
+    carry(from, to, cx);
+    assert_eq!(stage.read_with(cx, |stage, _| stage.bar[1..].to_vec()), [vec![bar::Item::Record, bar::Item::Chat], vec![bar::Item::Invite, bar::Item::Leave], vec![bar::Item::Hand]]);
+    assert_eq!(stage.read_with(cx, |stage, _| bar::read(stage.kept().bar)), stage.read_with(cx, |stage, _| stage.bar.clone()));
+    click("bare", cx);
+    click("top", cx);
+    assert!(stage.read_with(cx, |stage, _| stage.kept().bare && stage.kept().style.top && stage.theme.bar_at == theme::Edge::Top));
+    assert!(place("small bar", cx).y < place("shelf", cx).y - px(150.), "the picture has it on top too");
     click("usual bar", cx);
-    assert_eq!(stage.read_with(cx, |stage, _| (stage.bar.clone(), stage.kept().bar)), (bar::usual(), None));
+    assert_eq!(stage.read_with(cx, |stage, _| (stage.bar.clone(), stage.kept().bar, stage.bare, stage.theme.bar_at)), (bar::usual(), None, false, theme::Edge::Bottom));
     click("calls", cx);
     // In a call it is about the next one.
     stage.update(cx, |stage, _| stage.state = call::State::Connected);
@@ -2202,4 +2215,28 @@ fn the_bar_is_in_the_order_you_put_it(cx: &mut TestAppContext) {
     cx.simulate_mouse_down(at, MouseButton::Right, none);
     click("reset bar", cx);
     assert_eq!(order(cx), bar::usual());
+    // A right click on a button takes that one out, and it comes back to where it usually is.
+    let right = |id: &'static str, cx: &mut VisualTestContext| {
+        let at = place(id, cx);
+        cx.simulate_mouse_down(at, MouseButton::Right, none);
+    };
+    right("hand", cx);
+    click("take out", cx);
+    assert!(place_of("hand", cx).is_none() && order(cx)[bar::SHELF] == [Hand]);
+    assert_eq!(bar::read(stage.read_with(cx, |stage, _| stage.kept().bar)), order(cx));
+    right("mic", cx);
+    assert!(place_of("take out", cx).is_none(), "a call needs that one");
+    click("back hand", cx);
+    assert_eq!(order(cx), bar::usual());
+    // No words, also where there is room for them.
+    cx.simulate_resize(size(px(1300.), px(600.)));
+    place("share", cx);
+    let wide = cx.debug_bounds("share").unwrap().size.width;
+    right("mic", cx);
+    click("bare bar", cx);
+    place("share", cx);
+    assert!(cx.debug_bounds("share").unwrap().size.width < wide && stage.read_with(cx, |stage, _| stage.kept().bare));
+    right("mic", cx);
+    click("reset bar", cx);
+    assert!(!stage.read_with(cx, |stage, _| stage.bare));
 }

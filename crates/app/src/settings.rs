@@ -550,16 +550,40 @@ impl Stage {
     }
 
     fn bar_part(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let theme = &self.theme;
-        let moved = self.moved_bar();
-        let back = self.act("usual bar", "back to the usual order", moved).flex_none().when(moved, |button| button.on_click(cx.listener(|this, _, _, cx| this.usual_bar(cx))));
+        let places = div().flex().gap(px(4.)).children([("bottom", false), ("top", true)].map(|(name, top)| {
+            self.segment(name, self.style.top == top).on_click(cx.listener(move |this, _, _, cx| this.pick_style(|style| style.top = top, cx)))
+        }));
+        let looks = vec![
+            self.switch("bare", self.bare, "only icons", "no words beside them, also when the window has room. mute, camera and leave keep theirs.", |this, on, _, _| this.bare = on, cx),
+            self.entry("where it is", "", places).into_any_element(),
+        ];
         div()
             .flex()
             .flex_col()
             .gap(px(14.))
-            .child(div().text_color(theme.quiet).child("drag anything to where you want it: left, middle or right. you can do the same in the bar during a call."))
+            .child(div().text_color(self.theme.quiet).child("this is your bar in a call. drag things to where you want them, here or in the call itself."))
             .child(self.small_bar(window, cx))
-            .child(div().flex().child(back))
+            .child(self.group("how it looks", looks).mt(px(12.)))
+    }
+
+    /// Beside the name of a part: everything in it as it was at first.
+    fn usual(&self, cx: &mut Context<Self>) -> Option<Stateful<gpui::Div>> {
+        match self.part {
+            Part::Bar => {
+                let moved = self.moved_bar();
+                Some(self.act("usual bar", "back to the usual", moved).when(moved, |button| button.on_click(cx.listener(|this, _, _, cx| this.usual_bar(cx)))))
+            }
+            Part::Keys => {
+                let any = !self.keys.is_empty();
+                Some(self.act("usual keys", "back to the usual", any).when(any, |button| {
+                    button.on_click(cx.listener(|this, _, _, cx| {
+                        this.keys.clear();
+                        this.rekey(cx);
+                    }))
+                }))
+            }
+            _ => None,
+        }
     }
 
     fn look_part(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -663,21 +687,12 @@ impl Stage {
             )
         };
         let (call, draw) = (column("in a call", false), column("while you draw", true));
-        let any = !self.keys.is_empty();
-        let back = self.act("usual keys", "back to the usual keys", any).flex_none().when(any, |button| {
-            button.on_click(cx.listener(|this, _, _, cx| {
-                this.keys.clear();
-                this.rekey(cx);
-            }))
-        });
         div()
             .flex()
             .flex_col()
-            .gap(px(18.))
+            .gap(px(14.))
+            .child(div().text_color(theme.quiet).child("click a key to change it. the single letters only work while you draw."))
             .child(div().flex().items_start().gap(px(20.)).child(call).child(draw))
-            .child(div().flex().items_center().gap(px(12.)).child(back).child(
-                div().min_w_0().text_color(theme.quiet).child("click a key to change it. the single letters only work while you draw."),
-            ))
     }
 
     fn links(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
@@ -726,8 +741,8 @@ impl Stage {
 
 impl Render for Settings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (list, settings, theme, part) = self.stage.update(cx, |stage, cx| {
-            (stage.part_list(cx).into_any_element(), stage.settings(window, cx), stage.theme.clone(), stage.part)
+        let (list, settings, usual, theme, part) = self.stage.update(cx, |stage, cx| {
+            (stage.part_list(cx).into_any_element(), stage.settings(window, cx), stage.usual(cx), stage.theme.clone(), stage.part)
         });
         if part != self.part {
             self.part = part;
@@ -735,6 +750,7 @@ impl Render for Settings {
         }
         let (_, name, _) = PARTS.into_iter().find(|(its, ..)| *its == part).unwrap();
         let title = div().text_size(px(theme.text + 11.)).font_weight(FontWeight(theme.light)).child(name);
+        let title = div().flex().items_center().justify_between().child(title).children(usual);
         let page = div()
             .id("page")
             .debug_selector(|| "page".into())

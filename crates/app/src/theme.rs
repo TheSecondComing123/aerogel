@@ -158,6 +158,8 @@ pub struct Style {
     /// Lets the desktop through.
     pub clear: bool,
     pub text: Option<f32>,
+    /// The bar is over the call, not under it.
+    pub top: bool,
 }
 
 impl Style {
@@ -185,6 +187,9 @@ impl Style {
             table.insert("window".into(), "blurred".into());
             // Enough to read over a white desktop.
             table.insert("veil".into(), 0.85.into());
+        }
+        if self.top {
+            table.insert("bar_at".into(), "top".into());
         }
         if let Some(text) = self.text {
             table.insert("text".into(), text.into());

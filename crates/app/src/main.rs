@@ -243,10 +243,12 @@ struct Stage {
     part: settings::Part,
     /// What is where in the bar.
     bar: bar::Order,
+    /// It has no words, also where there is room for them.
+    bare: bool,
     /// What of it the mouse is down on.
     carry: Option<bar::Carry>,
-    /// Where it was right clicked.
-    bar_asked: Option<Point<Pixels>>,
+    /// Where it was right clicked, and on what.
+    bar_asked: Option<(Point<Pixels>, Option<bar::Item>)>,
     /// When it was last let go.
     shifted: Option<Instant>,
     /// Of the bar here, and of the one in the settings.
@@ -575,6 +577,7 @@ impl Stage {
             settings: None,
             part: settings::Part::Calls,
             bar: bar::usual(),
+            bare: false,
             carry: None,
             bar_asked: None,
             shifted: None,
@@ -1891,7 +1894,8 @@ impl Render for Stage {
             .h(px(theme.bar))
             .on_mouse_down(MouseButton::Left, stay)
             .on_mouse_down(MouseButton::Right, cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                this.bar_asked = Some(event.position);
+                let on = this.spots[0].borrow().items.iter().find(|(_, at)| at.contains(&event.position)).map(|(item, _)| *item);
+                this.bar_asked = Some((event.position, on));
                 this.stir(cx);
                 cx.notify();
             }))
@@ -1940,14 +1944,14 @@ impl Stage {
 
     fn laid_out(&self, window: &Window, cx: &mut Context<Self>) -> [Vec<AnyElement>; 3] {
         self.spots[0].borrow_mut().items.clear();
-        self.bar.each_ref().map(|part| part.iter().filter_map(|&item| Some(self.slot(item, 0, self.in_bar(item, window, cx)?, cx))).collect())
+        [0, 1, 2].map(|part| self.bar[part].iter().filter_map(|&item| Some(self.slot(item, 0, self.in_bar(item, window, cx)?, cx))).collect())
     }
 
     /// While the tools have the middle: only what can't wait, at the ends.
     fn put_by(&self, window: &Window, cx: &mut Context<Self>) -> [Vec<AnyElement>; 3] {
         use bar::Item::{Chat, Leave, Mic};
-        let [left, middle, right] = self.bar.each_ref().map(|part| {
-            part.iter().filter(|item| [Mic, Chat, Leave].contains(item)).filter_map(|&item| self.in_bar(item, window, cx)).collect::<Vec<_>>()
+        let [left, middle, right] = [0, 1, 2].map(|part| {
+            self.bar[part].iter().filter(|item| [Mic, Chat, Leave].contains(item)).filter_map(|&item| self.in_bar(item, window, cx)).collect::<Vec<_>>()
         });
         [left.into_iter().chain(middle).collect(), Vec::new(), right]
     }
@@ -2352,7 +2356,7 @@ impl Stage {
 
     /// The bar has no room for every word.
     fn cramped(&self, window: &Window) -> bool {
-        self.in_call() && window.viewport_size().width < px(self.theme.wordy())
+        self.in_call() && (self.bare || window.viewport_size().width < px(self.theme.wordy()))
     }
 
     /// Only its picture then.
@@ -3031,6 +3035,7 @@ fn main() {
                         stage.style = kept.style;
                         stage.keys = kept.keys;
                         stage.bar = bar::read(kept.bar);
+                        stage.bare = kept.bare;
                         stage.tape.keep = call::Keep { chat: !kept.film_no_chat, words: kept.film_words, drawings: !kept.film_no_drawings };
                         stage.cut = folder::cut_short();
                         stage.drawing = drawing;
