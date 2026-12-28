@@ -1992,7 +1992,7 @@ impl Stage {
     /// while someone waits for an answer there.
     fn on(&self, item: bar::Item) -> bool {
         match item {
-            bar::Item::Share => self.sharing,
+            bar::Item::Share => self.sharing || self.asking_share,
             bar::Item::Record => self.tape.rec.as_ref().is_some_and(|rec| self.ours(rec)),
             bar::Item::Hand => self.me.hand.is_some(),
             bar::Item::Chat => self.chat.unread > 0,

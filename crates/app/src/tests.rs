@@ -330,6 +330,22 @@ fn picking_after_someone_else_began_to_share_shares_nothing(cx: &mut TestAppCont
 }
 
 #[gpui::test]
+fn the_key_for_sharing_works_with_its_button_put_away(cx: &mut TestAppContext) {
+    let (stage, cx) = call(false, cx);
+    let at = place("share", cx);
+    cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+    click("take out", cx);
+    assert!(place_of("share", cx).is_none());
+    // What "Share Screen…" in the menu and its key do.
+    stage.update(cx, |stage, cx| {
+        assert!(stage.can_share());
+        stage.toggle_share(cx);
+    });
+    cx.run_until_parked();
+    assert!(place_of("choose", cx).is_some(), "nothing to pick from, and the app thinks a panel is open");
+}
+
+#[gpui::test]
 fn the_header_has_room_for_who_waits(cx: &mut TestAppContext) {
     let (stage, cx) = call(false, cx);
     happens(call::Event::Sharing(true), &stage, cx);
