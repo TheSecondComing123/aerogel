@@ -97,6 +97,7 @@ impl Stage {
             film_no_drawings: !self.tape.keep.drawings,
             unwarned: !self.waits,
             third: Some(self.drawing.third as usize),
+            bar: crate::bar::names(&self.bar),
             style: self.style.clone(),
             keys: self.keys.clone(),
         }

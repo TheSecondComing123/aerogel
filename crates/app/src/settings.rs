@@ -2,13 +2,14 @@
 use std::time::Duration;
 
 use gpui::{
-    App, Bounds, Context, Entity, FontWeight, IntoElement, Pixels, Point, PromptButton, PromptLevel, Rgba, Stateful,
+    App, Bounds, Context, Entity, FontWeight, IntoElement, Pixels, Point, PromptButton, PromptLevel, Rgba, ScrollHandle, Stateful,
     TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowOptions, div, point, prelude::*, px, size,
 };
 
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSColor, NSColorPanel, NSColorSpace};
 
+use crate::bar::Slide;
 use crate::ended::hex;
 use crate::keys::{KEYS, Key};
 use crate::theme::{OWN, PALETTES, Style, Theme};
@@ -16,29 +17,35 @@ use crate::tools::tip;
 use crate::words::Able;
 use crate::{Device, Stage, ended, hidden, icon, keys, recent, theme};
 
-const WIDTH: Pixels = px(760.);
 /// Of the list of its parts.
-const LIST: Pixels = px(148.);
-/// Of the names of what is in a part.
-const NAMES: Pixels = px(104.);
+const LIST: Pixels = px(184.);
+/// Of what is in a part. More would only be further to look.
+const WIDTH: Pixels = px(660.);
 const SIZES: [(&str, Option<f32>); 3] = [("small", Some(12.)), ("normal", None), ("large", Some(15.))];
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Part {
     Calls,
+    Bar,
     Look,
     Keys,
     Links,
 }
 
-const PARTS: [(Part, &str, &[u8]); 4] = [
+const PARTS: [(Part, &str, &[u8]); 5] = [
     (Part::Calls, "calls", icon::PHONE),
+    (Part::Bar, "bar", icon::BAR),
     (Part::Look, "look", icon::PALETTE),
     (Part::Keys, "keys", icon::KEYBOARD),
     (Part::Links, "links", icon::LINK),
 ];
 
-pub struct Settings(Entity<Stage>);
+pub struct Settings {
+    stage: Entity<Stage>,
+    scroll: ScrollHandle,
+    /// Whose top it is scrolled from.
+    part: Part,
+}
 
 /// Opens it, or brings it to the front.
 pub fn open(stage: Entity<Stage>, cx: &mut App) {
@@ -46,19 +53,17 @@ pub fn open(stage: Entity<Stage>, cx: &mut App) {
     if open.is_some_and(|open| open.update(cx, |_, window, _| window.activate_window()).is_ok()) {
         return;
     }
-    // It takes the height of what is in it once that is known.
-    let bounds = Bounds::centered(None, size(WIDTH, px(440.)), cx);
+    let bounds = Bounds::centered(None, size(px(940.), px(700.)), cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_background: WindowBackgroundAppearance::Opaque,
         show: !hidden(),
         focus: !hidden(),
-        is_resizable: false,
-        is_minimizable: false,
+        window_min_size: Some(size(px(900.), px(460.))),
         titlebar: Some(TitlebarOptions {
             title: Some("Settings".into()),
             appears_transparent: true,
-            traffic_light_position: Some(point(px(12.), px(11.))),
+            traffic_light_position: Some(point(px(14.), px(14.))),
         }),
         ..Default::default()
     };
@@ -69,7 +74,8 @@ pub fn open(stage: Entity<Stage>, cx: &mut App) {
         });
         cx.new(|cx| {
             cx.observe(&stage, |_, _, cx| cx.notify()).detach();
-            Settings(stage)
+            let part = stage.read(cx).part;
+            Settings { stage, scroll: ScrollHandle::new(), part }
         })
     })
     .detach_and_log_err(cx);
@@ -183,12 +189,12 @@ impl Stage {
             .bg(its.base)
             .border_1()
             .border_color(Rgba { a: 0.25, ..theme.ink })
-            .child(div().h(px(54.)).flex().gap(px(2.)).children(people))
+            .child(div().h(px(60.)).flex().gap(px(2.)).children(people))
             .child(bar);
         div()
             .id(name)
             .debug_selector(|| name.into())
-            .w(px(140.))
+            .w(px(161.))
             .p(px(3.))
             .rounded(px(8.))
             .border_2()
@@ -243,10 +249,11 @@ impl Stage {
         );
         div()
             .ml(px(-5.))
+            .mr(px(-5.))
             .flex()
             .flex_col()
             .gap(px(6.))
-            .child(div().flex().flex_wrap().gap(px(5.)).children(PALETTES.map(|(name, _)| self.palette(name, name, cx))))
+            .child(div().flex().flex_wrap().gap(px(8.)).children(PALETTES.map(|(name, _)| self.palette(name, name, cx))))
             .child(own)
     }
 
@@ -312,8 +319,7 @@ impl Stage {
     }
 
     fn sizes(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let theme = &self.theme;
-        div().flex().items_center().gap(px(4.)).child(div().mr(px(6.)).text_color(theme.quiet).child("text size")).children(SIZES.map(|(name, text)| {
+        div().flex().gap(px(4.)).children(SIZES.map(|(name, text)| {
             self.segment(name, self.style.text == text).on_click(cx.listener(move |this, _, _, cx| this.pick_style(|style| style.text = text, cx)))
         }))
     }
@@ -352,11 +358,77 @@ impl Stage {
             .child(words)
     }
 
+    /// What belongs together, under what it is about.
+    fn group(&self, name: &'static str, rows: Vec<gpui::AnyElement>) -> gpui::Div {
+        let theme = &self.theme;
+        let line = Rgba { a: 0.12, ..theme.ink };
+        let rows = rows.into_iter().enumerate().map(|(i, row)| div().when(i > 0, |row| row.border_t_1().border_color(line)).child(row));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(div().text_size(px(theme.text + 2.)).font_weight(FontWeight(650.)).child(name))
+            .child(div().rounded(px(6.)).overflow_hidden().bg(theme.tints[0]).children(rows))
+    }
+
+    /// What it is, more about it in quiet, and what changes it.
+    fn entry(&self, words: impl IntoElement, more: &'static str, change: impl IntoElement) -> gpui::Div {
+        div()
+            .px(px(14.))
+            .py(px(10.))
+            .min_h(px(44.))
+            .flex()
+            .items_center()
+            .gap(px(20.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(words)
+                    .when(!more.is_empty(), |words| words.child(div().text_color(self.theme.quiet).child(more))),
+            )
+            .child(div().flex_none().child(change))
+    }
+
+    fn switch(
+        &self,
+        id: &'static str,
+        on: bool,
+        words: &'static str,
+        more: &'static str,
+        set: fn(&mut Self, bool, &mut Window, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let theme = &self.theme;
+        let knob = div().size(px(14.)).rounded(px(3.)).bg(if on { theme.dark } else { theme.ink }).into_any_element();
+        let track = div()
+            .w(px(36.))
+            .h(px(20.))
+            .px(px(3.))
+            .flex()
+            .items_center()
+            .rounded(px(5.))
+            .bg(if on { theme.accent } else { Rgba { a: 0.2, ..theme.ink } })
+            .when(on, |track| track.justify_end())
+            .child(Slide { id: "knob".into(), child: knob, spot: None, moves: !self.still });
+        self.entry(div().debug_selector(|| format!("{id} says")).child(words), more, track)
+            .id(id)
+            .debug_selector(|| id.into())
+            .cursor_pointer()
+            .hover(|row| row.bg(Rgba { a: 0.05, ..theme.ink }))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                set(this, !on, window, cx);
+                this.keep();
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
     /// Sending what we say as text, or why not.
     fn words_row(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let quiet = |words: &'static str| div().min_w_0().py(px(5.)).text_color(self.theme.quiet).child(words);
+        const WORDS: &str = "send what you say as text";
         match self.able {
-            Able::No => quiet("this mac can't write down what you say. that takes macos 26 on apple silicon.").into_any_element(),
+            Able::No => self.entry(WORDS, "this mac can't. that takes macos 26 on apple silicon.", div()).into_any_element(),
             Able::Fetch | Able::Fetching | Able::Failed => {
                 let fetching = self.able == Able::Fetching;
                 let fetch = self.act("fetch words", if fetching { "fetching" } else { "get it from apple" }, !fetching).when(!fetching, |button| {
@@ -365,26 +437,25 @@ impl Stage {
                         cx.notify();
                     }))
                 });
-                div().py(px(3.)).flex().items_center().gap(px(8.)).child(fetch.flex_none()).child(match self.able {
-                    Able::Failed => quiet("that didn't work. check your internet and try again.").text_color(self.theme.leave),
-                    _ => quiet("to send what you say as text. one download, and it stays on this mac."),
-                }).into_any_element()
+                let more = match self.able {
+                    Able::Failed => "that didn't work. check your internet and try again.",
+                    _ => "one download, and it stays on this mac.",
+                };
+                self.entry(WORDS, more, fetch).into_any_element()
             }
-            _ => self
-                .check("words", self.writing, "send what i say as text, made on this mac", |this, on, _, cx| this.set_writing(on, cx), cx)
-                .into_any_element(),
+            _ => self.switch("words", self.writing, WORDS, "so others can read along. it is made on this mac.", |this, on, _, cx| this.set_writing(on, cx), cx),
         }
     }
 
     fn part_list(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = &self.theme;
-        div().flex_none().w(LIST).px(px(8.)).flex().flex_col().gap(px(2.)).children(PARTS.map(|(part, name, svg)| {
+        div().flex_none().w(LIST).h_full().bg(theme.tints[0]).pt(px(48.)).px(px(10.)).flex().flex_col().gap(px(2.)).children(PARTS.map(|(part, name, svg)| {
             let used = self.part == part;
             div()
                 .id(name)
                 .debug_selector(|| name.into())
                 .px(px(10.))
-                .py(px(6.))
+                .py(px(7.))
                 .flex()
                 .items_center()
                 .gap(px(9.))
@@ -407,6 +478,7 @@ impl Stage {
     fn settings(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         match self.part {
             Part::Calls => self.calls_part(cx).into_any_element(),
+            Part::Bar => self.bar_part(cx).into_any_element(),
             Part::Look => self.look_part(cx).into_any_element(),
             Part::Keys => self.keys_part(cx).into_any_element(),
             Part::Links => self.links_part(cx).into_any_element(),
@@ -414,52 +486,60 @@ impl Stage {
     }
 
     fn calls_part(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let theme = &self.theme;
-        let part = |name: &'static str| {
-            div().flex().child(div().flex_none().w(NAMES).py(px(5.)).text_color(theme.quiet).child(name))
-        };
-        let side = || div().flex_1().min_w_0().flex().flex_col();
+        let joining = vec![
+            self.switch("start muted", self.muted, "start muted", "", |this, on, _, _| this.start_muted(on), cx),
+            self.switch("start unseen", self.unseen, "start with the camera off", "", |this, on, _, _| this.start_unseen(on), cx),
+        ];
+        let during = vec![
+            self.switch("film", self.film, "follow whoever is talking", "when it's off, everyone is in a grid.", |this, on, _, cx| this.set_film(on, cx), cx),
+            self.words_row(cx),
+            self.switch("chime", self.chimes, "play a sound when someone joins", "", |this, on, _, _| this.chimes = on, cx),
+        ];
+        let away = vec![
+            self.switch("fold", self.folds, "fold the call into bubbles", "small pictures of everyone, over your other apps.", |this, on, _, _| this.folds = on, cx),
+            self.switch("waits", self.waits, "show who's at your link", "at the edge of the screen, before you're in a call.", |this, on, _, cx| {
+                this.waits = on;
+                this.before(cx);
+            }, cx),
+        ];
         div()
             .flex()
             .flex_col()
-            .gap(px(20.))
-            .child(
-                part("joining").child(
-                    side()
-                        .child(self.check("start muted", self.muted, "start muted", |this, on, _, _| this.start_muted(on), cx))
-                        .child(self.check("start unseen", self.unseen, "start with the camera off", |this, on, _, _| this.start_unseen(on), cx)),
-                ),
-            )
-            .child(
-                part("during calls").child(
-                    side()
-                        .child(self.check("fold", self.folds, "fold into bubbles when i switch apps", |this, on, _, _| this.folds = on, cx))
-                        .child(self.check("film", self.film, "show whoever is talking instead of a grid", |this, on, _, cx| this.set_film(on, cx), cx))
-                        .child(self.words_row(cx))
-                        .child(self.check("chime", self.chimes, "play a sound when someone joins", |this, on, _, _| this.chimes = on, cx)),
-                ),
-            )
+            .gap(px(26.))
+            .child(self.group("when you join", joining))
+            .child(self.group("during a call", during))
+            .child(self.group("while you're in another app", away))
+    }
+
+    fn bar_part(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = &self.theme;
+        let moved = self.moved_bar();
+        let back = self.act("usual bar", "back to the usual order", moved).flex_none().when(moved, |button| button.on_click(cx.listener(|this, _, _, cx| this.usual_bar(cx))));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .child(div().text_color(theme.quiet).child("drag anything to where you want it: left, middle or right. you can do the same in the bar during a call."))
+            .child(self.small_bar(cx))
+            .child(div().flex().child(back))
     }
 
     fn look_part(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let held = theme::held();
+        let rest = vec![
+            self.entry("text size", "", self.sizes(cx)).into_any_element(),
+            self.switch("clear", self.style.clear, "let the desktop show through", "", |this, on, _, cx| this.pick_style(|style| style.clear = on, cx), cx),
+        ];
         div()
             .flex()
             .flex_col()
-            .gap(px(10.))
+            .gap(px(22.))
             .when(!held.is_empty(), |look| {
                 let words = format!("your theme.toml sets {}, so that stays whatever you pick here.", recent::names(&held));
                 look.child(div().text_color(self.theme.quiet).child(words))
             })
             .child(self.themes(cx))
-            .child(div().pt(px(6.)).child(self.sizes(cx)))
-            .child(self.check(
-                "clear",
-                self.style.clear,
-                "let the desktop show through",
-                |this, on, _, cx| this.pick_style(|style| style.clear = on, cx),
-                cx,
-            ))
+            .child(self.group("window", rest))
     }
 
     fn key_row(&self, key: &'static Key, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -535,7 +615,7 @@ impl Stage {
         let theme = &self.theme;
         let mut column = |title: &'static str, draws: bool| {
             let rows: Vec<_> = KEYS.iter().filter(|key| key.draws == draws).map(|key| self.key_row(key, cx)).collect();
-            div().flex_1().min_w_0().flex().flex_col().gap(px(4.)).child(div().pb(px(2.)).text_color(theme.quiet).child(title)).children(rows)
+            div().flex_1().min_w_0().flex().flex_col().gap(px(4.)).child(div().pb(px(4.)).text_size(px(theme.text + 2.)).font_weight(FontWeight(650.)).child(title)).children(rows)
         };
         let (call, draw) = (column("in a call", false), column("while you draw", true));
         let stays = [("talk while muted", "hold space"), ("undo a line", "⌘Z"), ("put the tools away", "esc")]
@@ -554,7 +634,7 @@ impl Stage {
             .gap(px(18.))
             .child(div().flex().gap(px(32.)).child(call).child(draw))
             .child(div().flex().items_center().gap(px(12.)).child(back).child(
-                div().min_w_0().text_color(theme.quiet).child("click a key to change it. the single letters only work while you draw, never while you type."),
+                div().min_w_0().text_color(theme.quiet).child("click a key to change it. the single letters only work while you draw."),
             ))
     }
 
@@ -591,43 +671,45 @@ impl Stage {
                 .detach();
             }))
         });
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .child(div().flex().gap(px(8.)).child(renew).child(clear))
-            .child(self.check("waits", self.waits, "show who's at my link over other apps", |this, on, _, cx| {
-                this.waits = on;
-                this.before(cx);
-            }, cx))
+        let link = self.entry("your link", "with a new one, the old one stops working. not during a call.", renew);
+        let calls = self.entry("recent calls", "the ones at home. only this mac knows them.", clear);
+        self.group("what this mac remembers", vec![link.into_any_element(), calls.into_any_element()])
     }
 }
 
 impl Render for Settings {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (list, settings, theme) = self.0.update(cx, |stage, cx| (stage.part_list(cx).into_any_element(), stage.settings(cx), stage.theme.clone()));
-        let header = div()
-            .h(px(36.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_color(theme.quiet)
-            .child("settings");
+        let (list, settings, theme, part) = self.stage.update(cx, |stage, cx| {
+            stage.put_back(cx);
+            (stage.part_list(cx).into_any_element(), stage.settings(cx), stage.theme.clone(), stage.part)
+        });
+        if part != self.part {
+            self.part = part;
+            self.scroll.set_offset(Point::default());
+        }
+        let (_, name, _) = PARTS.into_iter().find(|(its, ..)| *its == part).unwrap();
+        let title = div().text_size(px(theme.text + 11.)).font_weight(FontWeight(theme.light)).child(name);
+        let page = div()
+            .id("page")
+            .debug_selector(|| "page".into())
+            .track_scroll(&self.scroll)
+            .overflow_y_scroll()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .px(px(28.))
+            .pt(px(38.))
+            .pb(px(32.))
+            .child(div().w_full().max_w(WIDTH).mx_auto().flex().flex_col().gap(px(20.)).child(title).child(settings));
         div()
             .size_full()
+            .flex()
             .bg(theme.base)
             .font_family(theme.font.clone())
             .font_weight(FontWeight(theme.weight))
             .text_size(px(theme.text))
             .text_color(theme.ink)
-            .on_children_prepainted(|parts, window, _| {
-                let (now, height) = (window.bounds(), parts[0].size.height.ceil());
-                if now.size.height != height {
-                    window.set_bounds(Bounds::new(now.origin, size(WIDTH, height)), None);
-                }
-            })
-            .child(div().w_full().child(header).child(
-                div().pt(px(6.)).pb(px(24.)).min_h(px(260.)).flex().child(list).child(div().flex_1().min_w_0().pl(px(12.)).pr(px(20.)).child(settings)),
-            ))
+            .child(list)
+            .child(page)
     }
 }

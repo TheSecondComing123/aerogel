@@ -1600,6 +1600,8 @@ fn settings_change_what_they_say(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let window = stage.read_with(cx, |stage, _| stage.settings).unwrap();
     let cx = &mut VisualTestContext::from_window(window, cx);
+    // As narrow as it gets, and tall enough that nothing has to be scrolled to.
+    cx.simulate_resize(size(px(900.), px(1200.)));
     for id in ["start muted", "start unseen", "fold", "film", "chime", "look", "ember", "large", "clear"] {
         click(id, cx);
     }
@@ -1616,15 +1618,17 @@ fn settings_change_what_they_say(cx: &mut TestAppContext) {
         cx.notify();
     });
     for (part, all) in [
-        ("look", vec!["clear says", "blush", "own", "own color"]),
-        ("links", vec!["waits says", "clear recent"]),
-        ("calls", vec!["start unseen says", "fold says", "film says", "words says", "chime says"]),
+        ("look", vec!["clear", "blush", "own", "own color"]),
+        ("bar", vec!["bar leave", "usual bar"]),
+        ("links", vec!["renew link", "clear recent"]),
+        ("calls", vec!["start unseen", "fold", "waits", "film", "words", "chime"]),
     ] {
         click(part, cx);
         for id in all {
             place(id, cx);
             let at = cx.debug_bounds(id).unwrap();
-            assert!(at.right() <= px(760. - 20.), "{id} {at:?}");
+            let page = cx.debug_bounds("page").unwrap();
+            assert!(at.left() >= page.left() + px(20.) && at.right() <= page.right() - px(20.), "{id} {at:?} {page:?}");
         }
     }
     // Any color picked keeps the words readable, and both are kept as they were picked.
@@ -1634,6 +1638,14 @@ fn settings_change_what_they_say(cx: &mut TestAppContext) {
     assert_eq!((kept.colors.as_deref(), kept.base.as_deref(), kept.accent.as_deref()), (Some("own"), Some("#203e46"), Some("#e0457b")));
     click("paper", cx);
     assert!(stage.read_with(cx, |stage, _| stage.theme.base == gpui::rgb(0xf1f3f6) && stage.kept().style.base == kept.base));
+    // The bar can be put in another order from here too.
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    click("bar", cx);
+    let (from, to) = (place("bar record", cx), place("bar leave", cx));
+    carry(from, to + point(px(20.), px(0.)), cx);
+    assert_eq!(stage.read_with(cx, |stage, _| stage.bar[2].clone()), [bar::Item::Invite, bar::Item::Leave, bar::Item::Record]);
+    click("usual bar", cx);
+    assert_eq!(stage.read_with(cx, |stage, _| (stage.bar.clone(), stage.kept().bar)), (bar::usual(), None));
     click("calls", cx);
     // In a call it is about the next one.
     stage.update(cx, |stage, _| stage.state = call::State::Connected);
@@ -2126,4 +2138,38 @@ fn ending_call_releases_all_pending_video_readers(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(dropped.load(Relaxed), 2);
     assert!(stage.read_with(cx, |stage, _| stage.videos.is_empty()));
+}
+
+/// Picks up what is at `from` and lets go of it at `to`.
+fn carry(from: Point<Pixels>, to: Point<Pixels>, cx: &mut VisualTestContext) {
+    let (left, none) = (MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_down(from, left, none);
+    cx.simulate_mouse_move(from + point(px(6.), px(0.)), left, none);
+    cx.simulate_mouse_move(to, left, none);
+    cx.simulate_mouse_up(to, left, none);
+}
+
+#[gpui::test]
+fn the_bar_is_in_the_order_you_put_it(cx: &mut TestAppContext) {
+    use bar::Item::*;
+    let (stage, cx) = call(false, cx);
+    // Or they'd still be on their way.
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    let order = |cx: &mut VisualTestContext| stage.read_with(cx, |stage, _| stage.bar.clone());
+    let (mic, camera, chat, leave) = (place("mic", cx), place("camera", cx), place("chat", cx), place("leave", cx));
+    carry(chat, mic - point(px(30.), px(0.)), cx);
+    assert_eq!(order(cx)[0], [Chat, Mic, Camera]);
+    assert!(place("chat", cx).x < place("mic", cx).x && place("mic", cx).x < camera.x);
+    assert!(stage.read_with(cx, |stage, _| stage.carry.is_none() && !stage.chat.open && stage.mic == Device::On), "it wasn't a click");
+    assert_eq!(bar::read(stage.read_with(cx, |stage, _| stage.kept().bar)), order(cx));
+    click("chat", cx);
+    assert!(stage.read_with(cx, |stage, _| stage.chat.open), "it still does what it did");
+    click("chat", cx);
+    // Into the middle, past the end and out of the window.
+    let to = place("mic", cx);
+    carry(leave, to, cx);
+    assert!(order(cx)[0].contains(&Leave));
+    let from = place("leave", cx);
+    carry(from, point(px(5000.), px(-200.)), cx);
+    assert_eq!(order(cx)[2], [Invite, Leave]);
 }

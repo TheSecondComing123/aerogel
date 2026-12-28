@@ -17,6 +17,7 @@ use objc2_core_video::{
 };
 
 mod alone;
+mod bar;
 mod before;
 mod bubbles;
 mod bubble_policy;
@@ -90,6 +91,7 @@ mod icon {
     pub const SETTINGS: &[u8] = include_bytes!("../icons/gear-duotone.svg");
     pub const LINK: &[u8] = include_bytes!("../icons/link-simple-duotone.svg");
     pub const PHONE: &[u8] = include_bytes!("../icons/phone-duotone.svg");
+    pub const BAR: &[u8] = include_bytes!("../icons/hand-grabbing-duotone.svg");
     pub const KEYBOARD: &[u8] = include_bytes!("../icons/keyboard-duotone.svg");
     pub const BACK: &[u8] = include_bytes!("../icons/arrow-counter-clockwise-duotone.svg");
     pub const PALETTE: &[u8] = include_bytes!("../icons/palette-duotone.svg");
@@ -239,6 +241,14 @@ struct Stage {
     settings: Option<gpui::AnyWindowHandle>,
     /// What it shows.
     part: settings::Part,
+    /// What is where in the bar.
+    bar: bar::Order,
+    /// What of it is held.
+    carry: Option<bar::Carry>,
+    /// When it was last let go.
+    shifted: Option<Instant>,
+    /// Of the bar here, and of the one in the settings.
+    spots: [bar::Spots; 2],
     keys: keys::Keys,
     learning: Option<keys::Learning>,
     /// Which color the panel of macOS changes, by its place in `Style::picked`, while that is open.
@@ -562,6 +572,10 @@ impl Stage {
             style: Default::default(),
             settings: None,
             part: settings::Part::Calls,
+            bar: bar::usual(),
+            carry: None,
+            shifted: None,
+            spots: Default::default(),
             keys: Default::default(),
             learning: None,
             dyeing: None,
@@ -1429,6 +1443,7 @@ impl Stage {
             || self.asked.is_some()
             || self.promoted.is_some()
             || self.drawing.open
+            || self.carry.is_some()
             || self.state != call::State::Connected
     }
 
@@ -1646,6 +1661,7 @@ fn stay(_: &MouseDownEvent, window: &mut Window, _: &mut App) {
 impl Render for Stage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.still = cx.reduce_motion();
+        self.put_back(cx);
         self.renders.fetch_add(1, Relaxed);
         if self.folded {
             // Nobody sees it.
@@ -1860,7 +1876,13 @@ impl Render for Stage {
             .when(pair, |stage| stage.child(self.follow_mouse(cx)));
         let apart = px(if self.cramped(window) { 2. } else { 6. });
         let part = || div().flex().items_center().gap(apart);
-        // Us at one end and leaving at the other, where they stay whatever the middle holds.
+        let drawing = self.shares.first().filter(|_| self.drawing.open);
+        let [left, middle, right] = match drawing {
+            Some(_) => self.put_by(window, cx),
+            None => self.laid_out(window, cx),
+        };
+        let clear = drawing.is_none().then(|| self.wiper(self.cramped(window), cx)).flatten();
+        // The two ends stay where they are whatever the middle holds.
         let bar = div()
             .opacity(bars)
             .h(px(theme.bar))
@@ -1870,33 +1892,13 @@ impl Render for Stage {
             .gap(apart)
             .px(px(8.))
             .relative()
-            .map(|bar| {
-                let leave = self.button("leave", icon::LEAVE, "leave", Look::Leave).ml(px(8.)).on_click(cx.listener(|this, _, _, _| this.call.leave()));
-                let end = part().flex_1().justify_end();
-                if let Some(share) = self.shares.first().filter(|_| self.drawing.open) {
-                    let [mic, _] = self.switches(now, window, cx);
-                    return bar
-                        .child(part().flex_1().child(mic).child(self.chat_button(window, cx)))
-                        .child(self.tools(&share.id, window, cx))
-                        .child(end.child(leave));
-                }
-                let first = match self.can_draw() {
-                    // Of no use then: there is room for one.
-                    true => self.draw_button(window, cx).into_any_element(),
-                    false => self.share_button(Some(window), cx).into_any_element(),
-                };
-                bar.child(part().flex_1().children(self.switches(now, window, cx)).children(self.hint(window)))
-                    .child(
-                        part()
-                            .child(first)
-                            .children(self.record_button(window, cx))
-                            .child(self.hand_button(window, cx))
-                            .children(self.everyone_button(window, cx))
-                            .children(self.missed_button(window, cx))
-                            .child(self.chat_button(window, cx)),
-                    )
-                    .child(end.children(self.wiper(self.cramped(window), cx)).children(self.invite_button(window, cx)).child(leave))
-            });
+            .child(part().flex_1().children(left).children(self.hint(window).filter(|_| drawing.is_none())))
+            .child(match drawing {
+                Some(share) => self.tools(&share.id, window, cx),
+                None => part().children(middle),
+            })
+            .child(part().flex_1().justify_end().children(clear).children(right));
+        let bar = self.takes(bar, cx);
         let question = self.question_line(question, window, cx);
         match theme.bar_at {
             Edge::Top => root.child(bar).children(question).child(stage),
@@ -1906,6 +1908,44 @@ impl Render for Stage {
 }
 
 impl Stage {
+    /// Something in the bar. None if there is no use for it now.
+    fn in_bar(&self, item: bar::Item, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        use bar::Item;
+        Some(match item {
+            Item::Mic => self.mic_switch(window, cx),
+            Item::Camera => self.camera_switch(window, cx),
+            // Of no use while someone else does: there is room for one.
+            Item::Share if self.can_draw() => self.draw_button(window, cx).into_any_element(),
+            Item::Share => self.share_button(Some(window), cx).into_any_element(),
+            Item::Record => self.record_button(window, cx)?.into_any_element(),
+            Item::Hand => self.hand_button(window, cx).into_any_element(),
+            Item::Everyone => self.everyone_button(window, cx)?.into_any_element(),
+            Item::Missed => self.missed_button(window, cx)?.into_any_element(),
+            Item::Chat => self.chat_button(window, cx).into_any_element(),
+            Item::Invite => self.invite_button(window, cx)?.into_any_element(),
+            Item::Leave => self
+                .button("leave", icon::LEAVE, "leave", Look::Leave)
+                .on_click(cx.listener(|this, _, _, _| this.call.leave()))
+                .into_any_element(),
+        })
+    }
+
+    fn laid_out(&self, window: &Window, cx: &mut Context<Self>) -> [Vec<AnyElement>; 3] {
+        self.spots[0].borrow_mut().clear();
+        self.bar.clone().map(|part| {
+            part.into_iter().filter_map(|item| Some(self.slot(item, &self.spots[0], self.in_bar(item, window, cx)?, cx))).collect()
+        })
+    }
+
+    /// While the tools have the middle: only what can't wait, at the ends.
+    fn put_by(&self, window: &Window, cx: &mut Context<Self>) -> [Vec<AnyElement>; 3] {
+        use bar::Item::{Chat, Leave, Mic};
+        let [left, middle, right] = self.bar.clone().map(|part| {
+            part.into_iter().filter(|item| [Mic, Chat, Leave].contains(item)).filter_map(|item| self.in_bar(item, window, cx)).collect::<Vec<_>>()
+        });
+        [left.into_iter().chain(middle).collect(), Vec::new(), right]
+    }
+
     /// Someone's tile where it is now. None until it has a place.
     fn moving(&self, tile: &Tile) -> Option<Div> {
         let motion = tile.motion?;
@@ -2166,7 +2206,7 @@ impl Stage {
         let wide = window.viewport_size().width >= px(self.theme.wordy() * 1.2);
         // The one who shares may have a button there.
         let said = self.unheard.is_some_and(|note| note.shows(Instant::now()));
-        (wide && !said && !self.sharing && self.mic == Device::Off && self.state == call::State::Connected).then(|| {
+        (wide && !said && !self.sharing && self.bar[0].contains(&bar::Item::Mic) && self.mic == Device::Off && self.state == call::State::Connected).then(|| {
             div().ml(px(8.)).text_color(self.theme.quiet).child("hold space to talk")
         })
     }
@@ -2236,15 +2276,17 @@ impl Stage {
         }))
     }
 
-    /// The microphone and camera buttons, each with its list.
-    fn switches(&self, now: Instant, window: &Window, cx: &mut Context<Self>) -> [AnyElement; 2] {
-        let (mic, camera) = (self.mic_button(cx), self.camera_button(cx));
+    /// The microphone button with its list.
+    fn mic_switch(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let words = div().debug_selector(|| "unheard".into()).child("you're muted. hold space to talk");
-        let unheard = self.above(&self.unheard, words, now, window);
-        [
-            div().relative().child(self.with_picker(picker::Kind::Mic, mic, window, cx)).children(unheard).into_any_element(),
-            self.with_picker(picker::Kind::Camera, camera, window, cx).into_any_element(),
-        ]
+        let unheard = self.above(&self.unheard, words, Instant::now(), window);
+        let mic = self.mic_button(cx);
+        div().relative().child(self.with_picker(picker::Kind::Mic, mic, window, cx)).children(unheard).into_any_element()
+    }
+
+    fn camera_switch(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let camera = self.camera_button(cx);
+        self.with_picker(picker::Kind::Camera, camera, window, cx).into_any_element()
     }
 
     fn mic_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -2799,7 +2841,7 @@ fn save(path: &str, window: &Window) {
 #[cfg(feature = "shot")]
 const DRAG: usize = 10;
 
-/// One step of dragging from "x,y" to "x,y": "a>b" lets go while moving.
+/// One step of dragging from "x,y" to "x,y": "a>b" lets go while moving, "a>>b" never.
 #[cfg(feature = "shot")]
 fn drag(from: &str, to: &str, step: usize, window: &mut Window, cx: &mut App) {
     use gpui::{MouseMoveEvent, MouseUpEvent, PlatformInput};
@@ -2807,7 +2849,8 @@ fn drag(from: &str, to: &str, step: usize, window: &mut Window, cx: &mut App) {
         let (x, y) = at.split_once(',').unwrap();
         point(px(x.parse().unwrap()), px(y.parse().unwrap()))
     };
-    let (from, to) = (read(from), read(to));
+    let held = to.starts_with('>');
+    let (from, to) = (read(from), read(to.trim_start_matches('>')));
     let position = from + (to - from) * (step as f32 / DRAG as f32);
     let button = MouseButton::Left;
     if step == 0 {
@@ -2817,7 +2860,7 @@ fn drag(from: &str, to: &str, step: usize, window: &mut Window, cx: &mut App) {
     }
     let over = MouseMoveEvent { position, pressed_button: Some(button), ..Default::default() };
     window.dispatch_event(PlatformInput::MouseMove(over), cx);
-    if step == DRAG {
+    if step == DRAG && !held {
         let up = MouseUpEvent { button, position, click_count: 1, ..Default::default() };
         window.dispatch_event(PlatformInput::MouseUp(up), cx);
     }
@@ -2976,6 +3019,7 @@ fn main() {
                         stage.set_writing(kept.words, cx);
                         stage.style = kept.style;
                         stage.keys = kept.keys;
+                        stage.bar = bar::read(kept.bar);
                         stage.tape.keep = call::Keep { chat: !kept.film_no_chat, words: kept.film_words, drawings: !kept.film_no_drawings };
                         stage.cut = folder::cut_short();
                         stage.drawing = drawing;
