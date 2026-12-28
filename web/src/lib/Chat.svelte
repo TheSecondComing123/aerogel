@@ -419,7 +419,7 @@
 	}
 	header strong { font-size: 17px; }
 	header span { color: var(--quiet); font-size: 13px; }
-	header button { margin-left: auto; padding: 5px; min-height: 30px; }
+	header button { margin-left: auto; padding: 5px; }
 	ul { margin: 2px 0; padding-left: 20px; }
 	code { padding: 1px 4px; border-radius: var(--corner-small); background: rgb(from var(--dark) r g b / 0.55); color: var(--accent); font-size: 0.9em; }
 	form { padding: 8px; display: flex; flex-direction: column; gap: 5px; }
@@ -442,7 +442,7 @@
 	}
 	textarea::placeholder { color: var(--quiet); }
 	.toolbar { border-top: 1px solid rgb(from var(--ink) r g b / 0.2); display: flex; align-items: center; flex-wrap: wrap; gap: 4px; padding: 5px; }
-	.toolbar button { min-width: 28px; min-height: 30px; padding: 4px; font-size: 14px; justify-content: center; }
+	.toolbar button { min-width: 28px; padding: 4px; font-size: 14px; justify-content: center; }
 	.toolbar button:not(.send) { background: rgb(from var(--ink) r g b / 0.09); }
 	.toolbar button.on { background: var(--accent); color: var(--dark); }
 	.toolbar .send { margin-left: auto; gap: 5px; padding: 4px 8px; background: var(--accent); }

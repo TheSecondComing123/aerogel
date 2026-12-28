@@ -171,8 +171,8 @@
 	}
 
 	button:not(.done) {
-		width: 28px;
-		height: 28px;
+		width: var(--high);
+		height: var(--high);
 		padding: 0;
 		border-radius: var(--corner);
 	}

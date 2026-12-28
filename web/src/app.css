@@ -32,6 +32,10 @@
 	--small: 12px;
 	--head: 15px;
 	--lead: 20px;
+	/* How tall what is pressed is: one of a few in a row, on its own, and what a page is for or is filled in. */
+	--high-small: 24px;
+	--high: 30px;
+	--high-large: 36px;
 	color: var(--ink);
 	background: var(--base);
 	font: 13px/1.4 'Aerogel Sans', system-ui, sans-serif;
@@ -70,6 +74,7 @@ button {
 	align-items: center;
 	justify-content: center;
 	gap: 6px;
+	min-height: var(--high);
 	padding: 5px 10px;
 	border: 0;
 	border-radius: var(--corner);

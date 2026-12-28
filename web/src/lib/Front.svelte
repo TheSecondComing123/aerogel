@@ -61,7 +61,8 @@
 
 	main :global {
 		button {
-			padding: 8px 14px;
+			min-height: var(--high-large);
+			padding: 5px 14px;
 		}
 
 		button.main {

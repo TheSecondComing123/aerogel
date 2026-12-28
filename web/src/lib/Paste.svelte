@@ -69,7 +69,8 @@
 	input {
 		flex: 1;
 		min-width: 0;
-		padding: 8px 10px;
+		min-height: var(--high-large);
+		padding: 5px 10px;
 		border: 1px solid rgb(from var(--ink) r g b / 0.4);
 		border-radius: var(--corner);
 		background: none;
