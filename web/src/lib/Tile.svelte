@@ -68,8 +68,9 @@
 
 	let picture = $state({ w: 0, h: 0 });
 	let tile = $state({ w: 0, h: 0 });
-	// Crop a little to fill the tile, but never cut a phone's upright picture down to a strip.
-	const whole = $derived(!name || picture.h > picture.w !== tile.h > tile.w);
+	// A camera fills its tile, as on a phone where one person is the whole screen. But a phone's
+	// upright picture is never cut down to a strip, and what someone shows is never cut at all.
+	const whole = $derived(!name || (picture.h > picture.w && tile.w > tile.h));
 
 	/** Two lines of them. */
 	const room = $derived(words ? tile.h - 52 : tile.h);
