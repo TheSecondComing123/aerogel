@@ -67,14 +67,9 @@ impl Item {
         (name, svg)
     }
 
-    /// It has a word in the narrowest bar too.
-    fn worded(self) -> bool {
-        matches!(self, Item::Mic | Item::Camera | Item::Leave)
-    }
-
-    /// A call can't do without it, so it can't be put away.
+    /// A call can't do without it, so it can't be put away, and it has a word in the narrowest bar too.
     fn stays(self) -> bool {
-        matches!(self, Item::Mic | Item::Leave)
+        matches!(self, Item::Mic | Item::Camera | Item::Leave)
     }
 }
 
@@ -398,7 +393,7 @@ impl Stage {
         let held = self.carry.as_ref().filter(|carry| carry.bar == 1 && carry.held.as_ref().is_some_and(|held| !held.gone)).map(|carry| carry.item);
         let room = Rgba { a: if held.is_some() { 0.07 } else { 0. }, ..theme.ink };
         let [left, middle, right, away] = [0, 1, 2, SHELF].map(|i| {
-            let tiles: Vec<_> = self.bar[i].iter().map(|&item| self.small(item, i == SHELF || !self.bare || item.worded(), cx)).collect();
+            let tiles: Vec<_> = self.bar[i].iter().map(|&item| self.small(item, i == SHELF || !self.bare || item.stays(), cx)).collect();
             self.bar_part_at(1, i).debug_selector(move || format!("part {i}")).flex_none().items_start().min_w(px(40.)).min_h(px(44.)).p(px(3.)).gap(px(2.)).rounded(px(6.)).bg(room).children(tiles)
         });
         // As the one in a call: the middle stays in the middle while there is room.
@@ -434,11 +429,13 @@ impl Stage {
             Edge::Bottom => call.child(people).child(row),
         };
         let (words, edge) = match held {
-            Some(item) if item.stays() => ("mute and leave always stay in the bar.", theme.leave),
+            Some(item) if item.stays() => ("mute, camera and leave always stay in the bar.", theme.leave),
             Some(_) => ("let go here to put it away.", theme.accent),
             None if self.bar[SHELF].is_empty() => ("nothing is put away. drag down here what you never use.", Rgba { a: 0.3, ..theme.ink }),
             None => ("put away. to use one again, drag it back up or right click the bar in a call.", Rgba { a: 0.3, ..theme.ink }),
         };
+        // Where what is held doesn't cover them on its way down.
+        let across = held.is_some() && self.carry.as_ref().is_some_and(|carry| carry.from.x < self.spots[1].borrow().parts[1].center().x);
         let shelf = away
             .debug_selector(|| "shelf".into())
             .min_h(px(70.))
@@ -448,7 +445,7 @@ impl Stage {
             .border_dashed()
             .border_color(edge)
             .items_center()
-            .child(div().flex_1().min_w_0().px(px(12.)).text_color(theme.quiet).child(words));
+            .child(div().flex_1().min_w_0().px(px(12.)).text_color(theme.quiet).when(across, |words| words.text_right()).child(words));
         div().flex().flex_col().gap(px(8.)).child(call).child(shelf)
     }
 

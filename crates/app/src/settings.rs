@@ -554,7 +554,7 @@ impl Stage {
             self.segment(name, self.style.top == top).on_click(cx.listener(move |this, _, _, cx| this.pick_style(|style| style.top = top, cx)))
         }));
         let looks = vec![
-            self.switch("bare", self.bare, "only icons", "no words beside them, also when the window has room. mute, camera and leave keep theirs.", |this, on, _, _| this.bare = on, cx),
+            self.switch("bare", self.bare, "only icons", "even when there's room for words. mute, camera and leave keep theirs.", |this, on, _, _| this.bare = on, cx),
             self.entry("where it is", "", places).into_any_element(),
         ];
         div()

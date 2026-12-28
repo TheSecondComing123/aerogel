@@ -2228,8 +2228,16 @@ fn the_bar_is_in_the_order_you_put_it(cx: &mut TestAppContext) {
     assert!(place_of("hand", cx).is_some(), "while it is up there has to be a way to take it down");
     stage.update(cx, |stage, cx| { stage.toggle_hand(); cx.notify() });
     assert!(place_of("hand", cx).is_none());
+    right("chat", cx);
+    click("take out", cx);
+    assert!(place_of("chat", cx).is_none());
+    stage.update(cx, |stage, cx| { stage.chat.unread = 1; cx.notify() });
+    assert!(place_of("chat", cx).is_some(), "someone wrote");
+    stage.update(cx, |stage, cx| { stage.chat.unread = 0; cx.notify() });
     right("mic", cx);
     assert!(place_of("take out", cx).is_none(), "a call needs that one");
+    click("back chat", cx);
+    right("mic", cx);
     click("back hand", cx);
     assert_eq!(order(cx), bar::usual());
     // No words, also where there is room for them.

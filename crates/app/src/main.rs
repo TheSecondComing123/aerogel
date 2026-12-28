@@ -1950,12 +1950,15 @@ impl Stage {
         })
     }
 
-    /// Something that was put away is in the bar while it is on, or it couldn't be stopped.
+    /// Something that was put away is in the bar while it is on, or it couldn't be stopped, and
+    /// while someone waits for an answer there.
     fn on(&self, item: bar::Item) -> bool {
         match item {
             bar::Item::Share => self.sharing,
             bar::Item::Record => self.tape.rec.as_ref().is_some_and(|rec| self.ours(rec)),
             bar::Item::Hand => self.me.hand.is_some(),
+            bar::Item::Chat => self.chat.unread > 0,
+            bar::Item::Invite => !self.queue.is_empty(),
             _ => false,
         }
     }
