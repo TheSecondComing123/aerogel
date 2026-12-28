@@ -1,68 +1,93 @@
 <script lang="ts">
 	import arrow from '@phosphor-icons/core/assets/duotone/arrow-up-right-duotone.svg?raw';
 	import undo from '@phosphor-icons/core/assets/duotone/arrow-u-up-left-duotone.svg?raw';
+	import caret from '@phosphor-icons/core/assets/bold/caret-up-bold.svg?raw';
+	import laser from '@phosphor-icons/core/assets/duotone/cursor-click-duotone.svg?raw';
 	import marker from '@phosphor-icons/core/assets/duotone/highlighter-duotone.svg?raw';
 	import pen from '@phosphor-icons/core/assets/duotone/pencil-simple-duotone.svg?raw';
-	import pin from '@phosphor-icons/core/assets/duotone/push-pin-duotone.svg?raw';
 	import box from '@phosphor-icons/core/assets/duotone/rectangle-duotone.svg?raw';
 	import clear from '@phosphor-icons/core/assets/duotone/trash-duotone.svg?raw';
 	import type { Call } from './call.svelte.ts';
-	import { COLORS, TOOLS } from './draw.ts';
+	import { COLORS } from './draw.ts';
 	import Icon from './Icon.svelte';
 
-	let { call }: { call: Call } = $props();
+	/** `menu` is what is open over the bar. */
+	let { call, menu = $bindable() }: { call: Call; menu?: 'ink' | 'more' } = $props();
 
-	const ICONS = { pen, marker, arrow, box };
-	const WORDS = { pen: 'pen', marker: 'highlighter', arrow: 'arrow', box: 'box' };
+	const OTHERS = {
+		marker: { name: 'highlighter', key: 'H', svg: marker },
+		arrow: { name: 'arrow', key: 'A', svg: arrow },
+		box: { name: 'box', key: 'R', svg: box }
+	};
 	const NAMES = ['orange', 'blue', 'green', 'pink', 'yellow', 'teal'];
 
-	/** The colors are open. */
-	let inking = $state(false);
-
+	const third = $derived(OTHERS[call.pick.third]);
 	const own = $derived(call.sharing && !call.sharer);
 	const clearable = $derived(
 		own ? call.strokes.some(({ on, look }) => look.keep && on === call.shown?.id) : call.ours.length > 0
 	);
+	// What closed them may be a key.
+	$effect(() => () => (menu = undefined));
 
 	function ink(change: Parameters<Call['choose']>[0]) {
 		call.choose(change);
-		inking = false;
+		menu = undefined;
+	}
+
+	function hold(tool: 'pen' | keyof typeof OTHERS) {
+		call.use(tool);
+		menu = undefined;
 	}
 </script>
 
-<svelte:window onkeydown={(event) => event.key === 'Escape' && (inking = false)} />
-
-{#snippet tool(name: string, svg: string, press: () => void, pressed?: boolean, disabled = false)}
-	<button type="button" title={name} aria-label={name} aria-pressed={pressed} {disabled} onclick={press}><Icon {svg} /></button>
+{#snippet tool(name: string, key: string, svg: string, press: () => void, pressed?: boolean)}
+	<button type="button" title={key && `${name} (${key})`} aria-label={name} aria-pressed={pressed} onclick={press}><Icon {svg} /></button>
 {/snippet}
 
-<!-- A click elsewhere only closes the colors, and leaves the keyboard where it was. -->
-{#if inking}
+<!-- A click elsewhere only closes it, and leaves the keyboard where it was. -->
+{#if menu}
 	<div
 		class="away"
 		role="presentation"
 		onmousedown={(event) => event.preventDefault()}
-		onclick={() => (inking = false)}
+		onclick={() => (menu = undefined)}
 	></div>
 {/if}
-<div class={['tools', { aside: call.drawing }]} role="group" aria-label="drawing">
-	<div class="group">
-		{#each TOOLS as name (name)}
-			{@render tool(WORDS[name], ICONS[name], () => call.choose({ tool: name }), call.pick.tool === name)}
-		{/each}
+<div class="tools" role="group" aria-label="drawing">
+	<!-- Beside the others, which hold still when it comes and goes. -->
+	<div class="back">
+		<span class={{ gone: !call.ours.length }}>{@render tool('undo', '⌘Z', undo, () => call.undo())}</span>
+		<span class={{ gone: !clearable }}>{@render tool(own ? 'clear everything' : 'clear my lines', 'X', clear, () => call.clear())}</span>
 	</div>
-	<div class="ink">
+	{@render tool('pen', 'P', pen, () => hold('pen'), !call.laser && call.pick.tool === 'pen')}
+	{@render tool('laser', 'L', laser, () => ((call.laser = true), (menu = undefined)), call.laser)}
+	<div class="with">
+		{@render tool(third.name, third.key, third.svg, () => hold(call.pick.third), !call.laser && call.pick.tool === call.pick.third)}
+		<button type="button" class="caret" aria-label="more tools" aria-expanded={menu === 'more'} onclick={() => (menu = menu === 'more' ? undefined : 'more')}>
+			<Icon svg={caret} />
+		</button>
+		{#if menu === 'more'}
+			<div class="opened list">
+				{#each Object.entries(OTHERS) as [other, { name, key, svg }] (other)}
+					<button type="button" aria-label={name} aria-pressed={call.pick.third === other} onclick={() => hold(other as keyof typeof OTHERS)}>
+						<Icon {svg} /><span>{name}</span><kbd>{key}</kbd>
+					</button>
+				{/each}
+			</div>
+		{/if}
+	</div>
+	<div class="with">
 		<button
 			type="button"
 			title="color and thickness"
 			aria-label="color and thickness"
-			aria-expanded={inking}
-			onclick={() => (inking = !inking)}
+			aria-expanded={menu === 'ink'}
+			onclick={() => (menu = menu === 'ink' ? undefined : 'ink')}
 		>
-			<span class="dot" style:width="{call.pick.thick ? 14 : 8}px" style:background={COLORS[call.color]}></span>
+			<span class="dot" style:width="{call.pick.thick ? 16 : 10}px" style:background={COLORS[call.color]}></span>
 		</button>
-		{#if inking}
-			<div class="inks">
+		{#if menu === 'ink'}
+			<div class="opened inks">
 				<div class="group">
 					{#each NAMES as name, color (name)}
 						<button type="button" title={name} aria-label={name} aria-pressed={call.color === color} onclick={() => ink({ color })}>
@@ -80,11 +105,7 @@
 			</div>
 		{/if}
 	</div>
-	<div class="group">
-		{@render tool('keep lines', pin, () => (call.keep = !call.keep), call.keep)}
-		{@render tool('undo', undo, () => call.undo(), undefined, !call.ours.length)}
-		{@render tool(own ? 'clear everything' : 'clear my lines', clear, () => call.clear(), undefined, !clearable)}
-	</div>
+	<button type="button" class="main done" onclick={() => call.putDown()}>done</button>
 </div>
 
 <style>
@@ -94,39 +115,54 @@
 		z-index: 2;
 	}
 
-	.tools,
-	.inks {
+	.tools {
+		position: relative;
+		z-index: 2;
 		display: flex;
-		gap: 4px 8px;
+		align-items: center;
+		justify-content: center;
+		gap: 4px;
+	}
+
+	.back {
+		position: absolute;
+		right: calc(100% + 10px);
+		display: flex;
+		gap: 2px;
+	}
+
+	.gone {
+		visibility: hidden;
+	}
+
+	.with {
+		position: relative;
+		display: flex;
+	}
+
+	.opened {
+		position: absolute;
+		bottom: calc(100% + 10px);
+		left: -4px;
+		display: flex;
 		padding: 3px;
 		border: 1px solid rgb(from var(--ink) r g b / 0.14);
 		border-radius: 6px;
 		background: var(--base);
 	}
 
-	.tools {
-		position: relative;
-		z-index: 2;
-		flex-wrap: wrap;
-		justify-content: center;
-		transition: opacity 0.12s ease;
-	}
-
-	/* Makes way for a line. */
-	.aside {
-		opacity: 0;
-		pointer-events: none;
-	}
-
-	.ink {
-		position: relative;
-	}
-
 	.inks {
-		position: absolute;
-		bottom: calc(100% + 10px);
-		left: 50%;
-		translate: -50%;
+		gap: 8px;
+	}
+
+	.list {
+		flex-direction: column;
+		gap: 1px;
+	}
+
+	kbd {
+		color: var(--quiet);
+		font: inherit;
 	}
 
 	.group {
@@ -134,11 +170,31 @@
 		gap: 2px;
 	}
 
-	button {
+	button:not(.done) {
 		width: 28px;
 		height: 28px;
 		padding: 0;
 		border-radius: 4px;
+	}
+
+	button.caret {
+		width: 18px;
+	}
+
+	.list button:not(.done) {
+		width: 170px;
+		justify-content: start;
+		gap: 8px;
+		padding: 0 8px;
+
+		& span {
+			flex: 1;
+			text-align: left;
+		}
+	}
+
+	.done {
+		margin-left: 8px;
 	}
 
 	button[aria-pressed='true'],
@@ -152,11 +208,50 @@
 		background: var(--ink);
 	}
 
+	/* A line of their own, with what they open in the middle of it. */
+	@media (max-width: 800px) {
+		.tools {
+			flex-basis: 100%;
+			order: -1;
+		}
+
+		.back,
+		.with {
+			position: static;
+		}
+
+		.back {
+			margin-right: auto;
+		}
+
+		.done {
+			margin-left: auto;
+		}
+
+		.opened {
+			left: 50%;
+			translate: -50%;
+		}
+	}
+
 	@media (pointer: coarse) {
-		button {
+		button:not(.done) {
 			width: 36px;
 			height: 36px;
 			min-height: 0;
+		}
+
+		button.caret {
+			width: 24px;
+		}
+
+		.list button:not(.done) {
+			width: 200px;
+			height: 44px;
+		}
+
+		kbd {
+			display: none;
 		}
 	}
 </style>

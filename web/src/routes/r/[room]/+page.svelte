@@ -4,6 +4,7 @@
 	import mic from '@phosphor-icons/core/assets/duotone/microphone-duotone.svg?raw';
 	import micOff from '@phosphor-icons/core/assets/duotone/microphone-slash-duotone.svg?raw';
 	import pause from '@phosphor-icons/core/assets/duotone/pause-duotone.svg?raw';
+	import pen from '@phosphor-icons/core/assets/duotone/pencil-simple-duotone.svg?raw';
 	import play from '@phosphor-icons/core/assets/duotone/play-duotone.svg?raw';
 	import leave from '@phosphor-icons/core/assets/duotone/phone-disconnect-duotone.svg?raw';
 	import speaker from '@phosphor-icons/core/assets/duotone/speaker-high-duotone.svg?raw';
@@ -18,6 +19,7 @@
 	import Close from '#lib/Close.svelte';
 	import { chatBlocks } from '#lib/chat-format.ts';
 	import { color } from '#lib/color.ts';
+	import { COLORS } from '#lib/draw.ts';
 	import Drawing from '#lib/Drawing.svelte';
 	import Front from '#lib/Front.svelte';
 	import Icon from '#lib/Icon.svelte';
@@ -87,6 +89,8 @@
 	});
 
 	let chatting = $state(false);
+	let toolMenu = $state<'ink' | 'more'>();
+	const tooling = $derived(!!call?.tooling && !!call.shown);
 	/** What they are writing. It stays when the chat is closed. */
 	let draft = $state('');
 	let staged = $state<File>();
@@ -202,13 +206,43 @@
 		if (event.dataTransfer?.types.includes('Files')) event.preventDefault();
 	}
 
+	/** Does what the key does. The same as the app's usual ones. */
+	function shortcut(call: Call, { key, code, metaKey, ctrlKey, altKey, shiftKey, repeat, target, isComposing }: KeyboardEvent) {
+		if (altKey || shiftKey || isComposing) return false;
+		if (onMac ? metaKey && !ctrlKey : ctrlKey && !metaKey) {
+			if (code === 'KeyD' && call.mic) return repeat || (call.toggleMic(), true);
+			if (code === 'KeyE' && call.camera) return repeat || (call.toggleCamera(), true);
+		}
+		const types = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
+		if (!call.tooling || types) return false;
+		if (metaKey || ctrlKey) return key === 'z' && (call.undo(), true);
+		const act = {
+			p: () => call.use('pen'),
+			l: () => (call.laser = true),
+			h: () => call.use('marker'),
+			a: () => call.use('arrow'),
+			r: () => call.use('box'),
+			c: () => call.choose({ color: (call.color + 1) % COLORS.length }),
+			'[': () => call.choose({ thick: false }),
+			']': () => call.choose({ thick: true }),
+			x: () => call.clear()
+		}[key.toLowerCase()];
+		if (!repeat) act?.();
+		return !!act;
+	}
+
 	function press(event: KeyboardEvent) {
 		// Held since before the button had the keyboard, so it isn't meant for it.
 		if (event.repeat && event.target instanceof HTMLButtonElement) event.preventDefault();
 		// macOS keeps the release of space to itself while cmd is held.
 		if (event.key === 'Meta') call?.talk(false);
 		// What a button opened closes first, by itself.
-		if (event.key === 'Escape' && !event.isComposing && !document.querySelector(':popover-open')) chatting = false;
+		if (event.key === 'Escape' && !event.isComposing && !document.querySelector(':popover-open')) {
+			if (toolMenu) toolMenu = undefined;
+			else if (tooling) call?.putDown();
+			else chatting = false;
+		}
+		if (call?.stage.at === 'call' && shortcut(call, event)) return event.preventDefault();
 		if (event.code !== 'Space' || call?.stage.at !== 'call') return;
 		if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
 		if (!call.held && wanted(event)) return;
@@ -244,7 +278,9 @@
 	ondrop={keep}
 />
 
-{#snippet switches(call: Call)}
+{#snippet words()}{#if call}<Words {call} most={1} />{/if}{/snippet}
+
+{#snippet talks(call: Call)}
 	<span class="switch mic">
 	<button type="button" class={{ off: !call.micOn, talking: call.held }} disabled={!call.mic && call.starting} onclick={() => (call.mic ? call.toggleMic() : call.retry())}>
 		<Icon svg={call.micOn ? mic : micOff} />
@@ -252,6 +288,10 @@
 	</button>
 	<Devices {call} label="microphone and speaker" kinds={['audioinput', 'audiooutput']} />
 	</span>
+{/snippet}
+
+{#snippet switches(call: Call)}
+	{@render talks(call)}
 	<span class="switch">
 	<button
 		type="button"
@@ -263,6 +303,17 @@
 		{!call.camera ? (call.starting ? 'starting' : 'no camera') : call.cameraOn ? 'stop camera' : 'start camera'}
 	</button>
 	<Devices {call} label="camera" kinds={['videoinput']} />
+	</span>
+{/snippet}
+
+{#snippet writes()}
+	<span class="holds">
+	<span role="status">{#if news}<Plate><b style:color="{color(news.tint)}">{news.name}</b><span class="line">{line}</span></Plate>{/if}</span>
+	<button class={{ on: chatting }} aria-expanded={chatting} onclick={() => (chatting = !chatting)}>
+		<!-- In place of the icon, so nothing beside it moves. -->
+		{#if unread > 0}<span class="count">{unread > 9 ? '9+' : unread}</span>{:else}<Icon svg={chat} />{/if}
+		<span class="longest" data-longest="chat">chat</span>
+	</button>
 	</span>
 {/snippet}
 
@@ -293,20 +344,22 @@
 		<div class="stage" bind:clientWidth={size.w} bind:clientHeight={size.h}>
 			{#if call.shown}
 				<div class="place" style:width="{screen.w}px" style:height="{screen.h}px">
-					<Tile video={call.shown.track} glimpse={call.shown.glimpse} sharer={call.sharing ? undefined : call.sharer?.name}>
+					<Tile video={call.shown.track} glimpse={call.shown.glimpse} sharer={call.sharing ? undefined : call.sharer?.name} words={call.captioned ? words : undefined}>
 						{#snippet over(w, h)}
 							{#key call.shown?.id}
 								<Drawing
 									{w}
 									{h}
 									strokes={call.strokes.filter((stroke) => stroke.on === call.shown?.id)}
-									draw={(point) => call.draw(point)}
+									open={call.tooling}
+									draw={(point) => {
+										call.tooling = true;
+										call.draw(point);
+									}}
 									lift={() => call.lift()}
 								/>
 							{/key}
 						{/snippet}
-						{#snippet under()}<Tools {call} />{/snippet}
-						{#snippet words()}<Words {call} most={1} />{/snippet}
 					</Tile>
 				</div>
 			{/if}
@@ -387,7 +440,8 @@
 		<Record {call} ask />
 		<div class={['bar', { folds: wide <= (call.sharing ? 1000 : 800) }]}>
 			<div class="ours">
-			<span class="holds"><Unheard {call} bind:shown={unheard} />{@render switches(call)}</span>
+			<span class="holds"><Unheard {call} bind:shown={unheard} />{#if tooling}{@render talks(call)}{:else}{@render switches(call)}{/if}</span>
+			{#if tooling}{@render writes()}{/if}
 			<!-- Always here, so screen readers notice when it starts to say something. -->
 			<span class="note" role="status">
 				<!-- Everyone else sees the lock and our share on their buttons, and who shares on their screen. -->
@@ -399,6 +453,7 @@
 			</span>
 			</div>
 			<div class="buttons">
+			{#if tooling}<Tools {call} bind:menu={toolMenu} />{:else}
 			{#if call.silent}
 				<button class="main" onclick={() => call.hear()}>turn on sound</button>
 			{/if}
@@ -414,23 +469,20 @@
 					<span class="longest" data-longest="sound">sound</span>
 				</button>
 			{/if}
-			{#if call.canShare}<Share {call} within={size.w} />{/if}
+			{#if call.canShare && !call.sharer}<Share {call} within={size.w} />{/if}
+			{#if call.shown}<button title="draw on the screen" onclick={() => (call.tooling = true)}><Icon svg={pen} /> draw</button>{/if}
 			<span class="hidden" role="status">{call.raised}</span>
 			<Signs {call} />
-			<span class="holds">
-			<span role="status">{#if news}<Plate><b style:color="{color(news.tint)}">{news.name}</b><span class="line">{line}</span></Plate>{/if}</span>
-			<button class={{ on: chatting }} aria-expanded={chatting} onclick={() => (chatting = !chatting)}>
-				<!-- In place of the icon, so nothing beside it moves. -->
-				{#if unread > 0}<span class="count">{unread > 9 ? '9+' : unread}</span>{:else}<Icon svg={chat} />{/if}
-				<span class="longest" data-longest="chat">chat</span>
-			</button>
-			</span>
+			{@render writes()}
+			{/if}
 			</div>
 			<div class="going">
+			{#if !tooling}
 			{#if call.others.length > others}
 				<button class="more" title="show the others" onclick={() => call.turn()}>+{call.others.length - others} more</button>
 			{/if}
 			<Invite {call} within={size.w} />
+			{/if}
 			<button class="end" onclick={() => call.leave()}><Icon svg={leave} /> leave</button>
 			</div>
 		</div>

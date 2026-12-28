@@ -99,6 +99,8 @@ type Used = { [kind in MediaDeviceKind]?: string } & { original?: boolean };
 /** What we draw with. */
 type Pick = {
 	tool: Tool;
+	/** The one that isn't the pen and has a place in the bar. */
+	third: Exclude<Tool, 'pen'>;
 	thick: boolean;
 	/** None until one is picked. */
 	color?: number;
@@ -108,8 +110,8 @@ type Pick = {
 const STAYS = 3000;
 const FADES = 500;
 /** Limits on what someone can make us draw: in all, and what stays of one person's. */
-const STROKES = 200;
-const KEEPS = 30;
+const STROKES = 400;
+const KEEPS = 100;
 /** How often someone can have us send everything again. */
 const AGAIN = 5000;
 
@@ -165,10 +167,15 @@ function decoded({ type, framesDecoded = 0, totalSamplesReceived = 0, concealedS
 
 function picked(): Pick {
 	try {
-		const { tool, thick, color } = JSON.parse(localStorage.getItem('draw') ?? '{}');
-		return { tool: TOOLS.includes(tool) ? tool : 'pen', thick: !!thick, color: COLORS[color] && color };
+		const { tool, third, thick, color } = JSON.parse(localStorage.getItem('draw') ?? '{}');
+		return {
+			tool: TOOLS.includes(tool) ? tool : 'pen',
+			third: TOOLS.slice(1).includes(third) ? third : 'marker',
+			thick: !!thick,
+			color: COLORS[color] && color
+		};
 	} catch {
-		return { tool: 'pen', thick: false };
+		return { tool: 'pen', third: 'marker', thick: false };
 	}
 }
 
@@ -251,10 +258,10 @@ export class Call {
 	/** What is drawn on shared screens. */
 	strokes = $state.raw<Stroke[]>([]);
 	pick = $state.raw(picked());
-	/** What we draw doesn't fade. */
-	keep = $state(false);
-	/** Our pen is down. */
-	drawing = $state(false);
+	/** The bar has the drawing tools. */
+	tooling = $state(false);
+	/** We draw with the pen, but it fades. */
+	laser = $state(false);
 	/** Who shares theirs. Only one is shown; two people can start at the same moment. */
 	readonly sharer = $derived(this.others.find((person) => person.screen));
 	readonly canShare = !!navigator.mediaDevices?.getDisplayMedia;
@@ -360,6 +367,8 @@ export class Call {
 	#consent?: Consent;
 	/** What people say, as text. */
 	said = $state.raw<Line[]>([]);
+	/** Someone's words came, so there is room for them from now on. */
+	captioned = $state(false);
 	#sweeping?: ReturnType<typeof setTimeout>;
 	/** When our hand went up. */
 	hand = $state<number>();
@@ -874,14 +883,23 @@ export class Call {
 		localStorage.setItem('draw', JSON.stringify(this.pick));
 	}
 
+	use(tool: Tool) {
+		this.laser = false;
+		this.choose(tool === 'pen' ? { tool } : { tool, third: tool });
+	}
+
+	/** Puts the tools away. The next line is one that stays. */
+	putDown() {
+		this.tooling = this.laser = false;
+	}
+
 	/** Draws on the screen on show, to there. */
 	draw(point: Point) {
 		if (!this.#pen && this.shown && this.#desk) {
 			const { tool, thick } = this.pick;
-			const look = { tool, thick, color: this.color, keep: this.keep };
+			const look = { tool: this.laser ? 'pen' : tool, thick, color: this.color, keep: !this.laser };
 			const mark = { on: this.shown.id, line: this.#drawn++, look };
 			this.#pen = this.#desk.start(mark, this.#stroke(this.#desk.us.identity, mark));
-			this.drawing = true;
 		}
 		this.#pen?.add(point);
 	}
@@ -890,7 +908,6 @@ export class Call {
 	lift() {
 		this.#pen?.lift();
 		this.#pen = undefined;
-		this.drawing = false;
 		for (const id of this.#waiting.splice(0)) this.#again(id);
 	}
 
@@ -939,7 +956,7 @@ export class Call {
 		const stays = ({ on, by }: Stroke) =>
 			!ended.includes(on) && (by === room.localParticipant.identity || room.remoteParticipants.has(by));
 		if (!this.strokes.every(stays)) this.strokes = this.strokes.filter(stays);
-		if (ended.length) this.keep = false;
+		if (ended.length) this.putDown();
 		// Of the lines on it, only those to come would reach us.
 		if ([...sharing].some((id) => id !== room.localParticipant.identity && !this.#shared.has(id))) this.#desk?.ask();
 		this.#shared = sharing;
@@ -1362,6 +1379,7 @@ export class Call {
 			// A word or two said under someone else isn't worth reading.
 			if (split(phrase.text).length <= 2 && this.others.some((person) => person.talking && person.id !== id)) return;
 			this.said = add(this.said, { id, phrase, at: Date.now() });
+			this.captioned = true;
 			this.#sweep();
 		});
 		listen(REC, (text, from) => {
@@ -1805,7 +1823,8 @@ export class Call {
 		this.shareChanging = this.#shareRevoked = false;
 		this.#goOn();
 		this.strokes = [];
-		this.keep = false;
+		this.putDown();
+		this.captioned = false;
 		this.#shared.clear();
 		this.#answered.clear();
 		clearInterval(this.#listening);

@@ -7,7 +7,7 @@
 
 	const id = $props.id();
 	const off = $derived(call.shareChanging || (!call.sharing && (call.remoteSharing || !call.mayShare)));
-	const why = $derived(!call.mayShare ? 'the host picks who can share' : call.sharer ? `${call.sharer.name} is sharing. one screen at a time.` : undefined);
+	const why = $derived(call.mayShare ? undefined : 'the host picks who can share');
 	let button = $state<HTMLElement>();
 	let menu = $state<HTMLElement>();
 	let open = $state(false);

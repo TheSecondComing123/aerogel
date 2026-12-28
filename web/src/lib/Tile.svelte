@@ -55,25 +55,24 @@
 		/** Lies over the picture, without the bars beside it. */
 		over?: Snippet<[w: number, h: number]>;
 		/** Goes below the picture, which makes room for it. */
-		under?: Snippet;
 		/** Whose screen it is. */
 		sharer?: string;
-		/** What people say. It goes beside what is under the picture, or above the picture, and never on it. */
+		/** What people say. It goes under the picture, and never on it. */
 		words?: Snippet;
 		/** What they show in front of their name. */
 		sign?: 'hand' | React;
 		/** Whose turn it is. */
 		rank?: number;
 	};
-	let { name, video, glimpse, away = false, off = false, mirrored = false, muted = false, weak = false, talking = false, tint = 0, host = false, eyes, voice = 1, remove, unshare, helps = false, cohost, locks = false, over, under, sharer, words, sign, rank }: Props = $props();
+	let { name, video, glimpse, away = false, off = false, mirrored = false, muted = false, weak = false, talking = false, tint = 0, host = false, eyes, voice = 1, remove, unshare, helps = false, cohost, locks = false, over, sharer, words, sign, rank }: Props = $props();
 
 	let picture = $state({ w: 0, h: 0 });
 	let tile = $state({ w: 0, h: 0 });
 	// Crop a little to fill the tile, but never cut a phone's upright picture down to a strip.
 	const whole = $derived(!name || picture.h > picture.w !== tile.h > tile.w);
 
-	let foot = $state(0);
-	const room = $derived(under ? tile.h - foot : tile.h);
+	/** Two lines of them. */
+	const room = $derived(words ? tile.h - 52 : tile.h);
 	const scale = $derived(Math.min(tile.w / picture.w, room / picture.h));
 	/** What a whole picture leaves free beside it and below, where its name mustn't be. As in the app. */
 	const bars = $derived.by(() => {
@@ -84,9 +83,6 @@
 	});
 
 	const top = $derived((room - picture.h * scale) / 2);
-	/** The tools take 300 px in the middle, and two lines of words 40. */
-	const beside = $derived(tile.w >= 620);
-
 	let menu = $state<HTMLElement>();
 	function offer(x: number, y: number) {
 		menu!.showPopover();
@@ -168,11 +164,8 @@
 				{#if sharer}<span class="name shared"><Icon svg={share} /><span class="text">{sharer}</span></span>{/if}
 			</div>
 		{/if}
-		{#if under}
-			<div class="under" style:top="{(room + picture.h * scale) / 2}px" bind:clientHeight={foot}>{@render under()}</div>
-			{#if words && picture.w && (beside || top >= 56)}
-				<div class={['words', { beside }]} style:--edge="{beside ? top + picture.h * scale : tile.h - top}px">{@render words()}</div>
-			{/if}
+		{#if words && picture.w}
+			<div class="words" style:top="{top + picture.h * scale + 4}px">{@render words()}</div>
 		{/if}
 	{/if}
 	{#if name && (off && !track || gone)}<Block hat={host} {...eyes} />{/if}
@@ -261,27 +254,12 @@
 		margin-inline: auto;
 	}
 
-	.under {
-		position: absolute;
-		inset-inline: 0;
-		display: flex;
-		justify-content: center;
-		padding: 8px;
-	}
-
 	.words {
 		position: absolute;
 		left: 8px;
 		right: 8px;
-		bottom: calc(var(--edge) + 4px);
 		max-height: 2lh;
 		overflow: hidden;
-	}
-
-	.words.beside {
-		inset: calc(var(--edge) + 4px) auto auto 8px;
-		width: calc((100cqw - 300px) / 2 - 16px);
-		max-height: 44px;
 	}
 
 	.sign {
