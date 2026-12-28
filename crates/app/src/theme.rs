@@ -3,13 +3,15 @@ use std::path::{Path, PathBuf};
 use gpui::{Pixels, Rgba, WindowBackgroundAppearance, px, rgb, rgba};
 use serde::{Deserialize, Serialize};
 
+use crate::ended::hex;
+
 /// With its full weight axis, which an installed font may not have.
 pub const FONT: &[u8] = include_bytes!("../fonts/MonaSans.ttf");
 /// Made of the same by scripts/italic.py.
 pub const ITALIC: &[u8] = include_bytes!("../fonts/AerogelSansItalic.ttf");
 
 /// The colors to pick from, by name. The first is `Theme::default`.
-pub const PALETTES: [(&str, &str); 4] = [
+pub const PALETTES: [(&str, &str); 12] = [
     ("dusk", ""),
     (
         "moss",
@@ -45,14 +47,114 @@ others = ["#fab387", "#89b4fa", "#f9e2af", "#94e2d5", "#f5c2e7"]
 label = "#313244e6"
 tints = ["#313244"]"##,
     ),
+    (
+        "tide",
+        r##"base = "#0f3d44"
+ink = "#e6f6f4"
+quiet = "#9cc4c2"
+leave = "#ffa391"
+accent = "#ffd479"
+others = ["#8fe3d0", "#f6b3c8", "#a9cdf7", "#c8e68a", "#f7bf98"]
+label = "#092b31e6"
+tints = ["#092b31"]"##,
+    ),
+    (
+        "grape",
+        r##"base = "#3a2a52"
+ink = "#f3ecfb"
+quiet = "#c0b1d6"
+leave = "#ffa08e"
+accent = "#9be8c2"
+others = ["#f7d07c", "#f5b0cf", "#9fd0f7", "#d3e588", "#f8bd95"]
+label = "#281c3ce6"
+tints = ["#281c3c"]"##,
+    ),
+    (
+        "honey",
+        r##"base = "#4a3a14"
+ink = "#fbf3dc"
+quiet = "#d3c193"
+leave = "#ffa48f"
+accent = "#93d6fb"
+others = ["#f8d36c", "#a4e0b4", "#f6b5c6", "#d8e486", "#f9c193"]
+label = "#33270ae6"
+tints = ["#33270a"]"##,
+    ),
+    (
+        "berry",
+        r##"base = "#521f3d"
+ink = "#fdeef4"
+quiet = "#dcb0c4"
+leave = "#ffb38a"
+accent = "#ffd98a"
+others = ["#f9a9c9", "#9fdcf5", "#b8e6a0", "#8fe3d4", "#d9c4f7"]
+label = "#39132ae6"
+tints = ["#39132a"]"##,
+    ),
+    (
+        "slate",
+        r##"base = "#2a2e33"
+ink = "#eef0f2"
+quiet = "#b1b8bf"
+leave = "#ff9c8a"
+accent = "#f4c751"
+others = ["#8fd3f4", "#a5e0b0", "#f5b1cb", "#c9b8f5", "#f6bd94"]
+label = "#1b1e22e6"
+tints = ["#1b1e22"]"##,
+    ),
+    (
+        "night",
+        r##"base = "#0b1220"
+ink = "#dde7f5"
+quiet = "#8fa3bd"
+leave = "#ff8f85"
+accent = "#6fe3d2"
+others = ["#ffc86b", "#86b6ff", "#f7a6c8", "#b9e37a", "#ffb089"]
+dark = "#0b1220"
+label = "#18233ae6"
+tints = ["#18233a"]"##,
+    ),
+    // Light ones: people and buttons are deep, and `dark` is what is written on them.
+    (
+        "paper",
+        r##"base = "#f1f3f6"
+ink = "#16202a"
+quiet = "#4d5b69"
+leave = "#a3271c"
+accent = "#184f8c"
+others = ["#1c5a3a", "#7a2468", "#704400", "#0e5560", "#8a2143"]
+dark = "#fbfcfe"
+light = 300
+label = "#ffffffe6"
+tints = ["#dfe4ea"]"##,
+    ),
+    (
+        "blush",
+        r##"base = "#f8e6e4"
+ink = "#2c1620"
+quiet = "#6b4a55"
+leave = "#9c2318"
+accent = "#7c1f4b"
+others = ["#1d4d86", "#1e5637", "#6b4200", "#0f5158", "#55308a"]
+dark = "#fff8f6"
+light = 300
+label = "#fff8f6e6"
+tints = ["#eed3d1"]"##,
+    ),
 ];
+
+/// Someone's own colors, instead of one of `PALETTES`.
+pub const OWN: &str = "own";
 
 /// What the settings say about the look. `theme.toml` has the last word.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(default)]
 pub struct Style {
-    /// One of `PALETTES`.
+    /// One of `PALETTES`, or `OWN`.
     pub colors: Option<String>,
+    /// The two that `OWN` is made of, as they were picked.
+    pub base: Option<String>,
+    pub accent: Option<String>,
     /// Lets the desktop through.
     pub clear: bool,
     pub text: Option<f32>,
@@ -64,8 +166,21 @@ impl Style {
         PALETTES.iter().position(|(name, _)| self.colors.as_deref() == Some(name)).unwrap_or(0)
     }
 
+    pub fn own(&self) -> bool {
+        self.colors.as_deref() == Some(OWN)
+    }
+
+    /// What `OWN` is made of: the background, and our color.
+    pub fn picked(&self) -> [Rgba; 2] {
+        let or = |color: &Option<String>, usual| color.as_deref().and_then(|color| Rgba::try_from(color).ok()).unwrap_or(rgb(usual));
+        [or(&self.base, 0x203e46), or(&self.accent, 0xe0457b)]
+    }
+
     fn table(&self) -> toml::Table {
-        let mut table: toml::Table = toml::from_str(PALETTES[self.palette()].1).unwrap();
+        let mut table: toml::Table = match self.own() {
+            true => derive(self.picked()),
+            false => toml::from_str(PALETTES[self.palette()].1).unwrap(),
+        };
         if self.clear {
             table.insert("window".into(), "blurred".into());
             // Enough to read over a white desktop.
@@ -96,7 +211,7 @@ pub struct Theme {
     pub accent: Rgba,
     /// In the order they join. Someone's name has it while they talk, and their block with the camera off.
     pub others: Vec<Rgba>,
-    /// Words on a button or name filled with one of the light colors.
+    /// Words on a button or name filled with a color.
     pub dark: Rgba,
     pub window: Background,
     /// How opaque `base` is when the window lets the desktop through, 0 to 1.
@@ -249,6 +364,78 @@ impl Theme {
     }
 }
 
+/// How much light a color gives, 0 to 1, as WCAG counts it.
+fn glow(c: Rgba) -> f32 {
+    let line = |c: f32| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
+    0.2126 * line(c.r) + 0.7152 * line(c.g) + 0.0722 * line(c.b)
+}
+
+/// As WCAG counts it.
+fn contrast(a: Rgba, b: Rgba) -> f32 {
+    let (a, b) = (glow(a) + 0.05, glow(b) + 0.05);
+    (a / b).max(b / a)
+}
+
+/// `t` of the way from one color to another. In the steps a file can say.
+fn mix(from: Rgba, to: Rgba, t: f32) -> Rgba {
+    let part = |from: f32, to: f32| ((from * (1. - t) + to * t) * 255.).round() / 255.;
+    Rgba { r: part(from.r, to.r), g: part(from.g, to.g), b: part(from.b, to.b), a: 1. }
+}
+
+/// A theme from the background and our color. Every one it makes can be read, so it may move them.
+fn derive([base, accent]: [Rgba; 2]) -> toml::Table {
+    let (black, white) = (rgb(0x000000), rgb(0xffffff));
+    // In the middle neither dark nor light words can be read.
+    let day = glow(base) >= 0.3;
+    let mut base = mix(base, base, 0.);
+    while if day { glow(base) < 0.6 } else { glow(base) > 0.05 } {
+        base = mix(base, if day { white } else { black }, 0.04);
+    }
+    let ink = mix(base, if day { rgb(0x10161d) } else { white }, 0.92);
+    let dark = if day { mix(base, white, 0.7) } else { rgb(0x11181f) };
+    let tint = if day { mix(base, ink, 0.09) } else { mix(base, black, 0.25) };
+    let label = if day { dark } else { tint };
+    let reads = |color| [base, tint, label].into_iter().all(|on| contrast(color, on) >= 4.5);
+    // Toward the end the words are at, until it does.
+    let fit = |mut color: Rgba| {
+        while !(reads(color) && contrast(dark, color) >= 7.) {
+            color = mix(color, if day { black } else { white }, 0.04);
+        }
+        color
+    };
+    let mut quiet = mix(base, ink, if day { 0.7 } else { 0.62 });
+    while !reads(quiet) {
+        quiet = mix(quiet, ink, 0.08);
+    }
+    let accent = fit(mix(accent, accent, 0.));
+    let mut others = match day {
+        true => [0x1c5a3a, 0x7a2468, 0x704400, 0x0e5560, 0x8a2143, 0x184f8c],
+        false => [0x9fdcc0, 0xf2cf8a, 0xf3b4c6, 0xd0e38c, 0xf5bd97, 0x9cc8f2],
+    }
+    .map(rgb)
+    .to_vec();
+    // Not the one most like ours.
+    let turn = |color| gpui::Hsla::from(color).h;
+    let far = |color: Rgba| {
+        let off = (turn(color) - turn(accent)).abs();
+        off.min(1. - off)
+    };
+    let nearest = (0..others.len()).min_by(|&a, &b| far(others[a]).total_cmp(&far(others[b]))).unwrap();
+    others.remove(nearest);
+    let mut table = toml::Table::new();
+    let leave = fit(rgb(if day { 0xa3271c } else { 0xf59b86 }));
+    for (key, color) in [("base", base), ("ink", ink), ("quiet", quiet), ("leave", leave), ("accent", accent), ("dark", dark)] {
+        table.insert(key.into(), hex(color).into());
+    }
+    table.insert("others".into(), others.into_iter().map(|color| hex(fit(color))).collect::<Vec<_>>().into());
+    table.insert("label".into(), format!("{}e6", hex(label)).into());
+    table.insert("tints".into(), vec![hex(tint)].into());
+    if day {
+        table.insert("light".into(), 300.into());
+    }
+    table
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -266,7 +453,7 @@ mod tests {
     fn the_file_has_the_last_word() {
         let file = std::env::temp_dir().join(format!("aerogel-style-{}.toml", std::process::id()));
         std::fs::write(&file, "ink = \"#ff0000\"").unwrap();
-        let style = Style { colors: Some("moss".into()), clear: true, text: Some(15.) };
+        let style = Style { colors: Some("moss".into()), clear: true, text: Some(15.), ..Default::default() };
         let theme = Theme::load(&file, &style).unwrap();
         std::fs::remove_file(&file).unwrap();
         assert!(theme.ink == rgb(0xff0000) && theme.base == style.theme().base && theme.base != Theme::default().base);
@@ -275,57 +462,58 @@ mod tests {
         assert!(Theme::load(&file, &Style { colors: Some("gone".into()), ..Default::default() }).unwrap().base == rgb(0x27475e));
     }
 
-    /// As WCAG counts it.
-    fn contrast(a: Rgba, b: Rgba) -> f32 {
-        let light = |c: Rgba| {
-            let line = |c: f32| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
-            0.2126 * line(c.r) + 0.7152 * line(c.g) + 0.0722 * line(c.b) + 0.05
-        };
-        (light(a) / light(b)).max(light(b) / light(a))
-    }
-
-    #[test]
-    fn a_device_that_is_off_can_be_read_on_its_tint() {
-        for (name, _) in PALETTES {
-            let theme = Style { colors: Some(name.into()), ..Default::default() }.theme();
-            for alpha in [0.2, 0.28, 0.36] {
-                let blend = |base, tint| base * (1. - alpha) + tint * alpha;
-                let background = Rgba {
-                    r: blend(theme.base.r, theme.leave.r),
-                    g: blend(theme.base.g, theme.leave.g),
-                    b: blend(theme.base.b, theme.leave.b),
-                    a: 1.,
-                };
-                assert!(contrast(theme.ink, background) >= 4.5, "{name}: word at {alpha}");
-                // The word says it too, so under the mouse the icon may fade a little.
-                assert!(alpha > 0.2 || contrast(theme.leave, background) >= 3., "{name}: icon");
-            }
+    fn can_be_read(name: &str, theme: &Theme) {
+        let opaque = Rgba { a: 1., ..theme.label };
+        for (what, color, on, least) in [
+            ("ink", theme.ink, theme.base, 7.),
+            ("quiet", theme.quiet, theme.base, 4.5),
+            ("accent", theme.accent, theme.base, 4.5),
+            ("leave", theme.leave, theme.base, 4.5),
+            ("a name", theme.ink, theme.tints[0], 7.),
+            ("a name over a video", theme.ink, opaque, 7.),
+            ("quiet words over a video", theme.quiet, opaque, 4.5),
+            ("a mic that is off over a video", theme.leave, opaque, 4.5),
+            ("a talking name", theme.dark, theme.accent, 7.),
+            ("a button", theme.dark, theme.leave, 7.),
+            ("the main button", theme.dark, theme.ink, 7.),
+        ] {
+            let is = contrast(color, on);
+            assert!(is >= least, "{name}: {what} is {is}");
+        }
+        assert!((1..20).all(|i| theme.person(i) != theme.accent), "{name}: someone has our color");
+        for i in 0..=theme.others.len() {
+            let color = theme.person(i);
+            let (name_on, block_on) = (contrast(theme.dark, color), contrast(color, theme.tints[0]).min(contrast(color, theme.base)));
+            assert!(name_on >= 7. && block_on >= 4.5, "{name}: person {i} is {name_on} and {block_on}");
+        }
+        for alpha in [0.2, 0.28, 0.36] {
+            let tint = mix(theme.base, theme.leave, alpha);
+            assert!(contrast(theme.ink, tint) >= 4.5, "{name}: the word of a device that is off, at {alpha}");
+            // The word says it too, so under the mouse the icon may fade a little.
+            assert!(alpha > 0.2 || contrast(theme.leave, tint) >= 3., "{name}: its icon");
         }
     }
 
     #[test]
     fn every_palette_can_be_read() {
         for (name, _) in PALETTES {
-            let theme = Style { colors: Some(name.into()), ..Default::default() }.theme();
-            for (what, color, on, least) in [
-                ("ink", theme.ink, theme.base, 7.),
-                ("quiet", theme.quiet, theme.base, 4.5),
-                ("accent", theme.accent, theme.base, 4.5),
-                ("leave", theme.leave, theme.base, 4.5),
-                ("a name", theme.ink, theme.tints[0], 7.),
-                ("a talking name", theme.dark, theme.accent, 7.),
-                ("a button", theme.dark, theme.leave, 7.),
-            ] {
-                let is = contrast(color, on);
-                assert!(is >= least, "{name}: {what} is {is}");
-            }
-            assert!((1..20).all(|i| theme.person(i) != theme.accent), "{name}: someone has our color");
-            for i in 0..=theme.others.len() {
-                let color = theme.person(i);
-                let (name_on, block_on) = (contrast(theme.dark, color), contrast(color, theme.tints[0]).min(contrast(color, theme.base)));
-                assert!(name_on >= 7. && block_on >= 4.5, "{name}: person {i} is {name_on} and {block_on}");
+            can_be_read(name, &Style { colors: Some(name.into()), ..Default::default() }.theme());
+        }
+    }
+
+    #[test]
+    fn any_two_colors_make_a_theme_that_can_be_read() {
+        let steps = [0, 25, 51, 90, 128, 170, 204, 230, 255];
+        let all: Vec<_> = (0..9 * 9 * 9).map(|i| format!("#{:02x}{:02x}{:02x}", steps[i / 81], steps[i / 9 % 9], steps[i % 9])).collect();
+        // Each background, with colors from all over.
+        for (i, base) in all.iter().enumerate() {
+            for accent in all.iter().skip(i % 37).step_by(37).chain([base]) {
+                let style = Style { colors: Some(OWN.into()), base: Some(base.clone()), accent: Some(accent.clone()), ..Default::default() };
+                can_be_read(&format!("{base} and {accent}"), &style.theme());
             }
         }
+        let own = Style { colors: Some(OWN.into()), base: Some("what".into()), ..Default::default() };
+        assert!(own.picked()[0] == rgb(0x203e46) && own.theme().base == own.picked()[0], "a color it can't read is the usual one");
     }
 
     #[test]

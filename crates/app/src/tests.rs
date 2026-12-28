@@ -1519,7 +1519,7 @@ fn settings_change_what_they_say(cx: &mut TestAppContext) {
     }
     let kept = stage.read_with(cx, |stage, _| stage.kept());
     assert!(kept.muted && kept.unseen && kept.stay && kept.quiet && kept.grid);
-    assert_eq!(kept.style, theme::Style { colors: Some("ember".into()), clear: true, text: Some(15.) });
+    assert_eq!(kept.style, theme::Style { colors: Some("ember".into()), clear: true, text: Some(15.), ..Default::default() });
     stage.read_with(cx, |stage, _| {
         assert_eq!((stage.mic, stage.camera), (Device::Off, Device::Off), "before a call it goes for that one too");
         assert!(stage.theme.base == kept.style.theme().base && stage.theme.text == 15.);
