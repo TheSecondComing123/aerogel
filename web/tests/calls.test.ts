@@ -1375,10 +1375,16 @@ test('the host stops a share and says who can', async () => {
 	await panel.locator('button', { hasText: "stop Ben's sharing" }).waitFor();
 	if (process.env.SHOTS) await ana.screenshot({ path: `${process.env.SHOTS}/show.png` });
 	await panel.locator('button', { hasText: "stop Ben's sharing" }).click();
-	await ben.getByText('the host stopped your sharing.').waitFor();
+	const stopped = ben.getByText('the host stopped your sharing.');
+	await stopped.waitFor();
+	const told = Date.now();
 	// The share label changes when the local publication disappears, before SDK cleanup settles.
 	await button.and(ben.getByRole('button', { name: 'share', exact: true })).and(ben.locator('.bar button:enabled')).waitFor();
 	assert.ok(await button.isEnabled(), 'he can start again');
+	// Long enough to be read, and not for the rest of the call.
+	await ben.waitForTimeout(told + 6000 - Date.now());
+	assert.equal(await stopped.count(), 1);
+	await stopped.waitFor({ state: 'detached', timeout: 4000 });
 	await panel.locator('button', { hasText: "stop Ben's sharing" }).waitFor({ state: 'detached' });
 
 	await share(ben);
@@ -1521,6 +1527,15 @@ test('people wait at the door until the host lets them in', async () => {
 	await shot(ben, 'waiting');
 	const eve = await ask('Eve');
 	await ana.locator('.note', { hasText: '2 people are waiting' }).waitFor();
+	// Something that failed doesn't hide them.
+	await click(ana, 'chat');
+	for (let i = 0; i < 6; i++) {
+		await ana.locator('aside input[type=file]').setInputFiles({ name: `${i}.txt`, mimeType: 'text/plain', buffer: Buffer.from('notes') });
+		await click(ana, 'send');
+		if (i < 5) await ana.locator('aside .staged').waitFor({ state: 'detached' });
+	}
+	await ana.locator('.note', { hasText: "couldn't share that file" }).filter({ hasText: '2 people are waiting' }).waitFor({ timeout: 3000 });
+	await click(ana, 'chat');
 	await click(ana, 'invite');
 	await shot(ana, 'waiting-host');
 	await ana.getByLabel("don't let Eve in").click();

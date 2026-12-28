@@ -158,13 +158,15 @@
 		});
 	});
 	const screen = $derived(withShare(seats.length, size.w, size.h, 1)[0]);
+	const waits = $derived(call?.waiting.length ? `${call.waiting.length === 1 ? `${call.waiting[0].name} is` : `${call.waiting.length} people are`} waiting` : '');
 	const word = $derived(
-		call?.failed ??
+		// Side by side: neither may hide the other.
+		(call?.failed && waits ? `${waits}. ${call.failed}` : call?.failed) ??
 			call?.mismatch ??
 			(call?.sharePaused
 				? 'paused'
-				: call?.waiting.length
-					? `${call.waiting.length === 1 ? `${call.waiting[0].name} is` : `${call.waiting.length} people are`} waiting`
+				: waits
+					? waits
 				: call?.promoted
 					? "you're a co-host now"
 				: call?.weak

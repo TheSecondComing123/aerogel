@@ -114,6 +114,8 @@ const STROKES = 400;
 const KEEPS = 100;
 /** How often someone can have us send everything again. */
 const AGAIN = 5000;
+/** How long something that only tells that it failed is said. The same in the app. */
+const FAILED_FOR = 8000;
 /** How long the lines on a screen are kept aside after it went, in case it is back. The same in the app. */
 const ASIDE = 5000;
 /** How the track of a screen is named, with something new for each capture. The same in the app. */
@@ -315,6 +317,7 @@ export class Call {
 	promoted = $state(false);
 	/** What we asked for and didn't get. */
 	failed = $state<string>();
+	#failing?: ReturnType<typeof setTimeout>;
 	/** Our own connection is what makes it bad. */
 	weak = $state(false);
 	/** Our picture doesn't go out for now, so that our voice does. */
@@ -485,14 +488,21 @@ export class Call {
 		try {
 			const response = await this.#host(what);
 			if (response.status === 409) {
-				this.failed = "there isn't room for them.";
+				this.#fail("there isn't room for them.");
 				return;
 			}
 			if (!response.ok) throw new Error(`host: ${response.status}`);
 		} catch (e) {
 			console.error(e);
-			this.failed = `${failed}. try again.`;
+			this.#fail(`${failed}. try again.`);
 		}
+	}
+
+	/** Says what went wrong, long enough to be read. What still holds is put in `failed` instead, and stays. */
+	#fail(what: string) {
+		this.failed = what;
+		clearTimeout(this.#failing);
+		this.#failing = setTimeout(() => this.failed === what && (this.failed = undefined), FAILED_FOR);
 	}
 
 	/** Turns on the camera and microphone, only shown to us until we join. */
@@ -642,7 +652,7 @@ export class Call {
 		} catch (e) {
 			console.error(e);
 			if (turn !== this.#turn) return;
-			this.failed = `couldn't use that ${{ audioinput: 'microphone', videoinput: 'camera', audiooutput: 'speaker' }[kind]}.`;
+			this.#fail(`couldn't use that ${{ audioinput: 'microphone', videoinput: 'camera', audiooutput: 'speaker' }[kind]}.`);
 			this.#use(kind, before);
 			// It was let go to try the other.
 			const track = kind === 'audioinput' ? this.mic : kind === 'videoinput' ? this.camera : undefined;
@@ -1052,7 +1062,7 @@ export class Call {
 		const files = this.#files;
 		const offered = await files?.offer(file) ?? false;
 		if (this.#files !== files || this.#gone) return false;
-		if (!offered) this.failed = "couldn't share that file. each can be up to 10 MB, and all of yours in a call 20 MB.";
+		if (!offered) this.#fail("couldn't share that file. each can be up to 10 MB, and all of yours in a call 20 MB.");
 		return offered;
 	}
 
@@ -1061,7 +1071,7 @@ export class Call {
 		const files = this.#files;
 		const downloaded = await files?.download(message.id, message.file.id);
 		if (this.#files !== files || this.#gone) return;
-		if (!downloaded) this.failed = "couldn't get that file. try again in a moment.";
+		if (!downloaded) this.#fail("couldn't get that file. try again in a moment.");
 	}
 
 	cancel(message: Message) {
@@ -1378,7 +1388,7 @@ export class Call {
 			.on(kit.RoomEvent.ParticipantPermissionsChanged, (before, who) => {
 				const could = (sources: number[] = []) => sources.includes(SCREEN_SHARE);
 				if (!current() || who !== room.localParticipant || !could(before?.canPublishSources) || could(who.permissions?.canPublishSources)) return;
-				if (this.sharing || this.shareChanging || Date.now() - this.#unshared < 1000) this.failed = 'the host stopped your sharing.';
+				if (this.sharing || this.shareChanging || Date.now() - this.#unshared < 1000) this.#fail('the host stopped your sharing.');
 				if (this.sharing || this.shareChanging) this.#revokeShare(room);
 			})
 			.on(kit.RoomEvent.RoomMetadataChanged, () => { if (current()) this.#rules(room); })
