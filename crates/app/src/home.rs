@@ -96,7 +96,7 @@ impl Stage {
                     .font_weight(FontWeight(theme.light))
                     .child("call someone"),
             )
-            .child(div().mt(theme.px(20.)).flex().gap(theme.px(8.)).text_size(px(theme.text + 2. * theme.size)).child(start).child(paste))
+            .child(div().mt(theme.px(20.)).flex().gap(theme.px(8.)).text_size(px(theme.head())).child(start).child(paste))
             .children(self.trouble.map(|trouble| div().mt(theme.px(8.)).text_color(theme.leave).child(trouble)))
             .children(self.cut_note(cx))
             .children(self.invite.is_some().then(|| ours.mt(theme.px(28.))))

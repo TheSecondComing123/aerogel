@@ -7,7 +7,7 @@ use gpui::{
 
 use crate::draw::COLORS;
 use crate::keys::{KEYS, Key};
-use crate::theme::{Edge, Theme};
+use crate::theme::{CORNER, Edge, Theme};
 use crate::{Stage, icon, keys, stay};
 
 /// Besides the pen and the laser, which are always in the bar.
@@ -26,12 +26,12 @@ impl Render for Tip {
         div()
             .px(px(7.))
             .py(px(3.))
-            .rounded(px(4.))
+            .rounded(px(CORNER))
             .bg(theme.base)
             .border_1()
             .border_color(Rgba { a: 0.14, ..theme.ink })
             .font_family(theme.font.clone())
-            .text_size(px(theme.text - 1.))
+            .text_size(px(theme.small()))
             .text_color(theme.ink)
             .child(words.clone())
     }
@@ -53,7 +53,7 @@ impl Stage {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(4.))
+            .rounded(px(CORNER))
             .cursor_pointer()
             .when(on, |button| button.bg(Rgba { a: 0.12, ..theme.ink }))
             .hover(|button| button.bg(Rgba { a: if on { 0.16 } else { 0.08 }, ..theme.ink }))
@@ -134,7 +134,7 @@ impl Stage {
     /// In the middle of the bar while we draw on `on`'s screen.
     pub fn tools(&self, on: &str, window: &Window, cx: &mut Context<Self>) -> Div {
         let theme = &self.theme;
-        let size = theme.text + 5.;
+        let size = theme.icon_large();
         let drawing = &self.drawing;
         let pen = self
             .tool("pen", self.hint_of("pen"), drawing.tool == Tool::Pen && !drawing.laser)
@@ -166,7 +166,7 @@ impl Stage {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .rounded(px(4.))
+                    .rounded(px(CORNER))
                     .cursor_pointer()
                     .when(tool == third, |row| row.bg(Rgba { a: 0.12, ..theme.ink }))
                     .hover(|row| row.bg(Rgba { a: 0.08, ..theme.ink }))
@@ -278,7 +278,7 @@ impl Stage {
                 .debug_selector(|| "clear drawings".into())
                 .px(px(8.))
                 .py(px(3.))
-                .rounded(px(5.))
+                .rounded(px(CORNER))
                 .cursor_pointer()
                 .hover(|button| button.bg(Rgba { a: 0.08, ..theme.ink })).active(|button| button.bg(Rgba { a: 0.16, ..theme.ink }))
                 // Beside the buttons it clears for, which hold still.

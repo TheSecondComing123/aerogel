@@ -8,6 +8,7 @@ use gpui::{Context, Div, Entity, FontWeight, IntoElement, Point, PromptButton, P
 use serde::{Deserialize, Serialize};
 
 use crate::calendar::{self, Form, When};
+use crate::theme::CORNER;
 use crate::field::{self, Field, field};
 use crate::link::{self, Link};
 use crate::{Look, Stage, ended, host, icon, recent};
@@ -217,7 +218,7 @@ impl Stage {
             .my(theme.px(-5.))
             .mr(theme.px(-8.))
             .pr(theme.px(8.))
-            .child(icon(icon::PLUS, theme.text - 1., theme.ink))
+            .child(icon(icon::PLUS, theme.icon_small(), theme.ink))
             .child("new space")
             .on_click(cx.listener(|this, _, window, cx| this.name_space(window, cx)));
         let naming = self.naming.as_ref().map(|naming| {
@@ -247,7 +248,7 @@ impl Stage {
             .min_w_0()
             .px(theme.px(9.))
             .py(theme.px(7.))
-            .rounded(theme.px(5.))
+            .rounded(theme.px(CORNER))
             .border_1()
             .border_color(Rgba { a: 0.4, ..theme.ink })
             .relative()

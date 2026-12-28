@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use crate::theme::CORNER;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
@@ -1539,7 +1540,7 @@ impl Stage {
     }
 
     fn copy_icon(&self, color: Rgba) -> Svg {
-        icon(if self.copied.is_some() { icon::CHECK } else { icon::COPY }, self.theme.text + 3., color)
+        icon(if self.copied.is_some() { icon::CHECK } else { icon::COPY }, self.theme.icon(), color)
     }
 
     fn copy_invite(&mut self, cx: &mut Context<Self>) {
@@ -2014,7 +2015,7 @@ impl Stage {
             .px(px(7.))
             .pt(px(2.))
             .pb(px(3.))
-            .rounded(px(4.))
+            .rounded(px(CORNER))
             .text_size(px(self.theme.name))
     }
 
@@ -2086,7 +2087,7 @@ impl Stage {
         let feet = if filmed && bounds.bottom() > self.room.0.height - layout::FEET { layout::FEET } else { px(0.) };
         let free = bounds.size.height - feet;
         let letters = match large {
-            _ if small => theme.text - 1.,
+            _ if small => theme.small(),
             true => (f32::from(free) / 9.).clamp(theme.name, 48.),
             false => theme.name,
         };
@@ -2225,7 +2226,7 @@ impl Stage {
                 .gap(px(6.))
                 .text_color(theme.ink)
                 .font_weight(FontWeight(600.))
-                .child(icon(icon::SHARE, theme.text + 3., theme.leave))
+                .child(icon(icon::SHARE, theme.icon(), theme.leave))
                 .child(if self.paused { "paused" } else { "you're sharing" });
         }
         if self.shut {
@@ -2235,7 +2236,7 @@ impl Stage {
             let who: Vec<_> = self.tiles.iter().map(|tile| tile.name.clone()).collect();
             return div().max_w(px(320.)).truncate().child(recent::names(&who));
         }
-        div().text_color(theme.ink).text_size(px(theme.text + 1.)).font_weight(FontWeight(300.)).child("aerogel")
+        div().text_color(theme.ink).text_size(px(theme.head())).font_weight(FontWeight(300.)).child("aerogel")
     }
 
     /// Beside the buttons, if there is room.
@@ -2407,7 +2408,7 @@ impl Stage {
             .gap(theme.px(6.))
             .px(theme.px(10.))
             .py(theme.px(5.))
-            .rounded(theme.px(5.))
+            .rounded(theme.px(CORNER))
             .cursor_pointer()
             // The tint sets a device that is off apart from leave, which is coral too.
             .map(|button| match look {
@@ -2424,9 +2425,9 @@ impl Stage {
             .font_weight(FontWeight(look.weight(theme)))
             .child(match (id, self.chat.unread) {
                 // In place of the icon, so nothing beside it moves.
-                ("chat", 1..) => chat::count(self.chat.unread, theme).w(px(theme.text + 5.)).px_0().into_any_element(),
-                ("invite", _) if !self.queue.is_empty() => chat::count(self.queue.len(), theme).w(px(theme.text + 5.)).px_0().into_any_element(),
-                _ => icon(svg, theme.text + 5. * theme.size, picture).into_any_element(),
+                ("chat", 1..) => chat::count(self.chat.unread, theme).w(px(theme.icon_large())).px_0().into_any_element(),
+                ("invite", _) if !self.queue.is_empty() => chat::count(self.queue.len(), theme).w(px(theme.icon_large())).px_0().into_any_element(),
+                _ => icon(svg, theme.icon_large(), picture).into_any_element(),
             })
             .map(|button| match id {
                 // As wide as when they are open, so the bar holds still.
@@ -2510,7 +2511,7 @@ impl Stage {
             .gap(theme.px(6.))
             .px(theme.px(14.))
             .py(theme.px(7.))
-            .rounded(theme.px(5.))
+            .rounded(theme.px(CORNER))
             .border_1()
             .border_color(if main { theme.ink } else { Rgba { a: 0.4, ..theme.ink } })
             .text_color(ink)
@@ -2519,7 +2520,7 @@ impl Stage {
                 true => button.bg(theme.ink).font_weight(FontWeight(650.)).hover(|button| button.opacity(0.88)).active(|button| button.opacity(0.76)),
                 false => button.hover(|button| button.bg(Rgba { a: 0.08, ..theme.ink })).active(|button| button.bg(Rgba { a: 0.16, ..theme.ink })),
             })
-            .children(svg.map(|svg| icon(svg, theme.text + 5. * theme.size, ink)))
+            .children(svg.map(|svg| icon(svg, theme.icon_large(), ink)))
             .child(word)
     }
 
@@ -2584,7 +2585,7 @@ impl Stage {
             .max_w(theme.px(ended::WORDS))
             .max_h_full()
             .overflow_y_scroll()
-            .text_size(px(theme.text + 2. * theme.size))
+            .text_size(px(theme.head()))
             .flex()
             .flex_col()
             .child(div().text_size(px(theme.title())).line_height(px(theme.title() * 1.2)).font_weight(FontWeight(theme.light)).child(title))

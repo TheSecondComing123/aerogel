@@ -6,7 +6,7 @@ use gpui::{
 };
 
 use crate::kept::Kept;
-use crate::theme::Edge;
+use crate::theme::{CORNER, CORNER_LARGE, Edge};
 use crate::{Device, Stage, icon};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -158,13 +158,13 @@ impl Stage {
             .items_center()
             .justify_between()
             .gap(theme.px(8.))
-            .rounded(theme.px(5.))
+            .rounded(theme.px(CORNER))
             .border_1()
             .border_color(Rgba { a: 0.4, ..theme.ink })
             .cursor_pointer()
             .hover(|button| button.bg(Rgba { a: 0.06, ..theme.ink }))
             .child(div().min_w_0().truncate().min_h(px(theme.text * 1.6)).child(words))
-            .child(icon(icon::DOWN, theme.text - 1., theme.ink))
+            .child(icon(icon::DOWN, theme.icon_small(), theme.ink))
     }
 
     pub fn arrow(&self, id: &'static str) -> Stateful<Div> {
@@ -174,10 +174,10 @@ impl Stage {
             .debug_selector(|| id.into())
             .px(theme.px(5.))
             .py(theme.px(8.))
-            .rounded(theme.px(5.))
+            .rounded(theme.px(CORNER))
             .cursor_pointer()
             .hover(|arrow| arrow.bg(Rgba { a: 0.08, ..theme.ink })).active(|arrow| arrow.bg(Rgba { a: 0.16, ..theme.ink }))
-            .child(icon(icon::CARET, theme.text - 1., theme.ink))
+            .child(icon(icon::CARET, theme.icon_small(), theme.ink))
     }
 
     /// The button with an arrow after it that opens the list.
@@ -268,7 +268,7 @@ impl Stage {
             .max_w(px(260.))
             .px(px(12.))
             .py(px(5.))
-            .rounded(px(4.))
+            .rounded(px(CORNER))
             .cursor_pointer()
             .hover(|row| row.bg(Rgba { a: 0.08, ..theme.ink })).active(|row| row.bg(Rgba { a: 0.16, ..theme.ink }))
             .map(|row| match helps {
@@ -288,7 +288,7 @@ impl Stage {
             .max_w(px(260.))
             .px(px(12.))
             .py(px(5.))
-            .rounded(px(4.))
+            .rounded(px(CORNER))
             .cursor_pointer()
             .text_color(theme.leave)
             .hover(|row| row.bg(Rgba { a: 0.08, ..theme.ink })).active(|row| row.bg(Rgba { a: 0.16, ..theme.ink }))
@@ -310,7 +310,7 @@ impl Stage {
         div()
             .occlude()
             .p(px(4.))
-            .rounded(px(6.))
+            .rounded(px(CORNER_LARGE))
             .border_1()
             .border_color(Rgba { a: 0.14, ..theme.ink })
             .bg(theme.base)
@@ -398,7 +398,7 @@ impl Stage {
             .pl(theme.px(8.))
             .pr(theme.px(14.))
             .py(theme.px(5.))
-            .rounded(theme.px(4.))
+            .rounded(theme.px(CORNER))
             .cursor_pointer()
             .hover(|row| row.bg(Rgba { a: 0.08, ..theme.ink })).active(|row| row.bg(Rgba { a: 0.16, ..theme.ink }))
     }

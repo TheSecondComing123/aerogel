@@ -10,7 +10,7 @@ use gpui::{
     deferred, div, point, prelude::*, px,
 };
 
-use crate::theme::{Edge, Theme};
+use crate::theme::{CORNER, CORNER_LARGE, CORNER_SMALL, Edge, Theme};
 use crate::tools::tip;
 use crate::{Stage, ended, icon, settings};
 
@@ -182,13 +182,13 @@ pub fn small_call(its: &Theme, theme: &Theme, bar: impl IntoElement) -> Div {
             .justify_end()
             .pb(px(7.))
             .gap(px(3.))
-            .rounded(px(3.))
+            .rounded(px(CORNER_SMALL))
             .bg(its.tints[0])
             .child(ended::person(color, i == 1, if i == 1 { 46. } else { 58. }, Point::default()))
             .child(div().map(|word| if i == 2 { word.text_color(color).font_weight(FontWeight(800.)) } else { word }).child(who))
     });
     let people = div().h(px(136.)).flex().gap(px(3.)).children(people);
-    let call = div().p(px(5.)).flex().flex_col().gap(px(4.)).rounded(px(8.)).bg(its.base).text_color(its.ink).border_1().border_color(Rgba { a: 0.22, ..theme.ink });
+    let call = div().p(px(5.)).flex().flex_col().gap(px(4.)).rounded(px(CORNER_LARGE)).bg(its.base).text_color(its.ink).border_1().border_color(Rgba { a: 0.22, ..theme.ink });
     match its.bar_at {
         Edge::Top => call.child(bar).child(people),
         Edge::Bottom => call.child(people).child(bar),
@@ -201,7 +201,7 @@ impl Stage {
         let carry = self.carry.as_ref().filter(|carry| carry.item == item && carry.bar == bar);
         let held = carry.filter(|carry| carry.held.as_ref().is_some_and(|held| !held.gone)).map(|carry| carry.at - carry.grip);
         let slot = div()
-            .when(held.is_some(), |slot| slot.rounded(self.theme.px(5.)).bg(self.theme.base).shadow_md())
+            .when(held.is_some(), |slot| slot.rounded(self.theme.px(CORNER)).bg(self.theme.base).shadow_md())
             .child(face)
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, event: &MouseDownEvent, _, _| this.press(item, bar, event.position)));
         Slide {
@@ -344,7 +344,7 @@ impl Stage {
         let (spot, under) = self.bar_asked?;
         let theme = &self.theme;
         let row = |id: String, svg: Option<&'static [u8]>, words: String| {
-            let picture = div().flex_none().size(px(theme.text + 5.)).children(svg.map(|svg| icon(svg, theme.text + 5., theme.ink)));
+            let picture = div().flex_none().size(px(theme.icon_large())).children(svg.map(|svg| icon(svg, theme.icon_large(), theme.ink)));
             self.choice(SharedString::from(id.clone())).debug_selector(move || id).child(picture).child(words)
         };
         let line = || div().my(px(4.)).h(px(1.)).bg(Rgba { a: 0.14, ..theme.ink });
@@ -397,15 +397,15 @@ impl Stage {
             .flex_col()
             .items_center()
             .gap(px(4.))
-            .rounded(px(5.))
+            .rounded(px(CORNER))
             .cursor_grab()
             .map(|face| match item {
                 Item::Leave => face.bg(theme.leave).text_color(theme.dark).font_weight(FontWeight(600.)),
                 _ => face.hover(|face| face.bg(Rgba { a: 0.08, ..theme.ink })),
             })
-            .child(icon(svg, theme.text + 7., if item == Item::Leave { theme.dark } else { theme.ink }))
+            .child(icon(svg, theme.icon_large(), if item == Item::Leave { theme.dark } else { theme.ink }))
             .map(|face| match named {
-                true => face.child(div().text_size(px(theme.text - 2.5)).whitespace_nowrap().child(name)),
+                true => face.child(div().text_size(px(theme.small())).whitespace_nowrap().child(name)),
                 false => face.when(self.carry.is_none(), |face| face.tooltip(tip(name, theme))),
             });
         self.slot(item, 1, face, cx)
@@ -420,7 +420,7 @@ impl Stage {
         let room = Rgba { a: if held.is_some() { 0.07 } else { 0. }, ..theme.ink };
         let [left, middle, right, away] = [0, 1, 2, SHELF].map(|i| {
             let tiles: Vec<_> = self.bar[i].iter().map(|&item| self.small(item, i == SHELF || !self.bare || item.stays(), cx)).collect();
-            self.bar_part_at(1, i).debug_selector(move || format!("part {i}")).flex_none().items_start().min_w(px(40.)).min_h(px(44.)).p(px(3.)).gap(px(2.)).rounded(px(6.)).bg(room).children(tiles)
+            self.bar_part_at(1, i).debug_selector(move || format!("part {i}")).flex_none().items_start().min_w(px(40.)).min_h(px(44.)).p(px(3.)).gap(px(2.)).rounded(px(CORNER_LARGE)).bg(room).children(tiles)
         });
         // As the one in a call: the middle stays in the middle while there is room.
         let row = div()
@@ -444,7 +444,7 @@ impl Stage {
         let shelf = away
             .debug_selector(|| "shelf".into())
             .min_h(px(70.))
-            .rounded(px(8.))
+            .rounded(px(CORNER_LARGE))
             .bg(Rgba { a: 0., ..theme.ink })
             .border_1()
             .border_dashed()

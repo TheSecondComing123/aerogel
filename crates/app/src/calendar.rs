@@ -385,8 +385,8 @@ impl Stage {
                     .child(
                         div()
                             .min_w_0()
-                            .text_size(px(theme.text + 7.))
-                            .line_height(px(theme.text + 13.))
+                            .text_size(px(theme.lead()))
+                            .line_height(px(theme.lead() * 1.3))
                             .font_weight(FontWeight(theme.light))
                             .child(format!("add {} to a calendar", self.spaces[i].name)),
                     )

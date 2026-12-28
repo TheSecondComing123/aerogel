@@ -1,7 +1,7 @@
 //! The link to this call, and who may come in with it.
 use gpui::{Anchor, Context, Div, FontWeight, IntoElement, Rgba, SharedString, Stateful, Window, anchored, deferred, div, prelude::*, px};
 
-use crate::theme::Edge;
+use crate::theme::{CORNER, Edge};
 use crate::tools::tip;
 use crate::{Look, Stage, icon};
 
@@ -47,14 +47,14 @@ impl Stage {
             .pl(theme.px(10.))
             .pr(theme.px(4.))
             .py(theme.px(4.))
-            .rounded(theme.px(5.))
+            .rounded(theme.px(CORNER))
             .border_1()
             .border_color(Rgba { a: 0.4, ..theme.ink })
             .cursor_pointer()
             .hover(|link| link.bg(Rgba { a: 0.06, ..theme.ink })).active(|link| link.bg(Rgba { a: 0.16, ..theme.ink }))
             .tooltip(tip("copy link", theme))
             .child(div().flex_1().min_w_0().truncate().child(self.address()))
-            .child(div().flex_none().p(theme.px(6.)).rounded(theme.px(4.)).bg(theme.ink).child(self.copy_icon(theme.dark)))
+            .child(div().flex_none().p(theme.px(6.)).rounded(theme.px(CORNER)).bg(theme.ink).child(self.copy_icon(theme.dark)))
             .on_click(cx.listener(|this, _, _, cx| this.copy_invite(cx)))
     }
 
@@ -112,7 +112,7 @@ impl Stage {
             .pt(theme.px(12.))
             .pb(theme.px(8.))
             .children((!self.queue.is_empty()).then(|| self.queue_box(cx).mb(px(12.)).pb(theme.px(12.)).border_b_1().border_color(line)))
-            .child(div().text_size(px(theme.text + 2.)).font_weight(FontWeight(600.)).child("invite people"))
+            .child(div().text_size(px(theme.head())).font_weight(FontWeight(600.)).child("invite people"))
             .child(div().mt(theme.px(2.)).text_color(theme.quiet).child(who))
             .children(self.helps.then(|| div().mt(theme.px(6.)).child("you're a co-host. you can also stop someone's sharing.")))
             .child(link)
@@ -150,7 +150,7 @@ impl Stage {
             .items_center()
             .gap(px(6.))
             .child(div().min_w_0().truncate().child(now))
-            .child(icon(if self.picking_show { icon::CARET } else { icon::DOWN }, theme.text - 1., theme.ink));
+            .child(icon(if self.picking_show { icon::CARET } else { icon::DOWN }, theme.icon_small(), theme.ink));
         let head = self.row("show", icon::SHARE, words).on_click(cx.listener(|this, _, _, cx| {
             this.picking_show = !this.picking_show;
             cx.notify();
@@ -161,7 +161,7 @@ impl Stage {
             let on = who == self.show || i == 1 && self.show != "anyone" && picked.is_none();
             let dot = div()
                 .flex_none()
-                .size(px(theme.text + 3.))
+                .size(px(theme.icon()))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -207,7 +207,7 @@ impl Stage {
             n => format!("{n} people are waiting"),
         };
         div()
-            .child(div().text_size(px(theme.text + 2.)).font_weight(FontWeight(600.)).child(title))
+            .child(div().text_size(px(theme.head())).font_weight(FontWeight(600.)).child(title))
             .child(div().id("queue").mt(px(6.)).max_h(px(160.)).overflow_y_scroll().flex().flex_col().gap(px(2.)).children(people))
             .when(self.queue.len() > 1, |all| {
                 all.child(div().mt(px(8.)).flex().child(self.act("admit all", "let everyone in", true).debug_selector(|| "admit all".into()).on_click(cx.listener(|this, _, _, _| {
@@ -246,11 +246,11 @@ impl Stage {
             .flex()
             .items_center()
             .gap(theme.px(8.))
-            .rounded(theme.px(4.))
+            .rounded(theme.px(CORNER))
             .cursor_pointer()
             .hover(|row| row.bg(Rgba { a: 0.08, ..theme.ink })).active(|row| row.bg(Rgba { a: 0.16, ..theme.ink }))
             .text_color(color)
-            .child(icon(svg, theme.text + 5., color))
+            .child(icon(svg, theme.icon_large(), color))
             .child(words)
     }
 }

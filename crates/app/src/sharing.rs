@@ -17,7 +17,7 @@ impl Stage {
             .panel()
             .w(px(300.))
             .p(px(14.))
-            .child(div().text_size(px(theme.text + 2.)).font_weight(FontWeight(600.)).child("show your screen"))
+            .child(div().text_size(px(theme.head())).font_weight(FontWeight(600.)).child("show your screen"))
             .child(div().mt(px(2.)).text_color(theme.quiet).child("your mac asks which window or screen next."))
             .child(
                 div()

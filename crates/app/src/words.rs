@@ -13,7 +13,7 @@ use futures_channel::mpsc::UnboundedSender;
 use futures_util::StreamExt;
 use gpui::{Anchor, Context, Bounds, Div, FontWeight, IntoElement, Rgba, Window, anchored, deferred, div, prelude::*, px};
 
-use crate::theme::Edge;
+use crate::theme::{CORNER, Edge};
 use crate::{Device, Look, Stage, TALKING, Tile, icon, layout};
 
 /// How long what was said can be read again.
@@ -394,7 +394,7 @@ impl Stage {
                 .flex_col()
                 .px(px(8.))
                 .py(px(5.))
-                .rounded(px(4.))
+                .rounded(px(CORNER))
                 .bg(Rgba { a: theme.label.a * strength, ..theme.label })
                 .text_size(px(size))
                 .line_height(px(size * 1.35));
@@ -490,7 +490,7 @@ impl Stage {
                     .flex()
                     .flex_col()
                     .gap(px(6.))
-                    .text_size(px(theme.text + 1.))
+                    .text_size(px(theme.head()))
                     .when(!self.words.any(), |list| list.child(div().text_color(theme.quiet).child("nothing yet.")))
                     .children(rows),
             )

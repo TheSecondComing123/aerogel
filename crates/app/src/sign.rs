@@ -171,7 +171,7 @@ impl Stage {
                 Edge::Top => (div().bottom(px(-6.)), Anchor::TopLeft),
             };
             let reacts = REACTS.map(|(what, id, words, svg)| {
-                self.tool(id, words, false).child(icon(svg, self.theme.text + 5., self.theme.ink)).on_click(cx.listener(move |this, _, _, cx| {
+                self.tool(id, words, false).child(icon(svg, self.theme.icon_large(), self.theme.ink)).on_click(cx.listener(move |this, _, _, cx| {
                     this.reacting = false;
                     if react(&mut this.me, what, Instant::now()) {
                         this.call.sign(Sign::React(what), None);

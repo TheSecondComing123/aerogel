@@ -2,6 +2,7 @@
 use gpui::{Context, Div, ElementId, FontWeight, IntoElement, MouseButton, Rgba, Stateful, div, prelude::*, px};
 
 use crate::tools::tip;
+use crate::theme::CORNER;
 use crate::{Stage, icon, stay};
 
 impl Stage {
@@ -27,7 +28,7 @@ impl Stage {
         let words = div()
             .flex()
             .flex_col()
-            .child(div().text_size(px(theme.text + 2.)).font_weight(FontWeight(500.)).child(title))
+            .child(div().text_size(px(theme.head())).font_weight(FontWeight(500.)).child(title))
             .child(div().mt(px(2.)).child(detail));
         let copy = div()
             .id("copy")
@@ -38,7 +39,7 @@ impl Stage {
             .gap(px(6.))
             .px(px(12.))
             .py(px(7.))
-            .rounded(px(5.))
+            .rounded(px(CORNER))
             .cursor_pointer()
             .bg(theme.ink)
             .text_color(theme.dark)
@@ -76,7 +77,7 @@ impl Stage {
                     .pl(px(16.))
                     .pr(px(8.))
                     .py(px(12.))
-                    .rounded(px(5.))
+                    .rounded(px(CORNER))
                     .bg(theme.label)
                     .child(words)
                     .child(div().flex().items_center().gap(px(4.)).when(open, |buttons| buttons.child(copy)).child(close)),
@@ -89,10 +90,10 @@ impl Stage {
             .id(id)
             .flex_none()
             .p(theme.px(8.))
-            .rounded(theme.px(5.))
+            .rounded(theme.px(CORNER))
             .cursor_pointer()
             .hover(|button| button.bg(Rgba { a: 0.08, ..theme.ink })).active(|button| button.bg(Rgba { a: 0.16, ..theme.ink }))
             .tooltip(tip(word, theme))
-            .child(icon(icon::CLOSE, theme.text + 3., theme.ink))
+            .child(icon(icon::CLOSE, theme.icon(), theme.ink))
     }
 }

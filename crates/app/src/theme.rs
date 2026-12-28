@@ -247,6 +247,13 @@ pub struct Theme {
     pub size: f32,
 }
 
+/// Of a mark inside something else: a check, a knob. The web page has the same three, in `app.css`.
+pub const CORNER_SMALL: f32 = 3.;
+/// Of what is pressed, and of a label.
+pub const CORNER: f32 = 5.;
+/// Of what holds those: a panel, a group, a message.
+pub const CORNER_LARGE: f32 = 8.;
+
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Background {
@@ -328,9 +335,39 @@ impl Theme {
         other.copied().unwrap_or(self.accent)
     }
 
+    /// What says less than the rest: a tip, a count.
+    pub fn small(&self) -> f32 {
+        self.text - self.size
+    }
+
+    /// What is over the rest, and what is read for longer.
+    pub fn head(&self) -> f32 {
+        self.text + 2. * self.size
+    }
+
+    /// A question that has a panel to itself.
+    pub fn lead(&self) -> f32 {
+        self.text + 7. * self.size
+    }
+
     /// Size of a screen's title.
     pub fn title(&self) -> f32 {
         self.text + 21. * self.size
+    }
+
+    /// A caret or a check.
+    pub fn icon_small(&self) -> f32 {
+        self.text - self.size
+    }
+
+    /// Beside words.
+    pub fn icon(&self) -> f32 {
+        self.text + 3. * self.size
+    }
+
+    /// In a button.
+    pub fn icon_large(&self) -> f32 {
+        self.text + 5. * self.size
     }
 
     /// For a screen that would be lost in a large window.
@@ -350,7 +387,7 @@ impl Theme {
 
     /// For the chat, which is read rather than glanced at.
     pub fn chat(&self) -> Self {
-        Self { text: self.text + 2., ..self.clone() }
+        Self { text: self.head(), ..self.clone() }
     }
 
     pub fn background(&self) -> Rgba {

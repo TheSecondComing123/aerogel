@@ -13,6 +13,7 @@ use gpui::{Context, Div, FontWeight, IntoElement, PromptButton, PromptLevel, Rgb
 use objc2_foundation::{NSFileManager, NSString, NSURL};
 
 use crate::record::clock;
+use crate::theme::CORNER_LARGE;
 use crate::{Look, Stage, calendar, door, icon, words};
 
 const FILM: &str = "recording.mp4";
@@ -212,7 +213,7 @@ impl Stage {
                 .items_center()
                 .gap(px(8.))
                 .py(px(3.))
-                .child(icon(svg, theme.text + 5., theme.ink))
+                .child(icon(svg, theme.icon_large(), theme.ink))
                 .child(div().font_weight(FontWeight(600.)).child(name))
                 .child(div().flex_1().text_color(theme.quiet).child(much))
                 .children(right.map(|right| div().text_color(theme.quiet).child(right)))
@@ -238,7 +239,7 @@ impl Stage {
             .flex()
             .items_center()
             .gap(px(10.))
-            .child(icon(icon::FOLDER, theme.text + 9., theme.accent))
+            .child(icon(icon::FOLDER, theme.icon_large(), theme.accent))
             .child(
                 div()
                     .min_w_0()
@@ -260,7 +261,7 @@ impl Stage {
                 .debug_selector(|| "kept".into())
                 .mt(px(20.))
                 .p(px(14.))
-                .rounded(px(6.))
+                .rounded(px(CORNER_LARGE))
                 .border_1()
                 .border_color(line)
                 .text_size(px(theme.text))
@@ -328,7 +329,7 @@ impl Stage {
                 .debug_selector(|| "cut short".into())
                 .mt(theme.px(16.))
                 .p(theme.px(14.))
-                .rounded(theme.px(6.))
+                .rounded(theme.px(CORNER_LARGE))
                 .border_1()
                 .border_color(Rgba { a: 0.14, ..theme.ink })
                 .child(format!("a recording was cut short on {}. what was saved until then is in its folder.", calendar::date_words(day)))
@@ -360,7 +361,7 @@ impl Stage {
                 .cursor_pointer()
                 .text_color(theme.ink)
                 .hover(|link| link.text_color(theme.accent))
-                .child(icon(icon::FOLDER, theme.text + 4., theme.accent))
+                .child(icon(icon::FOLDER, theme.icon(), theme.accent))
                 .child("recorded")
                 .on_click(cx.listener(move |_, _, _, cx| cx.open_with_system(&path))),
         )

@@ -12,6 +12,7 @@ use objc2_app_kit::{NSApplication, NSView, NSWindow};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use crate::{bubble_policy::{self, Mode, Person}, Device, Stage, hidden, icon};
+use crate::theme::CORNER;
 
 /// The line under them, with the two privacy controls.
 const LINE: Pixels = px(36.);
@@ -117,10 +118,10 @@ impl Stage {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(4.))
+            .rounded(px(CORNER))
             .hover(|button| button.bg(Rgba { a: 0.08, ..theme.ink }))
             .active(|button| button.bg(Rgba { a: 0.16, ..theme.ink }))
-            .child(icon(svg, theme.text + 3., color))
+            .child(icon(svg, theme.icon(), color))
             .tooltip(crate::tools::tip(word, theme))
             .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                 stage.update(cx, |stage, _| stage.pressed = None);
@@ -176,7 +177,7 @@ impl Stage {
                 .id(id).debug_selector(|| id.into())
                 .size(px(24.)).line_height(px(24.))
                 .flex_none().flex().items_center().justify_center()
-                .rounded(px(4.))
+                .rounded(px(CORNER))
                 .text_color(if current { theme.dark } else { theme.quiet })
                 .when(current, |button| button.bg(theme.ink))
                 .when(!current, |button| button.hover(|button| button.bg(Rgba { a: 0.08, ..theme.ink })))
@@ -203,9 +204,9 @@ impl Stage {
         div().id(name.clone()).debug_selector(|| name.to_string())
             .absolute().top(px(5.)).right(px(5.))
             .size(px(28.)).flex().items_center().justify_center()
-            .rounded(px(5.)).bg(if pinned { theme.ink } else { theme.label })
+            .rounded(px(CORNER)).bg(if pinned { theme.ink } else { theme.label })
             .hover(|pin| pin.opacity(0.85))
-            .child(icon(icon::PIN, theme.text + 4., if pinned { theme.dark } else { theme.ink }))
+            .child(icon(icon::PIN, theme.icon_large(), if pinned { theme.dark } else { theme.ink }))
             .tooltip(crate::tools::tip(if pinned { "unpin person" } else { "keep this person in bubbles" }, theme))
             .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                 down.update(cx, |stage, _| stage.pressed = None);
@@ -430,7 +431,7 @@ impl Render for Bubbles {
                 .child(stage.line().unwrap_or_else(|| "open call".into()))
                 .tooltip(crate::tools::tip("return to call", theme)))
             .when(unread > 0, |line| {
-                line.child(icon(icon::CHAT, theme.text + 3., theme.ink)).child(crate::chat::count(unread, theme))
+                line.child(icon(icon::CHAT, theme.icon(), theme.ink)).child(crate::chat::count(unread, theme))
             });
         let root = div()
             .size_full()

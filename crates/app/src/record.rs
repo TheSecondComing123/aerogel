@@ -8,7 +8,7 @@ use gpui::{Anchor, Context, Div, FontWeight, IntoElement, Pixels, Point, Rgba, S
 
 use crate::folder::Folder;
 use crate::motion::Fade;
-use crate::theme::Edge;
+use crate::theme::{CORNER, Edge};
 use crate::{FADE_IN, Look, Stage, ended, icon, recent, tools};
 
 const RED: u32 = 0xff5a4c;
@@ -315,7 +315,7 @@ impl Stage {
             .panel()
             .w(px(300.))
             .p(px(14.))
-            .child(div().text_size(px(theme.text + 2.)).font_weight(FontWeight(600.)).child("record this call"))
+            .child(div().text_size(px(theme.head())).font_weight(FontWeight(600.)).child("record this call"))
             .child(div().mt(px(2.)).text_color(theme.quiet).child("it starts once everyone says yes. the file stays on this mac."))
             .child(
                 div()
@@ -371,7 +371,7 @@ impl Stage {
         let words = div()
             .flex_1()
             .min_w_0()
-            .child(div().truncate().text_size(px(theme.text + 5.)).font_weight(FontWeight(300.)).child(title))
+            .child(div().truncate().text_size(px(theme.lead())).font_weight(FontWeight(300.)).child(title))
             .child(div().mt(px(2.)).text_color(theme.quiet).child(about));
         let said = |id: &str| rec.yes.iter().any(|yes| yes == id);
         let people: Vec<_> = self.tiles.iter().filter(|tile| !tile.missing).map(|tile| (tile.tint, said(&tile.id))).chain([(0, said(&self.drawing.us))]).collect();
@@ -385,7 +385,7 @@ impl Stage {
             .gap(px(5.))
             .child(div().flex().gap(px(4.)).children(blocks))
             .child(div().text_color(theme.quiet).child(format!("{count} of {} said yes", people.len())));
-        let buttons = div().flex_none().flex().gap(px(8.)).text_size(px(theme.text + 1.));
+        let buttons = div().flex_none().flex().gap(px(8.)).text_size(px(theme.head()));
         let buttons = match question {
             Question::Us => buttons
                 .child(self.big_button("say yes", None, "yes, that's fine", true).on_click(cx.listener(|this, _, _, cx| this.agree(true, cx))))
@@ -433,7 +433,7 @@ impl Stage {
             .gap(px(6.))
             .px(px(8.))
             .py(px(3.))
-            .rounded(px(5.))
+            .rounded(px(CORNER))
             .cursor_pointer()
             .hover(|button| button.bg(Rgba { a: 0.08, ..theme.ink })).active(|button| button.bg(Rgba { a: 0.16, ..theme.ink }))
             .font_weight(FontWeight(600.))
@@ -499,7 +499,7 @@ impl Stage {
         self.panel()
             .w(px(280.))
             .p(px(14.))
-            .child(div().text_size(px(theme.text + 2.)).font_weight(FontWeight(600.)).child(title))
+            .child(div().text_size(px(theme.head())).font_weight(FontWeight(600.)).child(title))
             .child(div().mt(px(2.)).text_color(theme.quiet).child(about))
             .child(
                 div().id("said").mt(px(10.)).pt(px(7.)).max_h(px(190.)).overflow_y_scroll().border_t_1().border_color(Rgba { a: 0.14, ..theme.ink }).children(rows),

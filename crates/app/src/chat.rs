@@ -4,6 +4,7 @@ use std::{io::{Read, Write}, path::PathBuf, time::{Duration, Instant}};
 use gpui::{App, Canvas, Context, Div, Entity, ExternalPaths, FontStyle, FontWeight, HighlightStyle, InteractiveText, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions, Pixels, Rgba, ScrollHandle, SharedString, StyledText, UnderlineStyle, Window, canvas, div, prelude::*, px};
 
 use crate::field::{self, Field, field};
+use crate::theme::{CORNER, CORNER_LARGE};
 use crate::math::{self, Typeset};
 use crate::motion::Fade;
 use crate::note::Note;
@@ -294,10 +295,10 @@ pub fn count(unread: usize, theme: &Theme) -> Div {
         .flex_none()
         .min_w(px(18.))
         .px(px(5.))
-        .rounded(px(4.))
+        .rounded(px(CORNER))
         .bg(theme.ink)
         .text_color(theme.dark)
-        .text_size(px(theme.text - 1.))
+        .text_size(px(theme.small()))
         .font_weight(FontWeight(600.))
         .text_center()
         .child(if unread > 9 { "9+".into() } else { unread.to_string() })
@@ -553,7 +554,7 @@ impl Stage {
                 .child(div().min_w_0().flex_1().child(div().truncate().font_weight(FontWeight(600.)).child(file.offer.name.clone())).child(div().text_color(theme.quiet).child(file_size(file.offer.size)))))
             .child(div().text_color(theme.quiet).child(word.to_owned()))
             .children(action.filter(|action| *action == "save" || self.file_enabled() && (*action == "cancel" || !self.chat.downloading())).map(|action| {
-                div().id(("file action", i)).flex().items_center().justify_center().gap(px(5.)).rounded(px(4.)).px(px(7.)).py(px(4.))
+                div().id(("file action", i)).flex().items_center().justify_center().gap(px(5.)).rounded(px(CORNER)).px(px(7.)).py(px(4.))
                     .bg(theme.ink).text_color(theme.dark).cursor_pointer()
                     .when(action != "cancel", |button| button.child(crate::icon(DOWNLOAD, 15., theme.dark)))
                     .child(action)
@@ -626,7 +627,7 @@ impl Stage {
                 .max_w_full()
                 .px(px(10.))
                 .py(px(5.))
-                .rounded(px(6.))
+                .rounded(px(CORNER_LARGE))
                 .bg(match ours {
                     true => Rgba { a: 0.24, ..theme.accent },
                     false => Rgba { a: 0.08, ..theme.ink },
@@ -697,13 +698,13 @@ impl Stage {
                         .m(px(8.))
                         .px(px(9.))
                         .py(px(5.))
-                        .rounded(px(5.))
+                        .rounded(px(CORNER))
                         .border_1()
                         .border_color(Rgba { a: 0.4, ..theme.ink })
                         .text_size(px(words.text))
                         .flex().flex_col().gap(px(8.))
                         .children(chat.file_problem.as_ref().map(|problem| div().text_color(theme.leave).child(problem.clone())))
-                        .children(chat.staged.as_ref().map(|file| div().flex().items_center().gap(px(6.)).p(px(5.)).rounded(px(4.)).bg(Rgba { a: 0.1, ..theme.ink })
+                        .children(chat.staged.as_ref().map(|file| div().flex().items_center().gap(px(6.)).p(px(5.)).rounded(px(CORNER)).bg(Rgba { a: 0.1, ..theme.ink })
                             .child(crate::icon(FILE_ICON, 16., theme.accent))
                             .child(div().flex_1().min_w_0().child(div().truncate().child(file.name.clone())).child(div().text_color(theme.quiet).child(file_size(file.bytes.len() as u64))))
                             .child(self.close_button("remove attachment", "remove attachment").on_click(cx.listener(|this, _, _, cx| { this.chat.staged = None; cx.notify(); })))))
@@ -711,14 +712,14 @@ impl Stage {
                             .when(empty, |line| line.child(div().absolute().text_color(theme.quiet).child("message everyone")))
                             .child(field(&chat.field, theme.accent, window, cx)))
                         .child(div().flex().items_center().flex_wrap().gap(px(3.))
-                            .child(div().id("attach file").debug_selector(|| "attach file".into()).size(px(26.)).flex_none().rounded(px(4.))
+                            .child(div().id("attach file").debug_selector(|| "attach file".into()).size(px(26.)).flex_none().rounded(px(CORNER))
                                 .flex().items_center().justify_center().bg(Rgba { a: 0.1, ..theme.ink })
                                 .tooltip(crate::tools::tip(if self.file_enabled() { "attach file (up to 10 MB)" } else { "files need a connected encrypted call" }, theme))
                                 .child(crate::icon(CLIP, 16., if self.file_enabled() { theme.ink } else { theme.quiet }))
                                 .when(self.file_enabled() && !chat.choosing, |button| button.cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.choose_file(cx)))))
                             .children(FORMATS.into_iter().map(|(format, svg, tip)| {
                                 let active = format.active(chat.field.read(cx));
-                                div().id(tip).size(px(26.)).flex_none().rounded(px(4.))
+                                div().id(tip).size(px(26.)).flex_none().rounded(px(CORNER))
                                     .flex().items_center().justify_center().cursor_pointer()
                                     .bg(if active { theme.accent } else { Rgba { a: 0.1, ..theme.ink } })
                                     .hover(|button| if active { button.opacity(0.9) } else { button.bg(Rgba { a: 0.2, ..theme.ink }) })
@@ -728,7 +729,7 @@ impl Stage {
                             }))
                             .child(div().flex_1())
                             .child(div().id("send chat").debug_selector(|| "send chat".into()).flex_none().flex().items_center().gap(px(4.))
-                                .px(px(6.)).h(px(26.)).rounded(px(4.))
+                                .px(px(6.)).h(px(26.)).rounded(px(CORNER))
                                 .bg(if send { theme.accent } else { Rgba { a: 0.1, ..theme.ink } })
                                 .text_color(if send { theme.dark } else { theme.quiet })
                                 .tooltip(crate::tools::tip("send (enter). shift-enter starts a new line", theme))
