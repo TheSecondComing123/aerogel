@@ -94,7 +94,7 @@
 </div>
 <div class="side">
 	<h2>just circle it.</h2>
-	<p class="big">when someone shows their screen, everyone can draw right on it. no more “up a bit, no, left.” the marks fade by themselves. go on, draw on this one.</p>
+	<p class="big">when someone shows their screen, everyone can draw right on it. no more “up a bit, no, left.” marks stay until you clear them, and the laser's fade by themselves. go on, try the laser on this one.</p>
 	<button class="erase" disabled={!lines.length} onclick={clear}>clear your marks</button>
 	<div class="cast">
 		<Person who="ben" say="people quit here." look={[-1, -0.6]} pop s={0.7} i={0} right />
