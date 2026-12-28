@@ -65,7 +65,7 @@ use objc2_core_video::CVPixelBuffer;
 use tokio::sync::{mpsc, watch};
 use tokio::task::AbortHandle;
 
-pub use camera::{Picture, mic_allowed, show_effects};
+pub use camera::{Picture, has_effects, mic_allowed, show_effects};
 pub use ear::uid;
 pub use consent::{At, Keep, Rec};
 pub use draw::{COLORS, Cut, Look, Mark, Tool};

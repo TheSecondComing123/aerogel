@@ -180,6 +180,15 @@ pub fn show_effects() {
     unsafe { AVCaptureDevice::showSystemUserInterface(AVCaptureSystemUserInterface::VideoEffects) };
 }
 
+/// Whether macOS changes our pictures before we get them. Setting that up takes it seconds.
+pub fn has_effects() -> bool {
+    unsafe {
+        AVCaptureDevice::isBackgroundReplacementEnabled()
+            || AVCaptureDevice::isPortraitEffectEnabled()
+            || AVCaptureDevice::isStudioLightEnabled()
+    }
+}
+
 /// Grants access before starting: callers can check whether the camera is still wanted
 /// after a potentially long system permission prompt.
 pub fn allowed() -> bool {
@@ -217,23 +226,19 @@ pub fn start(sink: Sink, chosen: Option<&str>) -> Result<Camera, String> {
         }
         session.addInput(&input);
         session.addOutput(&output);
+        // Without a 720p one, the camera's own size is sent as it is.
+        let format = hd(&device);
+        if let Some(format) = &format {
+            device
+                .lockForConfiguration()
+                .map_err(|e| format!("lock camera: {}", e.localizedDescription()))?;
+            device.setActiveFormat(format);
+        }
+        // Holding the lock keeps it from applying the session preset over that size.
         session.startRunning();
-        let camera = Camera {
-            session,
-            device: device.clone(),
-            _delegate: delegate,
-            _queue: queue,
-        };
-        // Set after startRunning, which would otherwise apply the session preset over it.
-        // Without one, the camera's own size is sent as it is.
-        let Some(format) = hd(&device) else {
-            return Ok(camera);
-        };
-        device
-            .lockForConfiguration()
-            .map_err(|e| format!("lock camera: {}", e.localizedDescription()))?;
-        device.setActiveFormat(&format);
-        device.unlockForConfiguration();
-        Ok(camera)
+        if format.is_some() {
+            device.unlockForConfiguration();
+        }
+        Ok(Camera { session, device, _delegate: delegate, _queue: queue })
     }
 }
