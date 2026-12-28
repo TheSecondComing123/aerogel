@@ -1737,6 +1737,8 @@ impl Render for Stage {
             window.request_animation_frame();
         }
         let theme = &self.theme;
+        // What went wrong needs the room more than who is here does.
+        let wordy = self.failed.is_some() && !self.sharing;
         let header = div()
             .h(px(theme.header))
             .on_mouse_down(MouseButton::Left, stay)
@@ -1747,9 +1749,9 @@ impl Render for Stage {
             .relative()
             // As wide as what is across from it, which keeps the rest in the middle.
             .child(div().flex_1().min_w_0().child(div().pl(px(if self.tape.rec.is_some() { 160. } else { 80. })).children(self.aside_word(cx))))
-            .child(self.heading(window))
+            .when(!wordy, |header| header.child(self.heading(window)))
             .when(self.sharing, |header| header.child(self.pause_button(cx).ml(px(8.))).child(self.sound_button(cx)).child(self.change_button(cx)))
-            .child(div().flex_1())
+            .when(!wordy, |header| header.child(div().flex_1()))
             .children(self.ways_out(cx));
         let dot = self.record_dot(window, cx);
         let root = div()
