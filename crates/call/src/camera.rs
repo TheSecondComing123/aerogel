@@ -186,6 +186,8 @@ pub fn has_effects() -> bool {
         AVCaptureDevice::isBackgroundReplacementEnabled()
             || AVCaptureDevice::isPortraitEffectEnabled()
             || AVCaptureDevice::isStudioLightEnabled()
+            // On unless someone turned them off, and they load as much as the others do.
+            || AVCaptureDevice::reactionEffectsEnabled()
     }
 }
 

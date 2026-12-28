@@ -2204,7 +2204,7 @@ impl Stage {
         // macOS can take a few seconds, the first time above all.
         let cell = cell.when(mine && self.warming.is_some_and(|since| since.elapsed() >= SLOW_CAMERA), |cell| {
             let word = match call::has_effects() {
-                true => "macos is still setting up your background or lighting effects",
+                true => "macos is still setting up its video effects",
                 false => "getting your camera ready",
             };
             let word = div().max_w(px(260.)).text_center().text_color(theme.quiet).child(word);
