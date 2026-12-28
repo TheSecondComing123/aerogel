@@ -75,7 +75,7 @@ In a call it stays out of the way. Switch to another app and the window folds in
 ### Showing things
 
 - **Share a screen or a window.** Sharp enough to read, with a small bar over your other apps to mute, change it or stop.
-- **Draw on it together.** Pen, highlighter, arrows and boxes that fade by themselves, or stay until you clear them.
+- **Draw on it together.** Pen, highlighter, arrows and boxes that stay until you clear them, and a laser that fades by itself.
 - **Sound and pause.** Share what a window sounds like too, or pause what others see.
 
 ### Saying things without talking
