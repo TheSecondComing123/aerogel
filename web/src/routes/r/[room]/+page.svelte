@@ -509,6 +509,7 @@
 			/>
 		</div>
 		<div class="switches">{@render switches(call)}</div>
+		<div class="fill">
 		<Check {call} />
 		{#if call.failed ?? call.missing}<p class="quiet" role="status">{call.failed ?? call.missing}</p>{/if}
 		{#if waiting}
@@ -532,6 +533,7 @@
 		</form>
 		{/if}
 		{#if onMac}<p class="quiet">have the app? <a href={inApp}>open it in aerogel</a></p>{/if}
+		</div>
 	</main>
 {/if}
 
@@ -619,6 +621,13 @@
 		margin-left: -10px;
 	}
 
+	/* What to check and fill in before going in. */
+	.fill {
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+	}
+
 	.switch {
 		display: inline-flex;
 	}
@@ -697,7 +706,7 @@
 		}
 
 		.mirror {
-			grid-area: 1 / 1 / span 6;
+			grid-area: 1 / 1 / span 4;
 			align-self: center;
 		}
 
@@ -717,6 +726,43 @@
 			& p {
 				margin: 0;
 			}
+		}
+	}
+
+	/* A window with room: our picture is large and what to fill in is beside it, as in the app. */
+	@media (min-width: 900px) and (min-height: 461px) {
+		.door {
+			width: 100%;
+			display: grid;
+			grid-template-columns: auto 280px;
+			justify-content: center;
+			align-content: center;
+			gap: 10px 28px;
+		}
+
+		.door > :is(h1, .inside) {
+			grid-column: 1 / -1;
+		}
+
+		/* As large as leaves the rest on the screen. */
+		.mirror {
+			width: min(100vw - 380px, 880px, (100dvh - 250px) * 16 / 9);
+		}
+
+		.switches {
+			grid-area: 4 / 1;
+		}
+
+		.fill {
+			grid-area: 3 / 2;
+		}
+
+		form {
+			margin-top: 4px;
+		}
+
+		.row {
+			flex-direction: column;
 		}
 	}
 
