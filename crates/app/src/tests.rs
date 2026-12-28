@@ -633,6 +633,12 @@ fn lines_go_when_they_should(cx: &mut TestAppContext) {
     happens(Event::Drawn(line(2, None, Some("ana"), Tool::Pen, true)), &stage, cx);
     happens(Event::State(call::State::Reconnecting), &stage, cx);
     happens(Event::State(call::State::Connected), &stage, cx);
+    assert_eq!(count(&stage, cx).0, 2, "nobody would send theirs again yet");
+    stage.update(cx, |stage, _| stage.looking = None);
+    for _ in 0..2 {
+        cx.executor().advance_clock(Duration::from_secs(6));
+        cx.run_until_parked();
+    }
     assert_eq!(count(&stage, cx).0, 1, "whoever drew the rest sends it again");
     happens(Event::Drawn(theirs(1)), &stage, cx);
     happens(Event::ParticipantLeft { id: "ben".into() }, &stage, cx);
@@ -669,6 +675,22 @@ fn our_lines_stay_when_our_line_starts_over(cx: &mut TestAppContext) {
     cx.executor().advance_clock(Duration::from_secs(6));
     cx.run_until_parked();
     assert_eq!(count(&stage, cx).0, 0, "that screen stayed away");
+}
+
+#[gpui::test]
+fn the_lines_of_others_stay_until_they_would_send_them_again(cx: &mut TestAppContext) {
+    use call::{Event, State, Tool};
+    let (stage, cx) = call(false, cx);
+    stage.update(cx, |stage, _| stage.looking = None);
+    // Seeing her screen asks everyone for their lines, and nobody answers us twice within a few seconds.
+    stage.update(cx, |stage, _| stage.attach_video("ana", "a", true, "screen 1"));
+    happens(Event::Drawn(line(1, Some("ben"), Some("ana"), Tool::Pen, true)), &stage, cx);
+    // A short loss that takes nobody's tracks away. As with hands, what ben drew stays until he would answer.
+    for _ in 0..2 {
+        happens(Event::State(State::Reconnecting), &stage, cx);
+        happens(Event::State(State::Connected), &stage, cx);
+        assert_eq!(count(&stage, cx).0, 1, "forgotten and asked for at once, when ben won't send it");
+    }
 }
 
 #[gpui::test]

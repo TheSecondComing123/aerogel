@@ -456,10 +456,14 @@ impl Stage {
         .collect()
     }
 
-    /// We were cut off, and may have missed lines, as others may have missed ours.
+    /// We were cut off, and others may have missed our lines. For theirs we ask along with their hands.
     pub fn catch_up(&mut self) {
-        self.drawing.lines.retain(|line| line.by.is_none());
         self.call.again(None, self.staying(None));
+    }
+
+    /// Has the others send their lines again.
+    pub fn ask_lines(&mut self) {
+        self.drawing.lines.retain(|line| line.by.is_none());
         self.call.ask();
     }
 

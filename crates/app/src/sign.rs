@@ -62,13 +62,18 @@ impl Stage {
         if let Some(at) = self.me.hand {
             self.call.sign(Sign::Up(at), None);
         }
-        // Nobody answers us twice within `AGAIN`, so their hands stay until they would.
+        // Nobody answers us twice within `AGAIN`, so their hands and lines stay until they would.
         let since = self.asked_hands.map_or(AGAIN, |at| cx.background_executor().now() - at);
         let wait = (AGAIN + Duration::from_millis(500)).saturating_sub(since);
         self.asking_hands = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
+            // Asked for the lines on a new screen meanwhile.
+            while this.update(cx, |this, _| std::mem::take(&mut this.asked_lines)).unwrap_or(false) {
+                cx.background_executor().timer(AGAIN + Duration::from_millis(500)).await;
+            }
             this.update(cx, |this, cx| {
                 this.tiles.iter_mut().for_each(|tile| tile.hand = None);
+                this.ask_lines();
                 this.asked_hands = Some(cx.background_executor().now());
                 this.call.sign(Sign::Ask, None);
                 cx.notify();

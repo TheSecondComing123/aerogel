@@ -196,6 +196,8 @@ struct Stage {
     /// When we last asked who has a hand up, and the wait for the next time.
     asked_hands: Option<Instant>,
     asking_hands: Option<Task<()>>,
+    /// We asked for lines since we last looked.
+    asked_lines: bool,
     /// macOS is set to reduce motion.
     still: bool,
     /// The calls of others we were in, newest first, and who is in them now, by room.
@@ -559,6 +561,7 @@ impl Stage {
             told: Default::default(),
             asked_hands: None,
             asking_hands: None,
+            asked_lines: false,
             still: false,
             recent: recent::load(),
             spaces: spaces.unwrap_or_default(),
@@ -802,6 +805,7 @@ impl Stage {
                 self.shares.push(Tile { id, name, track: Some(track.into()), screen, capture: capture.into(), ..Default::default() });
             }
             self.call.ask();
+            self.asked_lines = true;
             self.call.watch_shares(!self.folded && !self.covered);
         } else {
             let old = tile.track.replace(track.into());
