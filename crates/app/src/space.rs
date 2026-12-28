@@ -245,7 +245,7 @@ impl Stage {
             .child(div().flex().items_center().justify_between().font_weight(FontWeight(600.)).child("your spaces").child(new.font_weight(FontWeight(400.))))
             .children(naming)
             .when(none, |list| list.child(div().mt(theme.px(4.)).text_color(theme.quiet).child("a call that comes back, with its own link.")))
-            .child(div().mt(theme.px(6.)).ml(theme.px(-8.)).flex().flex_col().gap(theme.px(2.)).children(rows))
+            .child(div().mt(theme.px(6.)).mx(theme.px(-8.)).flex().flex_col().gap(theme.px(2.)).children(rows))
             .into_any_element()
     }
 

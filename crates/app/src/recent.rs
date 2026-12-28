@@ -128,8 +128,8 @@ impl Stage {
         let title = div().pb(theme.px(4.)).text_color(theme.quiet).child("recent calls");
         div()
             .child(title)
-            // Lines the names up with the title.
-            .child(div().ml(theme.px(-8.)).children(rows))
+            // Lines the names up with the title, and the times with what is above.
+            .child(div().mx(theme.px(-8.)).children(rows))
     }
 
     fn recent_row(&self, i: usize, call: &Recent, cx: &mut Context<Self>) -> impl IntoElement + use<> {

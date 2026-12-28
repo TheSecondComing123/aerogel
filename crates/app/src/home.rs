@@ -104,9 +104,9 @@ impl Stage {
                 div()
                     .id("lists")
                     .mt(theme.px(20.))
-                    // Room for the rows, which reach out to the left.
-                    .ml(theme.px(-8.))
-                    .pl(theme.px(8.))
+                    // Room for the rows, which reach out to both sides.
+                    .mx(theme.px(-8.))
+                    .px(theme.px(8.))
                     .min_h_0()
                     .overflow_y_scroll()
                     .child(self.space_list(window, cx))
