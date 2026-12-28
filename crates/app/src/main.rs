@@ -2350,10 +2350,14 @@ impl Stage {
             })
             .map(|button| match id {
                 // As wide as when they are open, so the bar holds still.
-                "chat" | "invite" | "hand" if !word.is_empty() => button.child(
+                "chat" | "invite" | "hand" | "draw" if !word.is_empty() => button.child(
                     div()
                         .relative()
-                        .child(div().invisible().font_weight(FontWeight(600.)).child(word))
+                        .child(match id {
+                            // It takes the place of share.
+                            "draw" => div().invisible().child("share"),
+                            _ => div().invisible().font_weight(FontWeight(600.)).child(word),
+                        })
                         .child(div().absolute().top_0().left_0().child(word)),
                 ),
                 _ if word.is_empty() => button,

@@ -470,7 +470,7 @@
 				</button>
 			{/if}
 			{#if call.canShare && !call.sharer}<Share {call} within={size.w} />{/if}
-			{#if call.shown}<button title="draw on the screen" onclick={() => (call.tooling = true)}><Icon svg={pen} /> draw</button>{/if}
+			{#if call.shown}<button title="draw on the screen" onclick={() => (call.tooling = true)}><Icon svg={pen} /> <span class="longest draw" data-longest="share">draw</span></button>{/if}
 			<span class="hidden" role="status">{call.raised}</span>
 			<Signs {call} />
 			{@render writes()}
@@ -922,6 +922,11 @@
 		height: 0;
 		overflow: hidden;
 		font-weight: 600;
+	}
+
+	/* In the place of share, and as wide. */
+	.draw::after {
+		font-weight: inherit;
 	}
 
 	.talking {

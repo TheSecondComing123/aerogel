@@ -436,7 +436,7 @@ test('the buttons hold still', async () => {
 	const [ana, ben] = await Promise.all([join(url, 'Ana'), join(url, 'Ben')]);
 	await ana.locator('.place .name', { hasText: 'Ben' }).waitFor();
 	await says(ana, 'mute');
-	const places = () => ana.locator('.buttons button').evaluateAll((all) => all.map((one) => one.getBoundingClientRect().x));
+	const places = () => ana.locator('.buttons button').evaluateAll((all) => all.map((one) => one.getBoundingClientRect()).filter((box) => box.width).map((box) => box.x));
 	const was = await places();
 	const locked = await fetch(`${SITE}/api/host`, {
 		method: 'POST',
@@ -1924,11 +1924,11 @@ test('what a Mac writes down can be read along, and never covers a shared screen
 			await ana.setViewportSize({ width, height });
 			await ana.waitForTimeout(400);
 			await words.first().waitFor({ timeout: 20_000 });
-			const [said, picture, tools] = await Promise.all(['.tile .words', '.over', '.tools'].map(async (at) => (await ana.locator(at).first().boundingBox())!));
+			const [said, picture, bar] = await Promise.all(['.tile .words', '.over', '.bar'].map(async (at) => (await ana.locator(at).first().boundingBox())!));
 			if (process.env.SHOTS) await ana.screenshot({ path: `${process.env.SHOTS}/words-${width}.png` });
 			const apart = (a: typeof said, b: typeof said) => a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
 			assert.ok(apart(said, picture), `the picture at ${width}`);
-			assert.ok(apart(said, tools), `the tools at ${width}`);
+			assert.ok(apart(said, bar), `the bar at ${width}`);
 		}
 	} finally {
 		guests.kill('SIGINT');

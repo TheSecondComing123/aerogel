@@ -422,9 +422,11 @@ fn the_tools_leave_the_keyboard_and_the_bar_alone(cx: &mut TestAppContext) {
     let (stage, cx) = call(true, cx);
     let ends = |cx: &mut VisualTestContext| ["mic", "leave"].map(|id| place(id, cx));
     let was = ends(cx);
+    let (first, chat) = (place("share", cx), place("chat", cx));
     assert!(cx.debug_bounds("draw").is_none(), "nothing to draw on");
     share(&stage, cx);
     assert!(cx.debug_bounds("share").is_none(), "there is room for one");
+    assert_eq!((place("draw", cx), place("chat", cx)), (first, chat));
     click("draw", cx);
     assert_eq!(ends(cx), was);
     click("chat", cx);
