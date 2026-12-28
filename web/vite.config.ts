@@ -23,7 +23,8 @@ export default defineConfig({
 					'connect-src': ['self'],
 					'worker-src': ['self', 'blob:'],
 					'media-src': ['self', 'blob:', 'mediastream:'],
-					'img-src': ['self', 'data:'],
+					// Stills of a shared screen are blobs.
+					'img-src': ['self', 'data:', 'blob:'],
 					// Vite puts KaTeX's smallest font in its stylesheet.
 					'font-src': ['self', 'data:'],
 					'style-src': ['self', 'unsafe-inline'],

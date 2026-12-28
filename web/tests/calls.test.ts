@@ -772,6 +772,18 @@ test('a pasted link has a preview that says nothing about the call', async () =>
 	assert.equal(picture.headers.get('content-type'), 'image/png');
 });
 
+test('the page may show the stills of a shared screen', async () => {
+	const ana = await open(link());
+	const shows = await ana.evaluate(async () => {
+		const canvas = document.createElement('canvas');
+		const still = await new Promise<Blob | null>((done) => canvas.toBlob(done));
+		const picture = Object.assign(new Image(), { src: URL.createObjectURL(still!) });
+		return picture.decode().then(() => true, () => false);
+	});
+	assert.ok(shows);
+	await ana.context().close();
+});
+
 test('the door hears us', async () => {
 	const page = await open(link());
 	// Chrome's own microphone beeps once a second.
