@@ -134,7 +134,7 @@ impl Stage {
         cx.notify();
     }
 
-    fn pick_style(&mut self, change: impl FnOnce(&mut Style), cx: &mut Context<Self>) {
+    pub fn pick_style(&mut self, change: impl FnOnce(&mut Style), cx: &mut Context<Self>) {
         change(&mut self.style);
         self.keep();
         self.restyle(cx);

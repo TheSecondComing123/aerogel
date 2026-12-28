@@ -344,6 +344,10 @@ impl Stage {
             this.bare = !this.bare;
             this.change_bar(|_| (), cx);
         }));
+        let top = row("top bar".into(), self.style.top.then_some(icon::CHECK), "bar on top".into()).on_click(cx.listener(|this, _, _, cx| {
+            this.bar_asked = None;
+            this.pick_style(|style| style.top = !style.top, cx);
+        }));
         let change = row("change bar".into(), Some(icon::SETTINGS), "change the bar".into()).on_click(cx.listener(|this, _, _, cx| {
             this.bar_asked = None;
             this.part = settings::Part::Bar;
@@ -353,7 +357,7 @@ impl Stage {
         }));
         let usual = self.moved_bar().then(|| row("reset bar".into(), Some(icon::BACK), "back to the usual".into()).on_click(cx.listener(|this, _, _, cx| this.usual_bar(cx))));
         let corner = if theme.bar_at == Edge::Bottom { Anchor::BottomLeft } else { Anchor::TopLeft };
-        let list = self.panel().children(out).children(back).when(any, |list| list.child(line())).child(bare).child(change).children(usual);
+        let list = self.panel().children(out).children(back).when(any, |list| list.child(line())).child(bare).child(top).child(line()).child(change).children(usual);
         let menu = anchored().anchor(corner).position(spot).snap_to_window_with_margin(px(8.)).child(list);
         Some(div().absolute().child(deferred(self.backdrop(window, cx))).child(deferred(menu).priority(1)))
     }

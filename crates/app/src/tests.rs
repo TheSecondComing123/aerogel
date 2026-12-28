@@ -2241,6 +2241,9 @@ fn the_bar_is_in_the_order_you_put_it(cx: &mut TestAppContext) {
     place("share", cx);
     assert!(cx.debug_bounds("share").unwrap().size.width < wide && stage.read_with(cx, |stage, _| stage.kept().bare));
     right("mic", cx);
+    click("top bar", cx);
+    assert!(place("mic", cx).y < px(100.) && stage.read_with(cx, |stage, _| stage.kept().style.top));
+    right("mic", cx);
     click("reset bar", cx);
-    assert!(!stage.read_with(cx, |stage, _| stage.bare));
+    assert!(place("mic", cx).y > px(500.) && !stage.read_with(cx, |stage, _| stage.bare));
 }
