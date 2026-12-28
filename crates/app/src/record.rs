@@ -237,7 +237,9 @@ impl Stage {
     pub fn recorded(&mut self, ms: u64, trouble: Option<String>, cx: &mut Context<Self>) {
         if let Some(e) = &trouble {
             eprintln!("record: {e}");
-            self.fail("your mac couldn't write any more of the recording, so it stopped", cx);
+            // Stays, as whoever looks away for a moment would think it still records.
+            self.failed = Some(("your mac couldn't write any more of the recording, so it stopped".into(), Task::ready(())));
+            self.stir(cx);
         }
         if let Some(mut folder) = self.tape.folder.take() {
             folder.finish(ms, trouble.is_some());
