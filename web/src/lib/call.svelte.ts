@@ -947,6 +947,8 @@ export class Call {
 
 	/** Forgets what was drawn on a screen no longer shared, or by someone who left. */
 	#tidy(room: Room) {
+		// Everyone seems gone while our line starts over. Who really is shows once we are back.
+		if (this.#adrift) return;
 		const sharing = new Set(
 			[room.localParticipant, ...room.remoteParticipants.values()]
 				.filter((person) => person.getTrackPublication(kit.Track.Source.ScreenShare))

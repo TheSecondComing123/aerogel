@@ -790,6 +790,50 @@ test('everyone can draw on a shared screen', async () => {
 	await Promise.all(all.map((page) => page.context().close()));
 });
 
+for (const sharer of [false, true])
+	test(`lines that stay are still there after the line of ${sharer ? 'the sharer' : 'who drew them'} started over`, async () => {
+		const url = link();
+		const [ana, ben] = sharer ? [await open(url), await join(url, 'Ben')] : [await join(url, 'Ana'), await open(url)];
+		/** Whose line starts over, and who draws. */
+		const its = sharer ? ana : ben;
+		let line: { close(): unknown } | undefined;
+		await its.routeWebSocket(/\/rtc/, async (socket) => {
+			if (/reconnect=1/.test(socket.url())) return void socket.close();
+			if (line) await new Promise((r) => setTimeout(r, 500));
+			socket.connectToServer();
+			line = socket;
+		});
+		await its.fill('#name', sharer ? 'Ana' : 'Ben');
+		await its.keyboard.press('Enter');
+		await its.locator('.bar').waitFor();
+		await share(ana);
+		await Promise.all([ana, ben].map((page) => page.locator('.over svg[role=presentation]').waitFor()));
+		await click(its, 'draw');
+		await tool(its, 'pen').click();
+		await stroke(its, [0.1, 0.2, 0.4, 0.7]);
+		await Promise.all([lines(ana, 1), lines(ben, 1)]);
+		// Longer than a line that fades.
+		await its.waitForTimeout(4200);
+		await Promise.all([lines(ana, 1), lines(ben, 1)]);
+		line!.close();
+		await its.locator('.note', { hasText: 'reconnecting' }).waitFor();
+		await its.locator('.note', { hasText: 'reconnecting' }).waitFor({ state: 'detached', timeout: 30_000 });
+		await Promise.all([ana, ben].map((page) => page.locator('.over svg[role=presentation]').waitFor()));
+		await its.waitForTimeout(1500);
+		assert.equal(await its.locator('.over g').count(), 1, 'whoever drew still has the line');
+		assert.equal(await (sharer ? ben : ana).locator('.over g').count(), 1, 'and so does the other');
+		// Gone for real, the sharer takes the lines along, also for when they are back.
+		await click(ana, 'leave');
+		await ben.locator('.over').waitFor({ state: 'detached' });
+		await click(ana, 'rejoin');
+		await ana.locator('.bar').waitFor();
+		await share(ana);
+		await ben.locator('.over svg[role=presentation]').waitFor();
+		await ben.waitForTimeout(1000);
+		assert.equal(await ben.locator('.over g').count(), 0);
+		await Promise.all([ana, ben].map((page) => page.context().close()));
+	});
+
 test('alone there is a link to send', async () => {
 	const url = link();
 	const ana = await join(url, 'Ana');
