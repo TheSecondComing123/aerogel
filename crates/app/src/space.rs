@@ -8,7 +8,7 @@ use gpui::{Context, Div, Entity, FontWeight, IntoElement, Point, PromptButton, P
 use serde::{Deserialize, Serialize};
 
 use crate::calendar::{self, Form, When};
-use crate::theme::CORNER;
+use crate::theme::{CORNER, HIGH_LARGE};
 use crate::field::{self, Field, field};
 use crate::link::{self, Link};
 use crate::{Look, Stage, ended, host, icon, recent};
@@ -247,7 +247,10 @@ impl Stage {
             .flex_1()
             .min_w_0()
             .px(theme.px(9.))
-            .py(theme.px(7.))
+            .h(theme.px(HIGH_LARGE))
+            .flex()
+            .flex_col()
+            .justify_center()
             .rounded(theme.px(CORNER))
             .border_1()
             .border_color(Rgba { a: 0.4, ..theme.ink })

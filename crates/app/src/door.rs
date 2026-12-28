@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use gpui::{Context, Div, FontWeight, IntoElement, PromptButton, Rgba, Window, div, prelude::*, px, size};
 
 use crate::field::{self, field};
-use crate::theme::CORNER;
+use crate::theme::{CORNER, HIGH_LARGE};
 use crate::link::Link;
 use crate::motion::{Fade, Motion};
 use crate::picker::Kind;
@@ -335,9 +335,10 @@ impl Stage {
             .id("enter")
             .debug_selector(|| "enter".into())
             .mt(theme.px(10.))
-            .py(theme.px(7.))
+            .h(theme.px(HIGH_LARGE))
             .text_size(px(theme.head()))
             .flex()
+            .items_center()
             .justify_center()
             .rounded(theme.px(CORNER))
             .bg(theme.ink)
@@ -418,7 +419,10 @@ impl Stage {
                     // The one thing to fill in here, so it is larger than the pickers.
                     .text_size(px(theme.head()))
                     .px(theme.px(9.))
-                    .py(theme.px(5.))
+                    .h(theme.px(HIGH_LARGE))
+                    .flex()
+                    .flex_col()
+                    .justify_center()
                     .rounded(theme.px(CORNER))
                     .border_1()
                     .border_color(if nameless { theme.leave } else { Rgba { a: 0.4, ..theme.ink } })

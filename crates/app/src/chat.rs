@@ -4,7 +4,7 @@ use std::{io::{Read, Write}, path::PathBuf, time::{Duration, Instant}};
 use gpui::{App, Canvas, Context, Div, Entity, ExternalPaths, FontStyle, FontWeight, HighlightStyle, InteractiveText, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions, Pixels, Rgba, ScrollHandle, SharedString, StyledText, UnderlineStyle, Window, canvas, div, prelude::*, px};
 
 use crate::field::{self, Field, field};
-use crate::theme::{CORNER, CORNER_LARGE};
+use crate::theme::{CORNER, CORNER_LARGE, HIGH_SMALL};
 use crate::math::{self, Typeset};
 use crate::motion::Fade;
 use crate::note::Note;
@@ -734,7 +734,7 @@ impl Stage {
                             }))
                             .child(div().flex_1())
                             .child(div().id("send chat").debug_selector(|| "send chat".into()).flex_none().flex().items_center().gap(px(4.))
-                                .px(px(6.)).h(px(26.)).rounded(px(CORNER))
+                                .px(px(6.)).h(px(HIGH_SMALL)).rounded(px(CORNER))
                                 .bg(if send { theme.accent } else { Rgba { a: 0.1, ..theme.ink } })
                                 .text_color(if send { theme.dark } else { theme.quiet })
                                 .tooltip(crate::tools::tip("send (enter). shift-enter starts a new line", theme))

@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use crate::theme::CORNER;
+use crate::theme::{CORNER, HIGH, HIGH_LARGE};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
@@ -2291,7 +2291,7 @@ impl Stage {
         };
         let button = match bar {
             // Why they can't is said below, and a button has one hint.
-            Some(window) if self.cramped(window) && !self.can_share() => self.button("share", icon::SHARE, "", look).py(px(8.)),
+            Some(window) if self.cramped(window) && !self.can_share() => self.button("share", icon::SHARE, "", look),
             Some(window) => self.short("share", icon::SHARE, word, look, window),
             None => self.button("share", icon::SHARE, word, look),
         };
@@ -2419,7 +2419,7 @@ impl Stage {
     fn short(&self, id: &'static str, svg: &[u8], word: &'static str, look: Look, window: &Window) -> Stateful<Div> {
         match self.cramped(window) {
             // It would lie over what the button opened.
-            true => self.button(id, svg, "", look).py(px(8.)).when(look != Look::Open, |button| button.tooltip(tools::tip(word, &self.theme))),
+            true => self.button(id, svg, "", look).when(look != Look::Open, |button| button.tooltip(tools::tip(word, &self.theme))),
             false => self.button(id, svg, word, look),
         }
     }
@@ -2439,7 +2439,7 @@ impl Stage {
             .items_center()
             .gap(theme.px(6.))
             .px(theme.px(10.))
-            .py(theme.px(5.))
+            .h(theme.px(HIGH))
             .rounded(theme.px(CORNER))
             .cursor_pointer()
             // The tint sets a device that is off apart from leave, which is coral too.
@@ -2545,7 +2545,7 @@ impl Stage {
             .items_center()
             .gap(theme.px(6.))
             .px(theme.px(14.))
-            .py(theme.px(7.))
+            .h(theme.px(HIGH_LARGE))
             .rounded(theme.px(CORNER))
             .border_1()
             .border_color(if main { theme.ink } else { Rgba { a: 0.4, ..theme.ink } })

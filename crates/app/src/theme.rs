@@ -254,6 +254,13 @@ pub const CORNER: f32 = 5.;
 /// Of what holds those: a panel, a group, a message.
 pub const CORNER_LARGE: f32 = 8.;
 
+/// How tall what is pressed is when it is one of a few in a row. The web page has the same three, in `app.css`.
+pub const HIGH_SMALL: f32 = 24.;
+/// And on its own: a button in the bar or in a panel.
+pub const HIGH: f32 = 30.;
+/// What a screen is for, and what is filled in.
+pub const HIGH_LARGE: f32 = 36.;
+
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Background {

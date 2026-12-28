@@ -7,7 +7,7 @@ use gpui::{
 
 use crate::draw::COLORS;
 use crate::keys::{KEYS, Key};
-use crate::theme::{CORNER, Edge, Theme};
+use crate::theme::{CORNER, Edge, HIGH_SMALL, Theme};
 use crate::{Stage, icon, keys, stay};
 
 /// Besides the pen and the laser, which are always in the bar.
@@ -183,7 +183,7 @@ impl Stage {
             cx.notify();
         }));
         let inks = drawing.inking.then(|| self.inks(cx));
-        let done = self.main_act("done", "done").ml(px(8.)).py(theme.px(4.)).on_click(cx.listener(|this, _, _, cx| this.toggle_tools(cx)));
+        let done = self.main_act("done", "done").ml(px(8.)).h(theme.px(HIGH_SMALL)).on_click(cx.listener(|this, _, _, cx| this.toggle_tools(cx)));
         // Beside the others, which hold still when it comes and goes.
         let back = drawing.has_ours(on).then(|| {
             let (undone, cleared) = (on.to_string(), on.to_string());

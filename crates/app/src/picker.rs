@@ -6,7 +6,7 @@ use gpui::{
 };
 
 use crate::kept::Kept;
-use crate::theme::{CORNER, CORNER_LARGE, Edge};
+use crate::theme::{CORNER, CORNER_LARGE, Edge, HIGH_LARGE};
 use crate::{Device, Stage, icon};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -153,7 +153,7 @@ impl Stage {
             .id(id)
             .debug_selector(|| id.into())
             .px(theme.px(10.))
-            .py(theme.px(6.))
+            .h(theme.px(HIGH_LARGE))
             .flex()
             .items_center()
             .justify_between()

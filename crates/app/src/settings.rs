@@ -12,7 +12,7 @@ use objc2_app_kit::{NSColor, NSColorPanel, NSColorSpace};
 use crate::bar::{Slide, small_call};
 use crate::ended::hex;
 use crate::keys::{KEYS, Key};
-use crate::theme::{CORNER, CORNER_LARGE, CORNER_SMALL, OWN, PALETTES, Style, Theme};
+use crate::theme::{CORNER, CORNER_LARGE, CORNER_SMALL, HIGH, HIGH_SMALL, OWN, PALETTES, Style, Theme};
 use crate::tools::tip;
 use crate::words::Able;
 use crate::{Device, Stage, hidden, icon, keys, recent, theme};
@@ -365,7 +365,9 @@ impl Stage {
             .id(name)
             .debug_selector(|| name.into())
             .px(self.theme.px(9.))
-            .py(self.theme.px(3.))
+            .h(self.theme.px(HIGH_SMALL))
+            .flex()
+            .items_center()
             .rounded(self.theme.px(CORNER))
             .cursor_pointer()
             .map(|size| match used {
@@ -387,7 +389,9 @@ impl Stage {
             .id(id)
             .debug_selector(|| id.into())
             .px(theme.px(10.))
-            .py(theme.px(5.))
+            .h(theme.px(HIGH))
+            .flex()
+            .items_center()
             .rounded(theme.px(CORNER))
             .border_1()
             .border_color(Rgba { a: 0.4, ..theme.ink })
@@ -405,7 +409,10 @@ impl Stage {
             .id(id)
             .debug_selector(|| id.into())
             .px(theme.px(11.))
-            .py(theme.px(6.))
+            .h(theme.px(HIGH))
+            .flex()
+            .items_center()
+            .justify_center()
             .rounded(theme.px(CORNER))
             .bg(theme.ink)
             .text_color(theme.dark)
@@ -756,8 +763,8 @@ impl Stage {
         match (&learning.taken, &learning.no) {
             (Some((stroke, rival)), _) => line
                 .child(div().min_w_0().text_color(theme.leave).child(format!("{} is \u{201c}{}\u{201d} now.", keys::show(stroke), rival.name)))
-                .child(self.act("take key", "take it", true).flex_none().px(self.theme.px(8.)).py(self.theme.px(2.)).on_click(cx.listener(|this, _, _, cx| this.take_key(cx))))
-                .child(self.act("leave key", "leave it", true).flex_none().px(self.theme.px(8.)).py(self.theme.px(2.)).on_click(cx.listener(|this, _, _, cx| {
+                .child(self.act("take key", "take it", true).flex_none().px(self.theme.px(8.)).h(self.theme.px(HIGH_SMALL)).on_click(cx.listener(|this, _, _, cx| this.take_key(cx))))
+                .child(self.act("leave key", "leave it", true).flex_none().px(self.theme.px(8.)).h(self.theme.px(HIGH_SMALL)).on_click(cx.listener(|this, _, _, cx| {
                     this.learning = None;
                     cx.notify();
                 }))),
