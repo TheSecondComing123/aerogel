@@ -2574,7 +2574,7 @@ impl Stage {
             .debug_selector(|| "after".into())
             .mt(theme.px(14.))
             .text_color(theme.quiet)
-            .child(div().flex().items_center().gap(theme.px(8.)).child(div().flex().flex_none().gap(theme.px(2.)).children(blocks)).child(with))
+            .child(div().flex().items_center().gap(theme.px(8.)).children((!self.company.is_empty()).then(|| div().flex().flex_none().gap(theme.px(2.)).children(blocks))).child(with))
             .children(shared.map(|shared| div().mt(theme.px(4.)).child(shared)))
     }
 
