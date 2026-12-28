@@ -2182,6 +2182,9 @@ test('a Mac records once everyone said yes, and stops when one takes it back', {
 		await ana.waitForTimeout(400);
 		await shot(ana, 'rec-on');
 
+		// Enough of it to tell from nothing, however soon someone new is in.
+		await ana.waitForTimeout(1000);
+
 		// Someone new has to say yes too.
 		const theo = await join(link(room), 'Theo');
 		await theo.locator('.ask', { hasText: 'Maya is recording this call' }).waitFor();
