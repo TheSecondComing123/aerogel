@@ -110,7 +110,8 @@ impl Stage {
                     .min_h_0()
                     .overflow_y_scroll()
                     .child(self.space_list(window, cx))
-                    .child(div().mt(theme.px(16.)).child(self.recents(cx))),
+                    // Without any there is nothing to say about them.
+                    .children((!self.recent.is_empty()).then(|| div().mt(theme.px(16.)).child(self.recents(cx)))),
             );
         div()
             .flex_1()
