@@ -10,7 +10,7 @@ use gpui::{
     deferred, div, point, prelude::*, px,
 };
 
-use crate::theme::Edge;
+use crate::theme::{Edge, Theme};
 use crate::tools::tip;
 use crate::{Stage, ended, icon, settings};
 
@@ -167,6 +167,32 @@ struct Held {
     /// Escape was pressed, and only the mouse is still down.
     gone: bool,
     _escape: Subscription,
+}
+
+/// A call in `its` colors, with `bar` where that has it.
+pub fn small_call(its: &Theme, theme: &Theme, bar: impl IntoElement) -> Div {
+    let people = ["you", "ana", "ben"].into_iter().enumerate().map(|(i, who)| {
+        let color = its.person(i);
+        div()
+            .flex_1()
+            .h_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_end()
+            .pb(px(7.))
+            .gap(px(3.))
+            .rounded(px(3.))
+            .bg(its.tints[0])
+            .child(ended::person(color, i == 1, if i == 1 { 46. } else { 58. }, Point::default()))
+            .child(div().map(|word| if i == 2 { word.text_color(color).font_weight(FontWeight(800.)) } else { word }).child(who))
+    });
+    let people = div().h(px(136.)).flex().gap(px(3.)).children(people);
+    let call = div().p(px(5.)).flex().flex_col().gap(px(4.)).rounded(px(8.)).bg(its.base).text_color(its.ink).border_1().border_color(Rgba { a: 0.22, ..theme.ink });
+    match its.bar_at {
+        Edge::Top => call.child(bar).child(people),
+        Edge::Bottom => call.child(people).child(bar),
+    }
 }
 
 impl Stage {
@@ -406,28 +432,7 @@ impl Stage {
             .child(middle)
             .child(div().flex_1().flex().justify_end().child(right));
         let row = self.takes(row, 1, window, cx);
-        let people = ["you", "ana", "ben"].into_iter().enumerate().map(|(i, who)| {
-            let color = theme.person(i);
-            div()
-                .flex_1()
-                .h_full()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_end()
-                .pb(px(7.))
-                .gap(px(3.))
-                .rounded(px(3.))
-                .bg(theme.tints[0])
-                .child(ended::person(color, i == 1, if i == 1 { 46. } else { 58. }, Point::default()))
-                .child(div().map(|word| if i == 2 { word.text_color(color).font_weight(FontWeight(800.)) } else { word }).child(who))
-        });
-        let people = div().h(px(136.)).flex().gap(px(3.)).children(people);
-        let call = div().p(px(5.)).flex().flex_col().gap(px(4.)).rounded(px(8.)).border_1().border_color(Rgba { a: 0.22, ..theme.ink });
-        let call = match theme.bar_at {
-            Edge::Top => call.child(row).child(people),
-            Edge::Bottom => call.child(people).child(row),
-        };
+        let call = small_call(theme, theme, row);
         let (words, edge) = match held {
             Some(item) if item.stays() => ("mute, camera and leave always stay in the bar.", theme.leave),
             Some(_) => ("let go here to put it away.", theme.accent),

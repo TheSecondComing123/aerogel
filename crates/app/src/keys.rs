@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 
 use gpui::{App, Context, KeyBinding, Keystroke, OperatingSystem, Subscription};
 
-use crate::{Stage, menu};
+use crate::{Stage, icon, menu};
 
 /// What was changed, by `Key::name`. An empty one has no key.
 pub type Keys = BTreeMap<String, String>;
@@ -43,6 +43,10 @@ pub const KEYS: [Key; 17] = [
     draws("clear my lines", "x"),
 ];
 
+/// The letters of a keyboard, as this Mac's most likely has them.
+// ponytail: always the US one. Ask macOS for the layout once someone with another misses theirs.
+pub const ROWS: [&str; 4] = ["`1234567890-=", "qwertyuiop[]\\", "asdfghjkl;'", "zxcvbnm,./"];
+
 fn parse(text: &str) -> Option<Keystroke> {
     Keystroke::parse_with_os(text, OperatingSystem::Mac).ok()
 }
@@ -50,6 +54,27 @@ fn parse(text: &str) -> Option<Keystroke> {
 impl Key {
     pub fn named(name: &str) -> &'static Key {
         KEYS.iter().find(|key| key.name == name).unwrap()
+    }
+
+    pub fn picture(&self) -> &'static [u8] {
+        match self.name {
+            "mute" => icon::MIC,
+            "camera" => icon::CAMERA,
+            "share your screen" => icon::SHARE,
+            "raise your hand" => icon::HAND,
+            "open chat" => icon::CHAT,
+            "copy the link" => icon::LINK,
+            "new call" => icon::PHONE,
+            "laser" => icon::LASER,
+            "highlighter" => icon::MARKER,
+            "arrow" => icon::ARROW,
+            "box" => icon::BOX,
+            "next color" => icon::PALETTE,
+            "thinner" => icon::MINUS,
+            "thicker" => icon::PLUS,
+            "clear my lines" => icon::CLEAR,
+            _ => icon::PEN,
+        }
     }
 
     pub fn usual(&self) -> Keystroke {
@@ -167,6 +192,15 @@ impl Stage {
                 None => self.give_key(key, stroke, cx),
             },
         }
+    }
+
+    /// One in the picture was clicked, for the one being changed. It keeps what is held with it.
+    pub fn press_on(&mut self, letter: &str, cx: &mut Context<Self>) {
+        let Some(learning) = &self.learning else { return };
+        let key = Key::named(learning.name);
+        let held = key.now(&self.keys).unwrap_or(key.usual());
+        self.pressed(Keystroke { key: letter.into(), key_char: None, ..held }, cx);
+        cx.notify();
     }
 
     /// Asks first if another has it.

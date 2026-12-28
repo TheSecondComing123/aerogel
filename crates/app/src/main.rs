@@ -78,6 +78,7 @@ mod icon {
     pub const CARET: &[u8] = include_bytes!("../icons/caret-up.svg");
     pub const DOWN: &[u8] = include_bytes!("../icons/caret-down.svg");
     pub const PLUS: &[u8] = include_bytes!("../icons/plus.svg");
+    pub const MINUS: &[u8] = include_bytes!("../icons/minus.svg");
     pub const CHECK: &[u8] = include_bytes!("../icons/check.svg");
     pub const CLOSE: &[u8] = include_bytes!("../icons/x.svg");
     pub const COPY: &[u8] = include_bytes!("../icons/copy-duotone.svg");
@@ -255,6 +256,10 @@ struct Stage {
     spots: [bar::Spots; 2],
     keys: keys::Keys,
     learning: Option<keys::Learning>,
+    /// The settings show the keys for drawing, not those for a call.
+    draw_keys: bool,
+    /// The theme or the key the mouse is on in the settings.
+    pointed: Option<&'static str>,
     /// Which color the panel of macOS changes, by its place in `Style::picked`, while that is open.
     dyeing: Option<usize>,
     chime: greet::Chime,
@@ -584,6 +589,8 @@ impl Stage {
             spots: Default::default(),
             keys: Default::default(),
             learning: None,
+            draw_keys: false,
+            pointed: None,
             dyeing: None,
             chime: None,
             alone: Fade::still(0.),

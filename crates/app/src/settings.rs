@@ -2,20 +2,20 @@
 use std::time::Duration;
 
 use gpui::{
-    App, Bounds, Context, Entity, FontWeight, IntoElement, Pixels, Point, PromptButton, PromptLevel, Rgba, ScrollHandle, Stateful,
+    App, Bounds, Context, Entity, FontWeight, IntoElement, Pixels, Point, PromptButton, PromptLevel, Rgba, ScrollHandle, SharedString, Stateful,
     TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowOptions, div, point, prelude::*, px, size,
 };
 
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSColor, NSColorPanel, NSColorSpace};
 
-use crate::bar::Slide;
+use crate::bar::{Slide, small_call};
 use crate::ended::hex;
 use crate::keys::{KEYS, Key};
 use crate::theme::{OWN, PALETTES, Style, Theme};
 use crate::tools::tip;
 use crate::words::Able;
-use crate::{Device, Stage, ended, hidden, icon, keys, recent, theme};
+use crate::{Device, Stage, hidden, icon, keys, recent, theme};
 
 /// Of the list of its parts.
 const LIST: Pixels = px(184.);
@@ -57,6 +57,8 @@ struct Shown {
     /// The key being changed, what is wrong with it and what was pressed.
     learning: Option<(&'static str, Option<String>, Option<gpui::Keystroke>)>,
     dyeing: Option<usize>,
+    draw_keys: bool,
+    pointed: Option<&'static str>,
     in_call: bool,
     recent: usize,
     /// Something in the bar is on its way.
@@ -74,6 +76,8 @@ impl Shown {
             able: stage.able,
             learning: stage.learning.as_ref().map(|key| (key.name, key.no.clone(), key.taken.as_ref().map(|(stroke, _)| stroke.clone()))),
             dyeing: stage.dyeing,
+            draw_keys: stage.draw_keys,
+            pointed: stage.pointed,
             in_call: stage.in_call(),
             recent: stage.recent.len(),
             moving: stage.carrying() || stage.shifting(),
@@ -189,72 +193,76 @@ impl Stage {
         ))
     }
 
-    /// A theme as a small call: three people, and the bar under them.
+    /// Shows what the mouse is on in the picture, until it leaves.
+    fn point(&mut self, name: &'static str, on: bool, cx: &mut Context<Self>) {
+        if on || self.pointed == Some(name) {
+            self.pointed = on.then_some(name);
+            cx.notify();
+        }
+    }
+
+    /// The look with other colors.
+    fn painted(&self, name: &str) -> Style {
+        Style { colors: Some(name.into()), clear: false, ..self.style.clone() }
+    }
+
+    /// What a theme is painted with: its background, and its people along the bottom.
     fn palette(&self, name: &'static str, words: &'static str, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = &self.theme;
-        let its = Style { colors: Some(name.into()), text: None, clear: false, ..self.style.clone() };
+        let its = self.painted(name);
         let used = self.style.own() == its.own() && self.style.palette() == its.palette();
         let its = its.theme();
-        let people = ["you", "ana", "ben"].into_iter().enumerate().map(|(i, who)| {
-            let color = its.person(i);
-            div()
-                .flex_1()
-                .h_full()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_end()
-                .pb(px(2.))
-                .gap(px(1.))
-                .bg(its.tints[0])
-                .child(ended::person(color, i == 1, if i == 1 { 20. } else { 26. }, Point::default()))
-                .child(div().text_size(px(9.)).map(|word| match i {
-                    2 => word.text_color(color).font_weight(FontWeight(800.)),
-                    _ => word.text_color(its.ink),
-                }).child(who))
-        });
-        let button = |svg: &'static [u8], ink: Rgba| div().px(px(4.)).py(px(1.5)).rounded(px(2.)).child(icon(svg, 10., ink));
-        let bar = div()
-            .flex()
-            .items_center()
-            .gap(px(2.))
-            .child(button(icon::MIC, its.ink))
-            .child(button(icon::CAMERA_OFF, its.leave).bg(Rgba { a: 0.2, ..its.leave }))
-            .child(div().flex_1())
-            .child(button(icon::LEAVE, its.dark).px(px(7.)).bg(its.leave));
-        let picture = div()
-            .p(px(4.))
+        let people = (0..4).map(|i| div().flex_1().h_full().bg(its.person(i)).when(i == 0, |first| first.rounded_bl(px(3.))).when(i == 3, |last| last.rounded_br(px(3.))));
+        let paint = div()
+            .h(px(46.))
             .flex()
             .flex_col()
-            .gap(px(4.))
-            .rounded(px(5.))
+            .justify_end()
+            .rounded(px(4.))
             .bg(its.base)
             .border_1()
-            .border_color(Rgba { a: 0.25, ..theme.ink })
-            .child(div().h(px(60.)).flex().gap(px(2.)).children(people))
-            .child(bar);
+            .border_color(Rgba { a: 0.2, ..theme.ink })
+            .child(div().h(px(12.)).flex().children(people));
         div()
             .id(name)
             .debug_selector(|| name.into())
-            .w(px(161.))
-            .p(px(3.))
-            .rounded(px(8.))
-            .border_2()
-            .border_color(if used { theme.ink } else { Rgba { a: 0., ..theme.ink } })
+            .w(px(105.))
+            .flex_none()
             .cursor_pointer()
-            .when(!used, |palette| palette.hover(|palette| palette.border_color(Rgba { a: 0.25, ..theme.ink })))
-            .child(picture)
             .child(
                 div()
-                    .pt(px(3.))
-                    .flex()
-                    .justify_center()
-                    .when(used, |word| word.font_weight(FontWeight(650.)))
-                    .child(words),
+                    .p(px(2.))
+                    .rounded(px(7.))
+                    .border_2()
+                    .border_color(if used { theme.ink } else { Rgba { a: 0., ..theme.ink } })
+                    .when(!used && self.pointed == Some(name), |ring| ring.border_color(Rgba { a: 0.3, ..theme.ink }))
+                    .child(paint),
             )
+            .child(div().pl(px(4.)).pt(px(1.)).map(|word| if used { word.font_weight(FontWeight(650.)) } else { word.text_color(theme.quiet) }).child(words))
+            .on_hover(cx.listener(move |this, on, _, cx| this.point(name, *on, cx)))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.pick_style(|style| style.colors = Some(name.into()), cx);
             }))
+    }
+
+    /// A call in the theme the mouse is on, or else ours.
+    fn painted_call(&self) -> impl IntoElement + use<> {
+        let its = self.pointed.map_or(self.theme.clone(), |name| self.painted(name).theme());
+        let button = |svg: &'static [u8], word: &'static str, ink: Rgba| {
+            div().flex().items_center().gap(px(6.)).px(px(9.)).py(px(5.)).rounded(px(5.)).text_color(ink).child(icon(svg, its.text + 5., ink)).child(word)
+        };
+        let part = || div().flex_1().flex().gap(px(2.));
+        let bar = div()
+            .flex()
+            .items_center()
+            .child(
+                part()
+                    .child(button(icon::MIC, "mute", its.ink))
+                    .child(button(icon::CAMERA_OFF, "camera", its.leave).text_color(its.ink).bg(Rgba { a: 0.2, ..its.leave })),
+            )
+            .child(div().flex().gap(px(2.)).child(button(icon::SHARE, "share", its.ink)).child(button(icon::HAND, "hand", its.ink)).child(button(icon::CHAT, "chat", its.ink)))
+            .child(part().justify_end().child(button(icon::LEAVE, "leave", its.dark).bg(its.leave).font_weight(FontWeight(600.))));
+        small_call(&its, &self.theme, bar)
     }
 
     fn themes(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -281,7 +289,7 @@ impl Stage {
             _ => "pick two colors. the rest follow, so words can always be read.",
         };
         let wells = div().flex().gap(px(8.)).child(well(0, "own background", "background")).child(well(1, "own color", "your color"));
-        let own = div().flex().items_center().gap(px(12.)).child(self.palette(OWN, "your own", cx)).child(
+        let own = div().flex().items_start().gap(px(12.)).child(self.palette(OWN, "your own", cx)).child(
             div()
                 .flex()
                 .flex_col()
@@ -290,13 +298,20 @@ impl Stage {
                 .child(div().text_color(theme.quiet).child(words)),
         );
         div()
-            .ml(px(-5.))
-            .mr(px(-5.))
             .flex()
             .flex_col()
-            .gap(px(6.))
-            .child(div().flex().flex_wrap().gap(px(8.)).children(PALETTES.map(|(name, _)| self.palette(name, name, cx))))
-            .child(own)
+            .gap(px(14.))
+            .child(self.painted_call())
+            // The rings are around what lines up with the rest.
+            .child(
+                div()
+                    .mx(px(-4.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .child(div().flex().flex_wrap().gap_x(px(7.6)).gap_y(px(10.)).children(PALETTES.map(|(name, _)| self.palette(name, name, cx))))
+                    .child(own),
+            )
     }
 
     /// Changes one of our own two colors in the panel macOS has for that.
@@ -512,6 +527,7 @@ impl Stage {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.part = part;
                     this.learning = None;
+                    this.pointed = None;
                     cx.notify();
                 }))
         }))
@@ -604,40 +620,27 @@ impl Stage {
             .child(self.group("text and window", rest))
     }
 
-    fn key_row(&self, key: &'static Key, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// The key being changed, or else the one the mouse is on.
+    fn eyed(&self) -> Option<&'static Key> {
+        self.learning.as_ref().map(|learning| learning.name).or(self.pointed).map(Key::named)
+    }
+
+    /// Of those that show, the one and its color, the same in the picture and in the list.
+    fn shown_keys(&self) -> impl Iterator<Item = (&'static Key, Rgba)> + use<'_> {
+        KEYS.iter().filter(|key| key.draws == self.draw_keys).enumerate().map(|(i, key)| (key, self.theme.person(i % (self.theme.others.len() + 1))))
+    }
+
+    /// What a key does, and which it is.
+    fn key_row(&self, key: &'static Key, color: Rgba, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = &self.theme;
-        let learning = self.learning.as_ref().filter(|learning| learning.name == key.name);
-        let taken = learning.and_then(|learning| learning.taken.as_ref());
-        let now = key.now(&self.keys);
-        let (words, ink, edge) = match (learning, taken, &now) {
-            (_, Some((stroke, _)), _) => (keys::show(stroke), theme.leave, theme.leave),
-            (Some(_), ..) => ("press a key".into(), theme.accent, theme.accent),
-            (_, _, Some(now)) => (keys::show(now), theme.ink, Rgba { a: 0.4, ..theme.ink }),
-            _ => ("none".into(), theme.quiet, Rgba { a: 0.4, ..theme.ink }),
-        };
         let name = key.name;
         let id = format!("key {name}");
-        let face = div()
-            .id(gpui::SharedString::from(id.clone()))
-            .debug_selector(move || id)
-            .min_w(px(28.))
-            .px(px(8.))
-            .py(px(2.))
-            .flex()
-            .justify_center()
-            .rounded(px(4.))
-            .border_1()
-            .border_color(edge)
-            .text_color(ink)
-            .cursor_pointer()
-            .hover(|face| face.bg(Rgba { a: 0.08, ..theme.ink }))
-            .child(words)
-            .on_click(cx.listener(move |this, _, _, cx| this.learn(name, cx)));
-        let changed = self.keys.contains_key(name) && learning.is_none();
-        let back = changed.then(|| {
+        let eyed = self.eyed().is_some_and(|eyed| eyed.name == name);
+        let now = key.now(&self.keys).map(|stroke| keys::show(&stroke));
+        let back = self.keys.contains_key(name).then(|| {
             let id = format!("back {name}");
             div()
-                .id(gpui::SharedString::from(id.clone()))
+                .id(SharedString::from(id.clone()))
                 .debug_selector(move || id)
                 .p(px(4.))
                 .rounded(px(4.))
@@ -645,54 +648,143 @@ impl Stage {
                 .hover(|back| back.bg(Rgba { a: 0.08, ..theme.ink }))
                 .tooltip(tip(format!("back to {}", keys::show(&key.usual())), theme))
                 .child(icon(icon::BACK, theme.text, theme.quiet))
-                .on_click(cx.listener(move |this, _, _, cx| this.give_key(key, key.usual(), cx)))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.give_key(key, key.usual(), cx);
+                }))
         });
-        let below = learning.map(|learning| match &learning.taken {
-            Some((_, rival)) => div()
+        div()
+            .id(SharedString::from(id.clone()))
+            .debug_selector(move || id)
+            .h(px(36.))
+            .px(px(8.))
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .rounded(px(5.))
+            .cursor_pointer()
+            .when(eyed, |row| row.bg(Rgba { a: 0.08, ..theme.ink }))
+            .child(div().flex_none().p(px(3.)).rounded(px(4.)).bg(color).child(icon(key.picture(), theme.text + 3., theme.dark)))
+            .child(div().flex_1().min_w_0().child(name))
+            .children(back)
+            .child(div().text_color(theme.quiet).child(now.unwrap_or("none".into())))
+            .on_hover(cx.listener(move |this, on, _, cx| this.point(name, *on, cx)))
+            .on_click(cx.listener(move |this, _, _, cx| this.learn(name, cx)))
+    }
+
+    /// One on the keyboard, `wide` times as wide as a letter. What it does is on it.
+    fn cap(&self, letter: &'static str, wide: f32, lit: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let theme = &self.theme;
+        let (eyed, learning) = (self.eyed(), self.learning.is_some());
+        let on: Vec<_> = self.shown_keys().filter(|(key, _)| key.now(&self.keys).is_some_and(|now| now.key == letter)).collect();
+        let (used, last) = (!on.is_empty(), on.len().saturating_sub(1));
+        let faded = eyed.is_some_and(|eyed| on.iter().all(|(key, _)| key.name != eyed.name));
+        let uses = on.into_iter().enumerate().map(|(i, (key, color))| {
+            let name = key.name;
+            let faint = eyed.is_some_and(|eyed| eyed.name != name);
+            div()
+                .id(SharedString::from(format!("cap {name}")))
+                .flex_1()
+                .h_full()
                 .flex()
-                .flex_wrap()
-                .items_center()
-                .justify_end()
-                .gap(px(6.))
-                .child(div().text_color(theme.leave).child(format!("\u{201c}{}\u{201d} has that one.", rival.name)))
-                .child(self.act("take key", "take it", true).px(px(8.)).py(px(2.)).on_click(cx.listener(|this, _, _, cx| this.take_key(cx))))
-                .child(self.act("leave key", "leave it", true).px(px(8.)).py(px(2.)).on_click(cx.listener(|this, _, _, cx| {
+                .justify_center()
+                .items_end()
+                .pb(px(4.))
+                .bg(color)
+                .when(i == 0, |cap| cap.rounded_l(px(5.)))
+                .when(i == last, |cap| cap.rounded_r(px(5.)))
+                .when(faint, |cap| cap.opacity(0.3))
+                .child(icon(key.picture(), 18., theme.dark))
+                .on_hover(cx.listener(move |this, on, _, cx| this.point(name, *on, cx)))
+                .when(!learning, |cap| cap.on_click(cx.listener(move |this, _, _, cx| this.learn(name, cx))))
+        });
+        let word = match letter.chars().count() {
+            1 => letter.to_uppercase(),
+            _ => letter.into(),
+        };
+        div()
+            .id(SharedString::from(format!("letter {letter} {wide}")))
+            .debug_selector(move || format!("letter {letter}"))
+            .relative()
+            .flex_grow(wide)
+            .flex_basis(px(wide * 38.))
+            .min_w_0()
+            .h(px(42.))
+            .rounded(px(5.))
+            .bg(Rgba { a: if lit { 0.3 } else { 0.07 }, ..theme.ink })
+            .when(used || learning, |cap| cap.cursor_pointer())
+            .when(learning && !used, |cap| cap.hover(|cap| cap.bg(Rgba { a: 0.2, ..theme.ink })))
+            .child(div().absolute().inset_0().flex().gap(px(1.)).children(uses))
+            .child(
+                div()
+                    .absolute()
+                    .top(px(3.))
+                    .left(px(6.))
+                    .text_size(px(11.))
+                    .text_color(if used && !faded { theme.dark } else if lit { theme.ink } else { theme.quiet })
+                    .child(word),
+            )
+            .when(learning && letter.chars().count() == 1, |cap| cap.on_click(cx.listener(move |this, _, _, cx| this.press_on(letter, cx))))
+            .into_any_element()
+    }
+
+    fn keyboard(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = &self.theme;
+        let held = self.eyed().and_then(|key| key.now(&self.keys)).map(|now| now.modifiers).unwrap_or_default();
+        let ends = [(None, Some(("delete", 1.9))), (Some(("tab", 1.5)), None), (Some(("caps", 1.8)), Some(("return", 2.2))), (Some(("shift", 2.3)), Some(("shift", 2.7)))];
+        let mut rows: Vec<Vec<_>> = keys::ROWS
+            .into_iter()
+            .zip(ends)
+            .map(|(letters, (first, last))| {
+                let letters = letters.char_indices().map(|(at, letter)| (&letters[at..at + letter.len_utf8()], 1.));
+                let row: Vec<_> = first.into_iter().chain(letters).chain(last).collect();
+                row.into_iter().map(|(letter, wide)| self.cap(letter, wide, letter == "shift" && held.shift, cx)).collect()
+            })
+            .collect();
+        let bottom = [("⌃", 1.3, held.control), ("⌥", 1.3, held.alt), ("⌘", 1.6, held.platform), ("hold space to talk while muted", 6.6, false), ("⌘", 1.6, held.platform), ("⌥", 1.3, held.alt), ("⌃", 1.3, held.control)];
+        rows.push(bottom.map(|(sign, wide, lit)| self.cap(sign, wide, lit, cx)).into());
+        div().p(px(9.)).flex().flex_col().gap(px(4.)).rounded(px(8.)).bg(theme.tints[0]).children(rows.into_iter().map(|row| div().flex().gap(px(4.)).children(row)))
+    }
+
+    /// Beside what the keyboard shows: what to do now.
+    fn key_words(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = &self.theme;
+        let line = div().flex_1().min_w_0().flex().items_center().justify_end().gap(px(6.));
+        let Some(learning) = &self.learning else {
+            return line.text_color(theme.quiet).child("click one to change it.");
+        };
+        match (&learning.taken, &learning.no) {
+            (Some((stroke, rival)), _) => line
+                .child(div().min_w_0().text_color(theme.leave).child(format!("{} is \u{201c}{}\u{201d} now.", keys::show(stroke), rival.name)))
+                .child(self.act("take key", "take it", true).flex_none().px(px(8.)).py(px(2.)).on_click(cx.listener(|this, _, _, cx| this.take_key(cx))))
+                .child(self.act("leave key", "leave it", true).flex_none().px(px(8.)).py(px(2.)).on_click(cx.listener(|this, _, _, cx| {
                     this.learning = None;
                     cx.notify();
                 }))),
-            None => div().text_right().map(|below| match &learning.no {
-                Some(why) => below.text_color(theme.leave).child(why.clone()),
-                None => below.text_color(theme.quiet).child("esc to cancel, delete for no key"),
-            }),
-        });
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(4.))
-            .child(div().h(px(26.)).flex().items_center().gap(px(6.)).child(div().flex_1().min_w_0().child(name)).children(back).child(face))
-            .children(below)
+            (_, Some(why)) => line.text_color(theme.leave).child(why.clone()),
+            _ => line.child(format!("press or click a new key for \u{201c}{}\u{201d}.", learning.name)).child(div().flex_none().text_color(theme.quiet).child("esc cancels, delete clears.")),
+        }
     }
 
     fn keys_part(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = &self.theme;
-        let stays = [("talk while muted", "hold space"), ("undo a line", "⌘Z"), ("put the tools away", "esc")];
-        let mut column = |title: &'static str, draws: bool| {
-            let rows: Vec<_> = KEYS.iter().filter(|key| key.draws == draws).map(|key| self.key_row(key, cx)).collect();
-            div().flex_1().min_w_0().flex().flex_col().gap(px(4.)).child(div().pb(px(4.)).text_size(px(theme.text + 2.)).font_weight(FontWeight(650.)).child(title)).child(
-                div().flex().flex_col().gap(px(4.)).p(px(12.)).rounded(px(6.)).bg(theme.tints[0]).children(rows).when(!draws, |rows| {
-                    rows.child(div().pt(px(12.)).flex().flex_col().children(stays.map(|(does, key)| {
-                        div().h(px(22.)).flex().justify_between().text_color(theme.quiet).child(does).child(key)
-                    })))
-                }),
-            )
-        };
-        let (call, draw) = (column("in a call", false), column("while you draw", true));
+        let which = div().flex_none().flex().gap(px(4.)).children([("in a call", false), ("while you draw", true)].map(|(name, draws)| {
+            self.segment(name, self.draw_keys == draws).on_click(cx.listener(move |this, _, _, cx| {
+                (this.draw_keys, this.learning, this.pointed) = (draws, None, None);
+                cx.notify();
+            }))
+        }));
+        let mut rows: Vec<_> = self.shown_keys().collect::<Vec<_>>().into_iter().map(|(key, color)| self.key_row(key, color, cx).into_any_element()).collect();
+        let right = rows.split_off(rows.len().div_ceil(2));
+        let column = |rows: Vec<gpui::AnyElement>| div().flex_1().min_w_0().flex().flex_col().children(rows);
         div()
             .flex()
             .flex_col()
-            .gap(px(14.))
-            .child(div().text_color(theme.quiet).child("click a key to change it. the single letters only work while you draw."))
-            .child(div().flex().items_start().gap(px(20.)).child(call).child(draw))
+            .gap(px(12.))
+            .child(div().min_h(px(28.)).flex().items_center().gap(px(16.)).child(which).child(self.key_words(cx)))
+            .child(self.keyboard(cx))
+            .child(div().mx(px(-8.)).flex().gap(px(16.)).child(column(rows)).child(column(right)))
+            .when(self.draw_keys, |part| part.child(div().text_color(theme.quiet).child("these work by themselves while you draw. ⌘Z takes back a line, and esc puts the tools away.")))
     }
 
     fn links(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {

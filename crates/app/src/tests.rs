@@ -1637,6 +1637,28 @@ fn settings_change_what_they_say(cx: &mut TestAppContext) {
     assert_eq!((kept.colors.as_deref(), kept.base.as_deref(), kept.accent.as_deref()), (Some("own"), Some("#203e46"), Some("#e0457b")));
     click("paper", cx);
     assert!(stage.read_with(cx, |stage, _| stage.theme.base == gpui::rgb(0xf1f3f6) && stage.kept().style.base == kept.base));
+    // Pointing at a theme only shows it.
+    let grape = place("grape", cx);
+    cx.simulate_mouse_move(grape, None, Modifiers::default());
+    assert!(stage.read_with(cx, |stage, _| stage.pointed == Some("grape") && stage.kept().style.colors.as_deref() == Some("paper")));
+    // Another key is picked from the keyboard, and one that is taken asks first.
+    let key = |name: &str, cx: &mut VisualTestContext| stage.read_with(cx, |stage, _| keys::Key::named(name).now(&stage.keys).map(|key| keys::show(&key)));
+    click("keys", cx);
+    click("key mute", cx);
+    click("letter j", cx);
+    assert_eq!(key("mute", cx).as_deref(), Some("⌘J"));
+    click("key mute", cx);
+    click("letter q", cx);
+    assert!(stage.read_with(cx, |stage, _| stage.learning.as_ref().unwrap().no.is_some()));
+    click("letter e", cx);
+    click("take key", cx);
+    assert_eq!((key("mute", cx).as_deref(), key("camera", cx)), (Some("⌘E"), None));
+    click("while you draw", cx);
+    click("letter p", cx);
+    cx.simulate_keystrokes("k");
+    assert_eq!(key("pen", cx).as_deref(), Some("K"));
+    click("usual keys", cx);
+    assert_eq!((key("mute", cx).as_deref(), key("pen", cx).as_deref()), (Some("⌘D"), Some("P")));
     // The bar can be put in another order from here too.
     cx.update(|_, cx| cx.set_reduce_motion(true));
     click("bar", cx);
