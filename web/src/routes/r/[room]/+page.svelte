@@ -1,6 +1,7 @@
 <script lang="ts">
 	import again from '@phosphor-icons/core/assets/duotone/arrow-counter-clockwise-duotone.svg?raw';
 	import chat from '@phosphor-icons/core/assets/duotone/chat-duotone.svg?raw';
+	import dots from '@phosphor-icons/core/assets/duotone/dots-three-outline-duotone.svg?raw';
 	import mic from '@phosphor-icons/core/assets/duotone/microphone-duotone.svg?raw';
 	import micOff from '@phosphor-icons/core/assets/duotone/microphone-slash-duotone.svg?raw';
 	import pause from '@phosphor-icons/core/assets/duotone/pause-duotone.svg?raw';
@@ -130,6 +131,9 @@
 	let name = $state(localStorage.getItem('name') ?? '');
 	let wide = $state(1100);
 	let size = $state({ w: 0, h: 0 });
+	/** A phone held upright: one row of what is pressed most, and the rest behind one button. */
+	const thumb = $derived(wide <= 560 && !call?.tooling);
+	let more = $state(false);
 	const places = $derived(call?.shown ? beside(size.w, size.h, 1) - 1 : SHOWN);
 	$effect(() => {
 		if (call) call.places = places;
@@ -269,6 +273,7 @@
 	bind:innerWidth={wide}
 	onhashchange={() => (hash = location.hash)}
 	onmousedown={stay}
+	onpointerdown={(event) => { if (more && !(event.target as Element).closest('.buttons, .rest, [popover]')) more = false; }}
 	onkeydown={press}
 	onkeyup={release}
 	onpagehide={() => call?.park()}
@@ -304,6 +309,13 @@
 	</button>
 	<Devices {call} label="camera" kinds={['videoinput']} />
 	</span>
+{/snippet}
+
+{#snippet rest(call: Call)}
+	{#if call.others.length > others}
+		<button class="more" title="show the others" onclick={() => call.turn()}>+{call.others.length - others} more</button>
+	{/if}
+	<Invite {call} within={size.w} />
 {/snippet}
 
 {#snippet writes()}
@@ -438,10 +450,10 @@
 		{/if}
 		</div>
 		<Record {call} ask />
-		<div class={['bar', { folds: wide <= (call.sharing ? 1000 : 800) }]}>
+		<div class={['bar', { folds: wide <= (call.sharing ? 1000 : 800), thumb, open: more }]}>
 			<div class="ours">
 			<span class="holds"><Unheard {call} bind:shown={unheard} />{#if tooling}{@render talks(call)}{:else}{@render switches(call)}{/if}</span>
-			{#if tooling}{@render writes()}{/if}
+			{#if tooling || thumb}{@render writes()}{/if}
 			<!-- Always here, so screen readers notice when it starts to say something. -->
 			<span class="note" role="status">
 				<!-- Everyone else sees the lock and our share on their buttons, and who shares on their screen. -->
@@ -473,15 +485,18 @@
 			{#if call.shown}<button title="draw on the screen" onclick={() => (call.tooling = true)}><Icon svg={pen} /> <span class="longest draw" data-longest="share">draw</span></button>{/if}
 			<span class="hidden" role="status">{call.raised}</span>
 			<Signs {call} />
-			{@render writes()}
+			{#if thumb}
+				{@render rest(call)}
+				<span class="pick">microphone and speaker <Devices {call} label="microphone and speaker" kinds={['audioinput', 'audiooutput']} /></span>
+				<span class="pick">camera <Devices {call} label="camera" kinds={['videoinput']} /></span>
+			{:else}{@render writes()}{/if}
 			{/if}
 			</div>
 			<div class="going">
-			{#if !tooling}
-			{#if call.others.length > others}
-				<button class="more" title="show the others" onclick={() => call.turn()}>+{call.others.length - others} more</button>
-			{/if}
-			<Invite {call} within={size.w} />
+			{#if !tooling && !thumb}{@render rest(call)}{/if}
+			{#if thumb}
+				<!-- Lit when something behind it is on, so that is seen without opening it. -->
+				<button class={['rest', { on: more || !!call.hand || call.sharing || call.waiting.length > 0 }]} aria-label="more" aria-expanded={more} onclick={() => (more = !more)}><Icon svg={dots} /></button>
 			{/if}
 			<button class="end" onclick={() => call.leave()}><Icon svg={leave} /> leave</button>
 			</div>
@@ -1055,6 +1070,91 @@
 		& .buttons,
 		& .going {
 			display: contents;
+		}
+	}
+
+	/* One row under a thumb. Words would not fit beside five of them, so the pictures say it. */
+	.thumb {
+		justify-content: space-between;
+		gap: 2px;
+
+		& :is(.ours, .holds) {
+			display: contents;
+		}
+
+		& :is(.ours, .going) :global(button:not(.arrow)) {
+			flex: 1 1 44px;
+			min-width: 44px;
+			min-height: 44px;
+			max-width: 72px;
+			justify-content: center;
+			/* Still read out. */
+			font-size: 0;
+		}
+
+		& :is(.ours, .going) :global(button svg),
+		& .count {
+			width: 22px;
+			height: 22px;
+			font-size: 14px;
+			line-height: 22px;
+		}
+
+		& .switch {
+			display: contents;
+		}
+
+		& .mic {
+			min-width: 0;
+		}
+
+		/* Their place is behind the button for the rest. */
+		& .switch > :global(.arrow) {
+			display: none;
+		}
+
+		& .buttons {
+			display: none;
+		}
+
+		&.open .buttons {
+			position: absolute;
+			inset: auto 8px calc(100% + 6px) auto;
+			z-index: 2;
+			display: flex;
+			flex-direction: column;
+			align-items: stretch;
+			min-width: 200px;
+			max-width: calc(100vw - 16px);
+			padding: 6px;
+			border: 1px solid rgb(from var(--ink) r g b / 0.25);
+			border-radius: var(--corner-large);
+			background: var(--base);
+		}
+
+		&.open .buttons :global(button) {
+			min-height: 44px;
+			justify-content: start;
+		}
+
+		&.open .buttons :global(span:has(> .arrow)) {
+			display: flex;
+		}
+
+		&.open .buttons :global(span > button:not(.arrow)) {
+			flex: 1;
+		}
+
+		& .pick {
+			display: flex;
+			align-items: center;
+			justify-content: space-between;
+			padding-left: 10px;
+			color: var(--quiet);
+		}
+
+		& .end {
+			order: 1;
 		}
 	}
 </style>

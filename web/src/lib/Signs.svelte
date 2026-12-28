@@ -85,15 +85,4 @@
 		padding: 7px;
 		font-size: 20px;
 	}
-
-	/* The icon says it too, and a phone has no room for more. */
-	@media (max-width: 480px) {
-		.longest {
-			position: absolute;
-			width: 1px;
-			height: 1px;
-			overflow: hidden;
-			clip-path: inset(50%);
-		}
-	}
 </style>
