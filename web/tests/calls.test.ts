@@ -1168,6 +1168,35 @@ test('whoever starts a call in the browser can lock it and remove people', async
 	await Promise.all([ana, ben, eve].map((page) => page.context().close()));
 });
 
+test('whoever is still picking when someone else starts to share does not share as well', async () => {
+	const url = link();
+	const [ana, ben] = await Promise.all([join(url, 'Ana'), join(url, 'Ben')]);
+	await Promise.all([ana, ben].map((page) => page.locator('.place .name').nth(1).waitFor()));
+	await ben.evaluate(() => {
+		const gate = new Promise<void>((resolve) => Reflect.set(window, 'releasePicker', resolve));
+		navigator.mediaDevices.getDisplayMedia = async () => {
+			document.body.dataset.picker = 'open';
+			await gate;
+			const canvas = Object.assign(document.createElement('canvas'), { width: 1600, height: 500 });
+			canvas.getContext('2d')!.fillRect(0, 0, 1600, 500);
+			return canvas.captureStream(5);
+		};
+	});
+	await click(ben, 'share');
+	await click(ben, 'choose what to show');
+	await ben.locator('body[data-picker=open]').waitFor();
+	// Ana is faster. A picker can stay open for minutes.
+	await share(ana);
+	await ben.locator('.over svg[role=presentation]').waitFor();
+	await ben.evaluate(() => Reflect.get(window, 'releasePicker')());
+	await ben.waitForTimeout(6000);
+	const room = url.match(/\/r\/(\w+)/)![1];
+	const screens = (await rooms.listParticipants(room)).filter(({ tracks }) => tracks.some(({ source }) => source === TrackSource.SCREEN_SHARE));
+	assert.doesNotMatch(await ben.locator('.bar').innerText(), /you're sharing/, 'ben is not told he shares what nobody sees');
+	assert.deepEqual(screens.map(({ name }) => name), ['Ana'], 'one screen, the first');
+	await Promise.all([ana, ben].map((page) => page.context().close()));
+});
+
 test('a share has its sound only if that was asked for', async () => {
 	const url = link();
 	const [ana, ben] = await Promise.all([join(url, 'Ana'), join(url, 'Ben')]);

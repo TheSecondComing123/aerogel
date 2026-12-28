@@ -723,8 +723,8 @@ export class Call {
 			if (this.sharing) await participant.setScreenShareEnabled(false);
 			else {
 				const tracks = await participant.createScreenTracks({ ...captureScreen, audio: sound && captureSound });
-				// A restored grant is for a new user action, not this old picker.
-				if (this.#room !== room || this.#gone || this.#shareRevoked || !this.mayShare) {
+				// A restored grant is for a new user action, not this old picker. Nor is there room once someone else shares.
+				if (this.#room !== room || this.#gone || this.#shareRevoked || !this.mayShare || this.#screenSid) {
 					tracks.forEach(track => track.stop());
 					return;
 				}
