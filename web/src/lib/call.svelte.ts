@@ -387,7 +387,7 @@ export class Call {
 	#reacts = new Map<string, { react: React; at: number }>();
 	/** When we last told someone that our hand is up. */
 	#told = new Map<string, number>();
-	/** When we last asked who has a hand up, and the next time, if that has to wait. */
+	/** When we last asked for hands or lines, and the next time, if that has to wait. */
 	#asked = 0;
 	#asking?: ReturnType<typeof setTimeout>;
 	/** How long we have talked with our hand up, and since when we do. */
@@ -987,7 +987,10 @@ export class Call {
 		if (!this.strokes.every(stays)) this.strokes = this.strokes.filter(stays);
 		if (went) this.putDown();
 		// Of the lines on it, only those to come would reach us.
-		if ([...sharing].some(([id, name]) => id !== room.localParticipant.identity && this.#shared.get(id) !== name)) this.#desk?.ask();
+		if ([...sharing].some(([id, name]) => id !== room.localParticipant.identity && this.#shared.get(id) !== name)) {
+			this.#asked = Date.now();
+			this.#desk?.ask();
+		}
 		this.#shared = sharing;
 		// Whoever lost ours meanwhile gets them now.
 		if (back) this.#again();
@@ -1133,14 +1136,18 @@ export class Call {
 		return true;
 	}
 
-	/** Forgets the others' hands and has them say again, once they would answer. Until then they stay. */
-	#askHands(room: Room) {
+	/** Forgets the others' hands and lines and has them send again, once they would answer. Until then both stay. */
+	#askAgain(room: Room) {
 		clearTimeout(this.#asking);
 		this.#asking = setTimeout(() => {
 			if (this.#room !== room || this.#adrift) return;
+			// Asked for a new screen meanwhile.
+			if (Date.now() < this.#asked + AGAIN) return this.#askAgain(room);
 			this.#hands.clear();
+			this.strokes = this.strokes.filter((stroke) => stroke.by === room.localParticipant.identity);
 			this.#asked = Date.now();
 			this.#sign('ask');
+			this.#desk?.ask();
 		}, this.#asked + AGAIN + 500 - Date.now());
 	}
 
@@ -1396,13 +1403,11 @@ export class Call {
 				for (const [id, { name }] of this.#aside) this.#setAside(id, name);
 				this.#look(room);
 				// We may have missed lines, and others may have missed ours.
-				this.strokes = this.strokes.filter((stroke) => stroke.by === room.localParticipant.identity);
 				this.#again();
-				this.#desk?.ask();
 				this.#consent?.away();
 				this.#answer();
 				if (this.hand) this.#sign({ up: this.hand });
-				this.#askHands(room);
+				this.#askAgain(room);
 			})
 			.on(kit.RoomEvent.Disconnected, (reason) => { if (current()) this.#over(reason); });
 

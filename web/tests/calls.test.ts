@@ -397,20 +397,22 @@ test('a camera or mic that is unplugged goes on once there is another', async ()
 	await context.close();
 });
 
+/** As if the way were gone. The browser says so soon, and that it failed only after 15 seconds. */
+const lose = (page: Page, now: boolean) =>
+	page.evaluate((now) => {
+		for (const peer of Reflect.get(window, 'testPeers') as RTCPeerConnection[]) {
+			if (now) for (const state of ['connectionState', 'iceConnectionState']) Object.defineProperty(peer, state, { value: 'disconnected', configurable: true });
+			else for (const state of ['connectionState', 'iceConnectionState']) Reflect.deleteProperty(peer, state);
+			peer.dispatchEvent(new Event('connectionstatechange'));
+		}
+	}, now);
+
 test('a connection that is lost for two seconds is made again', async () => {
 	const url = link();
 	const [ana, ben] = await Promise.all([join(url, 'Ana'), join(url, 'Ben')]);
 	await ana.locator('.place .name', { hasText: 'Ben' }).waitFor();
 	await ana.waitForTimeout(1500);
-	// The browser says so soon, and that it failed only after 15 seconds.
-	const lost = (now: boolean) =>
-		ana.evaluate((now) => {
-			for (const peer of Reflect.get(window, 'testPeers') as RTCPeerConnection[]) {
-				if (now) for (const state of ['connectionState', 'iceConnectionState']) Object.defineProperty(peer, state, { value: 'disconnected', configurable: true });
-				else for (const state of ['connectionState', 'iceConnectionState']) Reflect.deleteProperty(peer, state);
-				peer.dispatchEvent(new Event('connectionstatechange'));
-			}
-		}, now);
+	const lost = (now: boolean) => lose(ana, now);
 	await lost(true);
 	const note = ana.locator('.note', { hasText: 'reconnecting' });
 	await note.waitFor({ timeout: 5000 });
@@ -871,6 +873,30 @@ for (const sharer of [false, true])
 		assert.equal(await ben.locator('.over g').count(), 0);
 		await Promise.all([ana, ben].map((page) => page.context().close()));
 	});
+
+test('lines that stay are still seen after our line was lost twice in a row', async () => {
+	const url = link();
+	const [ana, ben] = await Promise.all([join(url, 'Ana'), join(url, 'Ben')]);
+	await share(ana);
+	await Promise.all([ana, ben].map((page) => page.locator('.over svg[role=presentation]').waitFor()));
+	await click(ana, 'draw');
+	await tool(ana, 'pen').click();
+	await stroke(ana, [0.1, 0.2, 0.4, 0.7]);
+	await Promise.all([lines(ana, 1), lines(ben, 1)]);
+	// So that the first loss gets an answer, and only the second comes too soon after one.
+	await ben.waitForTimeout(5500);
+	const note = ben.locator('.note', { hasText: 'reconnecting' });
+	for (let i = 0; i < 2; i++) {
+		await lose(ben, true);
+		await note.waitFor();
+		await lose(ben, false);
+		await note.waitFor({ state: 'detached' });
+	}
+	// Longer than anyone makes us wait for an answer.
+	await ben.waitForTimeout(7000);
+	assert.equal(await ben.locator('.over g').count(), 1);
+	await Promise.all([ana, ben].map((page) => page.context().close()));
+});
 
 test('alone there is a link to send', async () => {
 	const url = link();
@@ -2015,15 +2041,7 @@ test('a raised hand is still seen after our line was lost twice in a row', async
 	const hand = ben.locator('.place .name', { hasText: 'Ana' }).getByText('hand up');
 	await hand.waitFor();
 	await ben.waitForTimeout(1500);
-	// As in the test of a line that is lost for two seconds.
-	const lost = (now: boolean) =>
-		ben.evaluate((now) => {
-			for (const peer of Reflect.get(window, 'testPeers') as RTCPeerConnection[]) {
-				if (now) for (const state of ['connectionState', 'iceConnectionState']) Object.defineProperty(peer, state, { value: 'disconnected', configurable: true });
-				else for (const state of ['connectionState', 'iceConnectionState']) Reflect.deleteProperty(peer, state);
-				peer.dispatchEvent(new Event('connectionstatechange'));
-			}
-		}, now);
+	const lost = (now: boolean) => lose(ben, now);
 	const note = ben.locator('.note', { hasText: 'reconnecting' });
 	for (let i = 0; i < 2; i++) {
 		await lost(true);
