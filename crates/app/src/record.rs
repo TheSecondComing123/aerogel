@@ -169,10 +169,11 @@ impl Stage {
                 // It never became one.
                 self.tape.folder.take().inspect(Folder::settle);
                 if self.ours(old) && !self.tape.stopped && self.failed.is_none() {
-                    self.failed = Some(match old.at {
+                    let why = match old.at {
                         At::Asking => "someone said no, so it isn't recorded",
                         _ => "someone took back their yes, so recording stopped",
-                    }.into());
+                    };
+                    self.fail(why, cx);
                 }
             }
             _ => {}
@@ -233,10 +234,10 @@ impl Stage {
     }
 
     /// Our recording is over, and its file closed.
-    pub fn recorded(&mut self, ms: u64, trouble: Option<String>) {
+    pub fn recorded(&mut self, ms: u64, trouble: Option<String>, cx: &mut Context<Self>) {
         if let Some(e) = &trouble {
             eprintln!("record: {e}");
-            self.failed = Some("your mac couldn't write any more of the recording, so it stopped".into());
+            self.fail("your mac couldn't write any more of the recording, so it stopped", cx);
         }
         if let Some(mut folder) = self.tape.folder.take() {
             folder.finish(ms, trouble.is_some());

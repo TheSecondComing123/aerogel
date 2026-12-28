@@ -732,7 +732,6 @@ fn alone_there_is_a_link_to_send(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_panel_closes_with_its_button(cx: &mut TestAppContext) {
-    use call::Event;
     let (stage, cx) = call(false, cx);
     click("share", cx);
     assert!(stage.read_with(cx, |stage, _| stage.asking_share));
@@ -867,6 +866,24 @@ fn the_host_sees_who_waits(cx: &mut TestAppContext) {
     assert_eq!(stage.read_with(cx, |stage, _| stage.queue_words()).as_deref(), Some("2 people are waiting"));
     happens(Event::Held(false), &stage, cx);
     assert!(place_of("admit 0", cx).is_none() && place_of("hold", cx).is_some());
+}
+
+#[gpui::test]
+fn something_that_failed_once_doesnt_hide_who_waits(cx: &mut TestAppContext) {
+    use call::Event;
+    let (stage, cx) = call(false, cx);
+    stage.update(cx, |stage, _| stage.invite = Some(Link::fresh("localhost:1").held()));
+    happens(Event::Held(true), &stage, cx);
+    happens(Event::Failed("couldn't send that. try again."), &stage, cx);
+    happens(Event::Queue(vec![("ben".into(), "Ben".into())]), &stage, cx);
+    assert!(place_of("who waits", cx).is_some(), "the failure stays in its place for the rest of the call");
+    // Nothing to do with it, and it needs the main thread.
+    stage.update(cx, |stage, _| stage.looking = None);
+    for (seconds, there) in [(7, true), (2, false)] {
+        cx.executor().advance_clock(Duration::from_secs(seconds));
+        cx.run_until_parked();
+        assert_eq!(stage.read_with(cx, |stage, _| stage.failed.is_some()), there);
+    }
 }
 
 #[gpui::test]

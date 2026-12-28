@@ -151,6 +151,8 @@ const FADE_IN: Duration = Duration::from_millis(160);
 const LOOK: Duration = Duration::from_secs(20);
 /// How long others get to come back after we do; a server restart cuts everyone off.
 const COME_BACK: Duration = Duration::from_secs(5);
+/// How long the header says what went wrong.
+const FAILED_FOR: Duration = Duration::from_secs(8);
 
 /// One tile per person in the room, camera or not.
 struct Stage {
@@ -219,8 +221,8 @@ struct Stage {
     picking_show: bool,
     /// Who does, if we are the host: the id and the name of each.
     queue: Vec<(String, String)>,
-    /// What we asked for as the host and didn't get.
-    failed: Option<SharedString>,
+    /// What we asked for as the host and didn't get, and the wait until it goes.
+    failed: Option<(SharedString, Task<()>)>,
     /// Our own connection is what makes it bad.
     weak: bool,
     /// We talked while muted.
@@ -1009,8 +1011,7 @@ impl Stage {
             // Someone else began while the picker was open.
             call::Event::Sharing(true) if !self.sharing && !self.shares.is_empty() => {
                 self.call.share(false, false);
-                self.failed = Some(format!("{} is sharing already, so yours didn't start.", self.shares[0].name).into());
-                self.stir(cx);
+                self.fail(format!("{} is sharing already, so yours didn't start.", self.shares[0].name), cx);
             }
             call::Event::Sharing(sharing) => {
                 self.sharing = sharing;
@@ -1047,7 +1048,7 @@ impl Stage {
                 }
             }
             call::Event::Recording(rec) => self.taped(rec, cx),
-            call::Event::Recorded { ms, trouble } => self.recorded(ms, trouble),
+            call::Event::Recorded { ms, trouble } => self.recorded(ms, trouble, cx),
             call::Event::ShareSound(on) => self.share_heard = on,
             call::Event::Show(who) => self.show = who,
             call::Event::Queue(queue) => {
@@ -1058,10 +1059,7 @@ impl Stage {
                 }
                 self.stir(cx);
             }
-            call::Event::Failed(what) => {
-                self.failed = Some(what.into());
-                self.stir(cx);
-            }
+            call::Event::Failed(what) => self.fail(what, cx),
             call::Event::Crowd { room, crowd } => {
                 if self.invite.as_ref().is_some_and(|link| link.room == room) {
                     self.crowd = Some(crowd);
@@ -1464,10 +1462,25 @@ impl Stage {
             || self.me.hand.is_some()
             || self.asked.is_some()
             || self.promoted.is_some()
+            || self.failed.is_some()
             || self.drawing.open
             || self.carrying()
             || self.bar_asked.is_some()
             || self.state != call::State::Connected
+    }
+
+    /// Says in the header what went wrong, long enough to be read.
+    fn fail(&mut self, what: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let gone = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(FAILED_FOR).await;
+            this.update(cx, |this, cx| {
+                this.failed = None;
+                cx.notify();
+            })
+            .ok();
+        });
+        self.failed = Some((what.into(), gone));
+        self.stir(cx);
     }
 
     /// Brings the bars back, until the mouse rests again.
@@ -2464,22 +2477,25 @@ impl Stage {
             call::State::Connecting if self.joined.elapsed() >= SLOW_JOIN => {
                 Some(word.child("connecting").into_any_element())
             }
-            _ if self.failed.is_some() => {
-                Some(word.text_color(self.theme.leave).children(self.failed.clone()).into_any_element())
-            }
-            _ if !self.queue.is_empty() => {
-                let who = div()
-                    .id("who waits")
-                    .debug_selector(|| "who waits".into())
-                    .cursor_pointer()
-                    .text_color(self.theme.accent)
-                    .hover(|who| who.opacity(0.88))
-                    .children(self.queue_words())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.inviting = true;
-                        cx.notify();
-                    }));
-                Some(word.child(who).into_any_element())
+            // Both, side by side: neither may hide the other.
+            _ if self.failed.is_some() || !self.queue.is_empty() => {
+                let who = (!self.queue.is_empty()).then(|| {
+                    div()
+                        .id("who waits")
+                        .debug_selector(|| "who waits".into())
+                        .min_w_0()
+                        .truncate()
+                        .cursor_pointer()
+                        .text_color(self.theme.accent)
+                        .hover(|who| who.opacity(0.88))
+                        .children(self.queue_words())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.inviting = true;
+                            cx.notify();
+                        }))
+                });
+                let failed = self.failed.as_ref().map(|(what, _)| div().flex_1().min_w_0().truncate().text_color(self.theme.leave).child(what.clone()));
+                Some(word.flex().gap(px(8.)).children(who).children(failed).into_any_element())
             }
             _ if self.promoted.is_some() => Some(word.text_color(self.theme.ink).child("you're a co-host now").into_any_element()),
             _ if self.weak => Some(word.child("your connection is weak").into_any_element()),
