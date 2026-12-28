@@ -53,14 +53,28 @@ impl Stage {
     }
 
     /// Finds out whose hand is up. After a break the others may have changed theirs.
-    pub fn ask_hands(&mut self, again: bool) {
-        if again {
-            self.tiles.iter_mut().for_each(|tile| tile.hand = None);
-            if let Some(at) = self.me.hand {
-                self.call.sign(Sign::Up(at), None);
-            }
+    pub fn ask_hands(&mut self, again: bool, cx: &mut Context<Self>) {
+        if !again {
+            self.asked_hands = Some(cx.background_executor().now());
+            self.call.sign(Sign::Ask, None);
+            return;
         }
-        self.call.sign(Sign::Ask, None);
+        if let Some(at) = self.me.hand {
+            self.call.sign(Sign::Up(at), None);
+        }
+        // Nobody answers us twice within `AGAIN`, so their hands stay until they would.
+        let since = self.asked_hands.map_or(AGAIN, |at| cx.background_executor().now() - at);
+        let wait = (AGAIN + Duration::from_millis(500)).saturating_sub(since);
+        self.asking_hands = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            this.update(cx, |this, cx| {
+                this.tiles.iter_mut().for_each(|tile| tile.hand = None);
+                this.asked_hands = Some(cx.background_executor().now());
+                this.call.sign(Sign::Ask, None);
+                cx.notify();
+            })
+            .ok();
+        }));
     }
 
     /// Whether we tell someone who asks that our hand is up.

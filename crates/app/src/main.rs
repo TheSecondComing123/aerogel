@@ -193,6 +193,9 @@ struct Stage {
     talked: u32,
     /// When we last told someone that it is.
     told: std::collections::HashMap<String, Instant>,
+    /// When we last asked who has a hand up, and the wait for the next time.
+    asked_hands: Option<Instant>,
+    asking_hands: Option<Task<()>>,
     /// macOS is set to reduce motion.
     still: bool,
     /// The calls of others we were in, newest first, and who is in them now, by room.
@@ -552,6 +555,8 @@ impl Stage {
             reacting: false,
             talked: 0,
             told: Default::default(),
+            asked_hands: None,
+            asking_hands: None,
             still: false,
             recent: recent::load(),
             spaces: spaces.unwrap_or_default(),
@@ -898,7 +903,7 @@ impl Stage {
                         if again {
                             self.catch_up();
                         }
-                        self.ask_hands(again);
+                        self.ask_hands(again, cx);
                         self.sweep = Some(cx.spawn(async move |this, cx| {
                             cx.background_executor().timer(COME_BACK).await;
                             this.update(cx, |this, cx| {
@@ -918,6 +923,7 @@ impl Stage {
                         let tiles = self.tiles.iter_mut().chain(&mut self.shares);
                         tiles.for_each(|tile| tile.frame = None);
                         self.sweep = None;
+                        self.asking_hands = None;
                     }
                     call::State::Ended(_) => {
                         self.lasted = self.connected.map(|at| at.elapsed());
@@ -1211,6 +1217,7 @@ impl Stage {
         self.reacting = false;
         self.talked = 0;
         self.told.clear();
+        self.asking_hands = None;
         self.me.hand = None;
         self.me.react = None;
         self.asked = None;

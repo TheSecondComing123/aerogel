@@ -1904,10 +1904,18 @@ fn hands_go_up_and_keep_their_place(cx: &mut TestAppContext) {
     assert!(stage.read_with(cx, |stage, _| stage.busy()), "our own isn't forgotten");
     assert_eq!(spots(cx), before, "the bar holds still");
 
-    // Cut off and back, the others may have changed theirs.
-    happens(call::Event::State(call::State::Reconnecting), &stage, cx);
-    happens(call::Event::State(call::State::Connected), &stage, cx);
-    assert_eq!((turn("ana", &stage, cx), turn("", &stage, cx)), (None, Some(None)));
+    // Cut off and back, the others may have changed theirs. They don't answer us twice within a few
+    // seconds, so until they would, their hands stay, also if our line is lost twice.
+    stage.update(cx, |stage, _| stage.looking = None);
+    assert!(stage.read_with(cx, |stage, _| stage.asked_hands.is_some()), "on the way in we ask at once");
+    for _ in 0..2 {
+        happens(call::Event::State(call::State::Reconnecting), &stage, cx);
+        happens(call::Event::State(call::State::Connected), &stage, cx);
+        assert_eq!(turn("ana", &stage, cx), Some(Some(2)));
+    }
+    cx.executor().advance_clock(Duration::from_secs(6));
+    cx.run_until_parked();
+    assert_eq!((turn("ana", &stage, cx), turn("", &stage, cx)), (None, Some(None)), "asked again");
 
     signs("ana", Up(7), &stage, cx);
     signs("ana", Down, &stage, cx);
