@@ -242,7 +242,8 @@
 		if (event.key === 'Meta') call?.talk(false);
 		// What a button opened closes first, by itself.
 		if (event.key === 'Escape' && !event.isComposing && !document.querySelector(':popover-open')) {
-			if (toolMenu) toolMenu = undefined;
+			if (more) more = false;
+			else if (toolMenu) toolMenu = undefined;
 			else if (tooling) call?.putDown();
 			else chatting = false;
 		}
@@ -1149,8 +1150,21 @@
 			display: flex;
 			align-items: center;
 			justify-content: space-between;
+			gap: 12px;
 			padding-left: 10px;
-			color: var(--quiet);
+			position: relative;
+		}
+
+		/* The whole row opens it, not only the arrow. */
+		& .pick :global(.arrow)::after {
+			content: '';
+			position: absolute;
+			inset: 0;
+		}
+
+		/* Pressed, it would shrink, and the row with it from under the finger. */
+		& .pick :global(.arrow:not(:disabled):active) {
+			scale: none;
 		}
 
 		& .end {
