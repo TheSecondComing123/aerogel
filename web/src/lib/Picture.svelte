@@ -117,9 +117,9 @@
 		left: 6px;
 		bottom: 6px;
 		padding: 1px 6px;
-		border-radius: 4px;
+		border-radius: var(--corner);
 		background: var(--label);
-		font-size: 12px;
+		font-size: var(--small);
 	}
 
 	.lost .small {

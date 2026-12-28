@@ -94,7 +94,7 @@
 		flex: 1 0 180px;
 		margin: clamp(16px, 2.8svh, 28px) 0 14px;
 		overflow: hidden;
-		border-radius: 5px;
+		border-radius: var(--corner);
 		background: var(--tile);
 		transition: background-color 0.6s;
 	}

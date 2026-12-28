@@ -20,7 +20,7 @@
 		min-width: 0;
 		padding: 4px 4px 4px 10px;
 		border: 1px solid rgb(from var(--ink) r g b / 0.4);
-		border-radius: 5px;
+		border-radius: var(--corner);
 	}
 
 	span {
@@ -32,6 +32,6 @@
 
 	div :global(button.main) {
 		padding: 6px;
-		border-radius: 4px;
+		border-radius: var(--corner);
 	}
 </style>

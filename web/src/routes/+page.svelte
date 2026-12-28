@@ -172,7 +172,7 @@
 			align-items: center;
 			gap: 10px;
 			padding: 15px 24px;
-			border-radius: 5px;
+			border-radius: var(--corner);
 			background: var(--btn, var(--dark));
 			color: var(--on-btn, var(--ink));
 			font-size: 17px;
@@ -207,7 +207,7 @@
 			width: min(100%, 520px);
 			margin-top: 28px;
 			padding: 6px 6px 6px 18px;
-			border-radius: 5px;
+			border-radius: var(--corner);
 			background: var(--ink);
 			font-size: clamp(17px, 1.4vw, 20px);
 			font-weight: 550;

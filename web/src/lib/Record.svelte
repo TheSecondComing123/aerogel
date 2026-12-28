@@ -113,7 +113,7 @@
 
 	.ask h2 {
 		margin: 0;
-		font-size: 18px;
+		font-size: var(--lead);
 		font-weight: 300;
 		overflow-wrap: anywhere;
 	}

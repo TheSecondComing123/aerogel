@@ -124,7 +124,7 @@
 		gap: 8px;
 		margin: 0 -8px;
 		padding: 6px 8px;
-		border-radius: 4px;
+		border-radius: var(--corner);
 		cursor: pointer;
 		list-style: none;
 
@@ -151,10 +151,10 @@
 
 	.count {
 		width: 18px;
-		border-radius: 4px;
+		border-radius: var(--corner);
 		background: var(--ink);
 		color: var(--dark);
-		font-size: 12px;
+		font-size: var(--small);
 		font-weight: 600;
 		text-align: center;
 	}

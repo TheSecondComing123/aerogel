@@ -658,7 +658,7 @@
 
 	/* The one thing to fill in here, so it is larger than the switches. */
 	.row {
-		font-size: 15px;
+		font-size: var(--head);
 	}
 
 	.row button {
@@ -670,7 +670,7 @@
 		min-width: 0;
 		padding: 8px 10px;
 		border: 1px solid rgb(from var(--ink) r g b / 0.4);
-		border-radius: 5px;
+		border-radius: var(--corner);
 		background: none;
 	}
 
@@ -789,7 +789,7 @@
 		max-width: 520px;
 		margin-inline: auto;
 		padding: 5px 8px;
-		border-radius: 4px;
+		border-radius: var(--corner);
 		background: var(--label);
 		font-size: 16px;
 		line-height: 1.35;
@@ -817,7 +817,7 @@
 		align-items: center;
 		gap: 10px 24px;
 		padding: 12px 8px 12px 16px;
-		border-radius: 5px;
+		border-radius: var(--corner);
 		background: var(--label);
 		transition: opacity 600ms;
 
@@ -837,7 +837,7 @@
 	}
 
 	.alone h1 {
-		font-size: 15px;
+		font-size: var(--head);
 		font-weight: 500;
 		letter-spacing: 0;
 	}
@@ -901,10 +901,10 @@
 
 	.count {
 		width: 18px;
-		border-radius: 4px;
+		border-radius: var(--corner);
 		background: var(--ink);
 		color: var(--dark);
-		font-size: 12px;
+		font-size: var(--small);
 		font-weight: 600;
 	}
 

@@ -147,7 +147,7 @@
 		display: flex;
 		padding: 3px;
 		border: 1px solid rgb(from var(--ink) r g b / 0.14);
-		border-radius: 6px;
+		border-radius: var(--corner-large);
 		background: var(--base);
 	}
 
@@ -174,7 +174,7 @@
 		width: 28px;
 		height: 28px;
 		padding: 0;
-		border-radius: 4px;
+		border-radius: var(--corner);
 	}
 
 	button.caret {

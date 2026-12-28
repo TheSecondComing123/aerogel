@@ -43,7 +43,7 @@
 		align-items: center;
 		gap: clamp(32px, 6vw, 120px);
 		padding: 8px 24px 24px;
-		font-size: 15px;
+		font-size: var(--head);
 	}
 
 	h1 {

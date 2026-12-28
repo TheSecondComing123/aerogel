@@ -80,7 +80,7 @@
 		gap: 12px;
 		min-width: 0;
 		padding: 7px 10px;
-		border-radius: 5px;
+		border-radius: var(--corner);
 		color: inherit;
 		text-decoration: none;
 	}

@@ -24,6 +24,14 @@
 	--dark: #11181f;
 	--label: #1d384be6;
 	--tile: #1d384b;
+	/* Of a mark inside something else, of what is pressed, and of what holds those. */
+	--corner-small: 3px;
+	--corner: 5px;
+	--corner-large: 8px;
+	/* Smaller and larger than the rest, and a question alone in its panel. */
+	--small: 12px;
+	--head: 15px;
+	--lead: 20px;
 	color: var(--ink);
 	background: var(--base);
 	font: 13px/1.4 'Aerogel Sans', system-ui, sans-serif;
@@ -64,7 +72,7 @@ button {
 	gap: 6px;
 	padding: 5px 10px;
 	border: 0;
-	border-radius: 5px;
+	border-radius: var(--corner);
 	background: none;
 	cursor: pointer;
 	transition:
@@ -135,7 +143,7 @@ button.leave {
 	margin: 0;
 	padding: 4px;
 	border: 1px solid rgb(from var(--ink) r g b / 0.14);
-	border-radius: 6px;
+	border-radius: var(--corner-large);
 	background: var(--base);
 	color: inherit;
 	/* The bar it opens from centers its words when it is narrow. */
@@ -155,7 +163,7 @@ button.leave {
 
 .panel h2 {
 	margin: 0;
-	font-size: 15px;
+	font-size: var(--head);
 	font-weight: 600;
 }
 
@@ -181,7 +189,7 @@ button.leave {
 	height: 16px;
 	margin: 0;
 	border: 1px solid rgb(from var(--ink) r g b / 0.5);
-	border-radius: 3px;
+	border-radius: var(--corner-small);
 
 	&[type='radio'] {
 		border-radius: 50%;

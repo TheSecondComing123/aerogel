@@ -294,9 +294,9 @@
 		align-items: center;
 		gap: 5px;
 		padding: 2px 7px 3px;
-		border-radius: 4px;
+		border-radius: var(--corner);
 		background: var(--label);
-		font-size: 15px;
+		font-size: var(--head);
 		/* Its rest, and as heavy as they are loud. */
 		--rest: 400;
 		font-weight: calc(var(--rest) + (850 - var(--rest)) * var(--voice));
@@ -359,7 +359,7 @@
 	.off .away {
 		display: block;
 		flex-basis: 100%;
-		font-size: 15px;
+		font-size: var(--head);
 		text-align: center;
 	}
 

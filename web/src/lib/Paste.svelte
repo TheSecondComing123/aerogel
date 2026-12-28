@@ -71,7 +71,7 @@
 		min-width: 0;
 		padding: 8px 10px;
 		border: 1px solid rgb(from var(--ink) r g b / 0.4);
-		border-radius: 5px;
+		border-radius: var(--corner);
 		background: none;
 	}
 

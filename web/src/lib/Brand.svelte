@@ -8,7 +8,7 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 8px;
-		border-radius: 5px;
+		border-radius: var(--corner);
 		color: var(--ink);
 		font-size: 17px;
 		font-weight: 300;

@@ -20,7 +20,7 @@
 		max-width: min(340px, 100vw - 16px);
 		padding: 5px 10px;
 		border: 1px solid rgb(from var(--ink) r g b / 0.14);
-		border-radius: 6px;
+		border-radius: var(--corner-large);
 		background: var(--base);
 		text-align: left;
 		pointer-events: none;

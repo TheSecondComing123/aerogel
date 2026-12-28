@@ -116,7 +116,7 @@
 		aspect-ratio: 16 / 10;
 		overflow: hidden;
 		margin: 0 0 var(--x) calc(var(--x) * -1);
-		border-radius: 0 5px 5px 0;
+		border-radius: 0 var(--corner) var(--corner) 0;
 		cursor: crosshair;
 		touch-action: none;
 	}

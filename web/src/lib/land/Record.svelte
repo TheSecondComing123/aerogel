@@ -30,7 +30,7 @@
 		gap: 12px;
 		margin-top: 28px;
 		padding: 14px 18px;
-		border-radius: 5px;
+		border-radius: var(--corner);
 		background: var(--ink);
 		font-size: clamp(17px, 1.4vw, 20px);
 		font-weight: 550;

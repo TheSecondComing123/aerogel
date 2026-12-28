@@ -133,7 +133,7 @@
 		width: max-content;
 		max-width: var(--bub, max(100%, 150px));
 		padding: 11px 15px 12px;
-		border-radius: 5px;
+		border-radius: var(--corner);
 		background: var(--ink);
 		color: var(--dark);
 		font-size: clamp(16px, 1.35vw, 19px);

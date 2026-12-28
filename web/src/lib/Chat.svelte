@@ -392,9 +392,9 @@
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
 		padding: 5px 10px;
-		border-radius: 6px;
+		border-radius: var(--corner-large);
 		background: rgb(from var(--ink) r g b / 0.08);
-		font-size: 15px;
+		font-size: var(--head);
 	}
 
 	.ours .text {
@@ -421,9 +421,9 @@
 	header span { color: var(--quiet); font-size: 13px; }
 	header button { margin-left: auto; padding: 5px; min-height: 30px; }
 	ul { margin: 2px 0; padding-left: 20px; }
-	code { padding: 1px 4px; border-radius: 3px; background: rgb(from var(--dark) r g b / 0.55); color: var(--accent); font-size: 0.9em; }
+	code { padding: 1px 4px; border-radius: var(--corner-small); background: rgb(from var(--dark) r g b / 0.55); color: var(--accent); font-size: 0.9em; }
 	form { padding: 8px; display: flex; flex-direction: column; gap: 5px; }
-	.composer { border: 1px solid rgb(from var(--ink) r g b / 0.35); border-radius: 7px; background: rgb(from var(--dark) r g b / 0.17); min-width: 0; }
+	.composer { border: 1px solid rgb(from var(--ink) r g b / 0.35); border-radius: var(--corner-large); background: rgb(from var(--dark) r g b / 0.17); min-width: 0; }
 	.composer:focus-within { border-color: var(--accent); }
 	textarea {
 		display: block;
@@ -436,7 +436,7 @@
 		background: none;
 		color: var(--ink);
 		font: inherit;
-		font-size: 15px;
+		font-size: var(--head);
 		line-height: 1.3;
 		outline: none;
 	}
@@ -449,13 +449,13 @@
 	.divider { align-self: stretch; width: 1px; background: rgb(from var(--ink) r g b / 0.2); margin: 3px 1px; }
 	small { color: var(--quiet); font-size: 13px; }
 	.problem { color: var(--leave); }
-	.file-card { width: 100%; padding: 8px; background: rgb(from var(--ink) r g b / 0.08); border: 1px solid rgb(from var(--ink) r g b / 0.2); border-radius: 6px; display: flex; flex-direction: column; gap: 4px; }
+	.file-card { width: 100%; padding: 8px; background: rgb(from var(--ink) r g b / 0.08); border: 1px solid rgb(from var(--ink) r g b / 0.2); border-radius: var(--corner-large); display: flex; flex-direction: column; gap: 4px; }
 	.file-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
 	.file-row > :global(span:first-child) { color: var(--accent); font-size: 19px; }
 	.file-meta { display: flex; flex-direction: column; flex: 1; min-width: 0; gap: 2px; }
-	.file-meta strong { overflow-wrap: anywhere; font-size: 14px; }
+	.file-meta strong { overflow-wrap: anywhere; font-size: var(--head); }
 	.file-meta span { color: var(--quiet); font-size: 13px; }
-	.file-action { font-size: 14px; padding: 5px; gap: 4px; background: var(--ink); color: var(--dark); }
+	.file-action { padding: 5px; gap: 4px; background: var(--ink); color: var(--dark); }
 	.file-action:disabled { color: var(--quiet); }
 	.staged { width: auto; margin: 6px 6px 0; }
 	progress { width: 100%; accent-color: var(--accent); }

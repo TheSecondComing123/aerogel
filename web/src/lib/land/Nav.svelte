@@ -159,7 +159,7 @@
 		max-height: calc(100svh - 80px);
 		overflow-y: auto;
 		padding: 16px;
-		border-radius: 5px;
+		border-radius: var(--corner);
 		background: var(--dark);
 		color: var(--ink);
 		font-size: 15px;
