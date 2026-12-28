@@ -1,13 +1,13 @@
 // The menu bar. Its actions are global, so they work while the window is minimized or covered.
-use gpui::{AnyWindowHandle, App, Entity, KeyBinding, Menu, MenuItem, Window, actions};
+use gpui::{Action, AnyWindowHandle, App, Entity, KeyBinding, Menu, MenuItem, Window, actions};
 
 use crate::link::Link;
-use crate::{Device, Stage, host, settings};
+use crate::{Device, Stage, host, keys, settings};
 
 actions!(
     aerogel,
     [
-        CheckForUpdates, Hide, HideOthers, ShowAll, Quit, ToggleMic, ToggleCamera, NewCall, NewLink, CopyInvite, Settings, ShareScreen, LockCall, Leave, Minimize, Zoom,
+        CheckForUpdates, Hide, HideOthers, ShowAll, Quit, ToggleMic, ToggleCamera, NewCall, NewLink, CopyInvite, Settings, ShareScreen, RaiseHand, ToggleChat, Draw, LockCall, Leave, Minimize, Zoom,
         FullScreen, Close
     ]
 );
@@ -24,22 +24,42 @@ struct Look {
     sharing: bool,
     hosting: bool,
     shut: bool,
+    hand: bool,
+    chat: bool,
+    drawing: bool,
+    can_draw: bool,
 }
 
-pub fn install(stage: &Entity<Stage>, window: AnyWindowHandle, cx: &mut App) {
+/// Keys that nobody can change.
+pub fn bind_fixed(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("cmd-h", Hide, None),
         KeyBinding::new("alt-cmd-h", HideOthers, None),
         KeyBinding::new("cmd-q", Quit, None),
-        KeyBinding::new("cmd-d", ToggleMic, None),
-        KeyBinding::new("cmd-e", ToggleCamera, None),
-        KeyBinding::new("cmd-n", NewCall, None),
-        KeyBinding::new("shift-cmd-c", CopyInvite, None),
         KeyBinding::new("cmd-m", Minimize, None),
         KeyBinding::new("ctrl-cmd-f", FullScreen, None),
         KeyBinding::new("cmd-w", Close, None),
         KeyBinding::new("cmd-,", Settings, None),
     ]);
+}
+
+/// What a key in `keys::KEYS` does, unless it draws.
+pub fn action(name: &str) -> Option<Box<dyn Action>> {
+    Some(match name {
+        "mute" => Box::new(ToggleMic),
+        "camera" => Box::new(ToggleCamera),
+        "share your screen" => Box::new(ShareScreen),
+        "raise your hand" => Box::new(RaiseHand),
+        "open chat" => Box::new(ToggleChat),
+        "draw" => Box::new(Draw),
+        "copy the link" => Box::new(CopyInvite),
+        "new call" => Box::new(NewCall),
+        _ => return None,
+    })
+}
+
+pub fn install(stage: &Entity<Stage>, window: AnyWindowHandle, cx: &mut App) {
+    keys::bind(&stage.read(cx).keys.clone(), cx);
 
     cx.on_action(|_: &CheckForUpdates, cx| cx.open_url(concat!(env!("CARGO_PKG_REPOSITORY"), "/releases")));
     cx.on_action(|_: &Hide, cx| cx.hide());
@@ -74,6 +94,31 @@ pub fn install(stage: &Entity<Stage>, window: AnyWindowHandle, cx: &mut App) {
         if stage.can_share() {
             stage.toggle_share(cx);
         }
+    });
+    on_stage::<RaiseHand>(stage, cx, |stage, _| {
+        if stage.state == call::State::Connected {
+            stage.toggle_hand();
+        }
+    });
+    on_stage::<Draw>(stage, cx, |stage, cx| {
+        if stage.can_draw() {
+            stage.toggle_tools(cx);
+        }
+    });
+    let chatter = stage.downgrade();
+    cx.on_action(move |_: &ToggleChat, cx| {
+        let stage = chatter.clone();
+        cx.defer(move |cx| {
+            window
+                .update(cx, |_, window, cx| {
+                    stage.update(cx, |stage, cx| {
+                        if stage.in_call() {
+                            stage.toggle_chat(window, cx);
+                        }
+                    })
+                })
+                .ok();
+        });
     });
     on_stage::<LockCall>(stage, cx, |stage, _| stage.call.lock(!stage.shut));
     on_stage::<Leave>(stage, cx, |stage, _| {
@@ -140,17 +185,6 @@ pub fn install(stage: &Entity<Stage>, window: AnyWindowHandle, cx: &mut App) {
         });
     });
 
-    let look = |stage: &Stage| Look {
-        mic: stage.mic,
-        camera: stage.camera,
-        live: stage.live(),
-        in_call: stage.in_call(),
-        invite: stage.invite.is_some(),
-        can_share: stage.can_share(),
-        sharing: stage.sharing,
-        hosting: stage.hosting(),
-        shut: stage.shut,
-    };
     let mut shown = look(stage.read(cx));
     cx.set_menus(menus(shown));
     // Not from render, which stops while the window is covered.
@@ -162,6 +196,29 @@ pub fn install(stage: &Entity<Stage>, window: AnyWindowHandle, cx: &mut App) {
         }
     })
     .detach();
+}
+
+fn look(stage: &Stage) -> Look {
+    Look {
+        mic: stage.mic,
+        camera: stage.camera,
+        live: stage.live(),
+        in_call: stage.in_call(),
+        invite: stage.invite.is_some(),
+        can_share: stage.can_share(),
+        sharing: stage.sharing,
+        hosting: stage.hosting(),
+        shut: stage.shut,
+        hand: stage.me.hand.is_some(),
+        chat: stage.chat.open,
+        drawing: stage.drawing.open,
+        can_draw: stage.can_draw(),
+    }
+}
+
+/// Once more, as a menu only learns of a new key when it is made.
+pub fn show(stage: &Stage, cx: &App) {
+    cx.set_menus(menus(look(stage)));
 }
 
 fn menus(look: Look) -> [Menu; 3] {
@@ -190,6 +247,9 @@ fn menus(look: Look) -> [Menu; 3] {
             MenuItem::separator(),
             MenuItem::action("Copy Link", CopyInvite).disabled(!(look.live && look.invite)),
             MenuItem::action(if look.sharing { "Stop Sharing" } else { "Share Screen…" }, ShareScreen).disabled(!look.can_share),
+            MenuItem::action(if look.drawing { "Stop Drawing" } else { "Draw" }, Draw).disabled(!look.can_draw),
+            MenuItem::action(if look.hand { "Lower Hand" } else { "Raise Hand" }, RaiseHand).disabled(!look.in_call),
+            MenuItem::action(if look.chat { "Close Chat" } else { "Open Chat" }, ToggleChat).disabled(!look.in_call),
             MenuItem::action(if look.shut { "Unlock Call" } else { "Lock Call" }, LockCall).disabled(!look.hosting),
             MenuItem::separator(),
             MenuItem::action("Leave", Leave).disabled(!look.in_call),

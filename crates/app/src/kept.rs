@@ -35,7 +35,10 @@ pub struct Kept {
     pub film_no_chat: bool,
     pub film_words: bool,
     pub film_no_drawings: bool,
+    /// Of `call::Tool::ALL`, the one beside the pen and the laser.
+    pub third: Option<usize>,
     pub style: crate::theme::Style,
+    pub keys: crate::keys::Keys,
 }
 
 fn file() -> std::path::PathBuf {

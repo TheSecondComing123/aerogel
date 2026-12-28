@@ -15,7 +15,6 @@ use objc2_core_foundation::{CGPoint, CGRect};
 
 use crate::bubbles::ns_window;
 use crate::kept::Kept;
-use crate::motion::Fade;
 use crate::{Stage, hidden};
 
 /// Seen on anything, and told apart. The same in web/src/lib/draw.ts.
@@ -24,14 +23,14 @@ pub const COLORS: [u32; call::COLORS] = [0xfe640b, 0x1e66f5, 0x40a02b, 0xea76cb,
 const STAYS: Duration = Duration::from_secs(3);
 const FADES: Duration = Duration::from_millis(500);
 /// Limits on what someone can make us draw: in all, and what stays of one person's.
-const MOST: usize = 200;
-const KEEPS: usize = 30;
+const MOST: usize = 400;
+const KEEPS: usize = 100;
 /// Between two pictures of a fade.
 const FRAME: Duration = Duration::from_millis(16);
 /// How often someone can have us send everything again.
 const AGAIN: Duration = Duration::from_secs(5);
-/// How long the tools take to make way for a line.
-const ASIDE: Duration = Duration::from_millis(120);
+/// The mouse moves this far before it draws with the tools closed, or a click would leave a dot.
+const SLACK: f64 = 4.;
 
 pub struct Drawing {
     lines: Vec<Line>,
@@ -41,17 +40,24 @@ pub struct Drawing {
     pub thick: bool,
     /// None until one is picked.
     pub color: Option<usize>,
-    pub keep: bool,
+    /// Draws with the pen, but its lines fade.
+    pub laser: bool,
+    /// The tool that isn't the pen or the laser and has a place in the bar.
+    pub third: Tool,
+    /// The bar has the tools.
+    pub open: bool,
+    /// Where the mouse went down with the tools closed.
+    down: Option<Point<Pixels>>,
     /// The colors are open.
     pub inking: bool,
+    /// The list of the other tools is.
+    pub more: bool,
     /// Our id in the call.
     pub us: String,
     /// Whom we last sent our lines, and when.
     answered: HashMap<String, Instant>,
     /// Who gets them once our line is done.
     waiting: Vec<String>,
-    /// How much of the tools shows.
-    pub tools: Fade,
     /// Takes lines away again. None without any that fade.
     fading: Option<Task<()>>,
     /// Lets the lines of others grow. None once all of them is on show.
@@ -63,18 +69,22 @@ pub struct Drawing {
 
 impl Drawing {
     pub fn new(kept: &Kept) -> Self {
+        let tool = |kept: Option<usize>| kept.and_then(|tool| Tool::ALL.get(tool).copied());
         Self {
             lines: Vec::new(),
             pen: None,
-            tool: kept.tool.and_then(|tool| Tool::ALL.get(tool).copied()).unwrap_or_default(),
+            tool: tool(kept.tool).unwrap_or_default(),
             thick: kept.thick,
             color: kept.color.filter(|color| *color < call::COLORS),
-            keep: false,
+            laser: false,
+            third: tool(kept.third).filter(|tool| *tool != Tool::Pen).unwrap_or(Tool::Marker),
+            open: false,
+            down: None,
             inking: false,
+            more: false,
             us: String::new(),
             answered: HashMap::new(),
             waiting: Vec::new(),
-            tools: Fade::still(1.),
             fading: None,
             gliding: None,
             cover: None,
@@ -86,11 +96,9 @@ impl Drawing {
     pub fn clear(&mut self) {
         self.lines.clear();
         self.pen = None;
-        self.keep = false;
-        self.inking = false;
+        self.close();
         self.answered.clear();
         self.waiting.clear();
-        self.tools = Fade::still(1.);
     }
 
     /// Someone is gone, and so is what they drew.
@@ -100,8 +108,12 @@ impl Drawing {
 
     pub fn forget_screen(&mut self, on: &str) {
         self.lines.retain(|line| line.on.as_deref() != Some(on));
-        self.keep = false;
-        self.inking = false;
+        self.close();
+    }
+
+    /// The next line is one that stays.
+    pub fn close(&mut self) {
+        (self.open, self.laser, self.inking, self.more, self.down) = (false, false, false, false, None);
     }
 
     /// Lines of ours that stay, on `on`'s screen.
@@ -453,9 +465,9 @@ impl Stage {
 
     /// Ends our line.
     pub fn lift(&mut self) {
+        self.drawing.down = None;
         if self.drawing.pen.take().is_some() {
             self.call.lift();
-            self.drawing.tools.go(1., ASIDE, Instant::now());
             self.answer();
         }
     }
@@ -464,18 +476,20 @@ impl Stage {
     pub fn sheet(&self, on: &str, cx: &mut Context<Self>) -> Canvas<gpui::Hitbox> {
         let lines: Vec<_> = self.drawing.lines.iter().filter(|line| line.on.as_deref() == Some(on)).cloned().collect();
         let look = Look {
-            tool: self.drawing.tool,
+            tool: if self.drawing.laser { Tool::Pen } else { self.drawing.tool },
             color: self.color(),
             thick: self.drawing.thick,
-            keep: self.drawing.keep,
+            keep: !self.drawing.laser,
         };
-        let (stage, on) = (cx.entity().downgrade(), on.to_string());
+        let (stage, on, open) = (cx.entity().downgrade(), on.to_string(), self.drawing.open);
         canvas(
             |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
             move |bounds, hitbox, window, cx| {
                 let now = cx.background_executor().now();
                 lines.iter().for_each(|line| line.paint(bounds, now, window));
-                window.set_cursor_style(CursorStyle::Crosshair, &hitbox);
+                if open {
+                    window.set_cursor_style(CursorStyle::Crosshair, &hitbox);
+                }
                 let draw = move |this: &mut Self, mouse: Point<Pixels>| {
                     let part = |at: Pixels, of: Pixels| (at / of).clamp(0., 1.);
                     let mouse = mouse - bounds.origin;
@@ -491,8 +505,10 @@ impl Stage {
                         window.prevent_default();
                         this.update(cx, |this, _| {
                             this.lift();
-                            this.drawing.tools.go(0., ASIDE, Instant::now());
-                            start(this, event.position);
+                            match this.drawing.open {
+                                true => start(this, event.position),
+                                false => this.drawing.down = Some(event.position),
+                            }
                         })
                         .ok();
                     }
@@ -500,9 +516,15 @@ impl Stage {
                 let this = stage.clone();
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
                     if phase.capture() {
-                        this.update(cx, |this, _| match event.pressed_button {
+                        this.update(cx, |this, cx| match (event.pressed_button, this.drawing.down) {
+                            (Some(MouseButton::Left), Some(down)) if (event.position - down).magnitude() > SLACK => {
+                                (this.drawing.open, this.drawing.down) = (true, None);
+                                draw(this, down);
+                                draw(this, event.position);
+                                cx.notify();
+                            }
                             _ if this.drawing.pen.is_none() => {}
-                            Some(MouseButton::Left) => draw(this, event.position),
+                            (Some(MouseButton::Left), _) => draw(this, event.position),
                             // Let go where we couldn't see it.
                             _ => this.lift(),
                         })

@@ -94,7 +94,7 @@ pub struct Chat {
     room: Option<String>,
     messages: Vec<Message>,
     field: Entity<Field>,
-    open: bool,
+    pub open: bool,
     /// As wide as they made it. A small window shows less.
     pub width: Pixels,
     /// While its edge is held: from there to the mouse.
@@ -389,7 +389,7 @@ impl Stage {
         open
     }
 
-    fn toggle_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn toggle_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let chat = &mut self.chat;
         chat.open = !chat.open;
         chat.turned = true;

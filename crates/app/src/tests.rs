@@ -400,7 +400,14 @@ fn drawing_on_a_shared_screen(cx: &mut TestAppContext) {
     assert_eq!(pen(cx), None, "beside the picture");
     cx.simulate_mouse_up(at(0.5, -0.2), left, none);
     cx.simulate_mouse_down(at(0.25, 0.5), left, none);
-    near(pen(cx), 0.25, 0.5);
+    cx.simulate_mouse_up(at(0.25, 0.5), left, none);
+    assert_eq!(count(&stage, cx).0, 0, "a click with the tools closed leaves no dot");
+    let open = |cx: &mut VisualTestContext| stage.read_with(cx, |stage, _| stage.drawing.open);
+    assert!(!open(cx));
+    cx.simulate_mouse_down(at(0.25, 0.5), left, none);
+    cx.simulate_mouse_move(at(0.3, 0.5), left, none);
+    near(pen(cx), 0.3, 0.5);
+    assert!(open(cx), "a line opens them");
     cx.simulate_mouse_move(at(0.75, 1.5), left, none);
     near(pen(cx), 0.75, 1.);
     cx.simulate_mouse_up(at(0.75, 1.5), left, none);
@@ -413,30 +420,104 @@ fn drawing_on_a_shared_screen(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_tools_leave_the_keyboard_and_the_bar_alone(cx: &mut TestAppContext) {
     let (stage, cx) = call(true, cx);
-    let bar = |cx: &mut VisualTestContext| ["mic", "share", "chat", "leave"].map(|id| place(id, cx));
-    let was = bar(cx);
-    assert!(cx.debug_bounds("tools").is_none());
+    let ends = |cx: &mut VisualTestContext| ["mic", "leave"].map(|id| place(id, cx));
+    let was = ends(cx);
+    assert!(cx.debug_bounds("draw").is_none(), "nothing to draw on");
     share(&stage, cx);
-    assert_eq!(bar(cx), was);
+    assert!(cx.debug_bounds("share").is_none(), "there is room for one");
+    click("draw", cx);
+    assert_eq!(ends(cx), was);
     click("chat", cx);
     cx.simulate_input("hi");
     stage.update(cx, |stage, _| stage.shares[0].motion.as_mut().unwrap().step(9.));
-    click("arrow", cx);
+    click("more tools", cx);
+    click("pick arrow", cx);
     click("ink", cx);
     click("color 3", cx);
     click("ink", cx);
     click("thick", cx);
-    click("keep", cx);
     stage.read_with(cx, |stage, _| {
         let drawing = &stage.drawing;
-        assert_eq!((drawing.tool, drawing.color, drawing.thick, drawing.keep), (call::Tool::Arrow, Some(2), true, true));
+        assert_eq!((drawing.tool, drawing.color, drawing.thick, drawing.laser), (call::Tool::Arrow, Some(2), true, false));
         assert!(drawing.pen.is_none(), "a click on a tool isn't a dot");
-        assert!(!drawing.inking);
+        assert!(!drawing.inking && !drawing.more);
     });
     cx.simulate_input("there");
-    assert_eq!(typed(&stage, cx), "hithere");
+    assert_eq!(typed(&stage, cx), "hithere", "a letter is only a tool when nobody types");
     click("chat", cx);
     holds(&stage, cx);
+    click("done", cx);
+    assert!(cx.debug_bounds("tools").is_none());
+    assert_eq!(ends(cx), was);
+}
+
+#[gpui::test]
+fn keys_pick_the_tools(cx: &mut TestAppContext) {
+    use call::Tool;
+    let (stage, cx) = call(true, cx);
+    share(&stage, cx);
+    let held = |cx: &mut VisualTestContext| stage.read_with(cx, |stage, _| (stage.drawing.open, stage.drawing.tool, stage.drawing.laser));
+    let was = held(cx);
+    cx.simulate_keystrokes("a l");
+    assert_eq!(held(cx), was, "the tools are closed");
+    click("draw", cx);
+    cx.simulate_keystrokes("r");
+    assert_eq!(held(cx), (true, Tool::Box, false));
+    cx.simulate_keystrokes("l");
+    assert_eq!(held(cx), (true, Tool::Box, true));
+    cx.simulate_keystrokes("p ] c");
+    assert_eq!(held(cx), (true, Tool::Pen, false));
+    stage.read_with(cx, |stage, _| assert!(stage.drawing.thick && stage.drawing.third == Tool::Box));
+    stage.update(cx, |stage, _| stage.keys = [("arrow".to_owned(), "b".to_owned()), ("pen".to_owned(), String::new())].into());
+    cx.simulate_keystrokes("a");
+    assert_eq!(held(cx).1, Tool::Pen);
+    cx.simulate_keystrokes("b p");
+    assert_eq!(held(cx).1, Tool::Arrow);
+    happens(call::Event::Drawn(line(1, None, Some("ana"), Tool::Pen, true)), &stage, cx);
+    happens(call::Event::Drawn(line(2, None, Some("ana"), Tool::Pen, true)), &stage, cx);
+    cx.simulate_keystrokes("cmd-z");
+    assert_eq!(count(&stage, cx).0, 1);
+    cx.simulate_keystrokes("x escape");
+    assert_eq!((count(&stage, cx).0, held(cx).0), (0, false));
+}
+
+#[gpui::test]
+fn a_key_moves_to_what_took_it(cx: &mut TestAppContext) {
+    use crate::keys::Key;
+    let (stage, cx) = call(true, cx);
+    let stroke = |text| gpui::Keystroke::parse(text).unwrap();
+    let kept = |cx: &mut VisualTestContext| stage.read_with(cx, |stage, _| stage.keys.clone().into_iter().collect::<Vec<_>>());
+    let give = |name, text, cx: &mut VisualTestContext| stage.update(cx, |stage, cx| stage.give_key(Key::named(name), stroke(text), cx));
+    give("mute", "ctrl-m", cx);
+    assert_eq!(kept(cx), [("mute".into(), "ctrl-m".into())]);
+    give("camera", "ctrl-m", cx);
+    assert_eq!(kept(cx).len(), 1, "it asks first");
+    stage.update(cx, |stage, cx| stage.take_key(cx));
+    assert_eq!(kept(cx), [("camera".into(), "ctrl-m".into()), ("mute".into(), String::new())]);
+    give("mute", "cmd-d", cx);
+    give("camera", "cmd-e", cx);
+    assert_eq!(kept(cx), [], "the usual ones aren't kept");
+
+    let learns = |cx: &mut VisualTestContext| {
+        stage.update_in(cx, |stage, window, cx| {
+            stage.settings = Some(window.window_handle());
+            stage.learn("mute", cx);
+        })
+    };
+    let muted = |cx: &mut VisualTestContext| stage.read_with(cx, |stage, _| stage.mic);
+    let was = muted(cx);
+    learns(cx);
+    cx.simulate_keystrokes("cmd-q k cmd-d");
+    assert_eq!((kept(cx).len(), muted(cx)), (0, was), "it is only heard");
+    learns(cx);
+    cx.simulate_keystrokes("cmd-j");
+    assert_eq!(kept(cx), [("mute".into(), "cmd-j".into())]);
+    learns(cx);
+    cx.simulate_keystrokes("backspace");
+    assert_eq!(kept(cx), [("mute".into(), String::new())]);
+    learns(cx);
+    cx.simulate_keystrokes("escape");
+    stage.read_with(cx, |stage, _| assert!(stage.learning.is_none()));
 }
 
 #[gpui::test]
@@ -495,10 +576,10 @@ fn lines_go_when_they_should(cx: &mut TestAppContext) {
     happens(late(1), &stage, cx);
     assert_eq!(count(&stage, cx).0, 0, "it doesn't come back");
 
-    for id in 0..40 {
+    for id in 0..110 {
         happens(Event::Drawn(theirs(id)), &stage, cx);
     }
-    assert_eq!(count(&stage, cx).0, 30);
+    assert_eq!(count(&stage, cx).0, 100);
     happens(Event::Drawn(line(1, None, Some("ana"), Tool::Pen, true)), &stage, cx);
     happens(cut("ben", Cut::Mine), &stage, cx);
     assert_eq!(count(&stage, cx).0, 1, "ours stays");
@@ -549,13 +630,16 @@ fn undo_and_clear(cx: &mut TestAppContext) {
     use call::{Event, Tool};
     let (stage, cx) = call(false, cx);
     share(&stage, cx);
+    click("draw", cx);
     happens(Event::Drawn(line(9, Some("ben"), Some("ana"), Tool::Box, true)), &stage, cx);
-    click("undo", cx);
-    assert_eq!(count(&stage, cx).0, 1, "nothing of ours");
+    place("pen", cx);
+    assert!(cx.debug_bounds("undo").is_none(), "nothing of ours");
+    let was = place("pen", cx);
     for id in 0..3 {
         happens(Event::Drawn(line(id, None, Some("ana"), Tool::Box, true)), &stage, cx);
     }
     click("undo", cx);
+    assert_eq!(place("pen", cx), was);
     assert_eq!(count(&stage, cx).0, 3);
     click("clear", cx);
     assert_eq!(count(&stage, cx).0, 1);

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use call::Phrase;
 use futures_channel::mpsc::UnboundedSender;
 use futures_util::StreamExt;
-use gpui::{Anchor, Context, Bounds, Div, FontWeight, IntoElement, Pixels, Rgba, Window, anchored, deferred, div, prelude::*, px};
+use gpui::{Anchor, Context, Bounds, Div, FontWeight, IntoElement, Rgba, Window, anchored, deferred, div, prelude::*, px};
 
 use crate::theme::Edge;
 use crate::{Device, Look, Stage, TALKING, Tile, icon, layout};
@@ -29,8 +29,6 @@ const A_WORD: f32 = 0.33;
 const LONGEST: Duration = Duration::from_secs(6);
 /// Later than this after it was said, a phrase is no longer shown with the picture.
 const LATE: f64 = 4.5;
-/// How wide the tools under a shared screen are, in the middle of where the words go.
-const TOOLS: Pixels = px(300.);
 /// Talking this long is worth a line where no words came.
 const SPOKE: Duration = Duration::from_millis(1200);
 /// And this long after, their words would have come.
@@ -403,12 +401,11 @@ impl Stage {
             plates.push(match share {
                 // Under the picture, which is never covered. Only the newest fits.
                 Some((frame, picture)) if i + 1 == pages.len() => {
-                    let room = (frame.size.width - TOOLS) / 2. - px(16.);
                     plate
                         .left(frame.left() + px(8.))
                         .top(frame.top() + picture.bottom() + px(4.))
-                        .w(room)
-                        .h(layout::TOOLS - px(8.))
+                        .w(frame.size.width - px(16.))
+                        .h(layout::UNDER - px(8.))
                         .overflow_hidden()
                         .p_0()
                         .bg(Rgba { a: 0., ..theme.label })

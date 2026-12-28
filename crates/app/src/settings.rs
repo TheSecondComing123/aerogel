@@ -10,9 +10,11 @@ use objc2::MainThreadMarker;
 use objc2_app_kit::{NSColor, NSColorPanel, NSColorSpace};
 
 use crate::ended::hex;
+use crate::keys::{KEYS, Key};
 use crate::theme::{OWN, PALETTES, Style, Theme};
+use crate::tools::tip;
 use crate::words::Able;
-use crate::{Device, Stage, ended, hidden, icon, recent, theme};
+use crate::{Device, Stage, ended, hidden, icon, keys, recent, theme};
 
 const WIDTH: Pixels = px(760.);
 /// Of the list of its parts.
@@ -25,11 +27,16 @@ const SIZES: [(&str, Option<f32>); 3] = [("small", Some(12.)), ("normal", None),
 pub enum Part {
     Calls,
     Look,
+    Keys,
     Links,
 }
 
-const PARTS: [(Part, &str, &[u8]); 3] =
-    [(Part::Calls, "calls", icon::PHONE), (Part::Look, "look", icon::PALETTE), (Part::Links, "links", icon::LINK)];
+const PARTS: [(Part, &str, &[u8]); 4] = [
+    (Part::Calls, "calls", icon::PHONE),
+    (Part::Look, "look", icon::PALETTE),
+    (Part::Keys, "keys", icon::KEYBOARD),
+    (Part::Links, "links", icon::LINK),
+];
 
 pub struct Settings(Entity<Stage>);
 
@@ -391,6 +398,7 @@ impl Stage {
                 .child(name)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.part = part;
+                    this.learning = None;
                     cx.notify();
                 }))
         }))
@@ -400,6 +408,7 @@ impl Stage {
         match self.part {
             Part::Calls => self.calls_part(cx).into_any_element(),
             Part::Look => self.look_part(cx).into_any_element(),
+            Part::Keys => self.keys_part(cx).into_any_element(),
             Part::Links => self.links_part(cx).into_any_element(),
         }
     }
@@ -450,6 +459,102 @@ impl Stage {
                 "let the desktop show through",
                 |this, on, _, cx| this.pick_style(|style| style.clear = on, cx),
                 cx,
+            ))
+    }
+
+    fn key_row(&self, key: &'static Key, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = &self.theme;
+        let learning = self.learning.as_ref().filter(|learning| learning.name == key.name);
+        let taken = learning.and_then(|learning| learning.taken.as_ref());
+        let now = key.now(&self.keys);
+        let (words, ink, edge) = match (learning, taken, &now) {
+            (_, Some((stroke, _)), _) => (keys::show(stroke), theme.leave, theme.leave),
+            (Some(_), ..) => ("press a key".into(), theme.accent, theme.accent),
+            (_, _, Some(now)) => (keys::show(now), theme.ink, Rgba { a: 0.4, ..theme.ink }),
+            _ => ("none".into(), theme.quiet, Rgba { a: 0.4, ..theme.ink }),
+        };
+        let name = key.name;
+        let id = format!("key {name}");
+        let face = div()
+            .id(gpui::SharedString::from(id.clone()))
+            .debug_selector(move || id)
+            .min_w(px(28.))
+            .px(px(8.))
+            .py(px(2.))
+            .flex()
+            .justify_center()
+            .rounded(px(4.))
+            .border_1()
+            .border_color(edge)
+            .text_color(ink)
+            .cursor_pointer()
+            .hover(|face| face.bg(Rgba { a: 0.08, ..theme.ink }))
+            .child(words)
+            .on_click(cx.listener(move |this, _, _, cx| this.learn(name, cx)));
+        let changed = self.keys.contains_key(name) && learning.is_none();
+        let back = changed.then(|| {
+            let id = format!("back {name}");
+            div()
+                .id(gpui::SharedString::from(id.clone()))
+                .debug_selector(move || id)
+                .p(px(4.))
+                .rounded(px(4.))
+                .cursor_pointer()
+                .hover(|back| back.bg(Rgba { a: 0.08, ..theme.ink }))
+                .tooltip(tip(format!("back to {}", keys::show(&key.usual())), theme))
+                .child(icon(icon::BACK, theme.text, theme.quiet))
+                .on_click(cx.listener(move |this, _, _, cx| this.give_key(key, key.usual(), cx)))
+        });
+        let below = learning.map(|learning| match &learning.taken {
+            Some((_, rival)) => div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .justify_end()
+                .gap(px(6.))
+                .child(div().text_color(theme.leave).child(format!("\u{201c}{}\u{201d} has that one.", rival.name)))
+                .child(self.act("take key", "take it", true).px(px(8.)).py(px(2.)).on_click(cx.listener(|this, _, _, cx| this.take_key(cx))))
+                .child(self.act("leave key", "leave it", true).px(px(8.)).py(px(2.)).on_click(cx.listener(|this, _, _, cx| {
+                    this.learning = None;
+                    cx.notify();
+                }))),
+            None => div().text_right().map(|below| match &learning.no {
+                Some(why) => below.text_color(theme.leave).child(why.clone()),
+                None => below.text_color(theme.quiet).child("esc to cancel, delete for no key"),
+            }),
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(div().h(px(26.)).flex().items_center().gap(px(6.)).child(div().flex_1().min_w_0().child(name)).children(back).child(face))
+            .children(below)
+    }
+
+    fn keys_part(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = &self.theme;
+        let mut column = |title: &'static str, draws: bool| {
+            let rows: Vec<_> = KEYS.iter().filter(|key| key.draws == draws).map(|key| self.key_row(key, cx)).collect();
+            div().flex_1().min_w_0().flex().flex_col().gap(px(4.)).child(div().pb(px(2.)).text_color(theme.quiet).child(title)).children(rows)
+        };
+        let (call, draw) = (column("in a call", false), column("while you draw", true));
+        let stays = [("talk while muted", "hold space"), ("undo a line", "⌘Z"), ("put the tools away", "esc")]
+            .map(|(does, key)| div().h(px(22.)).flex().justify_between().text_color(theme.quiet).child(does).child(key));
+        let call = call.child(div().pt(px(12.)).flex().flex_col().children(stays));
+        let any = !self.keys.is_empty();
+        let back = self.act("usual keys", "back to the usual keys", any).flex_none().when(any, |button| {
+            button.on_click(cx.listener(|this, _, _, cx| {
+                this.keys.clear();
+                this.rekey(cx);
+            }))
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(18.))
+            .child(div().flex().gap(px(32.)).child(call).child(draw))
+            .child(div().flex().items_center().gap(px(12.)).child(back).child(
+                div().min_w_0().text_color(theme.quiet).child("click a key to change it. the single letters only work while you draw, never while you type."),
             ))
     }
 

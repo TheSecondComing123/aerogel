@@ -34,6 +34,7 @@ mod home;
 mod greet;
 mod invite;
 mod kept;
+mod keys;
 mod layout;
 mod link;
 mod math;
@@ -89,6 +90,8 @@ mod icon {
     pub const SETTINGS: &[u8] = include_bytes!("../icons/gear-duotone.svg");
     pub const LINK: &[u8] = include_bytes!("../icons/link-simple-duotone.svg");
     pub const PHONE: &[u8] = include_bytes!("../icons/phone-duotone.svg");
+    pub const KEYBOARD: &[u8] = include_bytes!("../icons/keyboard-duotone.svg");
+    pub const BACK: &[u8] = include_bytes!("../icons/arrow-counter-clockwise-duotone.svg");
     pub const PALETTE: &[u8] = include_bytes!("../icons/palette-duotone.svg");
     pub const MORE: &[u8] = include_bytes!("../icons/dots-three-bold.svg");
     pub const CHAT: &[u8] = include_bytes!("../icons/chat-duotone.svg");
@@ -101,6 +104,7 @@ mod icon {
     pub const SPEAKER_OFF: &[u8] = include_bytes!("../icons/speaker-slash-duotone.svg");
     pub const PAUSE: &[u8] = include_bytes!("../icons/pause-duotone.svg");
     pub const PLAY: &[u8] = include_bytes!("../icons/play-duotone.svg");
+    pub const LASER: &[u8] = include_bytes!("../icons/cursor-click-duotone.svg");
     pub const PEN: &[u8] = include_bytes!("../icons/pencil-simple-duotone.svg");
     pub const MARKER: &[u8] = include_bytes!("../icons/highlighter-duotone.svg");
     pub const ARROW: &[u8] = include_bytes!("../icons/arrow-up-right-duotone.svg");
@@ -235,6 +239,8 @@ struct Stage {
     settings: Option<gpui::AnyWindowHandle>,
     /// What it shows.
     part: settings::Part,
+    keys: keys::Keys,
+    learning: Option<keys::Learning>,
     /// Which color the panel of macOS changes, by its place in `Style::picked`, while that is open.
     dyeing: Option<usize>,
     chime: greet::Chime,
@@ -556,6 +562,8 @@ impl Stage {
             style: Default::default(),
             settings: None,
             part: settings::Part::Calls,
+            keys: Default::default(),
+            learning: None,
             dyeing: None,
             chime: None,
             alone: Fade::still(0.),
@@ -1420,7 +1428,7 @@ impl Stage {
             || self.me.hand.is_some()
             || self.asked.is_some()
             || self.promoted.is_some()
-            || self.drawing.inking
+            || self.drawing.open
             || self.state != call::State::Connected
     }
 
@@ -1665,7 +1673,7 @@ impl Render for Stage {
             false => self.warming = None,
         }
         let bars = self.bars.at(now);
-        if !self.bars.settled(now) || !self.drawing.tools.settled(now) {
+        if !self.bars.settled(now) {
             window.request_animation_frame();
         }
         let theme = &self.theme;
@@ -1702,7 +1710,10 @@ impl Render for Stage {
             }))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape" && (this.put_away(cx) || this.close_chat(window, cx)) {
+                if event.keystroke.key == "escape" && (this.put_away(cx) || this.put_down(cx) || this.close_chat(window, cx)) {
+                    return cx.stop_propagation();
+                }
+                if this.focus.is_focused(window) && !event.is_held && this.draw_key(&event.keystroke, cx) {
                     return cx.stop_propagation();
                 }
                 let space = event.keystroke.key == "space" && !event.keystroke.modifiers.modified();
@@ -1838,7 +1849,6 @@ impl Render for Stage {
                                         .child(div().min_w_0().truncate().child(tile.name.clone())),
                                 )
                         }))
-                        .children(picture.map(|picture| self.tools(&tile.id, picture.bottom() + px(8.), window, cx)))
                     }
                     false => cell,
                 })
@@ -1860,21 +1870,33 @@ impl Render for Stage {
             .gap(apart)
             .px(px(8.))
             .relative()
-            .child(part().flex_1().children(self.switches(now, window, cx)).children(self.hint(window)))
-            .child(
-                part()
-                    .child(self.share_button(Some(window), cx))
-                    .children(self.record_button(window, cx))
-                    .child(self.hand_button(window, cx))
-                    .children(self.everyone_button(window, cx))
-                    .children(self.missed_button(window, cx))
-                    .child(self.chat_button(window, cx)),
-            )
-            .child(
-                part().flex_1().justify_end().children(self.wiper(self.cramped(window), cx)).children(self.invite_button(window, cx)).child(
-                    self.button("leave", icon::LEAVE, "leave", Look::Leave).ml(px(8.)).on_click(cx.listener(|this, _, _, _| this.call.leave())),
-                ),
-            );
+            .map(|bar| {
+                let leave = self.button("leave", icon::LEAVE, "leave", Look::Leave).ml(px(8.)).on_click(cx.listener(|this, _, _, _| this.call.leave()));
+                let end = part().flex_1().justify_end();
+                if let Some(share) = self.shares.first().filter(|_| self.drawing.open) {
+                    let [mic, _] = self.switches(now, window, cx);
+                    return bar
+                        .child(part().flex_1().child(mic).child(self.chat_button(window, cx)))
+                        .child(self.tools(&share.id, window, cx))
+                        .child(end.child(leave));
+                }
+                let first = match self.can_draw() {
+                    // Of no use then: there is room for one.
+                    true => self.draw_button(window, cx).into_any_element(),
+                    false => self.share_button(Some(window), cx).into_any_element(),
+                };
+                bar.child(part().flex_1().children(self.switches(now, window, cx)).children(self.hint(window)))
+                    .child(
+                        part()
+                            .child(first)
+                            .children(self.record_button(window, cx))
+                            .child(self.hand_button(window, cx))
+                            .children(self.everyone_button(window, cx))
+                            .children(self.missed_button(window, cx))
+                            .child(self.chat_button(window, cx)),
+                    )
+                    .child(end.children(self.wiper(self.cramped(window), cx)).children(self.invite_button(window, cx)).child(leave))
+            });
         let question = self.question_line(question, window, cx);
         match theme.bar_at {
             Edge::Top => root.child(bar).children(question).child(stage),
@@ -1898,10 +1920,15 @@ impl Stage {
         })
     }
 
+    /// The room under a shared screen, once there are words to put there.
+    fn under(&self) -> Pixels {
+        if self.words.any() || self.scribing { layout::UNDER } else { px(0.) }
+    }
+
     /// Where the picture of a shared screen is in its tile, without the bars beside it.
     fn picture(&self, tile: &Tile) -> Option<Bounds<Pixels>> {
         let room = tile.motion?.bounds().size;
-        Some(inside(tile.frame.as_ref()?, size(room.width, room.height - layout::TOOLS)))
+        Some(inside(tile.frame.as_ref()?, size(room.width, room.height - self.under())))
     }
 
     /// What someone's name is written on.
@@ -1957,7 +1984,7 @@ impl Stage {
         if tile.screen {
             // Always all of it.
             return cell.children(tile.frame.clone().map(|frame| {
-                surface(frame).object_fit(ObjectFit::Contain).w_full().h(bounds.size.height - layout::TOOLS)
+                surface(frame).object_fit(ObjectFit::Contain).w_full().h(bounds.size.height - self.under())
             }));
         }
         let gone = tile.gone.filter(|_| tile.frame.is_some()).map_or(0., |gone| gone.at(Instant::now()));
@@ -2144,7 +2171,7 @@ impl Stage {
         })
     }
 
-    /// Of no use while someone else shares: there is room for one.
+    /// While someone else shares, `draw_button` is in its place.
     /// The bar over other apps has room for its word, and no `bar`.
     fn share_button(&self, bar: Option<&Window>, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (word, look) = match self.sharing {
@@ -2161,11 +2188,7 @@ impl Stage {
         let button = match self.can_share() {
             true => button.on_click(cx.listener(|this, _, _, cx| this.toggle_share(cx))),
             false => {
-                let why = match self.shares.first() {
-                    _ if !self.may_share() => Some("the host picks who can share".to_owned()),
-                    Some(share) => Some(format!("{} is sharing. one screen at a time.", share.name)),
-                    None => None,
-                };
+                let why = (!self.may_share()).then_some("the host picks who can share");
                 button.opacity(0.45).cursor_default().when_some(why, |button, why| button.tooltip(tools::tip(why, &self.theme)))
             }
         };
@@ -2948,6 +2971,7 @@ fn main() {
                         stage.noting = kept.noting;
                         stage.set_writing(kept.words, cx);
                         stage.style = kept.style;
+                        stage.keys = kept.keys;
                         stage.tape.keep = call::Keep { chat: !kept.film_no_chat, words: kept.film_words, drawings: !kept.film_no_drawings };
                         stage.cut = folder::cut_short();
                         stage.drawing = drawing;
@@ -2984,7 +3008,6 @@ fn main() {
                     window.on_window_should_close(cx, move |window, cx| {
                         closing.update(cx, |stage, cx| stage.may_close(window, cx))
                     });
-                    field::bind_keys(cx);
                     menu::install(&stage, window.window_handle(), cx);
                     stage
                 },

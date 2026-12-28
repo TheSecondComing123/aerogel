@@ -50,8 +50,8 @@ const CHECK_TALL: Pixels = px(350.);
 /// And the line over it.
 pub const TITLE: Pixels = px(54.);
 
-/// The room the drawing tools have under a shared screen.
-pub const TOOLS: Pixels = px(52.);
+/// The room under a shared screen for what whoever shares it says.
+pub const UNDER: Pixels = px(52.);
 
 /// How much larger than in a small window the words before a call are, in `stage`.
 pub fn grown(stage: Size<Pixels>) -> f32 {
