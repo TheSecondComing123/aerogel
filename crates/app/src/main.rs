@@ -2749,10 +2749,21 @@ fn shot(window: &mut Window, cx: &mut App) {
                 }
                 // "settings:x,y" clicks in the settings.
                 if let Some(at) = at.strip_prefix("settings:") {
-                    let settings = cx.update(|window, cx| window.root::<Stage>().flatten().unwrap().read(cx).settings);
+                    let settings = cx.update(|window, cx| window.root::<Stage>().flatten().unwrap().read(cx).settings).unwrap().expect("no settings");
+                    // "settings:a,b>>c,d" picks something up in them.
+                    if let Some((from, to)) = at.split_once('>') {
+                        for step in 0..=DRAG {
+                            cx.background_executor().timer(Duration::from_millis(12)).await;
+                            settings
+                                .update(cx, |_, window, cx| {
+                                    window.draw(cx).clear(cx);
+                                    drag(from, to, step, window, cx);
+                                })
+                                .unwrap();
+                        }
+                        continue;
+                    }
                     settings
-                        .unwrap()
-                        .expect("no settings")
                         .update(cx, |_, window, cx| {
                             window.draw(cx).clear(cx);
                             click(at, window, cx);
