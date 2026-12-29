@@ -688,6 +688,15 @@
 		view-transition-name: me;
 	}
 
+	/* A phone held upright has room left over, and its camera's picture is upright too: ours takes the room, up to that shape. */
+	@media (pointer: coarse) and (max-width: 560px) and (min-height: 461px) {
+		.mirror {
+			aspect-ratio: auto;
+			flex: 1 0 calc((100vw - 48px) * 9 / 16);
+			max-height: calc((100vw - 48px) * 4 / 3);
+		}
+	}
+
 	.switches {
 		display: flex;
 		gap: 4px;
