@@ -1,4 +1,4 @@
-import { LIVEKIT_API_KEY, LIVEKIT_API_SECRET, LIVEKIT_INTERNAL_URL, LIVEKIT_URL } from '$app/env/private';
+import { LIVEKIT_API_KEY, LIVEKIT_API_SECRET, LIVEKIT_INTERNAL_URL, LIVEKIT_URL, MAX_CALLS, MAX_PEOPLE } from '$app/env/private';
 import { RoomServiceClient, ServerError, TokenVerifier, TrackSource } from 'livekit-server-sdk';
 import { readDoor } from './door.ts';
 
@@ -45,6 +45,17 @@ export async function callOf(room: string) {
 		if (e instanceof ServerError && e.code === 'not_found') return;
 		throw e;
 	}
+}
+
+/**
+ * Whether the server takes one more, in a new call or in one there is.
+ * ponytail: the counts are some seconds old, so a few who come at the same moment can get past.
+ */
+export async function takes(fresh: boolean) {
+	if (MAX_CALLS === undefined && MAX_PEOPLE === undefined) return true;
+	const all = await rooms.listRooms();
+	const people = all.reduce((sum, room) => sum + room.numParticipants, 0);
+	return !(fresh && all.length >= (MAX_CALLS ?? Infinity)) && people < (MAX_PEOPLE ?? Infinity);
 }
 
 // A crowd of incoming guests can ask at the same time. Share only in-flight public previews;

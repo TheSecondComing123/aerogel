@@ -173,6 +173,7 @@ async fn post(web: &Client, site: &str, route: &str, body: Value) -> Result<reqw
         410 => "the host said not now.",
         423 => "this call is locked. ask whoever started it to unlock it.",
         429 => "too many people at once. try again in a minute.",
+        507 => "this server is full right now. try again in a while.",
         400..500 => "the server doesn't know this link.",
         _ => BROKEN,
     })

@@ -168,7 +168,8 @@ const REFUSED: Record<number, string> = {
 	410: 'the host said not now.',
 	409: 'this call is full. try again once someone leaves.',
 	423: 'this call is locked. ask whoever started it to unlock it.',
-	429: 'too many people at once. try again in a minute.'
+	429: 'too many people at once. try again in a minute.',
+	507: 'this server is full right now. try again in a while.'
 };
 
 class Refused extends Error {}

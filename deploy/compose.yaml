@@ -35,6 +35,8 @@ services:
       LIVEKIT_INTERNAL_URL: http://127.0.0.1:7880
       LIVEKIT_API_KEY: aerogel
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:?}
+      MAX_CALLS: ${MAX_CALLS:-}
+      MAX_PEOPLE: ${MAX_PEOPLE:-}
       # Caddy says who is asking. Without it everyone shares one rate limit.
       ADDRESS_HEADER: X-Forwarded-For
       XFF_DEPTH: 1

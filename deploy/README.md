@@ -34,6 +34,10 @@ One small Linux server is enough: 1 CPU and 1 GB of memory, with Docker installe
 
 The web server uses the private loopback LiveKit endpoint for room administration; clients still connect through the public domain. For other deployments, set `LIVEKIT_INTERNAL_URL` to where the web server can reach the SFU directly: Caddy doesn't pass `/twirp` on from the internet, so the public URL won't do.
 
+If anyone can find your server, put `MAX_CALLS` and `MAX_PEOPLE` in `deploy/.env`. Past either one, whoever comes is told that the server is full. With `MAX_CALLS=0` no new calls start and those that run go on, which is handy before an update. Run `docker compose up -d` after a change.
+
+`/api/health` answers `ok`, or 503 while the call server is down.
+
 Browsers that have been to your domain only use https with it for a year after, on any port.
 
 Then point the app at it:

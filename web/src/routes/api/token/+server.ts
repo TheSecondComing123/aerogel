@@ -6,7 +6,7 @@ import { readDoor, shows } from '#lib/door.ts';
 import { hosts, refusal } from '#lib/entry.ts';
 import { network } from '#lib/limit.ts';
 import { ROOM } from '#lib/link.ts';
-import { callOf, identityIn, sources } from '#lib/livekit.ts';
+import { callOf, identityIn, sources, takes } from '#lib/livekit.ts';
 import { hear, knock } from '#lib/queue.ts';
 import type { RequestHandler } from './$types';
 
@@ -27,10 +27,11 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 
 	const before = typeof body.again === 'string' ? await identityIn(body.again, room) : undefined;
 	const host = hosts(body.host, room);
-	const call = await callOf(room).catch((e) => {
+	const down = (e: unknown) => {
 		console.error(e);
 		error(503, 'the call server is down');
-	});
+	};
+	const call = await callOf(room).catch(down);
 	const door = call?.door ?? readDoor();
 	if (needed(room, door)) void guard(room);
 	const refused = refusal(room, door, before, host);
@@ -48,7 +49,10 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 		}
 	} else if (refused) error(refused.status, refused.message);
 	// Someone coming back takes their own place.
-	if (!admitted && call?.full && !(before && call.here.includes(before))) error(409, 'the call is full');
+	if (!admitted && !(before && call?.here.includes(before))) {
+		if (call?.full) error(409, 'the call is full');
+		if (!(await takes(!call).catch(down))) error(507, 'the server is full');
+	}
 
 	const identity = admitted ?? before ?? crypto.randomUUID();
 	const token = new AccessToken(LIVEKIT_API_KEY, LIVEKIT_API_SECRET, {

@@ -295,3 +295,43 @@ test('room service is local, lock recovery works, and host changes avoid duplica
 		await close(mock);
 	}
 });
+
+test('a full server takes nobody new, and says when the call server is down', async () => {
+	const all = [{ name: 'runningcall', metadata: '{}', numParticipants: 2 }];
+	const mock = createServer(async (req, res) => {
+		let data = '';
+		for await (const chunk of req) data += chunk;
+		const { names } = JSON.parse(data);
+		res.setHeader('content-type', 'application/json');
+		res.end(JSON.stringify(req.url!.endsWith('ListRooms') ? { rooms: all.filter(({ name }) => !names?.length || names.includes(name)) } : { participants: [] }));
+	});
+	const sf = await listen(mock);
+	const probe = createServer();
+	const port = await listen(probe);
+	await close(probe);
+	const site = `http://127.0.0.1:${port}`;
+	const app = spawn(process.execPath, ['build'], {
+		env: { ...process.env, HOST: '127.0.0.1', PORT: String(port), ORIGIN: site, LIVEKIT_URL: `ws://127.0.0.1:${sf}`,
+			LIVEKIT_API_KEY: 'devkey', LIVEKIT_API_SECRET: 'secret', MAX_CALLS: '1', MAX_PEOPLE: '3' },
+		stdio: 'ignore'
+	});
+	const enter = async (room: string) => (await fetch(`${site}/api/token`, {
+		method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ room, name: 'Ana' })
+	})).status;
+	try {
+		await until(async () => fetch(site).then((r) => r.ok).catch(() => false));
+		assert.equal(await enter('anothercall'), 507, 'one call is all there can be');
+		assert.equal(await enter('runningcall'), 200);
+		all[0].numParticipants = 3;
+		assert.equal(await enter('runningcall'), 507, 'three people are all there can be');
+		all.pop();
+		assert.equal(await enter('anothercall'), 200);
+		assert.equal((await fetch(`${site}/api/health`)).status, 200);
+		await close(mock);
+		assert.equal((await fetch(`${site}/api/health`)).status, 503);
+	} finally {
+		app.kill();
+		if (app.exitCode === null) await once(app, 'exit');
+		mock.close();
+	}
+});
