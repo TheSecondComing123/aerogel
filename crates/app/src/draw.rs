@@ -116,6 +116,9 @@ impl Drawing {
 
     /// Someone is gone, and so is what they drew. What is on their screen waits, if that may be back.
     pub fn forget(&mut self, id: &str) {
+        // They may be right back, having kept none of what we told them.
+        self.answered.remove(id);
+        self.behind.remove(id);
         let held = self.held.contains_key(id);
         self.lines.retain(|line| line.by.as_deref() != Some(id) && (held || line.on.as_deref() != Some(id)));
     }
@@ -739,6 +742,11 @@ impl Render for Cover {
 
 #[cfg(test)]
 impl Drawing {
+    /// Whether `id` would have to wait to be sent our lines again.
+    pub fn answered(&self, id: &str) -> bool {
+        self.answered.contains_key(id)
+    }
+
     /// How many lines there are, and how many points in all.
     pub fn count(&self) -> (usize, usize) {
         (self.lines.len(), self.lines.iter().map(|line| line.points.len()).sum())

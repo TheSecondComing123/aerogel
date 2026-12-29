@@ -1356,6 +1356,7 @@ impl Stage {
         self.missing &= !self.tiles.is_empty();
         self.chat.sender_left(id);
         self.drawing.forget(id);
+        self.told.remove(id);
         // Their tracks were removed just before this, so the current tile is already
         // blank and muted. They fade out as they last looked.
         if let Some(index) = self.drawn.iter().position(|t| t.id == id) {

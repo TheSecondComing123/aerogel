@@ -1384,6 +1384,8 @@ export class Call {
 				// When our own line starts over everyone goes, and right after it says so.
 				queueMicrotask(() => (this.#adrift ? this.#dropped.add(identity) : this.#files?.left(identity)));
 				this.#locked.delete(identity);
+				// They may be right back, having kept none of what we told them.
+				for (const map of [this.#answered, this.#told, this.#behind, this.#reacts]) map.delete(identity);
 				this.#consent?.left(identity);
 				this.#answer();
 			})

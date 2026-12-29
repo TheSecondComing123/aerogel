@@ -1988,6 +1988,19 @@ fn turn(id: &str, stage: &Entity<Stage>, cx: &mut VisualTestContext) -> Option<O
 }
 
 #[gpui::test]
+fn whoever_comes_again_is_answered_at_once(cx: &mut TestAppContext) {
+    use call::Event;
+    let (stage, cx) = call(false, cx);
+    click("hand", cx);
+    happens(Event::Asked("ana".into()), &stage, cx);
+    signs("ana", call::Sign::Ask, &stage, cx);
+    let waits = |cx: &mut VisualTestContext| stage.read_with(cx, |stage, _| (stage.drawing.answered("ana"), stage.told.contains_key("ana")));
+    assert_eq!(waits(cx), (true, true), "not twice in a row");
+    happens(Event::ParticipantLeft { id: "ana".into() }, &stage, cx);
+    assert_eq!(waits(cx), (false, false), "but again once she is back");
+}
+
+#[gpui::test]
 fn hands_go_up_and_keep_their_place(cx: &mut TestAppContext) {
     use call::Sign::{Down, Up};
     let (stage, cx) = call(false, cx);

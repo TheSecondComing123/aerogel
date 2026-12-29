@@ -976,6 +976,28 @@ test('two who start to share at once can both stop, and one of the shares ends b
 	await Promise.all(pages.map((page) => page.context().close()));
 });
 
+test('who leaves and comes right back gets the lines and hands again', async () => {
+	const url = link();
+	const [ana, ben] = [await join(url, 'Ana'), await open(url)];
+	await share(ana);
+	await ana.locator('.signs button', { hasText: 'hand' }).click();
+	await click(ana, 'draw');
+	await tool(ana, 'pen').click();
+	await stroke(ana, [0.1, 0.2, 0.4, 0.7]);
+	const sees = async () => {
+		await lines(ben, 1);
+		await ben.locator('.place .name', { hasText: 'Ana' }).getByText('hand up').waitFor({ timeout: 3000 });
+	};
+	await ben.fill('#name', 'Ben');
+	await ben.keyboard.press('Enter');
+	await sees();
+	await click(ben, 'leave');
+	await click(ben, 'rejoin');
+	await ben.locator('.bar').waitFor();
+	await sees();
+	await Promise.all([ana, ben].map((page) => page.context().close()));
+});
+
 test('alone there is a link to send', async () => {
 	const url = link();
 	const ana = await join(url, 'Ana');
