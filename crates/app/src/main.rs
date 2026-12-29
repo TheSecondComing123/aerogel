@@ -2466,7 +2466,10 @@ impl Stage {
 
     fn button(&self, id: &'static str, svg: &[u8], word: &'static str, look: Look) -> Stateful<Div> {
         let theme = &self.theme;
+        // What a call can't do without weighs more than the rest.
+        let main = matches!(id, "mic" | "camera");
         let (words, picture) = match look {
+            Look::Plain if !main && self.in_call() => (theme.quiet, theme.ink),
             Look::Plain | Look::Open => (theme.ink, theme.ink),
             Look::Off => (theme.ink, theme.leave),
             Look::Talking => (theme.accent, theme.accent),
@@ -2491,6 +2494,7 @@ impl Stage {
                 Look::Leave if self.carrying() => button.bg(theme.leave),
                 Look::Leave => button.bg(theme.leave).hover(|button| button.opacity(0.88)).active(|button| button.opacity(0.76)),
                 Look::Open => button.bg(Rgba { a: 0.12, ..theme.ink }),
+                _ if main => button.bg(Rgba { a: 0.08, ..theme.ink }).hover(|button| button.bg(Rgba { a: 0.14, ..theme.ink })).active(|button| button.bg(Rgba { a: 0.2, ..theme.ink })),
                 _ => button.hover(|button| button.bg(Rgba { a: 0.08, ..theme.ink })).active(|button| button.bg(Rgba { a: 0.16, ..theme.ink })),
             })
             .text_color(words)
