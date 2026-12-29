@@ -1999,9 +1999,49 @@ impl RoomSession {
         let _ = tx.send(());
 
         let local_participant = self.local_participant.clone();
+        let session = self.clone();
         tokio::spawn(async move {
             local_participant.update_track_subscription_permissions().await;
+            session.whole_pictures().await;
         });
+    }
+
+    /// Aerogel: what was sent to us while the line was away is lost, and every picture after
+    /// builds on it. On its own a receiver asks for a whole one only after 3 s without any, and
+    /// nothing here reaches its way to ask. So the server is told to pause and take up again
+    /// each one we watch, which makes it ask whoever sends it.
+    // ponytail: the pause has to outlast the 100 ms the server waits before it acts on settings,
+    // or the two cancel out. Ask directly once webrtc-sys can (a key frame request on a receiver).
+    async fn whole_pictures(&self) {
+        let participants = self.remote_participants.read().clone();
+        let watched: Vec<_> = participants
+            .values()
+            .flat_map(|participant| participant.track_publications().into_values())
+            .filter(|publication| publication.kind() == TrackKind::Video && publication.is_subscribed())
+            .collect();
+        for disabled in [true, false] {
+            for publication in &watched {
+                // Switched off, also meanwhile, it stays so.
+                if !publication.is_enabled() {
+                    continue;
+                }
+                let TrackDimension(width, height) = publication.dimension();
+                let settings = proto::UpdateTrackSettings {
+                    track_sids: vec![publication.sid().into()],
+                    disabled,
+                    width,
+                    height,
+                    ..Default::default()
+                };
+                let _ = self
+                    .rtc_engine
+                    .send_request(proto::signal_request::Message::TrackSetting(settings))
+                    .await;
+            }
+            if disabled {
+                tokio::time::sleep(Duration::from_millis(150)).await;
+            }
+        }
     }
 
     fn handle_signal_resumed(

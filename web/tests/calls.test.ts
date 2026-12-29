@@ -2284,7 +2284,7 @@ test('a Mac camera turned off before its first picture stays off, and leaving be
 	await ana.context().close();
 });
 
-test('a Mac whose line to the server breaks is back as soon as it is', { skip: !process.env.HOST }, async () => {
+test('a Mac whose line to the server breaks is back as soon as it is, and asks for the pictures it watches anew', { skip: !process.env.HOST }, async () => {
 	const room = randomBytes(8).toString('hex');
 	const ana = await join(link(room), 'Ana');
 	// A way to the server that we can break. Only what is said to it goes this way, sound and pictures don't.
@@ -2299,7 +2299,15 @@ test('a Mac whose line to the server breaks is back as soon as it is', { skip: !
 	const { mac, said } = await lateMac(room, 0, { AEROGEL_URL: `ws://127.0.0.1:${(way.address() as { port: number }).port}` });
 	try {
 		await ana.waitForFunction(() => [...document.querySelectorAll('.tile')].some((tile) => tile.textContent!.includes('Maya') && tile.querySelector('video')?.videoWidth));
+		/** How many whole pictures Ana's camera has made. */
+		const whole = () => ana.evaluate(async () => {
+			const peers = Reflect.get(window, 'testPeers') as RTCPeerConnection[];
+			const sent = (await Promise.all(peers.map((peer) => peer.getStats()))).flatMap((all) => [...all.values()].filter((s) => s.type === 'outbound-rtp' && s.kind === 'video'));
+			return sent.reduce((sum, s) => sum + (s.keyFramesEncoded ?? 0), 0);
+		});
+		// Those that a join asks for are made by then.
 		await ana.waitForTimeout(4000);
+		const before = await whole();
 		const states = () => said().split('\n').filter((line) => line.startsWith('state '));
 		assert.deepEqual(states().slice(-1), ['state Connected']);
 		const known = states().length;
@@ -2309,6 +2317,8 @@ test('a Mac whose line to the server breaks is back as soon as it is', { skip: !
 		assert.deepEqual(states().slice(known), ['state Reconnecting', 'state Connected']);
 		// It used to wait 3 s to see whether the rest breaks too.
 		assert.ok(Date.now() - began < 1500, `back after ${Date.now() - began} ms`);
+		await ana.waitForTimeout(1000);
+		assert.ok((await whole()) > before, 'a whole picture is made for whoever is back');
 	} finally {
 		mac.kill('SIGINT');
 		way.close();
