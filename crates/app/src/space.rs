@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::io;
 use std::time::UNIX_EPOCH;
 
-use gpui::{Context, Div, Entity, FontWeight, IntoElement, Point, PromptButton, PromptLevel, Rgba, Window, div, prelude::*, px};
+use gpui::{Context, Div, Entity, FontWeight, IntoElement, PathPromptOptions, Point, PromptButton, PromptLevel, Rgba, Window, div, prelude::*, px};
 use serde::{Deserialize, Serialize};
 
 use crate::calendar::{self, Form, When};
@@ -13,7 +13,8 @@ use crate::field::{self, Field, field};
 use crate::link::{self, Link};
 use crate::{Look, Stage, ended, host, icon, recent};
 
-pub const LONGEST_NAME: usize = 40;
+pub const LONGEST_NAME: usize = rules::space::LONGEST_NAME;
+const COPY: &[u8] = include_bytes!("../icons/download-simple-duotone.svg");
 /// How many past calls of each are kept.
 const PAST: usize = 10;
 
@@ -100,6 +101,20 @@ impl Space {
         };
         space.renew(host);
         space
+    }
+
+    /// As a file of its own, which the site opens too: crates/rules/src/space.rs.
+    fn file(&self) -> String {
+        let Self { id, name, host, secret, key, waits, when, .. } = self.clone();
+        rules::space::Kept { id, name, host, secret, key, waits, when: when.map(|when| when.kept()) }.text()
+    }
+
+    /// What such a file holds, if it is one. Nothing in it is taken on trust.
+    fn of_file(path: &Path) -> Option<Self> {
+        // Not read at all if it can't be one.
+        let small = std::fs::metadata(path).is_ok_and(|file| file.is_file() && file.len() <= rules::space::LARGEST as u64);
+        let rules::space::Kept { id, name, host, secret, key, waits, when } = rules::space::read(&std::fs::read_to_string(path).ok().filter(|_| small)?)?;
+        Some(Self { id, name, host, secret, key, who: Vec::new(), sent: 0, waits, when: when.map(When::of), past: Vec::new() })
     }
 
     pub fn link(&self) -> Link {
@@ -205,6 +220,69 @@ impl Stage {
         }
     }
 
+    /// Takes in a space that was saved as a file, here or in a browser, over the one it is a copy of.
+    fn take_space(&mut self, opened: Option<Space>, cx: &mut Context<Self>) {
+        let Some(mut space) = opened else {
+            self.trouble = Some("that isn't a saved space, or it is damaged.");
+            return cx.notify();
+        };
+        let old = self.spaces.clone();
+        let i = match self.spaces.iter().position(|other| other.id == space.id) {
+            Some(i) => {
+                // What happened here stays.
+                let ours = &self.spaces[i];
+                (space.who, space.sent, space.past) = (ours.who.clone(), ours.sent, ours.past.clone());
+                self.spaces[i] = space;
+                i
+            }
+            None => {
+                self.spaces.push(space);
+                self.spaces.len() - 1
+            }
+        };
+        if self.save_spaces() {
+            self.open_space(i, cx);
+        } else {
+            self.spaces = old;
+            cx.notify();
+        }
+    }
+
+    fn open_saved_space(&mut self, cx: &mut Context<Self>) {
+        let picker = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Open".into()) });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picker.await else { return };
+            let opened = paths.first().and_then(|path| Space::of_file(path));
+            this.update(cx, |this, cx| this.take_space(opened, cx)).ok();
+        })
+        .detach();
+    }
+
+    /// Says what the file is before there is one.
+    fn save_space_copy(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let detail = Some("Whoever has the file can open this room and is its host, like you. Give it only to someone who should be. Only replacing the link takes it back.");
+        let answers = [PromptButton::new("Save the File"), PromptButton::cancel("Cancel")];
+        let answer = window.prompt(PromptLevel::Info, &format!("Save a copy of {}?", self.spaces[i].name), detail, &answers, cx);
+        let (name, text) = (file_name(&self.spaces[i].name), self.spaces[i].file());
+        cx.spawn(async move |this, cx| {
+            if answer.await != Ok(0) {
+                return;
+            }
+            let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+            let to = cx.update(|cx| cx.prompt_for_new_path(&home.join("Desktop"), Some(&name)));
+            let Ok(Ok(Some(to))) = to.await else { return };
+            if let Err(e) = link::write_private(&to, &text) {
+                eprintln!("space: {e}");
+                this.update(cx, |this, cx| {
+                    this.trouble = Some("couldn't save the copy there.");
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
     /// On the first screen.
     pub fn space_list(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = &self.theme;
@@ -221,6 +299,16 @@ impl Stage {
             .child(icon(icon::PLUS, theme.icon_small(), theme.ink))
             .child("new space")
             .on_click(cx.listener(|this, _, window, cx| this.name_space(window, cx)));
+        let open = self
+            .choice("open saved space")
+            .debug_selector(|| "open saved space".into())
+            .gap(theme.px(5.))
+            .my(theme.px(-5.))
+            .pr(theme.px(8.))
+            .text_color(theme.quiet)
+            .child(icon(icon::FOLDER, theme.icon_small(), theme.quiet))
+            .child("open a saved one")
+            .on_click(cx.listener(|this, _, _, cx| this.open_saved_space(cx)));
         let naming = self.naming.as_ref().map(|naming| {
             let make = self.big_button("make space", None, "make it", true).on_click(cx.listener(|this, _, _, cx| this.make_space(cx)));
             div()
@@ -242,7 +330,7 @@ impl Stage {
         let rows: Vec<_> = order.into_iter().map(|i| self.space_row(i, cx).into_any_element()).collect();
         let none = self.spaces.is_empty() && self.naming.is_none();
         div()
-            .child(div().flex().items_center().justify_between().font_weight(FontWeight(600.)).child("your spaces").child(new.font_weight(FontWeight(400.))))
+            .child(div().flex().items_center().justify_between().font_weight(FontWeight(600.)).child(div().flex_1().child("your spaces")).child(open.font_weight(FontWeight(400.))).child(new.font_weight(FontWeight(400.))))
             .children(naming)
             .when(none, |list| list.child(div().mt(theme.px(4.)).text_color(theme.quiet).child("a call that comes back, with its own link.")))
             .child(div().mt(theme.px(6.)).mx(theme.px(-8.)).flex().flex_col().gap(theme.px(2.)).children(rows))
@@ -417,7 +505,14 @@ impl Stage {
                         .children(past)
                         .when(space.past.is_empty(), |side| side.child("the calls you have here show up as a list."))
                         .child(
-                            div().mt(px(8.)).ml(px(-10.)).flex().child(
+                            div().mt(px(8.)).ml(px(-10.)).flex().items_center().gap(px(2.)).child(
+                                self.button("save space copy", COPY, "save a copy", Look::Plain)
+                                    .on_click(cx.listener(move |this, _, window, cx| this.save_space_copy(i, window, cx))),
+                            )
+                            .child(div().text_color(theme.quiet).child("a file that opens it in a browser, or on another mac")),
+                        )
+                        .child(
+                            div().ml(px(-10.)).flex().child(
                                 self.button("remove space", icon::CLEAR, "remove this space", Look::Plain)
                                     .on_click(cx.listener(move |this, _, window, cx| this.remove_space(i, window, cx))),
                             ),
@@ -504,9 +599,43 @@ impl Stage {
     }
 }
 
+/// A file's name from a space's, with nothing in it a computer minds.
+fn file_name(name: &str) -> String {
+    let words: Vec<_> = name.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).collect();
+    format!("{}.aerogel", if words.is_empty() { "space".into() } else { words.join("-") })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_saved_copy_is_the_same_space() {
+        let dir = std::env::temp_dir().join(format!("aerogel-space-test-{}", link::random(b"abcdefghijklmnopqrstuvwxyz234567", 20)));
+        std::fs::create_dir(&dir).unwrap();
+        let mut space = Space::new("Ana's \"good\" lessons", "call.example.com");
+        space.when = Some(When::new(20_000, 960));
+        space.waits = true;
+        let path = dir.join(file_name(&space.name));
+        assert_eq!(path.file_name().unwrap(), "Ana-s-good-lessons.aerogel");
+        assert_eq!(file_name("?!"), "space.aerogel");
+        link::write_private(&path, &space.file()).unwrap();
+        let opened = Space::of_file(&path).unwrap();
+        assert!(opened == space && opened.link().same(&space.link()) && opened.link().secret == space.link().secret);
+        // What a browser saved, with a time that ends and a place.
+        let site = "aerogel space 1\nwhoever has this file can open this room and is its host. keep it to people you trust.\nid abcdefgh2345\nname chess\nhost 127.0.0.1:5207\nsecret abcdefghijklmnopqrstuvwxyz234567\nkey ABCDEFGHIJKLMNOPQRSTUV\nwaits no\nwhen 20800 960 45 weekly 20863 America/New_York\n";
+        std::fs::write(&path, site).unwrap();
+        let chess = Space::of_file(&path).unwrap();
+        assert_eq!(chess.file(), site);
+        assert!(chess.name == "chess" && !chess.waits && chess.when.is_some() && chess.link().web().ends_with("#ABCDEFGHIJKLMNOPQRSTUV"));
+        // Nothing that is off, too large, or no file at all.
+        for bad in [site.replace("waits no", "waits"), format!("{site}{}", " ".repeat(4096)), String::new()] {
+            std::fs::write(&path, bad).unwrap();
+            assert!(Space::of_file(&path).is_none());
+        }
+        assert!(Space::of_file(&dir).is_none() && Space::of_file(&dir.join("none")).is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn damaged_spaces_are_not_overwritten() {

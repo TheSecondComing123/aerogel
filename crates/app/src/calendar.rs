@@ -111,6 +111,27 @@ pub struct When {
 }
 
 impl When {
+    /// As a space's file has it.
+    pub fn kept(&self) -> rules::space::Time {
+        let repeat = match self.repeat {
+            Repeat::Never => "never",
+            Repeat::Daily => "daily",
+            Repeat::Weekly => "weekly",
+            Repeat::Monthly => "monthly",
+        };
+        rules::space::Time { day: self.day, minute: self.minute, lasts: self.lasts, repeat: repeat.into(), until: self.until, zone: self.zone.clone() }
+    }
+
+    pub fn of(time: rules::space::Time) -> Self {
+        let repeat = match &*time.repeat {
+            "daily" => Repeat::Daily,
+            "weekly" => Repeat::Weekly,
+            "monthly" => Repeat::Monthly,
+            _ => Repeat::Never,
+        };
+        Self { day: time.day, minute: time.minute, lasts: time.lasts, repeat, until: time.until, zone: time.zone, later: 0 }
+    }
+
     pub fn new(day: i64, minute: i64) -> Self {
         Self { day, minute, lasts: 30, repeat: Repeat::Never, until: None, zone: None, later: 0 }
     }
