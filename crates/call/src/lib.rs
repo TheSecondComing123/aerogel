@@ -2178,7 +2178,8 @@ fn muted(participant: &RemoteParticipant, tx: &mpsc::UnboundedSender<Event>) {
     .ok();
 }
 
-/// AEROGEL_LOG_VIDEO=<ms>: that often, per remote video track, what has come of it so far and how often we asked for it again.
+/// AEROGEL_LOG_VIDEO=<ms>: that often, per remote video track, what has come of it so far and how often we asked for it again,
+/// and per size of ours what went out and how often we were asked.
 #[cfg(feature = "fake-camera")]
 async fn log_video(room: std::sync::Arc<Room>, every: Duration) {
     loop {
@@ -2201,6 +2202,16 @@ async fn log_video(room: std::sync::Arc<Room>, every: Duration) {
                             i.inbound.nack_count
                         );
                     }
+                }
+            }
+        }
+        for stat in room.get_stats().await.map(|stats| stats.publisher_stats).unwrap_or_default() {
+            if let RtcStats::OutboundRtp(o) = stat {
+                if o.stream.kind == "video" {
+                    line += &format!(
+                        " | ours {} packets {} encoded {} key {} pli {}",
+                        o.outbound.rid, o.sent.packets_sent, o.outbound.frames_encoded, o.outbound.key_frames_encoded, o.outbound.pli_count
+                    );
                 }
             }
         }
