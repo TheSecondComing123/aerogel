@@ -129,18 +129,20 @@
 	});
 
 	let name = $state(localStorage.getItem('name') ?? '');
+	/** How tall what is filled in at the door is. What is said while waiting takes its place and no more room, so nothing above moves. */
+	let asked = $state(0);
 	let wide = $state(1100);
 	let size = $state({ w: 0, h: 0 });
 	/** A phone held upright: one row of what is pressed most, and the rest behind one button. */
 	const thumb = $derived(wide <= 560 && !call?.tooling);
 	let more = $state(false);
-	$effect(() => {
-		if (!thumb || call?.stage.at !== 'call') more = false;
 	/** A window too narrow for the bar's three parts side by side at their full width. */
 	const narrow = $derived(wide <= (call?.sharing ? 1000 : 800));
 	/** Still one row there, and with pictures alone where the words would not fit beside each other. */
 	const row = $derived(narrow && !thumb && !tooling);
 	const terse = $derived(row && (!!call?.sharing || wide < 720));
+	$effect(() => {
+		if (!thumb || call?.stage.at !== 'call') more = false;
 	});
 	const places = $derived(call?.shown ? beside(size.w, size.h, 1) - 1 : SHOWN);
 	$effect(() => {
@@ -298,7 +300,7 @@
 
 {#snippet talks(call: Call)}
 	<span class="switch mic">
-	<button type="button" class={{ off: !call.micOn, talking: call.held }} disabled={!call.mic && call.starting} onclick={() => (call.mic ? call.toggleMic() : call.retry())}>
+	<button type="button" class={{ off: !call.micOn && !(call.starting && !call.mic), talking: call.held }} disabled={!call.mic && call.starting} onclick={() => (call.mic ? call.toggleMic() : call.retry())}>
 		<Icon svg={call.micOn ? mic : micOff} />
 		{!call.mic ? (call.starting ? 'starting' : 'no mic') : !call.micOn ? 'unmute' : call.held ? 'talking' : 'mute'}
 	</button>
@@ -311,7 +313,7 @@
 	<span class="switch">
 	<button
 		type="button"
-		class={{ off: !call.cameraOn }}
+		class={{ off: !call.cameraOn && !(call.starting && !call.camera) }}
 		disabled={!call.camera && call.starting}
 		onclick={() => (call.camera ? call.toggleCamera() : call.retry())}
 	>
@@ -539,14 +541,14 @@
 		<Check {call} />
 		{#if call.failed ?? call.missing}<p class="quiet" role="status">{call.failed ?? call.missing}</p>{/if}
 		{#if waiting}
-			<div class="waiting">
+			<div class="waiting" style:height="{asked}px">
 				<p role="status">the host can see your name. nobody can see or hear you yet.</p>
 				<p class="quiet">keep this page open. there's a sound when you're in.</p>
 				<!-- The button that had the focus is gone. -->
 				<button {@attach focus} onclick={() => call.stopWaiting()}>stop waiting</button>
 			</div>
 		{:else}
-		<form onsubmit={join}>
+		<form onsubmit={join} bind:offsetHeight={asked}>
 			<label for="name">your name</label>
 			<div class="row">
 				<input id="name" {@attach focusName} bind:value={name} required maxlength="40" pattern=".*\S.*" autocomplete="name" />
@@ -558,7 +560,8 @@
 			<p class="problem" role="alert">{call.stage.at === 'door' ? call.stage.problem : ''}</p>
 		</form>
 		{/if}
-		{#if onMac}<p class="quiet">have the app? <a href={inApp}>open it in aerogel</a></p>{/if}
+		<!-- What is said while waiting reaches over it. -->
+		{#if onMac}<p class="quiet" style:visibility={waiting ? 'hidden' : undefined}>have the app? <a href={inApp}>open it in aerogel</a></p>{/if}
 		</div>
 	</main>
 {/if}
@@ -749,6 +752,8 @@
 
 		.inside {
 			height: auto;
+			/* Its room before it is known who is there. */
+			min-height: 1lh;
 			margin: 0;
 
 			& p {
@@ -1049,11 +1054,6 @@
 		}
 	}
 
-	/* No room beside the buttons for words that come and go. */
-	@media (max-width: 1060px) {
-		.hint {
-			display: none;
-		}
 	/* Wider than that our own picture is still in its corner, and a message that starts at its button would reach over it. */
 	@media (min-width: 801px) {
 		.call:has(.place.corner) .buttons :global(.plate) {
@@ -1062,6 +1062,11 @@
 		}
 	}
 
+	/* No room beside the buttons for words that come and go. */
+	@media (max-width: 1060px) {
+		.hint {
+			display: none;
+		}
 
 		.ours {
 			display: contents;
@@ -1092,19 +1097,6 @@
 		}
 	}
 
-	/* One row under a thumb. Words would not fit beside five of them, so the pictures say it. */
-	.thumb {
-		justify-content: space-between;
-		gap: 2px;
-
-		& :is(.ours, .holds) {
-			display: contents;
-		}
-
-		& :is(.ours, .going) :global(button:not(.arrow)) {
-			flex: 1 1 44px;
-			min-width: 44px;
-			min-height: 44px;
 	/* Us at one end and leaving at the other there too, not a button alone on a second row. */
 	.row {
 		justify-content: space-between;
@@ -1136,6 +1128,19 @@
 		}
 	}
 
+	/* One row under a thumb. Words would not fit beside five of them, so the pictures say it. */
+	.thumb {
+		justify-content: space-between;
+		gap: 2px;
+
+		& :is(.ours, .holds) {
+			display: contents;
+		}
+
+		& :is(.ours, .going) :global(button:not(.arrow)) {
+			flex: 1 1 44px;
+			min-width: 44px;
+			min-height: 44px;
 			max-width: 72px;
 			justify-content: center;
 			/* Still read out. */

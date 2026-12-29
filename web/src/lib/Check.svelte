@@ -37,6 +37,10 @@
 			<span class="meter" aria-hidden="true">{#each { length: STEPS } as _, i (i)}<i class={{ lit: i < step }}></i>{/each}</span>
 		{/if}
 		<span class={{ quiet: !call.micOn || !heard }} role="status">{!call.micOn ? "you're muted" : heard ? 'we can hear you' : 'say something'}</span>
+	{:else if call.starting}
+		<!-- Their room, so the button is where it will be once the microphone is on. -->
+		<span class="meter soon" aria-hidden="true">{#each { length: STEPS } as _, i (i)}<i></i>{/each}</span>
+		<span class="soon" aria-hidden="true">say something</span>
 	{/if}
 	<button type="button" onclick={ring}><Icon svg={play} /> play a short sound</button>
 </div>
@@ -65,14 +69,15 @@
 		background: var(--accent);
 	}
 
-	/* On a line of its own it starts where the switches do. */
-	[role='status'] {
-		margin-right: auto;
-	}
 	.soon {
 		visibility: hidden;
 	}
 
+	/* On a line of its own it starts where the switches do. */
+	[role='status'],
+	span.soon:not(.meter) {
+		margin-right: auto;
+	}
 
 	button {
 		margin: 0 -10px;
