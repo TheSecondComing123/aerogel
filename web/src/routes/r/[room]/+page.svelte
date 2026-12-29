@@ -349,7 +349,7 @@
 {:else if !call.supported}
 	<Front title="this browser can't join" detail="it's too old to keep your call private. try a newer chrome or safari." scene="left">
 		<div class="acts">
-			<Copy link={location.href} main />
+			<Copy link={location.href} main word />
 		</div>
 	</Front>
 {:else if call.stage.at === 'over'}
