@@ -4,6 +4,7 @@
 //! recording with the captions.
 use std::collections::VecDeque;
 use std::ffi::{CStr, CString, c_char};
+use std::ops::Range;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
@@ -11,7 +12,7 @@ use std::time::{Duration, Instant};
 use call::Phrase;
 use futures_channel::mpsc::UnboundedSender;
 use futures_util::StreamExt;
-use gpui::{Anchor, Bounds, Context, Div, FontWeight, IntoElement, Rgba, Window, anchored, deferred, div, prelude::*, px};
+use gpui::{Anchor, Bounds, Context, Div, FontWeight, IntoElement, Pixels, Rgba, Window, anchored, deferred, div, prelude::*, px};
 
 use crate::theme::{CORNER, Edge};
 use crate::{Device, Look, Stage, TALKING, Tile, icon, layout};
@@ -158,6 +159,25 @@ fn count(text: &str) -> f32 {
 pub fn spoken(phrase: &Phrase) -> (Duration, Duration) {
     let ago = if phrase.late { 20. } else { LATE as f32 };
     (Duration::from_secs_f32(A_WORD * count(&phrase.text)), Duration::from_secs_f32(ago))
+}
+
+/// Which words of a text to show on one line of `room` letters, when this part of its time is over.
+/// All of it gets its turn: cut off, the newest words would be the ones nobody can read.
+fn part(text: &str, room: usize, read: f32) -> Range<usize> {
+    let mut lines = vec![0..0];
+    let mut used = 0;
+    for (i, word) in text.split_whitespace().enumerate() {
+        let letters = word.chars().count();
+        if used > 0 && used + 1 + letters > room {
+            lines.push(i..i);
+            used = 0;
+        }
+        used += letters + usize::from(used > 0);
+        lines.last_mut().unwrap().end = i + 1;
+    }
+    let words = lines.last().unwrap().end;
+    let at = (read * words as f32) as usize;
+    lines.iter().find(|line| at < line.end).or(lines.last()).unwrap().clone()
 }
 
 fn long(phrase: &Phrase) -> Duration {
@@ -359,14 +379,21 @@ impl Stage {
 
     /// One line of what they say, for their foot: the feet of a row are one height that way, and
     /// the words are under whoever says them.
-    pub fn said(&self, tile: &Tile, letters: f32, ink: Rgba) -> Option<Div> {
+    pub fn said(&self, tile: &Tile, letters: f32, width: Pixels, ink: Rgba) -> Option<Div> {
+        let now = Instant::now();
         // Beside a shared screen they are under the screen.
-        let pages = if self.shares.is_empty() { self.words.pages(Instant::now()) } else { Vec::new() };
+        let pages = if self.shares.is_empty() { self.words.pages(now) } else { Vec::new() };
         let (_, strength, lines) = pages.iter().find(|(id, ..)| *id == tile.id && !id.is_empty())?;
         let whose = format!("words {}", tile.id);
         let line = div().debug_selector(move || whose).flex_1().min_w_0().flex().gap_x(px(letters * 0.3));
         let line = line.overflow_hidden().whitespace_nowrap().font_weight(FontWeight(self.theme.weight));
-        Some(line.children(self.phrase(&lines.last()?.phrase, *strength, ink)))
+        let said = lines.last()?;
+        // ponytail: a letter is taken as 0.55 of its height wide, and signs without spaces aren't split. Measure if words get cut.
+        let taken = tile.name.chars().count() as f32 * 0.6 + 3.;
+        let room = ((f32::from(width) - 20.) / letters - taken) / 0.55;
+        let read = now.saturating_duration_since(said.at).as_secs_f32() / long(&said.phrase).as_secs_f32();
+        let part = part(&said.phrase.text, room.max(1.) as usize, read);
+        Some(line.children(self.phrase(&said.phrase, *strength, ink).drain(part)))
     }
 
     /// The words on show that are not in a foot: on the picture of the only other one, and under
@@ -393,9 +420,9 @@ impl Stage {
                 Some((frame, picture)) if i + 1 == pages.len() => {
                     let name = div().font_weight(FontWeight(650.)).text_color(Rgba { a: *strength, ..theme.person(tile.tint) }).child(tile.name.clone());
                     plate
-                        .left(frame.left() + px(8.))
+                        .left(frame.left() + picture.left().max(px(8.)))
                         .top(frame.top() + picture.bottom() + px(4.))
-                        .w(frame.size.width - px(16.))
+                        .w(picture.size.width - px(16.))
                         .h(layout::UNDER - px(8.))
                         .overflow_hidden()
                         .text_size(px(theme.text))
@@ -502,6 +529,22 @@ mod tests {
 
     fn phrase(text: &str) -> Phrase {
         Phrase { text: text.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn a_long_phrase_is_shown_in_turns_and_none_of_it_is_left_out() {
+        let text = "the server only knows how many people are waiting, never their names";
+        let mut shown = vec![];
+        for step in 0..=100 {
+            let part = part(text, 24, step as f32 / 100.);
+            if shown.last() != Some(&part) {
+                shown.push(part);
+            }
+        }
+        let lines: Vec<String> = shown.into_iter().map(|part| text.split(' ').collect::<Vec<_>>()[part].join(" ")).collect();
+        assert_eq!(lines.join(" "), text);
+        assert!(lines.len() > 1 && lines.iter().all(|line| line.len() <= 24), "{lines:?}");
+        assert_eq!((part("send it", 40, 0.), part("send it", 1, 2.), part("", 9, 0.5)), (0..2, 1..2, 0..0));
     }
 
     #[test]
