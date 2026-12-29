@@ -149,7 +149,20 @@
 		}
 	}
 
+	/* A finger needs room between two buttons, and beside them a name and a time don't fit on one line for long. */
 	@media (pointer: coarse) {
+		li {
+			padding-block: 4px;
+		}
+
+		.row {
+			flex-direction: column;
+		}
+
+		b {
+			max-width: 100%;
+		}
+
 		.start {
 			min-height: 44px;
 		}

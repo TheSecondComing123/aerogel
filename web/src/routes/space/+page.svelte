@@ -305,15 +305,12 @@
 	}
 
 	.when {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		justify-content: space-between;
-		gap: 4px 12px;
+		display: grid;
+		justify-items: start;
 	}
 
 	.when button {
-		margin: -4px -10px;
+		margin-left: -10px;
 	}
 
 	form:not(.new) {
