@@ -48,7 +48,11 @@ export async function send(manager: Manager, pictures: Map<RTCRtpSender, Way>) {
 		const off = new Map(ours().map(({ mid, sender }) => [mid!, sender.getParameters().encodings.filter(({ active }) => !active).map(({ rid }) => rid ?? '')]));
 		const sdp = sized(wanted(), off);
 		await pc.setLocalDescription(await pc.createOffer());
-		await pc.setRemoteDescription({ type: 'answer', sdp });
+		// A picture added or dropped meanwhile, and the last answer no longer fits. Left open, no offer to the server could follow.
+		await pc.setRemoteDescription({ type: 'answer', sdp }).catch(async (error) => {
+			await pc.setLocalDescription({ type: 'rollback' });
+			throw error;
+		});
 	} finally {
 		unlock();
 	}

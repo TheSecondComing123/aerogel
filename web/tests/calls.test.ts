@@ -4,6 +4,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
+import { stripTypeScriptTypes } from 'node:module';
 import { connect, createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -2700,4 +2701,25 @@ test('a raised hand still arrives after a share that was sent first is stopped',
 	await ana.locator('.signs button', { hasText: 'hand' }).click();
 	await ben.locator('.place .name', { hasText: 'Ana' }).getByText('hand up').waitFor({ timeout: 3000 });
 	await Promise.all([ana, ben].map((page) => page.context().close()));
+});
+
+test('holding a picture back just as another is added leaves the line free for the next offer', async () => {
+	const page = await open(link());
+	// Run as written: the page itself may load nothing of the kind.
+	const code = stripTypeScriptTypes(await readFile(new URL('../src/lib/hold.ts', import.meta.url), 'utf8')).replace(/^export /gm, '');
+	const state = await page.evaluate(`(async () => {
+		${code}
+		const [pc, server] = [new RTCPeerConnection(), new RTCPeerConnection()];
+		const { sender } = pc.addTransceiver('video');
+		await pc.setLocalDescription();
+		await server.setRemoteDescription(pc.localDescription);
+		await server.setLocalDescription();
+		await pc.setRemoteDescription(server.localDescription);
+		// A share, which the server's last answer knows nothing of.
+		pc.addTransceiver('video');
+		await send({ publisher: { pc, offerLock: { lock: async () => () => {} } } }, new Map([[sender, 'none']])).catch(() => {});
+		return pc.signalingState;
+	})()`);
+	assert.equal(state, 'stable');
+	await page.context().close();
 });
