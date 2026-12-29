@@ -582,6 +582,36 @@ test('a paused share stays as it was', async () => {
 	await Promise.all([ana, ben, cleo].map((page) => page.context().close()));
 });
 
+test('when a line is back, the pictures we watch are asked for anew at once', async () => {
+	const url = link();
+	const [ana, ben] = [await join(url, 'Ana'), await open(url)];
+	const lines: { close(): unknown }[] = [];
+	await ben.routeWebSocket(/\/rtc/, (socket) => {
+		socket.connectToServer();
+		lines.push(socket);
+	});
+	await ben.fill('#name', 'Ben');
+	await ben.keyboard.press('Enter');
+	await ben.locator('.bar').waitFor();
+	/** How many whole pictures Ana's camera has made. */
+	const whole = () => ana.evaluate(async () => {
+		const peers = Reflect.get(window, 'testPeers') as RTCPeerConnection[];
+		const sent = (await Promise.all(peers.map((peer) => peer.getStats()))).flatMap((all) => [...all.values()].filter((s) => s.type === 'outbound-rtp' && s.kind === 'video'));
+		return sent.reduce((sum, s) => sum + (s.keyFramesEncoded ?? 0), 0);
+	});
+	// Those that a join asks for are made by then.
+	await ben.waitForTimeout(4000);
+	const before = await whole();
+	await ben.waitForTimeout(2000);
+	assert.equal(await whole(), before, 'none is made without a reason');
+	lines[0].close();
+	while (lines.length < 2) await ben.waitForTimeout(20);
+	// On its own a browser asks after seconds without a picture, if at all.
+	await ana.waitForTimeout(1500);
+	assert.ok((await whole()) > before, 'a whole picture is made for whoever is back');
+	await Promise.all([ana, ben].map((page) => page.context().close()));
+});
+
 test('a line that has to start over keeps a paused share paused, and the files', async () => {
 	const url = link();
 	const [ana, ben] = [await join(url, 'Ana'), await open(url)];

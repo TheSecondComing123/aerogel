@@ -1211,6 +1211,20 @@ export class Call {
 		}, this.#asked + AGAIN + 500 - Date.now());
 	}
 
+	/**
+	 * What was sent to us while the line was away is lost, and every picture after builds on it. A browser asks for a
+	 * whole one only after seconds without any. So the server is told to pause and take up again each one we watch,
+	 * which makes it ask whoever sends it. The pause has to outlast the 100 ms it waits before it acts on that.
+	 */
+	#whole(room: Room) {
+		const watched = [...room.remoteParticipants.values()].flatMap((person) => [...person.videoTrackPublications.values()]).filter((track) => track.isSubscribed && track.isEnabled);
+		for (const track of watched) track.setEnabled(false);
+		setTimeout(() => {
+			// Not what sound does without since.
+			for (const track of watched) if (!this.#away.has(track.trackSid)) track.setEnabled(true);
+		}, 150);
+	}
+
 	#see(room: Room, id: string, sign: Sign) {
 		if (sign === 'ask') {
 			if (!this.hand || Date.now() - (this.#told.get(id) ?? 0) < AGAIN) return;
@@ -1471,6 +1485,7 @@ export class Call {
 				this.#answer();
 				if (this.hand) this.#sign({ up: this.hand });
 				this.#askAgain(room);
+				this.#whole(room);
 			})
 			.on(kit.RoomEvent.Disconnected, (reason) => { if (current()) this.#over(reason); });
 
