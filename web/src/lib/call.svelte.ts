@@ -2021,10 +2021,11 @@ export class Call {
 		this.#room?.disconnect();
 	}
 
-	/** Nobody else can once we are gone. Someone we removed would walk back in, though. */
+	/** Nobody else can once we are gone, unless a space has another host there. Someone we removed would walk back in, though. */
 	#unlock() {
 		const { locked, removed } = readDoor(this.#room?.metadata);
-		if (this.stage.at === 'call' && this.hosting && locked && !removed.length && this.others.length) this.lock(false);
+		const alone = this.others.length && !this.others.some((person) => person.host);
+		if (this.stage.at === 'call' && this.hosting && locked && !removed.length && alone) this.lock(false);
 	}
 
 	/** Straight back into the call, as we were in it. */

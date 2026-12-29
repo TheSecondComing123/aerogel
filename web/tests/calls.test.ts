@@ -1454,6 +1454,17 @@ test('a space made in the browser is found on the front page, hosted, and opened
 	await click(ana, 'let new people in');
 	await ana.keyboard.press('Escape');
 	await eve.locator('.bar button', { hasText: 'locked' }).waitFor({ state: 'detached' });
+	// Whoever leaves doesn't take the other's lock along.
+	await eve.locator('.rows button', { hasText: 'lock the call' }).click();
+	await ben.locator('.bar button', { hasText: 'locked' }).waitFor();
+	await click(ana, 'leave');
+	await ana.locator('h1', { hasText: 'you left' }).waitFor();
+	await ben.waitForTimeout(1500);
+	assert.equal(await ben.locator('.bar button', { hasText: 'locked' }).count(), 1);
+	await click(ana, 'rejoin');
+	await ana.locator('.bar').waitFor();
+	await click(eve, 'let new people in');
+	await ben.locator('.bar button', { hasText: 'locked' }).waitFor({ state: 'detached' });
 	await eve.keyboard.press('Escape');
 	// Neither makes the other what they already are, and neither keeps the other out.
 	await eve.locator('button.name', { hasText: 'Ana' }).click();

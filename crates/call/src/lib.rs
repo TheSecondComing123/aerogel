@@ -1401,8 +1401,9 @@ async fn run(
                     // ponytail: close can await many tasks during a reconnect; bounded so
                     // leaving always finishes.
                     let unlock = async {
-                        // Nobody else can. Someone we removed would walk back in, though.
-                        let stuck = rules.locked && rules.removed.is_empty() && !room.remote_participants().is_empty();
+                        // Nobody else can, unless a space has another host there. Someone we removed would walk back in, though.
+                        let others = room.remote_participants();
+                        let stuck = rules.locked && rules.removed.is_empty() && !others.is_empty() && !others.values().any(|other| other.attributes().contains_key("host"));
                         if let Some(host) = host.as_ref().filter(|_| stuck) {
                             host.lock(false).await.map_err(|e| eprintln!("host: {e}")).ok();
                         }
