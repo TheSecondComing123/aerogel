@@ -13,6 +13,7 @@ import { anew, EVERY as SPARE, spare } from './rules.ts';
 import { captureScreen, captureSound, hurry, publishScreen, smallScreen, subscriptions, wakeChip } from './screen.ts';
 import joined from './assets/join.m4a';
 import { address, mine, secretOf } from './link.ts';
+import { roomOf, spaces } from './space.ts';
 import { rank, read as readSign, type React, SIGN, type Sign, write as writeSign } from './sign.ts';
 import type { Scene } from './Picture.svelte';
 import { pieces, type Piece } from './math.ts';
@@ -1972,7 +1973,7 @@ export class Call {
 			const known = this.#who.size;
 			for (const { name } of room.remoteParticipants.values()) if (name) this.#who.add(name);
 			// The link that is always ours has its own place.
-			if (this.#who.size > known && mine()?.room !== this.id) visited(this.id, this.key, [...this.#who]);
+			if (this.#who.size > known && mine()?.room !== this.id && !spaces().some((space) => roomOf(space) === this.id)) visited(this.id, this.key, [...this.#who]);
 			this.met = true;
 			this.aloneClosed = false;
 		}

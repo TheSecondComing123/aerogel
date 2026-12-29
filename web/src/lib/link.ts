@@ -1,5 +1,7 @@
 // A call link is https://<host>/r/<room>#<key>. The part after # never leaves the browser, so
 // the server knows which room but not how to decrypt it.
+import { roomOf, spaces } from './space.ts';
+
 export const ROOM = /^[a-z0-9]{8,64}$/;
 /** At least 128 bits, base64url. Shorter means the link was cut off. */
 const KEY = /^#([A-Za-z0-9_-]{22,})$/;
@@ -14,15 +16,20 @@ export function address(text: string) {
 }
 
 /** `letters` has to have a power of two of them, or some would come up more than others. */
-function random(letters: string, length: number) {
+export function random(letters: string, length: number) {
 	return [...crypto.getRandomValues(new Uint8Array(length))].map((byte) => letters[byte % letters.length]).join('');
+}
+
+/** The room a host's secret belongs to. */
+export async function roomFor(secret: string) {
+	const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret)));
+	return [...hash.slice(0, 10)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
 /** A new call, made the way the app does it, see crates/app/src/link.rs. The secret makes us its host. */
 export async function fresh() {
 	const secret = random('abcdefghijklmnopqrstuvwxyz234567', 32);
-	const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret)));
-	const room = [...hash.slice(0, 10)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+	const room = await roomFor(secret);
 	const key = random('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_', 22);
 	return { room, key, secret };
 }
@@ -60,9 +67,9 @@ function host(room: string, secret: string) {
 	localStorage.setItem('hosted', JSON.stringify([[room, secret], ...others].slice(0, CALLS)));
 }
 
-/** The secret of a call we started. */
+/** The secret of a call we started, or of a space of ours. */
 export function secretOf(room: string) {
-	return hosted().find(([its]) => its === room)?.[1];
+	return hosted().find(([its]) => its === room)?.[1] ?? spaces().find((space) => roomOf(space) === room)?.secret;
 }
 
 /** Our own link, the same until we want a new one. */
