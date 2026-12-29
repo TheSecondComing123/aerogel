@@ -107,7 +107,10 @@ pub fn large(n: usize, stage: Size<Pixels>, gap: Pixels, first: f32) -> Vec<Boun
             (vec![at(zero, zero, wide, stage.height), at(wide + gap, zero, wide, stage.height)], vec![at(zero, zero, stage.width, high), at(zero, high + gap, stage.width, high)])
         }
         _ => {
-            let ((most, less), (each, _)) = (split(0.6, stage.width), split(0.5, stage.height));
+            let (most, _) = split(0.6, stage.width);
+            // The tall one is wide enough to be filled, if that leaves the other two a place.
+            let most = most.max(((stage.height - FOOT) * ASPECT / 1.95).min((stage.width - gap) * 0.7));
+            let (less, (each, _)) = (stage.width - gap - most, split(0.5, stage.height));
             let beside = vec![at(zero, zero, most, stage.height), at(most + gap, zero, less, each), at(most + gap, each + gap, less, each)];
             let ((most, less), (each, _)) = (split(2. / 3., stage.height), split(0.5, stage.width));
             (beside, vec![at(zero, zero, stage.width, most), at(zero, most + gap, each, less), at(each + gap, most + gap, each, less)])
@@ -126,7 +129,9 @@ pub fn large(n: usize, stage: Size<Pixels>, gap: Pixels, first: f32) -> Vec<Boun
 /// How much a picture loses in a place `wide` times as wide as itself. A head is at the top
 /// of a picture, so what is lost above and below counts for more than at the sides.
 fn cut(wide: f32) -> f32 {
-    wide.ln().abs() * if wide > 1. { 2.5 } else { 1. }
+    // Past twice it is shown whole, with empty bands.
+    let bands = if (0.5..=2.).contains(&wide) { 0. } else { 10. };
+    wide.ln().abs() * if wide > 1. { 2.5 } else { 1. } + bands
 }
 
 /// A place this narrow shows less than half of a picture's width.
