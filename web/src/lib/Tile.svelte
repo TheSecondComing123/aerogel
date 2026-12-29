@@ -147,6 +147,8 @@
 	bind:clientWidth={tile.w}
 	bind:clientHeight={tile.h}
 >
+	<!-- Someone is there before their picture is: their block, not an empty box. -->
+	{#if name && !picture.w && !gone && !(off && !track)}<div class="soon"><Block hat={host} {...eyes} /></div>{/if}
 	{#if track}
 		<video
 			{@attach show(track)}
@@ -203,6 +205,13 @@
 
 	.screen {
 		background: none;
+	}
+
+	.soon {
+		position: absolute;
+		inset: 0;
+		display: grid;
+		place-items: center;
 	}
 
 	video {

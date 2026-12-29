@@ -69,6 +69,10 @@
 	[role='status'] {
 		margin-right: auto;
 	}
+	.soon {
+		visibility: hidden;
+	}
+
 
 	button {
 		margin: 0 -10px;
