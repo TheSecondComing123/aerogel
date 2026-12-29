@@ -2236,9 +2236,12 @@ impl Stage {
         }));
         // macOS can take a few seconds, the first time above all.
         let cell = cell.when(mine && self.warming.is_some_and(|since| since.elapsed() >= SLOW_CAMERA), |cell| {
-            let word = match call::has_effects() {
-                true => "macos is still setting up its video effects",
-                false => "getting your camera ready",
+            let word = match (call::has_effects(), self.at_door()) {
+                // Nothing waits for it: whoever goes in is heard, and seen once there is a picture.
+                (true, true) => "macos is still setting up its video effects. you can join already, your picture follows.",
+                (false, true) => "getting your camera ready. you can join already, your picture follows.",
+                (true, false) => "macos is still setting up its video effects",
+                (false, false) => "getting your camera ready",
             };
             let word = div().max_w(px(260.)).text_center().text_color(theme.quiet).child(word);
             cell.child(div().debug_selector(|| "warming".into()).absolute().inset_0().flex().items_center().justify_center().p(px(16.)).child(word))
