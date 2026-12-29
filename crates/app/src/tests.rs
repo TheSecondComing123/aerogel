@@ -1441,6 +1441,60 @@ fn a_picture_that_stands_still_for_long_makes_way(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn when_the_talk_moves_two_change_places(cx: &mut TestAppContext) {
+    let (stage, cx) = call(false, cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    let ids = ["ana", "ben", "priya", "maya", "theo", "kofi", "lena"];
+    for id in ids {
+        happens(call::Event::ParticipantJoined { id: id.into(), name: id.into(), host: false }, &stage, cx);
+    }
+    let mut now = Instant::now();
+    stage.update(cx, |stage, cx| {
+        stage.set_film(true, cx);
+        stage.directing = None;
+        stage.director = director::Director::new(now);
+        stage.direct(now, cx);
+    });
+    for window in [size(px(1728.), px(1080.)), size(px(1200.), px(750.))] {
+        cx.simulate_resize(window);
+        cx.run_until_parked();
+        let seats = |cx: &mut VisualTestContext| {
+            stage.read_with(cx, |stage, _| {
+                let mut seats: Vec<_> = stage.tiles.iter().map(|tile| (tile.id.clone(), tile.motion.unwrap().goal(), tile.small)).collect();
+                seats.sort_by(|a, b| a.0.cmp(&b.0));
+                seats
+            })
+        };
+        let (mut changes, mut moves, mut most) = (0, 0, 0);
+        // Thirty seconds, each talking for two and a half, as the guests of the pictures do.
+        for turn in 0..12 {
+            let before = seats(cx);
+            for id in ids {
+                happens(call::Event::Voice { id: id.into(), step: if id == ids[turn * 3 % 7] { TALKING } else { 0 } }, &stage, cx);
+            }
+            for _ in 0..25 {
+                now += director::TICK;
+                stage.update(cx, |stage, cx| stage.direct(now, cx));
+            }
+            cx.run_until_parked();
+            let after = seats(cx);
+            let moved = before.iter().zip(&after).filter(|(a, b)| a.1 != b.1).count();
+            changes += (moved > 0) as usize;
+            moves += moved;
+            let large = |seats: &[(String, Bounds<Pixels>, bool)]| seats.iter().filter(|seat| !seat.2).count();
+            let came = before.iter().zip(&after).filter(|(a, b)| a.2 && !b.2).count();
+            // Each who comes changes places with one who goes.
+            if large(&before) == large(&after) && moved > 2 * came {
+                most += 1;
+            }
+        }
+        eprintln!("moves {window:?}: {moves} in {changes} changes, {most} of them with more than two for each who came");
+        assert_eq!(most, 0);
+        assert!(changes > 3, "the talk moved");
+    }
+}
+
+#[gpui::test]
 fn a_film_shows_whoever_talks(cx: &mut TestAppContext) {
     let (stage, cx, mut talk) = film(cx);
     assert_eq!(large(&stage, cx), ["ana", "ben", "priya"], "nobody has said anything");
@@ -1452,7 +1506,7 @@ fn a_film_shows_whoever_talks(cx: &mut TestAppContext) {
     assert_eq!(large(&stage, cx), ["ben"], "not for one word");
     assert_eq!(slot("ana", cx), quiet, "her foot says so, and nobody moves");
     talk("ana", 4, cx);
-    assert_eq!(large(&stage, cx), ["ana", "ben"], "an answer");
+    assert_eq!(large(&stage, cx), ["ben", "ana"], "an answer, and he stays where he is");
     talk("ana", 6, cx);
     assert_eq!(large(&stage, cx), ["ana"]);
     happens(call::Event::ParticipantLeft { id: "ana".into() }, &stage, cx);

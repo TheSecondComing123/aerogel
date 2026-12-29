@@ -110,6 +110,11 @@ impl Director {
         &self.shot
     }
 
+    /// How long the picture has been as it is.
+    pub fn unchanged(&self) -> Duration {
+        Duration::from_millis((self.now - self.since).max(0) as u64)
+    }
+
     /// They tried to talk and someone went over them.
     pub fn raised(&self, id: &str) -> bool {
         self.people.iter().any(|person| person.id == id && self.now < person.raised)

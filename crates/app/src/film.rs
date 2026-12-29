@@ -7,6 +7,8 @@ use crate::motion::Motion;
 use crate::notes::Notes;
 use crate::{Look, Stage, TALKING, Tile, director, icon, layout, shape};
 
+/// How long a place among the large ones is kept for whoever talks next.
+const SPARE: Duration = Duration::from_secs(8);
 /// Someone who talked this recently may be large soon, so their video is asked for in full.
 pub const SOON: Duration = Duration::from_secs(5);
 
@@ -54,23 +56,28 @@ impl Stage {
         if self.words.tick(now, &self.tiles) | self.tend(now, us) {
             cx.notify();
         }
-        if changed && self.filming() {
+        if (changed || self.spare && self.director.unchanged() >= SPARE) && self.filming() {
             self.watch();
             cx.notify();
         }
     }
 
-    /// Sends everyone to their place: the first of `shot` is large, and the rest are beside them,
-    /// those of `shot` first and we last.
+    /// Sends everyone to their place: those of `shot` are large, and the rest are beside them, and
+    /// we in our corner. Whoever comes into the picture changes places with someone who leaves it,
+    /// so nobody else moves because of who talks.
     pub fn place(&mut self, shot: &[String], shown: usize) {
-        let first = |tile: &Tile| shot.iter().position(|id| *id == tile.id).unwrap_or(usize::MAX);
-        let mut order: Vec<usize> = (0..shown).collect();
-        order.sort_by_key(|i| first(&self.tiles[*i]));
+        let filmed = |tile: &Tile| shot.contains(&tile.id);
         let wide = self.room.0.width > self.room.0.height;
         // An upright picture alone on a wide stage would leave most of it empty.
-        let lead = order.first().and_then(|i| self.tiles[*i].frame.as_ref()).map_or(layout::ASPECT, |frame| shape(frame));
+        let lead = self.tiles[..shown].iter().find(|tile| shot.first() == Some(&tile.id)).or(self.tiles.first());
+        let lead = lead.and_then(|tile| tile.frame.as_ref()).map_or(layout::ASPECT, |frame| shape(frame));
         let alone = shot.len() <= 1 && shown > 1 && wide && lead < 1.;
         let large = (shot.len() + alone as usize).clamp(1, shown.max(1));
+        // One of two who stops talking keeps their place for a while: the next one takes it, and
+        // nobody else moves, where everyone would have moved twice.
+        self.spare = large == 1 && self.front == 2 && shown > 2 && self.director.unchanged() < SPARE;
+        let large = large + self.spare as usize;
+        self.front = large;
         // One alone beside the others would be a strip as high as the window.
         let (large, beside) = match shown.saturating_sub(large) {
             1 if large < 3 => (large + 1, 0),
@@ -79,15 +86,21 @@ impl Stage {
         };
         let (large, beside) = layout::cast(large, beside, self.room.0, self.room.1, layout::BESIDE, lead);
         let mine = layout::mine(&large);
-        // Nobody stays, so it is a cut, and nobody travels.
-        let cut = !self.tiles[..shown].iter().any(|tile| first(tile) != usize::MAX && !tile.small);
-        for (i, slot) in order.into_iter().zip(large.into_iter().chain(beside)) {
+        let mut swapped = Vec::new();
+        for at in large.len()..shown {
+            let free = (0..large.len()).rev().find(|i| !filmed(&self.tiles[*i]));
+            if let Some(free) = free.filter(|_| filmed(&self.tiles[at])) {
+                self.tiles.swap(at, free);
+                swapped.extend([at, free]);
+            }
+        }
+        for (i, slot) in large.into_iter().chain(beside).enumerate() {
             let tile = &mut self.tiles[i];
-            let small = first(tile) == usize::MAX;
-            let changed = std::mem::replace(&mut tile.small, small) != small;
+            tile.small = !shot.contains(&tile.id);
             match &mut tile.motion {
-                Some(motion) if !(cut && changed) => motion.go(slot),
-                // Video can't be seen through, so it is just there.
+                Some(motion) if !swapped.contains(&i) => motion.go(slot),
+                // Two who change places would cross everyone between them, and video can't be
+                // seen through, so they are just there.
                 Some(motion) if tile.frame.is_some() => *motion = Motion::at(slot),
                 motion => *motion = Some(Motion::enter(slot)),
             }

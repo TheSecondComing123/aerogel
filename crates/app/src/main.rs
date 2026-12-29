@@ -379,6 +379,9 @@ struct Stage {
     held: Option<String>,
     /// Our own picture is put away.
     unshown: bool,
+    /// How many are large in a film, and whether one of them only keeps the place.
+    front: usize,
+    spare: bool,
     director: director::Director,
     directing: Option<Task<()>>,
     /// Write down who talks when, and what there is so far of this call.
@@ -674,6 +677,8 @@ impl Stage {
             film: true,
             held: None,
             unshown: false,
+            front: 0,
+            spare: false,
             director: director::Director::new(Instant::now()),
             directing: None,
             noting: false,
