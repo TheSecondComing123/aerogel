@@ -3079,11 +3079,12 @@ fn press(menu: &str, item: &str) {
 }
 
 /// Cover the tile, unless that would crop away more than half the frame (a portrait phone in a
-/// landscape tile); then show all of it. Landscape video in any grid cell stays covered.
+/// landscape tile); then show all of it. The sides can lose a little more: a face is in the middle.
+/// Landscape video in any grid cell stays covered.
 fn fit(frame: &CVPixelBuffer, tile: Size<Pixels>) -> ObjectFit {
     let source = CVPixelBufferGetWidth(frame) as f32 / CVPixelBufferGetHeight(frame) as f32;
     let cell = f32::from(tile.width / tile.height);
-    if (source / cell).max(cell / source) <= 2. {
+    if (layout::NARROW..=2.).contains(&(cell / source)) {
         ObjectFit::Cover
     } else {
         ObjectFit::Contain

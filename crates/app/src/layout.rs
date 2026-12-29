@@ -126,11 +126,14 @@ pub fn large(n: usize, stage: Size<Pixels>, gap: Pixels, first: f32) -> Vec<Boun
     if worst(&beside) <= worst(&over) { beside } else { over }
 }
 
+/// The least of a picture's width that fills a place.
+pub const NARROW: f32 = 0.38;
+
 /// How much a picture loses in a place `wide` times as wide as itself. A head is at the top
 /// of a picture, so what is lost above and below counts for more than at the sides.
 fn cut(wide: f32) -> f32 {
-    // Past twice it is shown whole, with empty bands.
-    let bands = if (0.5..=2.).contains(&wide) { 0. } else { 10. };
+    // Past these it is shown whole, with empty bands.
+    let bands = if (NARROW..=2.).contains(&wide) { 0. } else { 10. };
     wide.ln().abs() * if wide > 1. { 2.5 } else { 1. } + bands
 }
 
@@ -323,6 +326,17 @@ mod tests {
                 // Nobody beside them is larger than the first of the large ones.
                 let area = |tile: &Bounds<Pixels>| f32::from(tile.size.width) * f32::from(tile.size.height);
                 assert!(rest.iter().all(|tile| area(tile) <= area(&large[0])), "{k} and {n} in {stage:?}");
+            }
+        }
+    }
+
+    /// A low strip cuts heads off. At 1.65 times too wide two fifths of the height are lost, as in the smallest window with two more.
+    #[test]
+    fn two_large_ones_are_no_low_strips() {
+        for (stage, n) in [size(px(1200.), px(670.)), size(px(720.), px(400.)), size(px(1728.), px(1000.))].into_iter().flat_map(|stage| (2..=6).map(move |n| (stage, n))) {
+            for tile in cast(2, n, stage, px(1.), BESIDE, ASPECT).0 {
+                let shape = f32::from(tile.size.width / (tile.size.height - foot(tile.size))) / ASPECT;
+                assert!((NARROW..1.65).contains(&shape), "with {n} in {stage:?}: {shape} {tile:?}");
             }
         }
     }
