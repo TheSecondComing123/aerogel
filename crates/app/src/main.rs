@@ -2101,7 +2101,7 @@ impl Stage {
     /// Where someone's picture is in a tile of this size, which a name and words keep to.
     fn seen(&self, tile: &Tile, room: Size<Pixels>) -> Bounds<Pixels> {
         match &tile.frame {
-            Some(frame) if matches!(fit(frame, room), ObjectFit::Contain) => {
+            Some(frame) if matches!(fit(frame, room, self.footed()), ObjectFit::Contain) => {
                 let seen = inside(frame, room);
                 match seen.size.width < layout::NARROWEST {
                     // Too narrow to read a name in.
@@ -2244,7 +2244,7 @@ impl Stage {
             // A picture cut to fit is drawn past its own edge, so what holds it ends over the foot.
             Some(frame) => cell.child(div().w_full().h(bounds.size.height - foot).overflow_hidden().child(
                 surface(frame.clone())
-                    .object_fit(fit(frame, size(bounds.size.width, bounds.size.height - foot)))
+                    .object_fit(fit(frame, size(bounds.size.width, bounds.size.height - foot), footed))
                     .mirrored(mine)
                     .size_full(),
             )),
@@ -3079,12 +3079,12 @@ fn press(menu: &str, item: &str) {
 }
 
 /// Cover the tile, unless that would crop away more than half the frame (a portrait phone in a
-/// landscape tile); then show all of it. The sides can lose a little more: a face is in the middle.
-/// Landscape video in any grid cell stays covered.
-fn fit(frame: &CVPixelBuffer, tile: Size<Pixels>) -> ObjectFit {
+/// landscape tile); then show all of it. Beside others the sides can lose more, for a face is in the
+/// middle: a call of two may be with several people at one camera.
+fn fit(frame: &CVPixelBuffer, tile: Size<Pixels>, beside: bool) -> ObjectFit {
     let source = CVPixelBufferGetWidth(frame) as f32 / CVPixelBufferGetHeight(frame) as f32;
     let cell = f32::from(tile.width / tile.height);
-    if (layout::NARROW..=2.).contains(&(cell / source)) {
+    if (if beside { layout::NARROW } else { 0.5 }..=2.).contains(&(cell / source)) {
         ObjectFit::Cover
     } else {
         ObjectFit::Contain

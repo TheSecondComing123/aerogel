@@ -126,8 +126,8 @@ pub fn large(n: usize, stage: Size<Pixels>, gap: Pixels, first: f32) -> Vec<Boun
     if worst(&beside) <= worst(&over) { beside } else { over }
 }
 
-/// The least of a picture's width that fills a place.
-pub const NARROW: f32 = 0.38;
+/// The least of a picture's width that fills a place beside others.
+pub const NARROW: f32 = 0.37;
 
 /// How much a picture loses in a place `wide` times as wide as itself. A head is at the top
 /// of a picture, so what is lost above and below counts for more than at the sides.
@@ -171,6 +171,8 @@ fn block(k: usize, n: usize, stage: Size<Pixels>, gap: Pixels, most: f32, lead: 
         true => b,
         false => Bounds::new(point(b.origin.y, b.origin.x), size(b.size.height, b.size.width)),
     };
+    // Two side by side need more of it to show both whole faces.
+    let most = if k == 2 { most.min(0.25) } else { most };
     let (long, short) = if wide { (stage.width, stage.height) } else { (stage.height, stage.width) };
     let at = |x, y, width, height| Bounds::new(point(x, y), size(width, height));
     let lay = |lines: usize, side: Pixels| {
@@ -330,13 +332,14 @@ mod tests {
         }
     }
 
-    /// A low strip cuts heads off. At 1.65 times too wide two fifths of the height are lost, as in the smallest window with two more.
+    /// A low strip cuts heads off: at 1.5 times too wide a third of the height is lost.
     #[test]
     fn two_large_ones_are_no_low_strips() {
         for (stage, n) in [size(px(1200.), px(670.)), size(px(720.), px(400.)), size(px(1728.), px(1000.))].into_iter().flat_map(|stage| (2..=6).map(move |n| (stage, n))) {
-            for tile in cast(2, n, stage, px(1.), BESIDE, ASPECT).0 {
-                let shape = f32::from(tile.size.width / (tile.size.height - foot(tile.size))) / ASPECT;
-                assert!((NARROW..1.65).contains(&shape), "with {n} in {stage:?}: {shape} {tile:?}");
+            // The first one's camera can be a squarer one.
+            for (lead, tile) in [ASPECT, 4. / 3.].into_iter().flat_map(|lead| cast(2, n, stage, px(1.), BESIDE, lead).0.into_iter().zip([lead, ASPECT]).map(|(tile, lead)| (lead, tile))) {
+                let shape = f32::from(tile.size.width / (tile.size.height - foot(tile.size))) / lead;
+                assert!((NARROW..1.5).contains(&shape), "with {n} in {stage:?}: {shape} {tile:?}");
             }
         }
     }
