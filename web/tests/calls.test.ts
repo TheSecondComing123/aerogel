@@ -583,6 +583,31 @@ test('a paused share stays as it was', async () => {
 	await Promise.all([ana, ben, cleo].map((page) => page.context().close()));
 });
 
+test('whoever joins sees the others move at once, not stand still after the first picture', async () => {
+	const url = link();
+	const ben = await join(url, 'Ben');
+	const took: number[] = [];
+	// Without their decryption in time the first picture came a second late, or stood still for one.
+	for (let i = 0; i < 5; i++) {
+		const ana = await open(url);
+		await ana.fill('#name', 'Ana');
+		took.push(await ana.evaluate(() => new Promise<number>((done) => {
+			const began = Date.now();
+			const look = setInterval(() => {
+				const theirs = [...document.querySelectorAll<HTMLVideoElement>('.tile video:not(.mirrored)')];
+				if (!theirs.some((video) => video.getVideoPlaybackQuality().totalVideoFrames >= 5)) return;
+				clearInterval(look);
+				done(Date.now() - began);
+			}, 10);
+			document.querySelector<HTMLFormElement>('form')!.requestSubmit();
+		})));
+		await ana.context().close();
+	}
+	// Compared with each other, as a busy machine is slower at all of them.
+	assert.ok(Math.max(...took) - Math.min(...took) < 400, `${took}`);
+	await ben.context().close();
+});
+
 test('when a line is back, the pictures we watch are asked for anew at once', async () => {
 	const url = link();
 	const [ana, ben] = [await join(url, 'Ana'), await open(url)];
