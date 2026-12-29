@@ -1,5 +1,5 @@
 diff --git a/dist/livekit-client.esm.mjs b/dist/livekit-client.esm.mjs
-index c3d05d7ecbc16937f4be4db27d2dac3a7c9b89a8..77d5bcc394acfd4b21b9ab7356a38fe47ecb539b 100644
+index c3d05d7ecbc16937f4be4db27d2dac3a7c9b89a8..9095b48f492f2bfeb456bcb7ee760f562753aae7 100644
 --- a/dist/livekit-client.esm.mjs
 +++ b/dist/livekit-client.esm.mjs
 @@ -20476,7 +20476,8 @@ class PCTransport extends eventsExports.EventEmitter {
@@ -145,3 +145,22 @@ index c3d05d7ecbc16937f4be4db27d2dac3a7c9b89a8..77d5bcc394acfd4b21b9ab7356a38fe4
        track = new RemoteVideoTrack(mediaTrack, sid, receiver, adaptiveStreamSettings);
      } else {
        track = new RemoteAudioTrack(mediaTrack, sid, receiver, this.audioContext, this.audioOutput);
+@@ -31409,6 +31459,18 @@ class CoreRoom extends eventsExports.EventEmitter {
+         mediaStreamId: stream.id,
+         tracksInStream: stream.getTracks().map(track => track.id)
+       });
++      // Decryption is set up as the track comes, not ~100 ms later once connected: of the pictures that came in
++      // between one was lost on its way to the decoder, and the first second stood still. The setup at
++      // TrackSubscribed finds this one and only tells the worker the same again.
++      const early = this.engine && this.engine.e2eeManager && Array.from(this.remoteParticipants.values()).find(p => p.sid === unpackStreamId(stream.id)[0]);
++      const earlyPublication = early && pendingTrackSid && early.getTrackPublicationBySid(pendingTrackSid);
++      if (earlyPublication) {
++        this.engine.e2eeManager.setupE2EEReceiver({
++          receiver,
++          mediaStreamID: mediaTrack.id,
++          kind: mediaTrack.kind
++        }, early.identity, earlyPublication.trackInfo).catch(e => this.log.warn('early decryption setup failed', e));
++      }
+       const reconnectedHandler = () => {
+         cleanup();
+         // the server can stop sending the track before the room connects, e.g. when the
