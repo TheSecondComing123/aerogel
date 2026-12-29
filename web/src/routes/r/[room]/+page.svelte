@@ -22,6 +22,7 @@
 	import { color } from '#lib/color.ts';
 	import { COLORS } from '#lib/draw.ts';
 	import Drawing from '#lib/Drawing.svelte';
+	import Float from '#lib/Float.svelte';
 	import Front from '#lib/Front.svelte';
 	import Icon from '#lib/Icon.svelte';
 	import { beside, people, SHOWN, withShare } from '#lib/layout.ts';
@@ -383,6 +384,7 @@
 	{#if call.others.length > others}
 		<button class="more" title="show the others" onclick={() => call.turn()}>+{call.others.length - others} more</button>
 	{/if}
+	<Float {call} button />
 	<Invite {call} within={size.w} />
 {/snippet}
 
@@ -420,6 +422,7 @@
 {:else if stage?.at === 'call'}
 	<main class="call">
 		<Record {call} />
+		<Float {call} />
 		<div class={['middle', { chatting, showing: call.shown }]}>
 		<div class={['stage', { moves: settled && !sizing }]} bind:clientWidth={size.w} bind:clientHeight={size.h}>
 			{#if call.shown}

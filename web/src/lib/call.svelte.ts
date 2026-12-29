@@ -218,6 +218,8 @@ export class Call {
 	voice = $state(0);
 	/** Who talked last, 'us' for ourselves. Those with the camera off look at them. */
 	talker = $state<string>();
+	/** All that is seen of the call is a small window, so no picture is asked for at more than its size. */
+	little = false;
 	mic = $state.raw<LocalAudioTrack>();
 	camera = $state.raw<LocalVideoTrack>();
 	micOn = $state(false);
@@ -1666,7 +1668,7 @@ export class Call {
 			}));
 			const [away, small, middle] = spare(performance.now(), [['line', line], ...heard]);
 			for (const [id, track] of pictures) {
-				const size = small.has(id) ? 180 : middle.has(id) ? 360 : 0;
+				const size = small.has(id) ? 180 : middle.has(id) || this.little ? 360 : 0;
 				if (size !== (this.#sizes.get(id) ?? 0)) {
 					if (size) track.setVideoDimensions({ width: size * 16 / 9, height: size });
 					else track.setVideoQuality(kit.VideoQuality.HIGH);
