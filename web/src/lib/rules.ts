@@ -1,5 +1,5 @@
 /** The rules the app has too, crates/rules. Made with scripts/rules.sh. */
-type Rules = { memory: WebAssembly.Memory; room(bytes: number): number; rich(): number; spare(now: number, sending: number): number; anew(): void; label(): number; ink(kind: number, size: number, high: number): number; wheel(up: number, notch: number, now: number): number };
+type Rules = { memory: WebAssembly.Memory; room(bytes: number): number; rich(): number; space(): number; spare(now: number, sending: number): number; anew(): void; label(): number; ink(kind: number, size: number, high: number): number; wheel(up: number, notch: number, now: number): number };
 let rules: Rules | undefined;
 
 export async function load(from: Response | Promise<Response> | BufferSource) {
@@ -55,3 +55,8 @@ export const ink = (kind: number, size: number, high = 0) => rules?.ink(kind, si
 
 /** Scrolling `up` by so many pixels, or by a click of a mouse wheel: 1 for a size thicker, -1 for one thinner. */
 export const wheel = (up: number, notch: boolean, now: number) => rules?.wheel(up, +notch, now) ?? 0;
+
+/** A space's file as it has to be. Empty if it isn't one, and nothing until the rules are here. */
+export function spaceFile(text: string) {
+	if (rules) return new TextDecoder().decode(ask(rules, text, rules.space));
+}

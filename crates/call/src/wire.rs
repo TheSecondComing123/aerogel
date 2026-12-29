@@ -83,6 +83,14 @@ mod tests {
     }
 
     #[test]
+    fn shared_space_file_contract() {
+        let cases: Vec<(String, Option<String>)> = serde_json::from_value(cases()["spaceFile"].clone()).unwrap();
+        for (text, want) in cases {
+            assert_eq!(rules::space::read(&text).map(|kept| kept.text()), want, "{text:?}");
+        }
+    }
+
+    #[test]
     fn shared_caption_contract() {
         for case in cases()["captions"].as_array().unwrap() {
             let text = case[0].as_str().unwrap();

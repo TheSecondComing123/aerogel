@@ -2,6 +2,7 @@
 //! scripts/rules.sh makes.
 pub mod ink;
 pub mod rich;
+pub mod space;
 pub mod spare;
 
 #[cfg(target_arch = "wasm32")]
@@ -39,6 +40,12 @@ mod web {
     #[unsafe(no_mangle)]
     extern "C" fn rich() -> *const u8 {
         answer(|text| crate::rich::parse(text).pack())
+    }
+
+    /// A space's file as it has to be, or nothing if it isn't one.
+    #[unsafe(no_mangle)]
+    extern "C" fn space() -> *const u8 {
+        answer(|text| crate::space::read(text).map(|kept| kept.text()).unwrap_or_default().into_bytes())
     }
 
     /// Another call, maybe on another line.

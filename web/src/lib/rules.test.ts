@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { anew, load, spare } from './rules.ts';
+import { anew, load, spaceFile, spare } from './rules.ts';
 
 test('a bad call says nothing about the next one', async () => {
 	await load(await readFile(new URL('./rules.wasm', import.meta.url)));
@@ -16,4 +17,10 @@ test('a bad call says nothing about the next one', async () => {
 	assert.ok(holds(true));
 	anew();
 	assert.ok(!holds(false));
+});
+
+test('shared space file contract', async () => {
+	await load(await readFile(new URL('./rules.wasm', import.meta.url)));
+	const cases = JSON.parse(readFileSync(new URL('../../../contracts/call.json', import.meta.url), 'utf8'));
+	for (const [text, want] of cases.spaceFile) assert.equal(spaceFile(text) || null, want, JSON.stringify(text));
 });
