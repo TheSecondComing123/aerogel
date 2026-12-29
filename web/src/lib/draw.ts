@@ -228,7 +228,7 @@ export const step = (late: number) => (late > 200 ? late : Math.ceil(late / 6));
 /** From 1 to this. 3 and 5 are what older builds call thin and thick. As crates/rules/src/ink.rs has them, which a test holds them to. */
 export const SIZES = 8;
 export const THIN = 3;
-const THICK = 5;
+export const THICK = 5;
 const LINE = [2, 3, 4, 6, 8, 11, 15, 20];
 const MARKER = [8, 11, 14, 19, 24, 30, 37, 46];
 const TEXT = [60, 50, 40, 32, 25, 20, 16, 12];

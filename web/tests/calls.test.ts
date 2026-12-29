@@ -845,7 +845,7 @@ test('what we draw with can be picked, and lines can stay', async () => {
 	if (process.env.SHOTS) await ana.screenshot({ path: `${process.env.SHOTS}/tools-small.png` });
 	await ana.keyboard.press('Escape');
 	await ana.reload();
-	const sizes = { pen: 3, marker: 3, arrow: 3, box: 3, text: 3 };
+	const sizes = { pen: 3, marker: 5, arrow: 3, box: 3, text: 3 };
 	assert.deepEqual(await ana.evaluate(() => JSON.parse(localStorage.draw)), { tool: 'pen', third: 'box', sizes, color: 2 });
 	await Promise.all([ana, ben, cleo].map((page) => page.context().close()));
 });
@@ -896,7 +896,7 @@ test('scrolling makes the pen thicker, words stand where they are put, and the e
 	assert.equal(await ana.evaluate(() => JSON.parse(localStorage.draw).sizes.pen), 8, 'not while a line is drawn');
 	await ana.keyboard.press('[');
 	await ana.keyboard.press('h');
-	assert.equal(await ana.evaluate(() => JSON.stringify(JSON.parse(localStorage.draw).sizes)), '{"pen":7,"marker":3,"arrow":3,"box":3,"text":3}', 'each tool has its own');
+	assert.equal(await ana.evaluate(() => JSON.stringify(JSON.parse(localStorage.draw).sizes)), '{"pen":7,"marker":5,"arrow":3,"box":3,"text":3}', 'each tool has its own');
 
 	await ana.keyboard.press('t');
 	await ana.mouse.click(...at(0.3, 0.7));

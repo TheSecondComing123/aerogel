@@ -500,7 +500,7 @@ fn the_tools_leave_the_keyboard_and_the_bar_alone(cx: &mut TestAppContext) {
     stage.read_with(cx, |stage, _| {
         let drawing = &stage.drawing;
         assert_eq!((drawing.tool, drawing.color, drawing.size(), drawing.laser), (call::Tool::Arrow, Some(2), 4, false));
-        assert_eq!(drawing.sizes, [3, 3, 4, 3, 3], "each has its own");
+        assert_eq!(drawing.sizes, [3, 5, 4, 3, 3], "each has its own");
         assert!(drawing.pen.is_none(), "a click on a tool isn't a dot");
         assert!(!drawing.inking && !drawing.more);
     });
@@ -891,7 +891,7 @@ fn scrolling_over_the_picture_changes_how_thick(cx: &mut TestAppContext) {
     scroll(notch(1.), 100, cx);
     cx.simulate_keystrokes("p");
     assert_eq!(size(cx), 1, "the eraser has no size");
-    stage.read_with(cx, |stage, _| assert_eq!(stage.kept().sizes, Some(vec![1, 3, 3, 3, 3]), "for the next call too"));
+    stage.read_with(cx, |stage, _| assert_eq!(stage.kept().sizes, Some(vec![1, 5, 3, 3, 3]), "for the next call too"));
 }
 
 #[gpui::test]

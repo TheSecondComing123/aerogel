@@ -110,7 +110,12 @@ impl Drawing {
             lines: Vec::new(),
             pen: None,
             tool: tool(kept.tool).unwrap_or_default(),
-            sizes: sizes.unwrap_or([rules::ink::of_old(kept.thick); 5]),
+            sizes: sizes.unwrap_or_else(|| {
+                let mut sizes = [rules::ink::of_old(kept.thick); 5];
+                // Thinner, it goes through the middle of words instead of over them.
+                sizes[Tool::Marker as usize] = rules::ink::THICK;
+                sizes
+            }),
             color: kept.color.filter(|color| *color < call::COLORS),
             laser: false,
             third: tool(kept.third).filter(|tool| *tool != Tool::Pen).unwrap_or(Tool::Marker),

@@ -3,7 +3,7 @@ import { SvelteSet } from 'svelte/reactivity';
 import { crowd, readDoor, shows, waits } from './door.ts';
 import { forward, SHOWN } from './layout.ts';
 import { visited } from './recent.ts';
-import { COLORS, type Cut, Desk, DRAW, hear, isShape, type Look, type Mark, type Pen, type Point, type Said, SIZES, step, THIN, type Tool, TOOLS } from './draw.ts';
+import { COLORS, type Cut, Desk, DRAW, hear, isShape, type Look, type Mark, type Pen, type Point, type Said, SIZES, step, THICK, THIN, type Tool, TOOLS } from './draw.ts';
 import { EVERY, hearing, Patience } from './patience.ts';
 import { Consent, read as readRec, REC, type Rec, write as writeRec } from './rec.ts';
 import { settledRoomUpdate, Speakers, visiblePicture } from './room-events.ts';
@@ -186,7 +186,7 @@ function picked(): Pick {
 		const { tool, third, sizes, thick, color } = JSON.parse(localStorage.getItem('draw') ?? '{}');
 		const held = [...TOOLS, 'eraser'];
 		// Older ones kept thin or thick, for all of them.
-		const size = (tool: Tool) => (sizes?.[tool] >= 1 && sizes[tool] <= SIZES ? Math.round(sizes[tool]) : thick ? 5 : THIN);
+		const size = (tool: Tool) => (sizes?.[tool] >= 1 && sizes[tool] <= SIZES ? Math.round(sizes[tool]) : thick || tool === 'marker' ? THICK : THIN);
 		return {
 			tool: held.includes(tool) ? tool : 'pen',
 			third: held.slice(1).includes(third) ? third : 'marker',
@@ -194,7 +194,7 @@ function picked(): Pick {
 			color: COLORS[color] && color
 		};
 	} catch {
-		return { tool: 'pen', third: 'marker', sizes: Object.fromEntries(TOOLS.map((tool) => [tool, THIN])) as Pick['sizes'] };
+		return { tool: 'pen', third: 'marker', sizes: { pen: THIN, marker: THICK, arrow: THIN, box: THIN, text: THIN } };
 	}
 }
 
