@@ -37,6 +37,10 @@ const bad = (quality: ConnectionQuality) => quality === kit.ConnectionQuality.Po
 let kit: typeof import('livekit-client');
 const loaded = import('livekit-client').then((it) => (kit = it));
 
+/** Whether the browser gives us the camera and the microphone without asking. Not every browser says. */
+const allowed = async () =>
+	(await Promise.all((['camera', 'microphone'] as PermissionName[]).map((name) => navigator.permissions?.query({ name }).then((status) => status.state === 'granted', () => false)))).every(Boolean);
+
 export type Person = {
 	id: string;
 	name: string;
@@ -541,7 +545,8 @@ export class Call {
 		}
 	}
 
-	async #prepare() {
+	/** `off` is what starts muted. */
+	async #prepare(off = { mic: false, camera: false }) {
 		const turn = ++this.#turn;
 		this.starting = true;
 		await loaded;
@@ -549,18 +554,28 @@ export class Call {
 		const audio = !this.mic && this.#sound(this.used.audioinput);
 		const video = !this.camera && { deviceId: this.used.videoinput, resolution: kit.VideoPresets.h720.resolution };
 		this.blocked = false;
-		// Together, so the browser asks once. One of them missing must not cost us the other.
-		const tracks = await kit.createLocalTracks({ audio, video }).catch(async () => {
+		/** Each as it comes, into the call too if we are in it by now. */
+		const take = async (tracks: LocalTrack[]) => {
+			for (const track of tracks) if (off[track.kind === kit.Track.Kind.Audio ? 'mic' : 'camera']) await track.mute();
+			if (turn !== this.#turn) return tracks.forEach((track) => track.stop());
+			for (const track of tracks) {
+				this.#own(track);
+				void this.#publish(track);
+			}
+		};
+		const apart = async () => {
 			const each = await Promise.allSettled([
-				audio ? kit.createLocalTracks({ audio, video: false }) : [],
-				video ? kit.createLocalTracks({ audio: false, video }) : []
+				audio ? kit.createLocalTracks({ audio, video: false }).then(take) : undefined,
+				video ? kit.createLocalTracks({ audio: false, video }).then(take) : undefined
 			]);
 			this.blocked = each.some((got) => got.status === 'rejected' && got.reason?.name === 'NotAllowedError');
-			return each.flatMap((got) => (got.status === 'fulfilled' ? got.value : []));
-		});
-		if (turn !== this.#turn) return tracks.forEach((track) => track.stop());
+		};
+		// Together, so the browser asks once. One of them missing must not cost us the other. Where it won't ask,
+		// apart from the start: a camera can take seconds to give its first picture, and the microphone shouldn't wait for it.
+		if (audio && video && (await allowed())) await apart();
+		else await kit.createLocalTracks({ audio, video }).then(take, apart);
+		if (turn !== this.#turn) return;
 		this.starting = false;
-		for (const track of tracks) this.#own(track);
 		this.#lookForMissing();
 		// Not every browser can, and none needs it to share.
 		if (this.canShare) wakeChip().catch(() => {});
@@ -1260,10 +1275,12 @@ export class Call {
 			this.stage = { at: 'door', problem: stopped ? undefined : problem };
 			return;
 		}
-		// The prompt may still be waiting for an answer.
-		await this.#ready;
+		// What came while we connected. The prompt may still be waiting for an answer, or the camera for its first picture:
+		// those go out as they come.
 		if (this.#gone) return;
 		await Promise.all([this.#publish(this.mic), this.#publish(this.camera)]);
+		await this.#ready;
+		if (this.#gone) return;
 		if (this.blocked) this.failed = this.missing;
 	}
 
@@ -1923,11 +1940,7 @@ export class Call {
 	again(name: string) {
 		const { mic, camera } = this.#off;
 		this.crowd = undefined;
-		this.#ready = this.#prepare().then(async () => {
-			if (mic) await this.mic?.mute();
-			if (camera) await this.camera?.mute();
-			this.#lookAtUs();
-		});
+		this.#ready = this.#prepare({ mic, camera });
 		return this.join(name);
 	}
 

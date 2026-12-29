@@ -2283,6 +2283,72 @@ test('a Mac camera turned off before its first picture stays off, and leaving be
 	await ana.context().close();
 });
 
+/** The door of someone whose camera answers `late` ms after it is asked for. `window.cameras` are the ones it got. */
+async function lateCamera(url: string, late: number) {
+	const context = await browser.newContext({ viewport: { width: 1100, height: 600 }, permissions: ['camera', 'microphone'] });
+	const page = await context.newPage();
+	page.setDefaultTimeout(9000);
+	page.on('pageerror', (e) => errors.push(String(e)));
+	await page.addInitScript((late) => {
+		const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+		const cameras: MediaStreamTrack[] = [];
+		Reflect.set(window, 'cameras', cameras);
+		navigator.mediaDevices.getUserMedia = async (what) => {
+			const stream = await real(what);
+			if (!what?.video) return stream;
+			await new Promise((later) => setTimeout(later, late));
+			cameras.push(...stream.getVideoTracks());
+			return stream;
+		};
+	}, late);
+	await page.goto(url);
+	await page.fill('#name', 'Ana');
+	return page;
+}
+
+test('a camera that is slow to start holds up neither the microphone nor the join', async () => {
+	const url = link();
+	const ben = await join(url, 'Ben');
+	const ana = await lateCamera(url, 5000);
+	const began = Date.now();
+	await says(ana, 'mute');
+	await ana.keyboard.press('Enter');
+	await ana.locator('.bar').waitFor();
+	const there = ben.locator('.tile', { hasText: 'Ana' });
+	await there.and(ben.locator('.off')).waitFor();
+	// Their microphone is in the call: muting it shows at the other end.
+	await click(ana, 'mute');
+	await there.getByText('muted').waitFor({ state: 'attached' });
+	await click(ana, 'unmute');
+	await there.getByText('muted').waitFor({ state: 'detached' });
+	assert.ok(Date.now() - began < 4000, `all of it before the camera came, took ${Date.now() - began} ms`);
+	await ben.waitForFunction(() => [...document.querySelectorAll('.tile')].some((tile) => tile.textContent!.includes('Ana') && (tile.querySelector('video')?.videoWidth ?? 0) > 0));
+	await ana.locator('.place video.mirrored').waitFor();
+
+	// Back in with the microphone off, it is off from the start and not only once the camera is there.
+	await click(ana, 'mute');
+	await click(ana, 'leave');
+	await there.waitFor({ state: 'detached' });
+	await click(ana, 'rejoin');
+	await ana.locator('.bar').waitFor();
+	await there.waitFor();
+	for (let i = 0; i < 12; i++) {
+		assert.equal(await there.getByText('muted').count(), 1, 'never live');
+		await ben.waitForTimeout(500);
+	}
+	await says(ana, 'unmute');
+
+	// Gone before the camera came: it is let go when it does.
+	await click(ana, 'leave');
+	await click(ana, 'rejoin');
+	await ana.locator('.bar').waitFor();
+	await click(ana, 'leave');
+	await ana.waitForTimeout(6000);
+	assert.deepEqual(await ana.evaluate(() => (Reflect.get(window, 'cameras') as MediaStreamTrack[]).map((camera) => camera.readyState)), ['ended', 'ended', 'ended']);
+	await ana.context().close();
+	await ben.context().close();
+});
+
 /** HOST is the headless example of crates/call, built with fake-camera. It records as a Mac does. */
 test('a Mac records once everyone said yes, and stops when one takes it back', { skip: !process.env.HOST }, async () => {
 	const room = randomBytes(8).toString('hex');
