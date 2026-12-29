@@ -1405,6 +1405,8 @@ async fn run(
                 match (source, &mut share) {
                     // The same track shows what was picked instead.
                     (Some(_), Some(share)) if share.published.is_some() => {}
+                    // Someone else began while the picker was open. The app turns ours off when it hears that it began.
+                    (Some(_), Some(_)) if shown(&room) => {}
                     (Some(source), Some(share)) => {
                         share.published = Some(publish_share(&room, source, share.stop.clone()));
                         share.sound = loud.then(|| publish_sound(&room, share.paused.clone(), &tx));
@@ -1605,6 +1607,13 @@ fn why(error: &RoomError) -> &'static str {
         RoomError::Engine(EngineError::Connection(_)) => "couldn't reach the server.",
         _ => "something went wrong while connecting.",
     }
+}
+
+/// Whether we get someone's screen.
+fn shown(room: &Room) -> bool {
+    room.remote_participants().values().any(|person| {
+        person.track_publications().values().any(|of| of.source() == TrackSource::Screenshare && of.is_subscribed())
+    })
 }
 
 /// Sends our screen until what this returns is dropped.
