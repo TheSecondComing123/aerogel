@@ -7,6 +7,7 @@
 	import { mine, renew } from '#lib/link.ts';
 	import Paste from '#lib/Paste.svelte';
 	import { recent } from '#lib/recent.ts';
+	import { spaces } from '#lib/space.ts';
 	import Recents from '#lib/Recents.svelte';
 	import { book } from './pages.svelte.ts';
 
@@ -15,13 +16,15 @@
 	let ours = $state<ReturnType<typeof mine>>();
 	/** Someone who has been here has calls to get back to. Only this browser knows. */
 	let back = $state(false);
+	let kept = $state(false);
 	let done = $state('');
 	let details: HTMLDetailsElement;
 	let summary: HTMLElement;
 
 	onMount(() => {
 		ours = mine();
-		back = !!ours || recent().length > 0;
+		kept = spaces().length > 0;
+		back = !!ours || kept || recent().length > 0;
 		const outside = (e: PointerEvent) => {
 			if (details.open && !details.contains(e.target as Node)) details.open = false;
 		};
@@ -67,6 +70,7 @@
 				</div>
 			{/if}
 			{#if back}<Recents />{/if}
+			<a class="spaces" href="/space">{kept ? 'your spaces' : 'make a space, a call that comes back'}</a>
 		</div>
 	</details>
 	<a class="btn" href="/new">start a call</a>
@@ -182,6 +186,10 @@
 		#problem:empty {
 			display: none;
 		}
+	}
+
+	.spaces {
+		color: var(--quiet);
 	}
 
 	.ours p {

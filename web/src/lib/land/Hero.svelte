@@ -1,14 +1,31 @@
 <script lang="ts">
 	import down from '@phosphor-icons/core/assets/duotone/download-simple-duotone.svg?raw';
 	import camera from '@phosphor-icons/core/assets/duotone/video-camera-duotone.svg?raw';
+	import { onMount } from 'svelte';
 	import Icon from '#lib/Icon.svelte';
+	import { type Space, spaces } from '#lib/space.ts';
+	import SpaceList from '#lib/SpaceList.svelte';
 	import { DOWNLOAD } from './links.ts';
 	import Person from './Person.svelte';
 	import Sunset from './Sunset.svelte';
+
+	/** More would push the rest off the first screen. */
+	const SHOWN = 3;
+	/** Someone who has spaces came for them. Only this browser knows. */
+	let mine = $state.raw<Space[]>([]);
+	onMount(() => (mine = spaces()));
 </script>
 
 <h1>the world's fastest and lightest video call platform.</h1>
-<p class="big">a little mac app for video calls. start one, send the link, and they're in. nothing for your guests to install.</p>
+{#if mine.length}
+	<section class="yours" aria-labelledby="yours">
+		<h2 id="yours">your spaces</h2>
+		<SpaceList all={mine} most={SHOWN} />
+		<a class="more" href="/space">{mine.length > SHOWN ? `all ${mine.length} spaces` : 'new space'}</a>
+	</section>
+{:else}
+	<p class="big">a little mac app for video calls. start one, send the link, and they're in. nothing for your guests to install.</p>
+{/if}
 <div class="acts">
 	<a class="btn" href="/new"><Icon svg={camera} />start a call</a>
 	<a class="btn line" href={DOWNLOAD}><Icon svg={down} />download for mac</a>
@@ -46,6 +63,38 @@
 		z-index: 2;
 		max-width: 24em;
 		margin-top: 1.4em;
+	}
+
+	/* The site as it is in a call, like the menu's list. */
+	.yours {
+		--quiet: rgb(from var(--dark) r g b / 0.66);
+		--near: var(--dark);
+		--fill: var(--dark);
+		--on-fill: var(--ink);
+		position: relative;
+		z-index: 2;
+		width: min(100%, 440px);
+		margin-top: 1.4em;
+		padding: 10px 6px 6px;
+		border-radius: var(--corner-large);
+		background: var(--ink);
+		font-size: 15px;
+		font-weight: 450;
+	}
+
+	.yours h2 {
+		max-width: none;
+		margin: 0 10px 4px;
+		font: inherit;
+		font-weight: 650;
+		letter-spacing: 0;
+	}
+
+	.more {
+		position: absolute;
+		top: 10px;
+		right: 16px;
+		color: var(--quiet);
 	}
 
 	.acts {

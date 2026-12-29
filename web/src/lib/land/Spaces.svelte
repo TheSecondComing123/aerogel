@@ -24,7 +24,7 @@
 </script>
 
 <h2>same people, same link, every week.</h2>
-<p class="big">book club, practice, your friday game. in the mac app, make it a space, and it keeps its own link and time. people can wait at the door until you let them in.</p>
+<p class="big">book club, practice, your friday game. <a href="/space">make it a space</a>, and it keeps its own link and time. people can wait at the door until you let them in.</p>
 <div class="copy">
 	<Icon svg={calendar} /><span role="status">book club, week&nbsp;{week + 1}</span><button onclick={next}>next week</button>
 </div>

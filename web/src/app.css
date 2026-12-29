@@ -185,7 +185,8 @@ button.leave {
 }
 
 /* A browser's own are gray before they are picked. */
-.panel input {
+.panel input,
+input.tick {
 	appearance: none;
 	flex: none;
 	display: grid;
