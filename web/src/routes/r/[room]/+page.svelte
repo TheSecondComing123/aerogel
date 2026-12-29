@@ -402,7 +402,7 @@
 		<Paste label="the whole link" />
 	</Front>
 {:else if !call.supported}
-	<Front title="this browser can't join" detail="it's too old to keep your call private. try a newer chrome or safari." scene="left">
+	<Front title="this browser can't join" detail={embedded ? "you're inside another app. open the link in your own browser." : "it's too old to keep your call private. try a newer chrome or safari."} scene="left">
 		<div class="acts">
 			<Copy link={location.href} main word />
 		</div>
@@ -595,11 +595,12 @@
 		<div class="switches">{@render switches(call)}</div>
 		<div class="fill">
 		<Check {call} />
-		{#if call.failed ?? call.missing}<p class={{ quiet: !call.blocked }} role="status">{call.failed ?? call.missing}</p>{/if}
 		<!-- Inside another app there may be nothing beside the address, or no address. -->
-		{#if embedded}
-			<p class="out" role="status">you're inside another app. open the link in your own browser to be seen and heard. <Copy link={location.href} word /></p>
-		{:else if call.blocked && call.missing}<p class="quiet out">or open the link in another browser. <Copy link={location.href} word /></p>
+		{#if embedded && call.missing && !call.failed}
+			<p class="out" role="status">{call.missing.split('.')[0]}. you're inside another app, so open the link in your own browser to be seen and heard. <Copy link={location.href} word /></p>
+		{:else}
+			{#if call.failed ?? call.missing}<p class={{ quiet: !call.blocked }} role="status">{call.failed ?? call.missing}</p>{/if}
+			{#if call.blocked && call.missing}<p class="quiet out">or open the link in another browser. <Copy link={location.href} word /></p>{/if}
 		{/if}
 		{#if waiting}
 			<div class="waiting" style:--asked="{asked}px">

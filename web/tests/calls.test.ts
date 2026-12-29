@@ -314,6 +314,22 @@ test('the buttons ask again for a camera or mic that was blocked', async () => {
 	await context.close();
 });
 
+test('inside another app a blocked camera says to open the link in a browser, and a working one says nothing', async () => {
+	for (const works of [false, true]) {
+		const context = await browser.newContext({ userAgent: 'Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Mobile/15E148 Instagram 350.0', permissions: ['camera', 'microphone'] });
+		const page = await context.newPage();
+		page.setDefaultTimeout(9000);
+		page.on('pageerror', (e) => errors.push(String(e)));
+		if (!works) await page.addInitScript(() => (navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('no', 'NotAllowedError'); }));
+		await page.goto(link());
+		if (works) await says(page, 'mute');
+		else await page.getByText("camera and mic blocked. you're inside another app, so open the link in your own browser").waitFor();
+		assert.equal(await page.getByText('inside another app').count(), works ? 0 : 1);
+		assert.equal(await page.getByText('beside the address').count(), 0);
+		await context.close();
+	}
+});
+
 test('a mic that was blocked and then allowed is not called blocked once it is unplugged', async () => {
 	const context = await browser.newContext({ viewport: { width: 1100, height: 600 } });
 	const page = await context.newPage();
