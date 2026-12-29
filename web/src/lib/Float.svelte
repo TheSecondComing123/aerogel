@@ -42,6 +42,7 @@
 		// A picture asks for the size it has when it is first shown.
 		await Promise.all(loaded);
 		if (made.closed) return;
+		if (call.stage.at !== 'call') return made.close();
 		const shown = mount(Self, { target: made.document.body, props: { call, inside: true } });
 		made.addEventListener('pagehide', () => {
 			unmount(shown);
