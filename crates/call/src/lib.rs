@@ -2283,6 +2283,29 @@ pub fn pixel_buffer(
 mod tests {
     use super::*;
 
+    /// What tells a call that is back from one that only looks it: the credentials of the pair that carries it, and of
+    /// no other. After a restart the old candidates are still listed, and so is the pair that carried it before.
+    #[test]
+    fn the_credentials_a_connection_runs_on_are_those_of_its_selected_pair() {
+        use livekit::rtc_engine::carrying_ufrag;
+        let stats = |selected: &str, new: &str| -> Vec<livekit::webrtc::stats::RtcStats> {
+            serde_json::from_value(serde_json::json!([
+                { "type": "local-candidate", "id": "old", "usernameFragment": "aaaa" },
+                { "type": "local-candidate", "id": "new", "usernameFragment": new },
+                { "type": "candidate-pair", "id": "pair-old", "localCandidateId": "old" },
+                { "type": "candidate-pair", "id": "pair-new", "localCandidateId": "new" },
+                { "type": "transport", "id": "t", "selectedCandidatePairId": selected },
+            ])).unwrap()
+        };
+        assert_eq!(carrying_ufrag(&stats("pair-old", "bbbb")).as_deref(), Some("aaaa"));
+        assert_eq!(carrying_ufrag(&stats("pair-new", "bbbb")).as_deref(), Some("bbbb"));
+        // Nothing to go by is no evidence: the wait is then as long as it was.
+        assert_eq!(carrying_ufrag(&stats("", "bbbb")), None);
+        assert_eq!(carrying_ufrag(&stats("pair-new", "")), None);
+        assert_eq!(carrying_ufrag(&stats("pair-gone", "bbbb")), None);
+        assert_eq!(carrying_ufrag(&[]), None);
+    }
+
     #[test]
     fn receiver_buffer_owner_outlives_frame_then_releases_without_thread_exit() {
         use std::ffi::c_void;

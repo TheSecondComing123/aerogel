@@ -4,6 +4,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
+import { connect, createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
@@ -2280,6 +2281,38 @@ test('a Mac camera turned off before its first picture stays off, and leaving be
 	const gone = await lateMac(randomBytes(8).toString('hex'), 3, { AEROGEL_LEAVE_AFTER: '1.5' });
 	assert.equal(await gone.left, 0);
 	assert.match(gone.said(), /state Connected[^]*state Ended\(HungUp\)/);
+	await ana.context().close();
+});
+
+test('a Mac whose line to the server breaks is back as soon as it is', { skip: !process.env.HOST }, async () => {
+	const room = randomBytes(8).toString('hex');
+	const ana = await join(link(room), 'Ana');
+	// A way to the server that we can break. Only what is said to it goes this way, sound and pictures don't.
+	const lines = new Set<Socket>();
+	const way = createServer((from) => {
+		const to = connect(7880, '127.0.0.1');
+		from.pipe(to).pipe(from);
+		for (const [end, other] of [[from, to], [to, from]]) end.on('error', () => {}).on('close', () => other.destroy());
+		lines.add(from);
+	}).listen(0, '127.0.0.1');
+	await new Promise((ready) => way.on('listening', ready));
+	const { mac, said } = await lateMac(room, 0, { AEROGEL_URL: `ws://127.0.0.1:${(way.address() as { port: number }).port}` });
+	try {
+		await ana.waitForFunction(() => [...document.querySelectorAll('.tile')].some((tile) => tile.textContent!.includes('Maya') && tile.querySelector('video')?.videoWidth));
+		await ana.waitForTimeout(4000);
+		const states = () => said().split('\n').filter((line) => line.startsWith('state '));
+		assert.deepEqual(states().slice(-1), ['state Connected']);
+		const known = states().length;
+		for (const line of lines) line.destroy();
+		const began = Date.now();
+		while (states().length < known + 2 && Date.now() - began < 10_000) await ana.waitForTimeout(20);
+		assert.deepEqual(states().slice(known), ['state Reconnecting', 'state Connected']);
+		// It used to wait 3 s to see whether the rest breaks too.
+		assert.ok(Date.now() - began < 1500, `back after ${Date.now() - began} ms`);
+	} finally {
+		mac.kill('SIGINT');
+		way.close();
+	}
 	await ana.context().close();
 });
 

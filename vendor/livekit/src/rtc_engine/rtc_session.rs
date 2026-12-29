@@ -77,12 +77,15 @@ use crate::{
 /// A resume compares against these to tell a transport that actually reconnected from one
 /// still reporting a `Connected` that predates the failure. See
 /// [`SessionInner::wait_pc_reconnected_with_snapshot`].
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct PcGenerationSnapshot {
     publisher_connected: u32,
     publisher_disconnect: u32,
     subscriber_connected: u32,
     subscriber_disconnect: u32,
+    /// Aerogel: the ICE credentials each connection ran on, see [`carrying_ufrag`].
+    publisher_ufrag: Option<String>,
+    subscriber_ufrag: Option<String>,
 }
 
 pub const ICE_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -1087,8 +1090,8 @@ impl RtcSession {
 
     /// Sample each transport's connection-state transition counts. Must be taken *before* the
     /// resume touches the signalling link, so anything the resume causes shows up as a change.
-    pub fn pc_generation_snapshot(&self) -> PcGenerationSnapshot {
-        self.inner.pc_generation_snapshot()
+    pub async fn pc_generation_snapshot(&self) -> PcGenerationSnapshot {
+        self.inner.pc_generation_snapshot().await
     }
 
     /// Wait for the PeerConnections to have reconnected, judged against `snapshot` rather
@@ -2687,19 +2690,34 @@ impl SessionInner {
         Ok(reconnect_response)
     }
 
-    fn pc_generation_snapshot(&self) -> PcGenerationSnapshot {
+    async fn pc_generation_snapshot(&self) -> PcGenerationSnapshot {
         let (subscriber_connected, subscriber_disconnect) = self
             .subscriber_pc
             .as_ref()
             .map(|pc| (pc.connected_generation(), pc.disconnect_generation()))
             .unwrap_or((0, 0));
+        // The counts first: the stats take a moment, and a drop in that moment has to show.
+        let (publisher_connected, publisher_disconnect) =
+            (self.publisher_pc.connected_generation(), self.publisher_pc.disconnect_generation());
 
         PcGenerationSnapshot {
-            publisher_connected: self.publisher_pc.connected_generation(),
-            publisher_disconnect: self.publisher_pc.disconnect_generation(),
+            publisher_connected,
+            publisher_disconnect,
             subscriber_connected,
             subscriber_disconnect,
+            publisher_ufrag: Self::carrying(&self.publisher_pc).await,
+            subscriber_ufrag: match self.subscriber_pc.as_ref() {
+                Some(pc) => Self::carrying(pc).await,
+                None => None,
+            },
         }
+    }
+
+    async fn carrying(pc: &PeerTransport) -> Option<String> {
+        // Not knowing is no evidence, and then the wait is as long as it was. Never longer.
+        let pc = pc.peer_connection();
+        let stats = tokio::time::timeout(Duration::from_millis(500), pc.get_stats());
+        carrying_ufrag(&stats.await.ok()?.ok()?)
     }
 
     async fn restart_publisher(&self) -> EngineResult<()> {
@@ -2781,7 +2799,9 @@ impl SessionInner {
                     &self.publisher_pc,
                     snapshot.as_ref().map(|s| (s.publisher_connected, s.publisher_disconnect)),
                     settled,
-                );
+                    snapshot.as_ref().and_then(|s| s.publisher_ufrag.as_deref()),
+                )
+                .await;
 
                 // The subscriber transport exists exactly when this is not single-PC mode
                 // (see `RtcSession::connect`), where the publisher is the only transport and
@@ -2797,13 +2817,17 @@ impl SessionInner {
                     // Present, but a publisher-primary connection does not carry media on it,
                     // so it is not on the critical path for this wait.
                     Some(_) if !self.subscriber_primary => true,
-                    Some(pc) => Self::transport_recovered(
-                        pc,
-                        snapshot
-                            .as_ref()
-                            .map(|s| (s.subscriber_connected, s.subscriber_disconnect)),
-                        settled,
-                    ),
+                    Some(pc) => {
+                        Self::transport_recovered(
+                            pc,
+                            snapshot
+                                .as_ref()
+                                .map(|s| (s.subscriber_connected, s.subscriber_disconnect)),
+                            settled,
+                            snapshot.as_ref().and_then(|s| s.subscriber_ufrag.as_deref()),
+                        )
+                        .await
+                    }
                 };
 
                 // In single-PC mode the publisher is the only transport, so it must always
@@ -2832,18 +2856,32 @@ impl SessionInner {
 
     /// `generations` carries the `(connected, disconnect)` counts sampled before the resume,
     /// or `None` on the initial connect. See [`Self::wait_pc_reconnected_with_snapshot`].
-    fn transport_recovered(
+    ///
+    /// Aerogel: `ufrag` is what [`carrying_ufrag`] gave before the resume. Once the connection
+    /// runs on other credentials, the ICE restart that every resume starts has gone through
+    /// with the far end, and there is nothing left for the settle window to rule out. Seen
+    /// 3 s sooner than by waiting, every time the line comes back.
+    async fn transport_recovered(
         pc: &PeerTransport,
         generations: Option<(u32, u32)>,
         settled: bool,
+        ufrag: Option<&str>,
     ) -> bool {
-        recovery_decision(
-            pc.is_connected(),
-            pc.connected_generation(),
-            pc.disconnect_generation(),
-            generations,
-            settled,
-        )
+        let decide = |settled| {
+            recovery_decision(
+                pc.is_connected(),
+                pc.connected_generation(),
+                pc.disconnect_generation(),
+                generations,
+                settled,
+            )
+        };
+        if decide(settled) {
+            return true;
+        }
+        // Only where waiting would do it too, so that a drop still counts as one.
+        let Some(before) = ufrag.filter(|_| decide(true)) else { return false };
+        Self::carrying(pc).await.is_some_and(|now| now != before) && decide(true)
     }
 
     /// Start publisher negotiation
@@ -3189,6 +3227,33 @@ fn recovery_decision(
     // signal-only failure) or the far end is gone and ICE has not noticed. Indistinguishable
     // until the settle window gives ICE time to time out.
     settled
+}
+
+/// Aerogel: the local ICE username fragment of the candidate pair that carries a connection,
+/// from its stats. An ICE restart makes new ones, and the connection moves to a pair of the
+/// new candidates only once the far end has answered checks made with them. So unlike the
+/// connection state, which stays `Connected` through a restart and through a far end that
+/// went away alike, a change of this shows that a restart has gone all the way through.
+/// As livekit's browser client does (client-sdk-js pull 2320).
+pub fn carrying_ufrag(stats: &[RtcStats]) -> Option<String> {
+    let pair = stats.iter().find_map(|stat| match stat {
+        RtcStats::Transport(it) if !it.transport.selected_candidate_pair_id.is_empty() => {
+            Some(&it.transport.selected_candidate_pair_id)
+        }
+        _ => None,
+    })?;
+    let local = stats.iter().find_map(|stat| match stat {
+        RtcStats::CandidatePair(it) if &it.rtc.id == pair => {
+            Some(&it.candidate_pair.local_candidate_id)
+        }
+        _ => None,
+    })?;
+    stats.iter().find_map(|stat| match stat {
+        RtcStats::LocalCandidate(it) if &it.rtc.id == local => {
+            Some(it.local_candidate.username_fragment.clone()).filter(|ufrag| !ufrag.is_empty())
+        }
+        _ => None,
+    })
 }
 
 macro_rules! make_rtc_config {

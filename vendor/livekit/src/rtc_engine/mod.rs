@@ -30,7 +30,7 @@ use tokio::sync::{
 };
 use tokio::task::JoinHandle;
 
-pub use self::rtc_session::{SessionStats, INITIAL_BUFFERED_AMOUNT_LOW_THRESHOLD};
+pub use self::rtc_session::{carrying_ufrag, SessionStats, INITIAL_BUFFERED_AMOUNT_LOW_THRESHOLD};
 use crate::prelude::ParticipantIdentity;
 use crate::{
     id::ParticipantSid,
@@ -1453,7 +1453,7 @@ impl EngineInner {
         // 0. Sample the transports' connection-state transition counts BEFORE anything can
         //    perturb them, so step 3 can tell a transport that reconnected from one still
         //    reporting a `Connected` that predates the failure.
-        let pc_snapshot = session.pc_generation_snapshot();
+        let pc_snapshot = session.pc_generation_snapshot().await;
 
         // 1. Reopen the signalling link. The SignalClient stays gated
         //    (`reconnecting=true`) so queueable mutations buffer until step 4.
