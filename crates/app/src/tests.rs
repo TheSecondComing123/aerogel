@@ -1392,11 +1392,10 @@ fn a_block_stands_clear_of_those_in_front(cx: &mut TestAppContext) {
     let tile = stage.read_with(cx, |stage, _| stage.tiles[1].motion.unwrap().goal());
     place("block ben", cx);
     let block = cx.debug_bounds("block ben").unwrap();
-    assert!(tile.size.height < px(200.));
     // Its name is under it.
     let name = px(26.);
-    assert!(block.size.height + name <= tile.size.height - layout::FEET, "{block:?} in {tile:?}");
-    assert!(block.bottom() + name <= px(600.) - px(44.) - layout::FEET, "{block:?}");
+    assert!(block.size.height + name <= tile.size.height, "{block:?} in {tile:?}");
+    assert!(block.bottom() + name <= px(600.) - px(44.), "{block:?}");
 }
 
 #[gpui::test]
@@ -1436,7 +1435,7 @@ fn a_film_shows_whoever_talks(cx: &mut TestAppContext) {
     let quiet = slot("ana", cx);
     talk("ana", 1, cx);
     assert_eq!(large(&stage, cx), ["ben"], "not for one word");
-    assert!(slot("ana", cx).top() < quiet.top(), "but she comes up");
+    assert_eq!(slot("ana", cx), quiet, "her foot says so, and nobody moves");
     talk("ana", 4, cx);
     assert_eq!(large(&stage, cx), ["ana", "ben"], "an answer");
     talk("ana", 6, cx);
@@ -1455,9 +1454,10 @@ fn words_are_with_whoever_said_them(cx: &mut TestAppContext) {
     talk("ben", 3, cx);
     happens(said("ana", "one moment, i am not ready"), &stage, cx);
     let over = place("words ana", cx);
-    assert!(over.y < place("tile ana", cx).y && over.y > place("tile ben", cx).y, "on a plate over her small picture");
+    let large = place("tile ben", cx);
+    assert!(over.y > large.y && (over.x - large.x).abs() < px(1.), "over the foot of the large picture, not on her face in a low one");
     happens(said("ben", "shall we start with the numbers"), &stage, cx);
-    assert!(place("words ben", cx).y < place("tile ben", cx).y, "under his name");
+    assert!(place("words ben", cx).y > place("tile ben", cx).y, "over his foot");
     assert_eq!(place_of("words ana", cx), None, "whoever is large is being read");
     happens(said("priya", "yeah"), &stage, cx);
     assert_eq!(place_of("words priya", cx), None, "a word under someone else");

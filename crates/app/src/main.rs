@@ -454,7 +454,7 @@ struct Tile {
     screen: bool,
     /// The name of that share's track.
     capture: String,
-    /// They stand in front of the large picture.
+    /// The picture is not about them now.
     small: bool,
     /// The camera track subscribed, if any.
     track: Option<String>,
@@ -1296,7 +1296,6 @@ impl Stage {
     /// How many of the others have a tile.
     fn shown(&self) -> usize {
         let room = match self.shares.is_empty() {
-            true if self.filming() => layout::standing(self.room.0),
             true => layout::SHOWN,
             false => layout::beside(self.room.0, self.room.1) - 1,
         };
@@ -1394,7 +1393,7 @@ impl Stage {
         let held = self.grab.is_some();
         let slots = match self.shares.first_mut() {
             Some(share) => {
-                let (slot, slots) = layout::with_share(shown + 1, room.0, room.1);
+                let (slot, slots) = layout::cast(shown + 1, room.0, room.1, layout::BESIDE_SHARE);
                 share.motion.get_or_insert_with(|| Motion::enter(slot)).go(slot);
                 slots
             }
@@ -1935,10 +1934,9 @@ impl Render for Stage {
                                 .child(self.sheet(&tile.id, cx).size_full())
                                 .child(
                                     self.tag()
-                                        .left(px(8.))
-                                        .bottom(px(8.))
-                                        .max_w(picture.size.width - px(16.))
-                                        .bg(self.theme.label)
+                                        .left_0()
+                                        .top(picture.size.height + px(3.))
+                                        .max_w(picture.size.width)
                                         .child(icon(icon::SHARE, self.theme.name + 2., self.theme.leave))
                                         .child(div().min_w_0().truncate().child(tile.name.clone())),
                                 )
@@ -2061,7 +2059,7 @@ impl Stage {
 
     /// The room under a shared screen, once there are words to put there.
     fn under(&self) -> Pixels {
-        if self.words.any() || self.scribing { layout::UNDER } else { px(0.) }
+        if self.words.any() || self.scribing { layout::UNDER } else { layout::FOOT }
     }
 
     /// Where the picture of a shared screen is in its tile, without the bars beside it.
@@ -2109,6 +2107,11 @@ impl Stage {
         }
     }
 
+    /// With several people or a shared screen, everyone's name is on a foot under their picture.
+    fn footed(&self) -> bool {
+        !self.folded && (self.tiles.len() > 1 || !self.shares.is_empty())
+    }
+
     /// Someone's picture and name, at `bounds`.
     fn draw(&self, tile: &Tile, bounds: Bounds<Pixels>, mine: bool) -> Div {
         let theme = &self.theme;
@@ -2137,56 +2140,60 @@ impl Stage {
         let camera_off = if mine { self.camera != Device::On } else { tile.camera_off };
         // Without a picture there is a block, with the name in large letters under it.
         let large = camera_off && tile.frame.is_none() && tile.lock.is_none();
-        let small = tile.small && !self.folded;
+        let footed = self.footed() && !large;
+        let foot = if footed { layout::foot(bounds.size) } else { px(0.) };
         let cell = cell
             .bg(theme.tints[tile.tint % theme.tints.len()])
             // The gap other tiles have between them, where we sit on top of one.
-            .when(mine && self.pair() || small, |cell| {
-                cell.border(px(theme.gap)).border_color(theme.base)
-            });
+            .when(mine && self.pair(), |cell| cell.border(px(theme.gap)).border_color(theme.base));
         // The level takes a moment to settle, but a mute is at once.
         let voice = if mic_off { 0 } else { tile.voice };
         let loudness = voice as f32 / call::VOICE_STEPS as f32;
-        // Those in front of the large picture would cover it at the bottom.
-        let filmed = self.filming() && !self.folded && !small;
-        let feet = if filmed && bounds.bottom() > self.room.0.height - layout::FEET { layout::FEET } else { px(0.) };
-        let free = bounds.size.height - feet;
+        let filmed = self.filming() && !self.folded;
         let letters = match large {
-            _ if small => theme.small(),
-            true => (f32::from(free) / 9.).clamp(theme.name, 48.),
+            true => (f32::from(bounds.size.height) / 9.).clamp(theme.name, 48.),
+            false if footed && foot < layout::FOOT => theme.text,
             false => theme.name,
         };
         let rest = if large && letters > theme.name { theme.light } else { theme.weight };
         let weight = rest + (theme.loud - rest) * loudness;
         let sign = self.sign(tile, letters, theme.dark);
         // Whoever wants to talk looks like whoever does.
-        let talking = voice >= TALKING || sign.is_some();
+        let talking = voice >= TALKING || sign.is_some() || filmed && self.director.raised(&tile.id);
         let color = theme.person(tile.tint);
-        let ink = match (talking, large && !small) {
+        let ink = match (talking, large) {
             (true, true) => color,
             (true, false) => theme.dark,
             (false, _) => theme.ink,
         };
-        let seen = self.seen(tile, bounds.size);
-        let edge = if small { px(3.) } else { px(8.) };
-        let left = if mine { seen.left() } else { seen.left().max(self.aside()) } + edge;
         let paused = || div().flex_none().text_size(px(theme.name)).font_weight(FontWeight(theme.weight)).opacity(0.7).child("picture paused");
-        let label = self
-            .tag()
-            .map(|label| match large {
-                true if small => label.relative().max_w_full().bg(if talking { color } else { theme.label }),
-                false if filmed => label
+        let label = match (large, footed) {
+            (true, _) => self.tag().relative().max_w_full().gap(px(letters / 4.)).text_size(px(letters)).line_height(px(letters * 1.25)),
+            // The whole of it has their color while they talk, which reads from across a room.
+            (false, true) => div()
+                .debug_selector(|| format!("foot {}", tile.id))
+                .absolute()
+                .left_0()
+                .bottom_0()
+                .w_full()
+                .h(foot)
+                .flex()
+                .items_center()
+                .gap(px(letters * 0.4))
+                .px(px(10.))
+                .text_size(px(letters))
+                .when(talking, |foot| foot.bg(color)),
+            (false, false) => {
+                let seen = self.seen(tile, bounds.size);
+                let left = if mine { seen.left() } else { seen.left().max(self.aside()) } + px(8.);
+                self.tag()
                     .left(left)
-                    .top(seen.top() + edge)
-                    .max_w(seen.right() - left - edge)
-                    .bg(if talking { color } else { theme.label }),
-                true => label.relative().max_w_full().gap(px(letters / 4.)).text_size(px(letters)).line_height(px(letters * 1.25)),
-                false => label
-                    .left(left)
-                    .bottom(bounds.size.height - seen.bottom() + edge)
-                    .max_w(seen.right() - left - edge)
-                    .bg(if talking { color } else { theme.label }),
-            })
+                    .bottom(bounds.size.height - seen.bottom() + px(8.))
+                    .max_w(seen.right() - left - px(8.))
+                    .bg(if talking { color } else { theme.label })
+            }
+        };
+        let label = label
             .text_color(ink)
             .font_weight(FontWeight(weight))
             .children(sign)
@@ -2200,7 +2207,7 @@ impl Stage {
                 label.child(icon(icon::PIN, letters * 0.8, ink))
             })
             // As a right click on them does.
-            .when(!mine && !small && !self.folded && self.hosting(), |label| {
+            .when(!mine && !self.folded && self.hosting(), |label| {
                 let (stage, id) = (self.this.clone(), tile.id.clone());
                 label
                     .debug_selector(|| "options".into())
@@ -2217,12 +2224,13 @@ impl Stage {
                     })
             });
         let cell = match &tile.frame {
-            Some(frame) => cell.child(
+            // A picture cut to fit is drawn past its own edge, so what holds it ends over the foot.
+            Some(frame) => cell.child(div().w_full().h(bounds.size.height - foot).overflow_hidden().child(
                 surface(frame.clone())
-                    .object_fit(fit(frame, bounds.size))
+                    .object_fit(fit(frame, size(bounds.size.width, bounds.size.height - foot)))
                     .mirrored(mine)
                     .size_full(),
-            ),
+            )),
             None => cell,
         };
         let cell = cell.children(tile.lock.map(|lock| {
@@ -2249,10 +2257,7 @@ impl Stage {
         match large {
             true => {
                 let host = if mine { self.invite.as_ref().is_some_and(|link| link.secret.is_some()) } else { tile.host };
-                let height = match small {
-                    true => f32::from(bounds.size.height) * 0.5,
-                    false => f32::from((free * 0.42).min(bounds.size.width * 0.5)),
-                };
+                let height = f32::from((bounds.size.height * 0.42).min(bounds.size.width * 0.5));
                 // The small windows aren't laid out here.
                 let eyes = tile.eyes.filter(|_| !self.folded).map_or(Point::default(), |eyes| eyes.bounds().origin.map(|way| f32::from(way) / 100.));
                 cell.child(
@@ -2263,12 +2268,11 @@ impl Stage {
                         .flex()
                         .flex_col()
                         .items_center()
-                        .map(|block| if small { block.justify_end() } else { block.justify_center() })
-                        .pb(feet)
-                        .gap(px(if small { 2. } else { letters * 0.3 }))
+                        .justify_center()
+                        .gap(px(letters * 0.3))
                         .child(ended::person(color, host, height, eyes).debug_selector(|| format!("block {}", tile.id)))
                         .child(label)
-                        .when(tile.away.is_some() && !small, |block| block.child(paused().text_color(theme.ink))),
+                        .when(tile.away.is_some(), |block| block.child(paused().text_color(theme.ink))),
                 )
             }
             false => cell.child(label),

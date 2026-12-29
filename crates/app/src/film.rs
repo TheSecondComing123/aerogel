@@ -60,37 +60,32 @@ impl Stage {
         }
     }
 
-    /// Sends everyone to their place: `shot` to the large ones, the rest in front.
+    /// Sends everyone to their place: the first of `shot` is large, and the rest are beside them,
+    /// those of `shot` first and we last.
     pub fn place(&mut self, shot: &[String], shown: usize) {
-        let large = layout::large(shot.len(), self.room.0, self.room.1);
-        let first = |tile: &Tile| shot.iter().position(|id| *id == tile.id);
+        let first = |tile: &Tile| shot.iter().position(|id| *id == tile.id).unwrap_or(usize::MAX);
+        let mut order: Vec<usize> = (0..shown).collect();
+        order.sort_by_key(|i| first(&self.tiles[*i]));
+        let (large, beside) = layout::cast(shown.saturating_sub(1) + !self.unshown as usize, self.room.0, self.room.1, layout::BESIDE);
         // Nobody stays, so it is a cut, and nobody travels.
-        let cut = !self.tiles[..shown].iter().any(|tile| first(tile).is_some() && !tile.small);
-        let mut standing = 0;
-        for tile in &mut self.tiles[..shown] {
-            let (slot, small) = match first(tile) {
-                Some(i) => (large[i], false),
-                None => {
-                    standing += 1;
-                    let up = !tile.mic_off && tile.voice >= TALKING || tile.hand.is_some() || self.director.raised(&tile.id);
-                    (layout::small(Some(standing - 1), up, self.room.0), true)
-                }
-            };
+        let cut = !self.tiles[..shown].iter().any(|tile| first(tile) != usize::MAX && !tile.small);
+        for (place, i) in order.into_iter().enumerate() {
+            let tile = &mut self.tiles[i];
+            let slot = if place == 0 { large } else { beside[place - 1] };
+            // Not who the picture is about now.
+            let small = first(tile) == usize::MAX;
             let changed = std::mem::replace(&mut tile.small, small) != small;
             match &mut tile.motion {
                 Some(motion) if !(cut && changed) => motion.go(slot),
                 // Video can't be seen through, so it is just there.
-                Some(motion) if !small && tile.frame.is_some() => *motion = Motion::at(slot),
+                Some(motion) if tile.frame.is_some() => *motion = Motion::at(slot),
                 motion => *motion = Some(Motion::enter(slot)),
             }
         }
         self.me.small = true;
-        if !self.unshown {
-            // We know when we talk, and the button on it shouldn't jump.
-            let slot = layout::small(None, false, self.room.0);
-            self.me.motion.get_or_insert_with(|| Motion::enter(slot)).go(slot);
-        } else {
-            self.me.motion = None;
+        match beside.last().filter(|_| !self.unshown) {
+            Some(slot) => self.me.motion.get_or_insert_with(|| Motion::enter(*slot)).go(*slot),
+            None => self.me.motion = None,
         }
     }
 

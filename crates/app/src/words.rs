@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use call::Phrase;
 use futures_channel::mpsc::UnboundedSender;
 use futures_util::StreamExt;
-use gpui::{Anchor, Context, Bounds, Div, FontWeight, IntoElement, Rgba, Window, anchored, deferred, div, prelude::*, px};
+use gpui::{Anchor, Bounds, Context, Div, FontWeight, IntoElement, Rgba, Window, anchored, deferred, div, prelude::*, px};
 
 use crate::theme::{CORNER, Edge};
 use crate::{Device, Look, Stage, TALKING, Tile, icon, layout};
@@ -345,8 +345,7 @@ impl Stage {
     }
 
     /// Its words, to wrap where they are put. Those the Mac was unsure of are faded.
-    fn phrase(&self, phrase: &Phrase, strength: f32) -> Vec<Div> {
-        let ink = self.theme.ink;
+    fn phrase(&self, phrase: &Phrase, strength: f32, ink: Rgba) -> Vec<Div> {
         let words = phrase.text.split_whitespace().enumerate().map(|(i, word)| {
             let faded = if phrase.unsure.contains(&i) { 0.5 } else { 1. };
             div().text_color(Rgba { a: strength * faded, ..ink }).child(word.to_string())
@@ -358,81 +357,95 @@ impl Stage {
         div().flex().flex_wrap().gap_x(px(self.theme.text * 0.3))
     }
 
-    /// The words on show, each with whoever said them: under their name in the large picture, or
-    /// on a plate over their small one. Never loose, where they would read as someone else's.
+    /// The words on show, each with whoever said them: over the foot of their picture and in its
+    /// color, so they read as part of it. Never loose, where they would read as someone else's.
     pub fn captions(&self, now: Instant, window: &mut Window) -> Vec<Div> {
         if self.words.fading(now) {
             window.request_animation_frame();
         }
         let theme = &self.theme;
-        let size = theme.text + 3.;
         let pages = self.words.pages(now);
-        // With their picture, not with the bars a window of another shape leaves around it.
-        let place = |id: &str| {
-            let tile = self.tiles.iter().find(|tile| tile.id == id)?;
-            let at = tile.motion?.bounds();
-            let seen = self.seen(tile, at.size);
-            Some((tile, Bounds::new(at.origin + seen.origin, seen.size)))
-        };
-        let large = pages.iter().any(|(id, ..)| place(id).is_some_and(|(tile, _)| !tile.small));
         let share = self.shares.first().and_then(|share| Some((share.motion?.bounds(), self.picture(share)?)));
         let mut plates = Vec::new();
-        for (i, (id, strength, lines)) in pages.iter().enumerate() {
-            let Some((tile, at)) = place(id) else { continue };
-            let text = |strength: f32| {
-                lines.iter().map(move |line| {
-                    let come = (now.duration_since(line.at).as_secs_f32() / FADE).min(1.);
-                    self.wrap().children(self.phrase(&line.phrase, strength * come))
-                })
-            };
-            let name = div().font_weight(FontWeight(650.)).text_color(Rgba { a: *strength, ..theme.person(tile.tint) }).child(tile.name.clone());
+        // Words over a low picture would be on a face. They go over the foot of the largest one,
+        // with a name, unless whoever is in that one is being read.
+        let area = |tile: &&Tile| tile.motion.map_or(0., |motion| f32::from(motion.bounds().size.width) * f32::from(motion.bounds().size.height));
+        let largest = self.tiles.iter().max_by(|a, b| area(a).total_cmp(&area(b)));
+        let read = largest.is_some_and(|tile| pages.iter().any(|(id, ..)| *id == tile.id));
+        let mut guest = false;
+        for (i, (id, strength, lines)) in pages.iter().enumerate().rev() {
+            let Some(mut tile) = self.tiles.iter().find(|tile| tile.id == *id) else { continue };
+            let Some(mut at) = tile.motion.map(|motion| motion.bounds()) else { continue };
+            let said = tile;
+            if share.is_none() && self.footed() && at.size.height < layout::LOW {
+                let Some(large) = largest.filter(|large| !read && !guest && area(large) > area(&tile)) else { continue };
+                (tile, at, guest) = (large, large.motion.unwrap().bounds(), true);
+            }
             let whose = format!("words {id}");
-            let plate = div()
-                .debug_selector(move || whose)
-                .absolute()
-                .flex()
-                .flex_col()
-                .px(px(8.))
-                .py(px(5.))
-                .rounded(px(CORNER))
-                .bg(Rgba { a: theme.label.a * strength, ..theme.label })
-                .text_size(px(size))
-                .line_height(px(size * 1.35));
+            let plate = div().debug_selector(move || whose).absolute().flex().flex_col();
             plates.push(match share {
                 // Under the picture, which is never covered. Only the newest fits.
                 Some((frame, picture)) if i + 1 == pages.len() => {
+                    let name = div().font_weight(FontWeight(650.)).text_color(Rgba { a: *strength, ..theme.person(tile.tint) }).child(tile.name.clone());
                     plate
                         .left(frame.left() + px(8.))
-                        .top(frame.top() + picture.bottom() + px(4.))
+                        .top(frame.top() + picture.bottom() + layout::FOOT - px(4.))
                         .w(frame.size.width - px(16.))
-                        .h(layout::UNDER - px(8.))
+                        .h(layout::UNDER - layout::FOOT)
                         .overflow_hidden()
-                        .p_0()
-                        .bg(Rgba { a: 0., ..theme.label })
                         .text_size(px(theme.text))
                         .line_height(px(theme.text * 1.35))
-                        .child(self.wrap().child(name).children(lines.iter().flat_map(|line| self.phrase(&line.phrase, *strength))))
+                        .child(self.wrap().child(name).children(lines.iter().flat_map(|line| self.phrase(&line.phrase, *strength, theme.ink))))
                 }
                 Some(_) => continue,
-                // In a grid their name is at the bottom, and so is what they say.
-                None if !self.filming() => plate
-                    .left(at.left() + px(8.))
-                    .bottom(self.room.0.height - at.bottom() + px(8. + theme.name * 1.3 + 5. + 6.))
-                    .max_w((at.size.width - px(16.)).min(px(440.)))
-                    .children(text(*strength)),
-                None if !tile.small => plate
-                    .left(at.left() + px(8.))
-                    .top(at.top() + px(8. + theme.name * 1.3 + 5. + 6.))
-                    .max_w((at.size.width - px(16.)).min(px(440.)))
-                    .children(text(*strength)),
-                // Whoever is large is being read.
-                None if large => continue,
-                None => plate
-                    .left(at.left().min(self.room.0.width - px(368.)).max(px(8.)))
-                    .bottom(self.room.0.height - at.top() + px(6.))
-                    .max_w(px(360.))
-                    .child(name)
-                    .children(text(*strength)),
+                // Their name is at the bottom, and so is what they say.
+                None if !self.footed() => {
+                    let size = theme.text + 3.;
+                    let seen = self.seen(tile, at.size);
+                    let at = Bounds::new(at.origin + seen.origin, seen.size);
+                    plate
+                        .left(at.left() + px(8.))
+                        .bottom(self.room.0.height - at.bottom() + px(8. + theme.name * 1.3 + 5. + 6.))
+                        .max_w((at.size.width - px(16.)).min(px(440.)))
+                        .px(px(8.))
+                        .py(px(5.))
+                        .rounded(px(CORNER))
+                        .bg(Rgba { a: theme.label.a * strength, ..theme.label })
+                        .text_size(px(size))
+                        .line_height(px(size * 1.35))
+                        .children(lines.iter().map(|line| {
+                            let come = (now.duration_since(line.at).as_secs_f32() / FADE).min(1.);
+                            self.wrap().children(self.phrase(&line.phrase, strength * come, theme.ink))
+                        }))
+                }
+                None => {
+                    let block = tile.camera_off && tile.frame.is_none() && tile.lock.is_none();
+                    let foot = if block { px(0.) } else { layout::foot(at.size) };
+                    let talks = !tile.mic_off && tile.voice >= TALKING || tile.hand.is_some();
+                    let (ground, ink) = match talks && !block {
+                        true => (theme.person(tile.tint), theme.dark),
+                        false => (Rgba { a: 1., ..theme.label }, theme.ink),
+                    };
+                    let size = theme.text + 3.;
+                    let name = (said.id != tile.id).then(|| div().font_weight(FontWeight(650.)).text_color(if talks && !block { ink } else { theme.person(said.tint) }).child(said.name.clone()));
+                    let mut name = name.into_iter();
+                    let text = lines.iter().map(|line| {
+                        let come = (now.duration_since(line.at).as_secs_f32() / FADE).min(1.);
+                        self.wrap().children(name.next()).children(self.phrase(&line.phrase, come, ink))
+                    });
+                    plate
+                        .left(at.left())
+                        .bottom(self.room.0.height - at.bottom() + foot)
+                        .w(at.size.width)
+                        .px(px(10.))
+                        .pt(px(5.))
+                        .pb(px(2.))
+                        .opacity(*strength)
+                        .bg(ground)
+                        .text_size(px(size))
+                        .line_height(px(size * 1.35))
+                        .children(text)
+                }
             });
         }
         plates
@@ -470,7 +483,7 @@ impl Stage {
             let name = div().flex_none().font_weight(FontWeight(650.)).text_color(theme.person(past.tint)).child(past.name.clone());
             let row = self.wrap().child(name);
             match &past.phrase {
-                Some(phrase) => row.children(self.phrase(phrase, 1.)),
+                Some(phrase) => row.children(self.phrase(phrase, 1., theme.ink)),
                 // Their words don't reach us, and the hole should show.
                 None => row.child(div().text_color(theme.quiet).child("spoke")),
             }
