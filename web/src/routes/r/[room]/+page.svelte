@@ -12,8 +12,8 @@
 	import speakerOff from '@phosphor-icons/core/assets/duotone/speaker-slash-duotone.svg?raw';
 	import camera from '@phosphor-icons/core/assets/duotone/video-camera-duotone.svg?raw';
 	import cameraOff from '@phosphor-icons/core/assets/duotone/video-camera-slash-duotone.svg?raw';
-	import { untrack } from 'svelte';
-	import { Call, type Message } from '#lib/call.svelte.ts';
+	import { flushSync, untrack } from 'svelte';
+	import { Call, type Message, type Stage } from '#lib/call.svelte.ts';
 	import Block from '#lib/Block.svelte';
 	import Brand from '#lib/Brand.svelte';
 	import Chat from '#lib/Chat.svelte';
@@ -69,6 +69,22 @@
 		};
 	});
 
+	/**
+	 * What the call is at, as the page shows it: a moment behind when we go in, so that the browser
+	 * can carry our picture from the door to its place in the call, instead of one page cutting to another.
+	 */
+	let stage = $state.raw<Stage | undefined>(untrack(() => call?.stage));
+	const carries = () => 'startViewTransition' in document && !document.hidden && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+	$effect.pre(() => {
+		const next = call?.stage;
+		const was = untrack(() => stage);
+		if (!was || was.at === 'call' || next?.at !== 'call' || !carries()) return void (stage = next);
+		document.startViewTransition(() => {
+			stage = call?.stage;
+			flushSync();
+		});
+	});
+
 	const waiting = $derived(call?.stage.at === 'waiting');
 	/** Whether we have to be let in. */
 	const asks = $derived(call?.waits && !call.hosting);
@@ -89,22 +105,6 @@
 		};
 	});
 
-	let chatting = $state(false);
-	let toolMenu = $state<'ink' | 'more'>();
-	const tooling = $derived(!!call?.tooling && !!call.shown);
-	/** What they are writing. It stays when the chat is closed. */
-	let draft = $state('');
-	let staged = $state<File>();
-	let offering = $state(false);
-	let read = $state(0);
-	const unread = $derived((call?.written ?? 0) - read);
-	$effect(() => {
-		// Another call's, or on show.
-		const written = call?.written ?? 0;
-		if (chatting || !written) read = written;
-		if (call?.stage.at === 'over') { chatting = false; staged = undefined; offering = false; }
-	});
-
 	/** Once we are in and everyone has their place, a place that changes is moved to, not jumped to. */
 	let settled = $state(false);
 	$effect(() => {
@@ -123,6 +123,22 @@
 		clearTimeout(sized);
 		sized = setTimeout(() => (sizing = false), 200);
 	}
+
+	let chatting = $state(false);
+	let toolMenu = $state<'ink' | 'more'>();
+	const tooling = $derived(!!call?.tooling && !!call.shown);
+	/** What they are writing. It stays when the chat is closed. */
+	let draft = $state('');
+	let staged = $state<File>();
+	let offering = $state(false);
+	let read = $state(0);
+	const unread = $derived((call?.written ?? 0) - read);
+	$effect(() => {
+		// Another call's, or on show.
+		const written = call?.written ?? 0;
+		if (chatting || !written) read = written;
+		if (call?.stage.at === 'over') { chatting = false; staged = undefined; offering = false; }
+	});
 
 	/** Fetched once we're in, so joining doesn't wait for them. Without them messages stay as written. */
 	let ruled = $state(false);
@@ -309,6 +325,7 @@
 <svelte:window
 	bind:innerWidth={wide}
 	onhashchange={() => (hash = location.hash)}
+	onresize={resized}
 	onmousedown={stay}
 	onpointerdown={(event) => { if (more && !(event.target as Element).closest('.buttons, .rest, [popover]')) more = false; }}
 	onkeydown={press}
@@ -325,7 +342,6 @@
 {#snippet talks(call: Call)}
 	<span class="switch mic">
 	<button type="button" class={{ off: !call.micOn && !(call.starting && !call.mic), talking: call.held }} disabled={!call.mic && call.starting} onclick={() => (call.mic ? call.toggleMic() : call.retry())}>
-	onresize={resized}
 		<Icon svg={call.micOn ? mic : micOff} />
 		{!call.mic ? (call.starting ? 'starting' : 'no mic') : !call.micOn ? 'unmute' : call.held ? 'talking' : 'mute'}
 	</button>
@@ -377,17 +393,17 @@
 			<Copy link={location.href} main word />
 		</div>
 	</Front>
-{:else if call.stage.at === 'over'}
-	<Front title={call.stage.title} detail={call.stage.detail} scene={call.stage.scene}>
+{:else if stage?.at === 'over'}
+	<Front title={stage.title} detail={stage.detail} scene={stage.scene}>
 		<div class="acts">
-			{#if !call.stage.out}
+			{#if !stage.out}
 				<!-- The button that had the focus is gone. -->
 				<button class="main rejoin" {@attach focus} aria-describedby="said" onclick={() => call.again(name.trim())}><Icon svg={again} /> rejoin</button>
 			{/if}
-			<Start main={call.stage.out} />
+			<Start main={stage.out} />
 		</div>
 	</Front>
-{:else if call.stage.at === 'call'}
+{:else if stage?.at === 'call'}
 	<main class="call">
 		<Record {call} />
 		<div class={['middle', { chatting, showing: call.shown }]}>
@@ -419,6 +435,7 @@
 					style:width="{w}px"
 					style:height="{h}px"
 					style:translate="{x}px {y}px"
+					style:view-transition-name={person ? undefined : 'me'}
 				>
 					{#if person}
 						<Tile
@@ -462,7 +479,7 @@
 			{#if !call.shown}
 				<div class={['said', { higher: seats.length === 2 && size.w < 900 }]}><Words {call} most={2} /></div>
 			{/if}
-			{#if call.stage.back && !call.others.length && !call.aloneClosed && !call.inviting && !call.waiting.length}
+			{#if stage.back && !call.others.length && !call.aloneClosed && !call.inviting && !call.waiting.length}
 				<div class={['alone', { higher: call.shown }]}>
 					<div>
 						<h1>{call.met ? 'everyone left' : "you're the only one here"}</h1>
@@ -478,7 +495,7 @@
 			{/if}
 		</div>
 		{#if chatting}
-			<Chat bind:draft bind:staged bind:offering messages={call.messages} ready={call.stage.back} {ruled}
+			<Chat bind:draft bind:staged bind:offering messages={call.messages} ready={stage.back} {ruled}
 				attachmentsReady={call.attachmentsReady}
 				say={(text) => call.say(text)}
 				offer={(file) => call.offer(file)}
@@ -495,11 +512,11 @@
 			<!-- Always here, so screen readers notice when it starts to say something. -->
 			<span class="note" role="status">
 				<!-- Everyone else sees the lock and our share on their buttons, and who shares on their screen. -->
-				<span class={{ loud: !call.stage.back || ((call.sharePaused || call.waiting.length) && !call.failed && !call.mismatch), hidden: call.stage.back && shown }}>
-					{call.stage.back ? word : 'reconnecting'}
+				<span class={{ loud: !stage.back || ((call.sharePaused || call.waiting.length) && !call.failed && !call.mismatch), hidden: stage.back && shown }}>
+					{stage.back ? word : 'reconnecting'}
 				</span>
-				{#if call.stage.back && call.failed}<Close onclick={() => (call.failed = undefined)} />{/if}
-				{#if call.stage.back && (!word || shown) && !call.sharing && call.mic && !call.micOn && !unheard}<span class="hint">hold space to talk</span>{/if}
+				{#if stage.back && call.failed}<Close onclick={() => (call.failed = undefined)} />{/if}
+				{#if stage.back && (!word || shown) && !call.sharing && call.mic && !call.micOn && !unheard}<span class="hint">hold space to talk</span>{/if}
 			</span>
 			</div>
 			<div class="buttons">
@@ -579,12 +596,12 @@
 			<label for="name">your name</label>
 			<div class="row">
 				<input id="name" {@attach focusName} bind:value={name} oninput={() => (nameless = false)} aria-invalid={nameless} aria-describedby="refused" required maxlength="40" pattern=".*\S.*" autocomplete="name" />
-				<button class="main" disabled={call.stage.at === 'joining'}>
-					<span class="longest" data-longest={asks ? 'ask to join' : 'joining'}>{call.stage.at === 'joining' ? 'joining' : asks ? 'ask to join' : 'join'}</span>
+				<button class="main" disabled={stage?.at === 'joining'}>
+					<span class="longest" data-longest={asks ? 'ask to join' : 'joining'}>{stage?.at === 'joining' ? 'joining' : asks ? 'ask to join' : 'join'}</span>
 				</button>
 			</div>
 			<!-- Always there, so that nothing moves when it has something to say. -->
-			<p id="refused" class="problem" role="alert">{nameless ? 'type your name first.' : call.stage.at === 'door' ? call.stage.problem : ''}</p>
+			<p id="refused" class="problem" role="alert">{nameless ? 'type your name first.' : stage?.at === 'door' ? stage.problem : ''}</p>
 		</form>
 		{/if}
 		<!-- What is said while waiting reaches over it. -->
@@ -668,6 +685,7 @@
 		position: relative;
 		aspect-ratio: 16 / 9;
 		overflow: hidden;
+		view-transition-name: me;
 	}
 
 	.switches {
@@ -893,6 +911,16 @@
 		inset: 0 auto auto 0;
 	}
 
+	@media (prefers-reduced-motion: no-preference) {
+		/* Not the shared screen: what is drawn on it has to land where the pointer is. */
+		.moves > .seat {
+			transition:
+				translate 320ms cubic-bezier(0.23, 1, 0.32, 1),
+				width 320ms cubic-bezier(0.23, 1, 0.32, 1),
+				height 320ms cubic-bezier(0.23, 1, 0.32, 1);
+		}
+	}
+
 	.place.corner {
 		z-index: 1;
 		outline: 1px solid var(--base);
@@ -920,16 +948,6 @@
 
 	/* And of our own picture. */
 	.said.higher {
-	@media (prefers-reduced-motion: no-preference) {
-		/* Not the shared screen: what is drawn on it has to land where the pointer is. */
-		.moves > .seat {
-			transition:
-				translate 320ms cubic-bezier(0.23, 1, 0.32, 1),
-				width 320ms cubic-bezier(0.23, 1, 0.32, 1),
-				height 320ms cubic-bezier(0.23, 1, 0.32, 1);
-		}
-	}
-
 		bottom: 114px;
 	}
 
