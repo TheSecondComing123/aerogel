@@ -2661,3 +2661,43 @@ test('our microphone and camera live on when getting in takes long', async () =>
 	for (let i = 0; i < 50 && !(await ana.evaluate(live)).includes('video'); i++) await ana.waitForTimeout(100);
 	assert.equal(await ana.evaluate(live), 'audio live,video live');
 });
+
+test('a raised hand still arrives after a share that was sent first is stopped', async () => {
+	const url = link();
+	const ben = await join(url, 'Ben');
+	const context = await browser.newContext({ viewport: { width: 1100, height: 600 } });
+	const ana = await context.newPage();
+	ana.setDefaultTimeout(9000);
+	await ana.addInitScript(tracePeers);
+	// No camera or mic until later, so that after a new start the share is what gets sent first.
+	await ana.addInitScript(() => {
+		const get = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+		navigator.mediaDevices.getUserMedia = (want) => Reflect.get(window, 'plugged') ? get(want) : Promise.reject(new DOMException('', 'NotFoundError'));
+	});
+	let line: { close(): unknown } | undefined;
+	await ana.routeWebSocket(/\/rtc/, async (socket) => {
+		if (/reconnect=1/.test(socket.url())) return void socket.close();
+		if (line) await new Promise((r) => setTimeout(r, 500));
+		socket.connectToServer();
+		line = socket;
+	});
+	await ana.goto(url);
+	await ana.fill('#name', 'Ana');
+	await ana.keyboard.press('Enter');
+	await ana.locator('.bar').waitFor();
+	await share(ana);
+	await ben.locator('.over svg[role=presentation]').waitFor();
+	line!.close();
+	// Down, and up again as a new one.
+	await ana.waitForTimeout(5000);
+	await ben.locator('.over svg[role=presentation]').waitFor();
+	await ana.evaluate(() => Reflect.set(window, 'plugged', true));
+	await click(ana, 'no camera');
+	await ana.locator('.bar button', { hasText: 'stop camera' }).waitFor();
+	await ana.waitForTimeout(1000);
+	await click(ana, 'stop sharing');
+	await ana.waitForTimeout(1000);
+	await ana.locator('.signs button', { hasText: 'hand' }).click();
+	await ben.locator('.place .name', { hasText: 'Ana' }).getByText('hand up').waitFor({ timeout: 3000 });
+	await Promise.all([ana, ben].map((page) => page.context().close()));
+});

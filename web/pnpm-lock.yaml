@@ -6,7 +6,7 @@ settings:
 
 patchedDependencies:
   livekit-client:
-    hash: 18432908472d355c37be6bfd2f775a19ce602ecff2c6c7e4f9f4795013ae0c82
+    hash: cf9cb43dc2f5def9a18bcd2b28bb5ed29061229ba6dbc305f0c284a65bb57605
     path: patches/livekit-client.patch
 
 importers:
@@ -18,7 +18,7 @@ importers:
         version: 0.19.1
       livekit-client:
         specifier: ^2.26.3
-        version: 2.26.3(patch_hash=18432908472d355c37be6bfd2f775a19ce602ecff2c6c7e4f9f4795013ae0c82)(@types/dom-mediacapture-record@1.0.22)
+        version: 2.26.3(patch_hash=cf9cb43dc2f5def9a18bcd2b28bb5ed29061229ba6dbc305f0c284a65bb57605)(@types/dom-mediacapture-record@1.0.22)
       livekit-server-sdk:
         specifier: ^2.21.0
         version: 2.21.0
@@ -812,7 +812,7 @@ snapshots:
       lightningcss-win32-arm64-msvc: 1.33.0
       lightningcss-win32-x64-msvc: 1.33.0
 
-  livekit-client@2.26.3(patch_hash=18432908472d355c37be6bfd2f775a19ce602ecff2c6c7e4f9f4795013ae0c82)(@types/dom-mediacapture-record@1.0.22):
+  livekit-client@2.26.3(patch_hash=cf9cb43dc2f5def9a18bcd2b28bb5ed29061229ba6dbc305f0c284a65bb57605)(@types/dom-mediacapture-record@1.0.22):
     dependencies:
       '@livekit/mutex': 1.1.1
       '@livekit/protocol': 1.56.0

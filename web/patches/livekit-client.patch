@@ -1,5 +1,5 @@
 diff --git a/dist/livekit-client.esm.mjs b/dist/livekit-client.esm.mjs
-index c3d05d7ecbc16937f4be4db27d2dac3a7c9b89a8..299f4f62d5825765eecfb29dfd14feaf512c3ef8 100644
+index c3d05d7ecbc16937f4be4db27d2dac3a7c9b89a8..3b72418234123371f315718d0ceae9f2e58fcf0f 100644
 --- a/dist/livekit-client.esm.mjs
 +++ b/dist/livekit-client.esm.mjs
 @@ -20476,7 +20476,8 @@ class PCTransport extends eventsExports.EventEmitter {
@@ -27,7 +27,18 @@ index c3d05d7ecbc16937f4be4db27d2dac3a7c9b89a8..299f4f62d5825765eecfb29dfd14feaf
          }
        });
        yield this.setMungedSDP(answer, libExports.write(sdpParsed));
-@@ -21547,6 +21556,10 @@ class PCTransportManager {
+@@ -20962,7 +20971,10 @@ class PCTransport extends eventsExports.EventEmitter {
+     let stopped = false;
+     const transceivers = this.getTransceivers();
+     const isLive = t => t.direction !== 'stopped' && t.currentDirection !== 'stopped';
++    // The first place in the offer carries the whole line. With it gone, Chrome makes a new data transport that never connects.
++    const carries = /a=group:BUNDLE (\S+)/.exec((this._pc && this._pc.localDescription && this._pc.localDescription.sdp) || '');
+     for (const transceiver of transceivers) {
++      if (carries && transceiver.mid === carries[1]) continue;
+       // RTCRtpTransceiver.stop() is not available before Chrome 88
+       if (!senders.includes(transceiver.sender) || typeof transceiver.stop !== 'function') {
+         continue;
+@@ -21547,6 +21559,10 @@ class PCTransportManager {
        var _a, _b;
        const previousState = this.state;
        const connectionStates = this.requiredTransports.map(tr => tr.getConnectionState());
@@ -38,7 +49,7 @@ index c3d05d7ecbc16937f4be4db27d2dac3a7c9b89a8..299f4f62d5825765eecfb29dfd14feaf
        if (connectionStates.every(st => st === 'connected')) {
          this.state = PCTransportState.CONNECTED;
        } else if (connectionStates.some(st => st === 'failed')) {
-@@ -22977,7 +22990,11 @@ class RTCEngine extends eventsExports.EventEmitter {
+@@ -22977,7 +22993,11 @@ class RTCEngine extends eventsExports.EventEmitter {
      this.client.on(SignalClientEvent.SubscriptionPermissionUpdate, update => this.emit(EngineEvent.SubscriptionPermissionUpdate, update));
      this.client.on(SignalClientEvent.SpeakersChanged, update => this.emit(EngineEvent.SpeakersChanged, update));
      this.client.on(SignalClientEvent.StreamStateUpdate, update => this.emit(EngineEvent.StreamStateChanged, update));
@@ -51,7 +62,7 @@ index c3d05d7ecbc16937f4be4db27d2dac3a7c9b89a8..299f4f62d5825765eecfb29dfd14feaf
      this.client.on(SignalClientEvent.Joined, joinResponse => this.emit(EngineEvent.Joined, joinResponse));
      const abortPendingNegotiations = () => {
        // Iterate a copy: each handler removes itself from the set as its negotiation settles.
-@@ -23483,6 +23500,12 @@ class RTCEngine extends eventsExports.EventEmitter {
+@@ -23483,6 +23503,12 @@ class RTCEngine extends eventsExports.EventEmitter {
          this.client.sendOffer(offer, offerId);
        };
        this.pcManager.onDataChannel = this.handleDataChannel;
@@ -64,7 +75,7 @@ index c3d05d7ecbc16937f4be4db27d2dac3a7c9b89a8..299f4f62d5825765eecfb29dfd14feaf
        this.pcManager.onStateChange = (connectionState, publisherState, subscriberState) => __awaiter(this, void 0, void 0, function* () {
          var _a;
          this.log.debug("primary PC state changed ".concat(connectionState));
-@@ -23908,6 +23931,20 @@ class RTCEngine extends eventsExports.EventEmitter {
+@@ -23908,6 +23934,20 @@ class RTCEngine extends eventsExports.EventEmitter {
        }
        // addTransceiver for react-native is async. web is synchronous, but await won't effect it.
        const transceiver = yield this.pcManager.addPublisherTransceiver(track.mediaStreamTrack, transceiverInit);
@@ -85,7 +96,7 @@ index c3d05d7ecbc16937f4be4db27d2dac3a7c9b89a8..299f4f62d5825765eecfb29dfd14feaf
        return transceiver.sender;
      });
    }
-@@ -24054,7 +24091,8 @@ class RTCEngine extends eventsExports.EventEmitter {
+@@ -24054,7 +24094,8 @@ class RTCEngine extends eventsExports.EventEmitter {
            });
            // unrecoverable
            recoverable = false;
@@ -95,7 +106,7 @@ index c3d05d7ecbc16937f4be4db27d2dac3a7c9b89a8..299f4f62d5825765eecfb29dfd14feaf
            // a failed full reconnect stays a full reconnect; a failed resume can only be
            // resumed again for a signal-level error, otherwise it escalates
            this.fullReconnectOnNext = true;
-@@ -24361,6 +24399,7 @@ class RTCEngine extends eventsExports.EventEmitter {
+@@ -24361,6 +24402,7 @@ class RTCEngine extends eventsExports.EventEmitter {
            packet.value = {
              case: 'encryptedPacket',
              value: new EncryptedPacket({
@@ -103,7 +114,7 @@ index c3d05d7ecbc16937f4be4db27d2dac3a7c9b89a8..299f4f62d5825765eecfb29dfd14feaf
                encryptedValue: encryptedData.payload,
                iv: encryptedData.iv,
                keyIndex: encryptedData.keyIndex
-@@ -28922,7 +28961,8 @@ class DeferrableMap extends Map {
+@@ -28922,7 +28964,8 @@ class DeferrableMap extends Map {
      if (!this.isManualOperationAllowed() || this.requestedDisabled === !enabled) {
        return;
      }
@@ -113,7 +124,7 @@ index c3d05d7ecbc16937f4be4db27d2dac3a7c9b89a8..299f4f62d5825765eecfb29dfd14feaf
      this.emitTrackUpdate();
    }
    /**
-@@ -29633,6 +29673,10 @@ function isElementInViewport(el, win) {
+@@ -29633,6 +29676,10 @@ function isElementInViewport(el, win) {
      const isVideo = mediaTrack.kind === 'video';
      let track;
      if (isVideo) {
