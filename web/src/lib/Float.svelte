@@ -81,6 +81,8 @@
 	// What someone shows can't be heard, who talks can. So their screen comes first, with the talker's name on it.
 	const sharer = $derived(call.sharer);
 	const track = $derived(sharer ? sharer.screen : person?.video);
+	/** A phone held upright sends a picture that is never cut down to a strip. As in a tile. */
+	let upright = $state(false);
 	function show(track: Track) {
 		return (el: HTMLVideoElement) => {
 			track.attach(el);
@@ -102,9 +104,9 @@
 
 {#if inside}
 	<main>
-		<div class={['view', { off: !track }]} style:--color={color(person?.tint ?? 0)}>
+		<div class={['view', { blank: !track }]} style:--color={color(person?.tint ?? 0)}>
 			{#if track}
-				<video {@attach show(track)} class={{ whole: sharer }} muted playsinline></video>
+				<video {@attach show(track)} class={{ whole: sharer || upright }} muted playsinline onresize={({ currentTarget: { videoWidth, videoHeight } }) => (upright = videoHeight > videoWidth)}></video>
 				{#if sharer && call.shown?.glimpse}<img src={call.shown.glimpse} alt="" />{/if}
 			{:else if person}
 				<Block hat={person.host} />
@@ -129,11 +131,24 @@
 {:else if button && windows}
 	<button type="button" class={{ on: small }} aria-pressed={!!small} title="keep the call in a small window on top" onclick={() => (small ? small.close() : open())}>
 		<Icon svg={out} />
-		pop out
+		<span class="longest" data-longest="pop out">pop out</span>
 	</button>
 {/if}
 
 <style>
+	/* As wide as when it is on, so the bar holds still. */
+	.longest {
+		display: inline-grid;
+		text-align: left;
+	}
+
+	.longest::after {
+		content: attr(data-longest) / '';
+		height: 0;
+		overflow: hidden;
+		font-weight: 600;
+	}
+
 	main {
 		display: flex;
 		flex-direction: column;
@@ -210,21 +225,21 @@
 	}
 
 	/* Without a picture there is a block, with the name under it. As in a tile. */
-	.off {
+	.blank {
 		display: flex;
 		flex-direction: column;
 		align-items: center;
 		justify-content: center;
 	}
 
-	.off .name {
+	.blank .name {
 		position: static;
 		margin-top: 0.3em;
 		background: none;
 		font-size: var(--head);
 	}
 
-	.off .name.talking {
+	.blank .name.talking {
 		color: var(--color);
 	}
 
