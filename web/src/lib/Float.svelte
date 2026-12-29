@@ -128,7 +128,8 @@
 			<button type="button" class="end" onclick={() => call.leave()}><Icon svg={leave} /> leave</button>
 		</div>
 	</main>
-{:else if button && windows}
+{:else if button && windows && !call.sharing}
+	<!-- Not while we share: with that and its sound the bar is full at 1100 wide. Going to another tab still opens it. -->
 	<button type="button" class={{ on: small }} aria-pressed={!!small} title="keep the call in a small window on top" onclick={() => (small ? small.close() : open())}>
 		<Icon svg={out} />
 		<span class="longest" data-longest="pop out">pop out</span>
