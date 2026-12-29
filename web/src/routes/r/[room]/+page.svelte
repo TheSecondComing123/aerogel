@@ -583,9 +583,10 @@
 		<Check {call} />
 		{#if call.failed ?? call.missing}<p class={{ quiet: !call.blocked }} role="status">{call.failed ?? call.missing}</p>{/if}
 		<!-- Inside another app there may be nothing beside the address, or no address. -->
-		{#if call.blocked && call.missing}<p class="quiet out">or open the link in another browser. <Copy link={location.href} word /></p>{/if}
+		{#if call.blocked && call.missing}<p class="quiet out">or open the link in another browser. <Copy link={location.href} word /></p>
+		{/if}
 		{#if waiting}
-			<div class="waiting" style:height="{asked}px">
+			<div class="waiting" style:--asked="{asked}px">
 				<p role="status">the host can see your name. nobody can see or hear you yet.</p>
 				<p class="quiet">keep this page open. there's a sound when you're in.</p>
 				<!-- The button that had the focus is gone. -->
@@ -688,12 +689,30 @@
 		view-transition-name: me;
 	}
 
-	/* A phone held upright has room left over, and its camera's picture is upright too: ours takes the room, up to that shape. */
-	@media (pointer: coarse) and (max-width: 560px) and (min-height: 461px) {
+	/*
+	 * A phone held upright has room left over, and its camera's picture is upright too: ours takes the room,
+	 * up to that shape. And gives it back, so that the name and the button are never off the screen.
+	 */
+	@media (pointer: coarse) and (max-width: 560px) {
+		.door {
+			height: 100dvh;
+			padding-top: 52px;
+		}
+
+		.door > :not(.mirror) {
+			flex: none;
+		}
+
 		.mirror {
 			aspect-ratio: auto;
-			flex: 1 0 calc((100vw - 48px) * 9 / 16);
+			flex: 1 1 calc((100vw - 48px) * 4 / 3);
+			min-height: 0;
 			max-height: calc((100vw - 48px) * 4 / 3);
+		}
+
+		.door .waiting {
+			height: auto;
+			min-height: var(--asked);
 		}
 	}
 
@@ -727,6 +746,7 @@
 	}
 
 	.waiting {
+		height: var(--asked);
 		display: grid;
 		justify-items: start;
 		gap: 5px;
