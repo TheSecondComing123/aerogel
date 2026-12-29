@@ -274,8 +274,13 @@
 		call.talk(false);
 	}
 
+	/** They pressed join with no name. Said in our words, not the browser's. */
+	let nameless = $state(false);
+
 	function join(event: SubmitEvent) {
 		event.preventDefault();
+		nameless = !name.trim();
+		if (nameless) return (event.currentTarget as HTMLFormElement).querySelector('input')!.focus();
 		localStorage.setItem('name', name.trim());
 		call?.join(name.trim());
 	}
@@ -550,16 +555,16 @@
 				<button {@attach focus} onclick={() => call.stopWaiting()}>stop waiting</button>
 			</div>
 		{:else}
-		<form onsubmit={join} bind:offsetHeight={asked}>
+		<form onsubmit={join} novalidate bind:offsetHeight={asked}>
 			<label for="name">your name</label>
 			<div class="row">
-				<input id="name" {@attach focusName} bind:value={name} required maxlength="40" pattern=".*\S.*" autocomplete="name" />
+				<input id="name" {@attach focusName} bind:value={name} oninput={() => (nameless = false)} aria-invalid={nameless} aria-describedby="refused" required maxlength="40" pattern=".*\S.*" autocomplete="name" />
 				<button class="main" disabled={call.stage.at === 'joining'}>
 					<span class="longest" data-longest={asks ? 'ask to join' : 'joining'}>{call.stage.at === 'joining' ? 'joining' : asks ? 'ask to join' : 'join'}</span>
 				</button>
 			</div>
 			<!-- Always there, so that nothing moves when it has something to say. -->
-			<p class="problem" role="alert">{call.stage.at === 'door' ? call.stage.problem : ''}</p>
+			<p id="refused" class="problem" role="alert">{nameless ? 'type your name first.' : call.stage.at === 'door' ? call.stage.problem : ''}</p>
 		</form>
 		{/if}
 		<!-- What is said while waiting reaches over it. -->
@@ -801,11 +806,6 @@
 		}
 	}
 
-	.problem {
-		min-height: 1lh;
-		color: var(--leave);
-	}
-
 	.out {
 		display: flex;
 		flex-wrap: wrap;
@@ -816,6 +816,11 @@
 	.out :global(button) {
 		box-shadow: inset 0 0 0 1px rgb(from var(--ink) r g b / 0.4);
 		color: var(--ink);
+	}
+
+	.problem {
+		min-height: 1lh;
+		color: var(--leave);
 	}
 
 	a {
