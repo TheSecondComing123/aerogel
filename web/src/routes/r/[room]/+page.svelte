@@ -487,7 +487,7 @@
 					<span class="longest" data-longest="sound">sound</span>
 				</button>
 			{/if}
-			{#if call.canShare && !call.sharer}<Share {call} within={size.w} />{/if}
+			{#if call.canShare && (call.sharing || !call.sharer)}<Share {call} within={size.w} />{/if}
 			{#if call.shown}<button title="draw on the screen" onclick={() => (call.tooling = true)}><Icon svg={pen} /> <span class="longest draw" data-longest="share">draw</span></button>{/if}
 			<span class="hidden" role="status">{call.raised}</span>
 			<Signs {call} />

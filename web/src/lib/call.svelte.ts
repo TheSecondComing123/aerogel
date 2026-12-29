@@ -120,6 +120,9 @@ const FAILED_FOR = 8000;
 const ASIDE = 5000;
 /** How the track of a screen is named, with something new for each capture. The same in the app. */
 const CAPTURE = 'screen ';
+/** How long two screens are up before one gives way, as in the app. A picker that came too late
+ * there has its own up for a moment, and nobody stops for that. */
+const CROSSED = 1000;
 
 /** More than anyone scrolls back, and a limit on what someone can fill our memory with. */
 const KEPT = 500;
@@ -382,6 +385,7 @@ export class Call {
 	/** Someone's words came, so there is room for them from now on. */
 	captioned = $state(false);
 	#sweeping?: ReturnType<typeof setTimeout>;
+	#crossed?: ReturnType<typeof setTimeout>;
 	/** When our hand went up. */
 	hand = $state<number>();
 	/** What we show in front of our own name. */
@@ -1780,6 +1784,23 @@ export class Call {
 		this.#speakers.sync(audio);
 	}
 
+	/** Two who began at once both have their screen up. The lower id stays, for everyone alike. */
+	#giveWay(room: Room) {
+		const winner = () =>
+			room.localParticipant.isScreenShareEnabled &&
+			[...room.remoteParticipants.values()].find(
+				(person) => person.identity < room.localParticipant.identity && person.getTrackPublication(kit.Track.Source.ScreenShare)?.isEncrypted
+			);
+		if (this.#crossed || !winner()) return;
+		this.#crossed = setTimeout(() => {
+			this.#crossed = undefined;
+			const other = this.#room === room && winner();
+			if (!other) return;
+			this.#fail(`${other.name || 'someone'} is sharing already, so yours didn't start.`);
+			this.#revokeShare(room);
+		}, CROSSED);
+	}
+
 	/** The lowest nobody here has, as in the app. */
 	#tint(id: string) {
 		const had = this.#tints.get(id);
@@ -1797,6 +1818,7 @@ export class Call {
 		this.#take(room);
 		this.#lookAtUs();
 		this.#tidy(room);
+		this.#giveWay(room);
 		const us = room.localParticipant.identity;
 		const hands = new Map([...this.#hands].filter(([id]) => room.remoteParticipants.has(id)));
 		this.#hands = new Map(hands);
@@ -1947,6 +1969,8 @@ export class Call {
 		clearInterval(this.#listening);
 		clearInterval(this.#sparing);
 		clearTimeout(this.#sweeping);
+		clearTimeout(this.#crossed);
+		this.#crossed = undefined;
 		this.said = [];
 		this.rec = this.#consent = this.#no = undefined;
 		clearTimeout(this.#floor?.timer);

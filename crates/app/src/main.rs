@@ -151,6 +151,9 @@ const FADE_IN: Duration = Duration::from_millis(160);
 const LOOK: Duration = Duration::from_secs(20);
 /// How long others get to come back after we do; a server restart cuts everyone off.
 const COME_BACK: Duration = Duration::from_secs(5);
+/// How long two screens are up before one gives way. A picker that came too late has its own up
+/// for a moment, and nobody stops for that.
+const CROSSED: Duration = Duration::from_secs(1);
 /// How long the header says what went wrong.
 const FAILED_FOR: Duration = Duration::from_secs(8);
 
@@ -746,7 +749,7 @@ impl Stage {
                 };
                 let frame_stats = frame_stats.clone();
                 let added = this.update(cx, |this, cx| {
-                    this.attach_video(&participant, &track, screen, &name);
+                    this.attach_video(&participant, &track, screen, &name, cx);
                     let sid = track.clone();
                     let task = cx.spawn(async move |this, cx| {
                         while let Some(frame) = stream.next().await {
@@ -792,7 +795,7 @@ impl Stage {
     }
 
     /// A replacement stops its old listener even when no more frames will arrive.
-    fn attach_video(&mut self, participant: &str, track: &str, screen: bool, capture: &str) {
+    fn attach_video(&mut self, participant: &str, track: &str, screen: bool, capture: &str, cx: &mut Context<Self>) {
         self.videos.remove(track);
         let tile = self.tile(participant);
         if screen {
@@ -807,6 +810,7 @@ impl Stage {
             self.call.ask();
             self.asked_lines = true;
             self.call.watch_shares(!self.folded && !self.covered);
+            self.give_way(cx);
         } else {
             let old = tile.track.replace(track.into());
             // Their last picture stays up until the new one comes.
@@ -816,6 +820,23 @@ impl Stage {
             }
             self.watch();
         }
+    }
+
+    /// Two who began at once both have their screen up. The lower id stays, for everyone alike, as
+    /// on the page.
+    fn give_way(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(CROSSED).await;
+            this.update(cx, |this, cx| {
+                let winner = this.shares.iter().find(|share| share.id < this.drawing.us);
+                let Some(name) = winner.map(|share| share.name.clone()).filter(|_| this.sharing) else { return };
+                this.call.share(false, false);
+                this.sharing = false;
+                this.fail(format!("{name} is sharing already, so yours didn't start."), cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Unsubscribing must cancel the pending read, not wait for a frame that may never come.
@@ -1977,7 +1998,8 @@ impl Stage {
             Item::Mic => self.mic_switch(window, cx),
             Item::Camera => self.camera_switch(window, cx),
             // Of no use while someone else does: there is room for one.
-            Item::Share if self.can_draw() => self.draw_button(window, cx).into_any_element(),
+            // Unless ours is up too, which only this button stops.
+            Item::Share if self.can_draw() && !self.sharing => self.draw_button(window, cx).into_any_element(),
             Item::Share => self.share_button(Some(window), cx).into_any_element(),
             Item::Record => self.record_button(window, cx)?.into_any_element(),
             Item::Hand => self.hand_button(window, cx).into_any_element(),

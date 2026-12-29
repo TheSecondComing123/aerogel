@@ -65,6 +65,8 @@ async function share(page: Page, sound = false) {
 			paint.fillRect(800, 250, 800, 250);
 		}, 100);
 		navigator.mediaDevices.getDisplayMedia = async (asked) => {
+			// For a test that has two picking at once.
+			await Reflect.get(window, 'picking');
 			const stream = canvas.captureStream(5);
 			if (asked?.audio) {
 				const context = new AudioContext();
@@ -933,6 +935,29 @@ test('what was wiped while someone was cut off does not come back with them', as
 	assert.equal(await ana.locator('.over g').count(), 0, 'nothing on the sharer');
 	assert.equal(await ben.locator('.over g').count(), 0, 'nor on whoever was away');
 	await Promise.all([ana, ben].map((page) => page.context().close()));
+});
+
+test('two who start to share at once can both stop, and one of the shares ends by itself', async () => {
+	const url = link();
+	const pages = await Promise.all([join(url, 'Ana'), join(url, 'Ben')]);
+	for (const page of pages) {
+		await page.evaluate(() => Object.assign(window, { picking: new Promise((picked) => Object.assign(window, { picked })) }));
+		await share(page);
+	}
+	await Promise.all(pages.map((page) => page.evaluate(() => Reflect.get(window, 'picked')())));
+	const stop = (page: Page) => page.getByRole('button', { name: 'stop sharing' });
+	// Each has the other's screen, so this is when they have crossed.
+	await Promise.all(pages.map((page) => page.locator('button[title="draw on the screen"]').waitFor()));
+	for (const page of pages) assert.ok(await stop(page).isVisible(), 'who shares can stop');
+	const left = async () => (await Promise.all(pages.map((page) => stop(page).count()))).reduce((a, b) => a + b);
+	for (let i = 0; i < 50 && (await left()) > 1; i++) await pages[0].waitForTimeout(100);
+	await pages[0].waitForTimeout(2000);
+	assert.equal(await left(), 1, 'one of them is left');
+	const [winner, loser] = (await stop(pages[0]).count()) ? pages : [pages[1], pages[0]];
+	await loser.locator('.note', { hasText: "is sharing already, so yours didn't start." }).waitFor();
+	await stop(winner).click();
+	await Promise.all(pages.map((page) => page.locator('.over').waitFor({ state: 'detached' })));
+	await Promise.all(pages.map((page) => page.context().close()));
 });
 
 test('alone there is a link to send', async () => {
