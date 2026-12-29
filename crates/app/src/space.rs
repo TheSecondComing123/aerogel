@@ -248,11 +248,21 @@ impl Stage {
         }
     }
 
-    fn open_saved_space(&mut self, cx: &mut Context<Self>) {
+    fn open_saved_space(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let picker = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Open".into()) });
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = picker.await else { return };
             let opened = paths.first().and_then(|path| Space::of_file(path));
+            // A file from someone else may say it is one of ours, and lead somewhere else.
+            let other = |this: &Self| opened.as_ref().and_then(|space| this.spaces.iter().find(|ours| ours.id == space.id && ours.secret != space.secret)).map(|ours| ours.name.clone());
+            if let Ok(Some(name)) = this.read_with(cx, |this, _| other(this)) {
+                let detail = Some("This file is the same space with another link. The link kept here won't be anymore.");
+                let answers = [PromptButton::new("Replace"), PromptButton::cancel("Cancel")];
+                let Ok(answer) = this.update_in(cx, |_, window, cx| window.prompt(PromptLevel::Info, &format!("Replace {name}?"), detail, &answers, cx)) else { return };
+                if answer.await != Ok(0) {
+                    return;
+                }
+            }
             this.update(cx, |this, cx| this.take_space(opened, cx)).ok();
         })
         .detach();
@@ -308,7 +318,7 @@ impl Stage {
             .text_color(theme.quiet)
             .child(icon(icon::FOLDER, theme.icon_small(), theme.quiet))
             .child("open a saved one")
-            .on_click(cx.listener(|this, _, _, cx| this.open_saved_space(cx)));
+            .on_click(cx.listener(|this, _, window, cx| this.open_saved_space(window, cx)));
         let naming = self.naming.as_ref().map(|naming| {
             let make = self.big_button("make space", None, "make it", true).on_click(cx.listener(|this, _, _, cx| this.make_space(cx)));
             div()

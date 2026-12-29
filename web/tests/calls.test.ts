@@ -1467,6 +1467,23 @@ test('a space made in the browser is found on the front page, hosted, and opened
 	await eve.locator('button.name', { hasText: 'Ana' }).waitFor();
 	assert.equal(await ana.locator('button.name').count(), 3, 'Ben, Dan and Eve are still in');
 
+	// A file that says it is this space but leads somewhere else is asked about first.
+	const fay = await (await browser.newContext()).newPage();
+	let asked = '';
+	fay.on('dialog', (dialog) => {
+		asked = dialog.message();
+		void dialog.dismiss();
+	});
+	await fay.goto(`${SITE}/space`);
+	await fay.locator('input[type=file]').setInputFiles({ name: 'chess.aerogel', mimeType: 'text/plain', buffer: Buffer.from(text) });
+	await fay.locator('input.name').waitFor();
+	await fay.locator('a.back').click();
+	await fay.locator('input[type=file]').setInputFiles({ name: 'chess.aerogel', mimeType: 'text/plain', buffer: Buffer.from(text.replace(/secret \w+/, `secret ${'a'.repeat(32)}`)) });
+	while (!asked) await fay.waitForTimeout(50);
+	assert.match(asked, /^replace chess\?/);
+	assert.equal(await fay.evaluate(() => JSON.parse(localStorage.spaces)[0].secret), kept.secret);
+	await fay.context().close();
+
 	// Forgotten here, it is still there for whoever has the file.
 	await desk.reload();
 	await click(desk, 'remove this space');

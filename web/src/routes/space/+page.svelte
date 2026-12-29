@@ -112,6 +112,9 @@
 		// Not read at all if it can't be one.
 		const found = picked.size > LARGEST ? undefined : await load(fetch(rules)).then(async () => read(await picked.text(), location.host)).catch(console.error);
 		if (!found || 'problem' in found) return void (problem = found?.problem ?? "that isn't a saved space, or it is damaged.");
+		// A file from someone else may say it is one of ours, and lead somewhere else.
+		const ours = all.find((space) => space.id === found.space.id && space.secret !== found.space.secret);
+		if (ours && !confirm(`replace ${ours.name}?\n\nthis file is the same space with another link. the link kept here won't be anymore.`)) return;
 		all = take(found.space);
 		location.hash = found.space.id;
 	}
