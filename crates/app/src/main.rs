@@ -382,6 +382,8 @@ struct Stage {
     /// How many are large in a film, and whether one of them only keeps the place.
     front: usize,
     spare: bool,
+    /// How many places in it are large, also those of people nobody looks at right now.
+    wide: usize,
     director: director::Director,
     directing: Option<Task<()>>,
     /// Write down who talks when, and what there is so far of this call.
@@ -679,6 +681,7 @@ impl Stage {
             unshown: false,
             front: 0,
             spare: false,
+            wide: 0,
             director: director::Director::new(Instant::now()),
             directing: None,
             noting: false,
@@ -1318,7 +1321,7 @@ impl Stage {
                 true if !self.bubbles_covered && self.bubbled.contains(&tile.id) => call::View::Small,
                 // The server then sends no video, so none is decrypted or decoded.
                 false if self.covered => call::View::Off,
-                false if i < shown && shot.as_ref().is_some_and(|shot| !soon && !shot.contains(&tile.id)) => call::View::Small,
+                false if i < shown && i >= self.wide && shot.as_ref().is_some_and(|shot| !soon && !shot.contains(&tile.id)) => call::View::Small,
                 false if i < shown => call::View::Whole,
                 _ => call::View::Off,
             };

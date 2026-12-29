@@ -1398,6 +1398,23 @@ fn large(stage: &Entity<Stage>, cx: &mut VisualTestContext) -> Vec<String> {
 }
 
 #[gpui::test]
+fn whoever_has_a_large_place_is_sent_whole(cx: &mut TestAppContext) {
+    let (stage, cx, mut talk) = film(cx);
+    stage.update(cx, |stage, _| stage.tiles.iter_mut().for_each(|tile| tile.track = Some("camera".into())));
+    let sent = |cx: &mut VisualTestContext| {
+        large(&stage, cx);
+        stage.read_with(cx, |stage, _| stage.tiles.iter().map(|tile| tile.view).collect::<Vec<_>>())
+    };
+    talk("ben", 20, cx);
+    assert_eq!(sent(cx), [call::View::Whole, call::View::Small, call::View::Small]);
+    // Two who answer each other leave one, who is as large as they are.
+    talk("priya", 3, cx);
+    talk("ben", 3, cx);
+    assert_eq!(large(&stage, cx).len(), 2);
+    assert_eq!(sent(cx), [call::View::Whole; 3]);
+}
+
+#[gpui::test]
 fn a_block_stands_clear_of_those_in_front(cx: &mut TestAppContext) {
     let (stage, cx, _) = film(cx);
     stage.update(cx, |stage, _| stage.tiles.iter_mut().for_each(|tile| tile.camera_off = true));

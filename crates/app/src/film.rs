@@ -94,6 +94,7 @@ impl Stage {
                 swapped.extend([at, free]);
             }
         }
+        let wide = std::mem::replace(&mut self.wide, large.len());
         for (i, slot) in large.into_iter().chain(beside).enumerate() {
             let tile = &mut self.tiles[i];
             tile.small = !shot.contains(&tile.id);
@@ -111,6 +112,9 @@ impl Stage {
             self.me.motion.get_or_insert_with(|| Motion::enter(mine)).go(mine);
         } else {
             self.me.motion = None;
+        }
+        if wide != self.wide || !swapped.is_empty() {
+            self.watch();
         }
     }
 
