@@ -2170,8 +2170,9 @@ impl Stage {
         let rest = if large && letters > theme.name { theme.light } else { theme.weight };
         let weight = rest + (theme.loud - rest) * loudness;
         let sign = self.sign(tile, letters, theme.dark);
-        // Whoever wants to talk looks like whoever does.
-        let talking = voice >= TALKING || sign.is_some();
+        let says = footed && self.said(tile, 0., theme.ink).is_some();
+        // Whoever wants to talk looks like whoever does, and so does whoever is being read.
+        let talking = voice >= TALKING || sign.is_some() || says;
         let color = theme.person(tile.tint);
         let ink = match (talking, large) {
             (true, true) => color,
@@ -2217,6 +2218,7 @@ impl Stage {
             })
             .when(tile.weak, |label| label.child(icon(icon::WEAK, (letters * 0.7).max(theme.name + 2.), ink)))
             .child(div().min_w_0().truncate().child(tile.name.clone()))
+            .children(self.said(tile, letters, ink).filter(|_| footed))
             .when(tile.away.is_some() && !large && bounds.size.width > px(240.), |label| label.child(paused()))
             .when(filmed && self.held.as_ref() == Some(&tile.id), |label| {
                 label.child(icon(icon::PIN, letters * 0.8, ink))

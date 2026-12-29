@@ -1522,15 +1522,16 @@ fn words_are_with_whoever_said_them(cx: &mut TestAppContext) {
     let past = |stage: &Entity<Stage>, cx: &mut VisualTestContext| stage.read_with(cx, |stage, _| stage.words.told());
     talk("ben", 3, cx);
     happens(said("ana", "one moment, i am not ready"), &stage, cx);
-    let over = place("words ana", cx);
-    let low = stage.read_with(cx, |stage, _| stage.tiles.iter().find(|tile| tile.id == "ana").unwrap().motion.unwrap().goal().size.height < layout::LOW);
-    let under = place(if low { "tile ben" } else { "tile ana" }, cx);
-    assert!(over.y > under.y && (over.x - under.x).abs() < px(1.), "over her foot, or the large one's if her picture is low, and never on her face");
+    place("foot ana", cx);
+    let feet: Vec<_> = ["foot ana", "foot priya"].map(|foot| cx.debug_bounds(foot).unwrap()).into();
+    let words = cx.debug_bounds("words ana").unwrap();
+    assert!(feet[0].contains(&words.center()) && words.left() > feet[0].left(), "in her foot, after her name");
+    assert_eq!(feet[0].size.height, feet[1].size.height, "and the foot is as high as her neighbor's");
     happens(said("ben", "shall we start with the numbers"), &stage, cx);
-    assert!(place("words ben", cx).y > place("tile ben", cx).y, "over his foot");
-    assert_eq!(place_of("words ana", cx), None, "whoever is large is being read");
+    place("foot ben", cx);
+    assert!(cx.debug_bounds("foot ben").unwrap().contains(&cx.debug_bounds("words ben").unwrap().center()), "in his foot");
+    assert!(place_of("words ana", cx).is_some(), "and hers stay under her");
     happens(said("priya", "yeah"), &stage, cx);
-    assert_eq!(place_of("words priya", cx), None, "a word under someone else");
     assert_eq!(past(&stage, cx), ["Ana: one moment, i am not ready", "Ben: shall we start with the numbers", "Priya: yeah"]);
 
     // Ours never show on our own picture.
@@ -1549,9 +1550,9 @@ fn words_are_with_whoever_said_them(cx: &mut TestAppContext) {
 
     stage.update(cx, |stage, cx| stage.set_film(false, cx));
     happens(said("priya", "i can start if nobody else wants to"), &stage, cx);
-    let words = place("words priya", cx);
-    let tile = stage.read_with(cx, |stage, _| stage.tiles[2].motion.unwrap().goal());
-    assert!(words.y > tile.center().y && words.y < tile.bottom(), "over her name in a grid");
+    place("words priya", cx);
+    let words = cx.debug_bounds("words priya").unwrap();
+    assert!(cx.debug_bounds("foot priya").unwrap().contains(&words.center()), "in her foot in a grid");
 }
 
 #[gpui::test]

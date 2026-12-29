@@ -357,8 +357,20 @@ impl Stage {
         div().flex().flex_wrap().gap_x(px(self.theme.text * 0.3))
     }
 
-    /// The words on show, each with whoever said them: over the foot of their picture and in its
-    /// color, so they read as part of it. Never loose, where they would read as someone else's.
+    /// One line of what they say, for their foot: the feet of a row are one height that way, and
+    /// the words are under whoever says them.
+    pub fn said(&self, tile: &Tile, letters: f32, ink: Rgba) -> Option<Div> {
+        // Beside a shared screen they are under the screen.
+        let pages = if self.shares.is_empty() { self.words.pages(Instant::now()) } else { Vec::new() };
+        let (_, strength, lines) = pages.iter().find(|(id, ..)| *id == tile.id && !id.is_empty())?;
+        let whose = format!("words {}", tile.id);
+        let line = div().debug_selector(move || whose).flex_1().min_w_0().flex().gap_x(px(letters * 0.3));
+        let line = line.overflow_hidden().whitespace_nowrap().font_weight(FontWeight(self.theme.weight));
+        Some(line.children(self.phrase(&lines.last()?.phrase, *strength, ink)))
+    }
+
+    /// The words on show that are not in a foot: on the picture of the only other one, and under
+    /// a shared screen.
     pub fn captions(&self, now: Instant, window: &mut Window) -> Vec<Div> {
         if self.words.fading(now) {
             window.request_animation_frame();
@@ -367,25 +379,13 @@ impl Stage {
         let pages = self.words.pages(now);
         let share = self.shares.first().and_then(|share| Some((share.motion?.bounds(), self.picture(share)?)));
         let mut plates = Vec::new();
-        // Words over a low picture would be on a face. They go over the foot of the largest one,
-        // with a name, unless whoever is in that one is being read.
-        let area = |tile: &&Tile| tile.motion.map_or(0., |motion| f32::from(motion.bounds().size.width) * f32::from(motion.bounds().size.height));
-        let largest = self.tiles.iter().max_by(|a, b| area(a).total_cmp(&area(b)));
-        let filmed = self.filming() && !self.folded;
-        // In a film whoever is large is read first, and the others wait.
-        let read = match filmed {
-            true => self.tiles.iter().any(|tile| !tile.small && pages.iter().any(|(id, ..)| *id == tile.id)),
-            false => largest.is_some_and(|tile| pages.iter().any(|(id, ..)| *id == tile.id)),
-        };
-        let mut guest = false;
         for (i, (id, strength, lines)) in pages.iter().enumerate().rev() {
-            let Some(mut tile) = self.tiles.iter().find(|tile| tile.id == *id) else { continue };
-            let Some(mut at) = tile.motion.map(|motion| motion.bounds()) else { continue };
-            let said = tile;
-            if share.is_none() && self.footed() && (at.size.height < layout::LOW || filmed && read && tile.small) {
-                let Some(large) = largest.filter(|large| !read && !guest && area(large) > area(&tile)) else { continue };
-                (tile, at, guest) = (large, large.motion.unwrap().bounds(), true);
+            // Under a picture with a foot they are in the foot, after the name.
+            if share.is_none() && self.footed() {
+                continue;
             }
+            let Some(tile) = self.tiles.iter().find(|tile| tile.id == *id) else { continue };
+            let Some(at) = tile.motion.map(|motion| motion.bounds()) else { continue };
             let whose = format!("words {id}");
             let plate = div().debug_selector(move || whose).absolute().flex().flex_col();
             plates.push(match share {
@@ -404,7 +404,7 @@ impl Stage {
                 }
                 Some(_) => continue,
                 // Their name is at the bottom, and so is what they say.
-                None if !self.footed() => {
+                None => {
                     let size = theme.text + 3.;
                     let seen = self.seen(tile, at.size);
                     let at = Bounds::new(at.origin + seen.origin, seen.size);
@@ -422,37 +422,6 @@ impl Stage {
                             let come = (now.duration_since(line.at).as_secs_f32() / FADE).min(1.);
                             self.wrap().children(self.phrase(&line.phrase, strength * come, theme.ink))
                         }))
-                }
-                None => {
-                    let block = tile.camera_off && tile.frame.is_none() && tile.lock.is_none();
-                    let foot = if block { px(0.) } else { layout::foot(at.size) };
-                    let talks = !tile.mic_off && tile.voice >= TALKING || tile.hand.is_some();
-                    let (ground, ink) = match talks && !block {
-                        true => (theme.person(tile.tint), theme.dark),
-                        false => (Rgba { a: 1., ..theme.label }, theme.ink),
-                    };
-                    let size = theme.text + 3.;
-                    let name = (said.id != tile.id).then(|| div().font_weight(FontWeight(650.)).text_color(if talks && !block { ink } else { theme.person(said.tint) }).child(said.name.clone()));
-                    let mut name = name.into_iter();
-                    let text = lines.iter().map(|line| {
-                        let come = (now.duration_since(line.at).as_secs_f32() / FADE).min(1.);
-                        self.wrap().children(name.next()).children(self.phrase(&line.phrase, come, ink))
-                    });
-                    // They end before our own picture in the corner.
-                    let mine = self.me.motion.map(|motion| motion.bounds()).filter(|mine| filmed && mine.intersects(&at));
-                    plate
-                        .left(at.left())
-                        .bottom(self.room.0.height - at.bottom() + foot)
-                        .w(at.size.width)
-                        .when_some(mine, |plate, mine| plate.pr(at.right() - mine.left() + px(10.)))
-                        .px(px(10.))
-                        .pt(px(5.))
-                        .pb(px(2.))
-                        .opacity(*strength)
-                        .bg(ground)
-                        .text_size(px(size))
-                        .line_height(px(size * 1.35))
-                        .children(text)
                 }
             });
         }
