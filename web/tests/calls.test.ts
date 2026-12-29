@@ -2723,3 +2723,43 @@ test('holding a picture back just as another is added leaves the line free for t
 	assert.equal(state, 'stable');
 	await page.context().close();
 });
+
+test('the call goes on in a small window on top, which shows who talks, mutes, leaves and closes with the call', { skip: !process.env.GUESTS }, async () => {
+	const room = randomBytes(8).toString('hex');
+	const ana = await join(link(room), 'Ana');
+	const guests = spawn(process.env.GUESTS!, ['2', '640', '360', room, '--talk=1000', `--key=${KEY}`]);
+	const pop = async () => {
+		const [small] = await Promise.all([ana.context().waitForEvent('page'), click(ana, 'pop out')]);
+		return small;
+	};
+	try {
+		await ana.waitForFunction(() => [...document.querySelectorAll('video')].filter((video) => video.currentTime > 1).length === 3, null, { timeout: 20_000 });
+		const small = await pop();
+		const talker = small.locator('.name.talking');
+		await talker.waitFor({ timeout: 20_000 });
+		const first = await talker.innerText();
+		assert.match(first, /^(Maya|Theo)$/);
+		await small.waitForFunction(() => document.querySelector('video')!.currentTime > 0);
+		assert.equal(await small.evaluate(() => getComputedStyle(document.documentElement).backgroundColor), 'rgb(39, 71, 94)', 'our colors are in it');
+		await small.locator('.name.talking', { hasNotText: first }).waitFor({ timeout: 20_000 });
+
+		await small.keyboard.press('Tab');
+		assert.equal(await small.evaluate(() => document.activeElement?.textContent?.trim()), 'mute');
+		await small.keyboard.press('Enter');
+		await small.getByRole('button', { name: 'unmute' }).waitFor();
+		await says(ana, 'unmute');
+
+		// Closed from the page, and everyone there is as before.
+		await Promise.all([small.waitForEvent('close'), click(ana, 'pop out')]);
+		assert.equal(await ana.locator('button', { hasText: 'pop out' }).getAttribute('aria-pressed'), 'false');
+		const at = await ana.evaluate(() => [...document.querySelectorAll('video')].map((video) => video.currentTime));
+		await ana.waitForFunction((at) => [...document.querySelectorAll('video')].every((video, i) => video.currentTime > at[i]), at);
+
+		const again = await pop();
+		await Promise.all([again.waitForEvent('close'), again.getByRole('button', { name: 'leave' }).click()]);
+		await ana.locator('h1', { hasText: 'you left' }).waitFor();
+	} finally {
+		guests.kill('SIGINT');
+	}
+	await ana.context().close();
+});
