@@ -2912,7 +2912,17 @@ fn shot(window: &mut Window, cx: &mut App) {
                 })
                 .unwrap();
             }
-            cx.background_executor().timer(until(after)).await;
+            // Nothing paints a window nobody sees, so the first picture would be of everything
+            // setting out. Two seconds of painting come before it.
+            cx.background_executor().timer(until(after - 2.)).await;
+            while !until(after).is_zero() {
+                cx.background_executor().timer(Duration::from_millis(16)).await;
+                cx.update(|window, cx| {
+                    window.refresh();
+                    window.draw(cx).clear(cx);
+                })
+                .unwrap();
+            }
             cx.update(|window, cx| {
                 window.refresh();
                 window.draw(cx).clear(cx);
@@ -2949,11 +2959,17 @@ fn shot(window: &mut Window, cx: &mut App) {
                     .unwrap();
             }
             let burst = std::env::var("AEROGEL_SHOT_BURST").map_or(0, |s| s.parse().unwrap());
-            for n in 1..=burst {
+            // AEROGEL_SHOT_EVERY keeps one of that many painted.
+            let every = std::env::var("AEROGEL_SHOT_EVERY").map_or(1, |s| s.parse().unwrap());
+            for n in 1..=burst * every {
                 cx.background_executor().timer(Duration::from_millis(16)).await;
                 cx.update(|window, cx| {
                     window.refresh();
                     window.draw(cx).clear(cx);
+                    if n % every != 0 {
+                        return;
+                    }
+                    let n = n / every;
                     save(&path.replace(".png", &format!("-{n:03}.png")), window);
                 })
                 .unwrap();
