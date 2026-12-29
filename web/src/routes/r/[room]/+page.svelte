@@ -86,6 +86,18 @@
 	});
 
 	const waiting = $derived(call?.stage.at === 'waiting');
+	/** Waiting this long, whoever lets people in is probably not looking. */
+	let unanswered = $state(false);
+	$effect(() => {
+		if (!waiting) return;
+		const later = setTimeout(() => (unanswered = true), 20_000);
+		return () => {
+			clearTimeout(later);
+			unanswered = false;
+		};
+	});
+	/** Through whatever the phone has to reach them with. */
+	const tell = () => navigator.share({ text: `${name.trim()} is waiting to be let into the call`, url: location.href }).catch(() => {});
 	/** Whether we have to be let in. */
 	const asks = $derived(call?.waits && !call.hosting);
 
@@ -590,7 +602,12 @@
 				<p role="status">the host can see your name. nobody can see or hear you yet.</p>
 				<p class="quiet">keep this page open. there's a sound when you're in.</p>
 				<!-- The button that had the focus is gone. -->
-				<button {@attach focus} onclick={() => call.stopWaiting()}>stop waiting</button>
+				<div class="acts">
+					<button {@attach focus} onclick={() => call.stopWaiting()}>stop waiting</button>
+					{#if unanswered}
+						{#if 'share' in navigator}<button onclick={tell}>tell them you're here</button>{:else}<Copy link={location.href} word />{/if}
+					{/if}
+				</div>
 			</div>
 		{:else}
 		<form onsubmit={join} novalidate bind:offsetHeight={asked}>
