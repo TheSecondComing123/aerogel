@@ -1,6 +1,7 @@
 //! A moving test picture in place of the camera, for scripted runs. Dark gray with a white bar
 //! near the left edge and a square crossing below it, so a mirrored view is easy to tell.
 //! AEROGEL_FAKE_PICTURE=<file.y4m> plays that 1280x720 clip instead, over and over.
+//! AEROGEL_FAKE_CAMERA_LATE=7 gives the first picture seven seconds after each start, as macOS does while it loads its effects.
 use std::ptr::NonNull;
 use std::sync::OnceLock;
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
@@ -44,6 +45,10 @@ pub fn start(sink: Sink) -> FakeCamera {
     let (_stop, stopped) = channel();
     std::thread::spawn(move || {
         let clip = std::env::var_os("AEROGEL_FAKE_PICTURE").map(|path| std::fs::read(path).unwrap());
+        let late = std::env::var("AEROGEL_FAKE_CAMERA_LATE").map_or(0., |seconds| seconds.parse().unwrap());
+        if stopped.recv_timeout(Duration::from_secs_f32(late)) != Err(RecvTimeoutError::Timeout) {
+            return;
+        }
         for n in 0.. {
             sink.deliver(match &clip {
                 Some(clip) => playing(clip, n),

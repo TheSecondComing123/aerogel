@@ -1013,6 +1013,10 @@ async fn run(
     let room = std::sync::Arc::new(room);
     mark("connected", started);
     let _awake = sleep::Awake::start();
+    #[cfg(feature = "fake-camera")]
+    if let Some(ms) = std::env::var("AEROGEL_LOG_VIDEO").ok().and_then(|ms| ms.parse().ok()) {
+        tokio::spawn(log_video(room.clone(), Duration::from_millis(ms)));
+    }
     let mut state = State::Connected;
     tx.send(Event::State(state.clone())).ok();
     tx.send(Event::Us(room.local_participant().identity().to_string())).ok();
@@ -2161,6 +2165,36 @@ fn muted(participant: &RemoteParticipant, tx: &mpsc::UnboundedSender<Event>) {
         camera: off(TrackSource::Camera),
     })
     .ok();
+}
+
+/// AEROGEL_LOG_VIDEO=<ms>: that often, per remote video track, what has come of it so far and how often we asked for it again.
+#[cfg(feature = "fake-camera")]
+async fn log_video(room: std::sync::Arc<Room>, every: Duration) {
+    loop {
+        tokio::time::sleep(every).await;
+        let mut line = format!("video: {}", std::time::UNIX_EPOCH.elapsed().unwrap().as_millis());
+        for participant in room.remote_participants().values() {
+            for publication in participant.track_publications().values() {
+                let Some(RemoteTrack::Video(track)) = publication.track() else {
+                    continue;
+                };
+                for stat in track.get_stats().await.unwrap_or_default() {
+                    if let RtcStats::InboundRtp(i) = stat {
+                        line += &format!(
+                            " | {} packets {} decoded {} key {} pli {} nack {}",
+                            participant.identity(),
+                            i.received.packets_received,
+                            i.inbound.frames_decoded,
+                            i.inbound.key_frames_decoded,
+                            i.inbound.pli_count,
+                            i.inbound.nack_count
+                        );
+                    }
+                }
+            }
+        }
+        eprintln!("{line}");
+    }
 }
 
 /// Every 2 s: bytes the mic sent, and per remote audio track the samples played and how

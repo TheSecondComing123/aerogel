@@ -7,6 +7,7 @@
 //! AEROGEL_OFFER=<file> offers it to everyone once someone is there.
 //! AEROGEL_FETCH=<folder> downloads every file offered into it.
 //! AEROGEL_LEAVE_AFTER=<seconds> leaves the call after that long.
+//! AEROGEL_CAMERA_OFF_AFTER=<seconds> turns the camera off after that long.
 
 fn main() {
     let url = std::env::var("AEROGEL_URL").unwrap_or_else(|_| "ws://localhost:7880".into());
@@ -32,6 +33,14 @@ fn main() {
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_secs_f64(seconds));
             call.leave();
+        });
+    }
+    if let Ok(seconds) = std::env::var("AEROGEL_CAMERA_OFF_AFTER") {
+        let seconds = seconds.parse().expect("AEROGEL_CAMERA_OFF_AFTER in seconds");
+        let call = call.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs_f64(seconds));
+            call.set_camera(false);
         });
     }
     let mut offering = std::env::var_os("AEROGEL_OFFER").map(std::path::PathBuf::from);
