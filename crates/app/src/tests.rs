@@ -459,6 +459,21 @@ fn drawing_on_a_shared_screen(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_line_lands_under_the_pointer_with_people_beside_the_screen(cx: &mut TestAppContext) {
+    let (stage, cx, _) = film(cx);
+    let picture = share(&stage, cx);
+    for foot in ["foot ana", "foot ben", "foot priya"] {
+        assert!(!cx.debug_bounds(foot).unwrap().intersects(&picture), "{foot} is beside the screen, not on it");
+    }
+    let at = |x: f32, y: f32| picture.origin + point(picture.size.width * x, picture.size.height * y);
+    let (left, none) = (MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_down(at(0.25, 0.5), left, none);
+    cx.simulate_mouse_move(at(0.3, 0.5), left, none);
+    let pen = stage.read_with(cx, |stage, _| stage.drawing.pen).unwrap();
+    assert!((pen.0 - 0.3).abs() < 0.01 && (pen.1 - 0.5).abs() < 0.01, "{pen:?}");
+}
+
+#[gpui::test]
 fn the_tools_leave_the_keyboard_and_the_bar_alone(cx: &mut TestAppContext) {
     let (stage, cx) = call(true, cx);
     let ends = |cx: &mut VisualTestContext| ["mic", "leave"].map(|id| place(id, cx));

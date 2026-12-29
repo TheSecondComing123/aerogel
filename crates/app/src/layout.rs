@@ -115,12 +115,21 @@ pub fn large(n: usize, stage: Size<Pixels>, gap: Pixels, first: f32) -> Vec<Boun
     let worst = |tiles: &[Bounds<Pixels>]| {
         let off = |(i, tile): (usize, &Bounds<Pixels>)| {
             let height = (tile.size.height - foot(tile.size)).max(px(1.));
-            (tile.size.width / height / if i == 0 { first } else { ASPECT }).ln().abs()
+            cut(tile.size.width / height / if i == 0 { first } else { ASPECT })
         };
         tiles.iter().enumerate().map(off).fold(0., f32::max)
     };
     if worst(&beside) <= worst(&over) { beside } else { over }
 }
+
+/// How much a picture loses in a place `wide` times as wide as itself. A head is at the top
+/// of a picture, so what is lost above and below counts for more than at the sides.
+fn cut(wide: f32) -> f32 {
+    wide.ln().abs() * if wide > 1. { 2.5 } else { 1. }
+}
+
+/// A place this narrow shows less than half of a picture's width.
+const HALF: f32 = 0.7;
 
 /// Where we are in a film: a small picture in the corner of the large ones, over the words there.
 pub fn mine(large: &[Bounds<Pixels>]) -> Bounds<Pixels> {
@@ -134,6 +143,16 @@ pub fn mine(large: &[Bounds<Pixels>]) -> Bounds<Pixels> {
 /// Together they fill `stage`. The block has one or two lines of tiles; an odd one out is the
 /// first, across both lines. `lead` is the shape of the first large one's picture.
 pub fn cast(k: usize, n: usize, stage: Size<Pixels>, gap: Pixels, most: f32, lead: f32) -> (Vec<Bounds<Pixels>>, Vec<Bounds<Pixels>>) {
+    let (large, beside) = block(k, n, stage, gap, most, lead);
+    let lost = |tile: &Bounds<Pixels>| cut(tile.size.width / (tile.size.height - foot(tile.size)).max(px(1.)) / ASPECT);
+    // Three who would each lose half of themselves are two, and the third is first in the block.
+    match k == 3 && n > 0 && large.iter().skip(1).map(lost).fold(0., f32::max) > HALF {
+        true => block(2, n + 1, stage, gap, most, lead),
+        false => (large, beside),
+    }
+}
+
+fn block(k: usize, n: usize, stage: Size<Pixels>, gap: Pixels, most: f32, lead: f32) -> (Vec<Bounds<Pixels>>, Vec<Bounds<Pixels>>) {
     if n == 0 {
         return (large(k, stage, gap, lead), Vec::new());
     }
@@ -256,7 +275,7 @@ mod tests {
         for stage in [size(px(1100.), px(620.)), size(px(720.), px(400.)), size(px(1728.), px(1000.)), size(px(500.), px(900.)), size(px(360.), px(400.))] {
             for (k, n) in (1..=3).flat_map(|k| (0..=SHOWN - k).map(move |n| (k, n))) {
                 let (large, rest) = cast(k, n, stage, gap, BESIDE, ASPECT);
-                assert_eq!((large.len(), rest.len()), (k, n));
+                assert_eq!(large.len() + rest.len(), k + n);
                 let all: Vec<_> = large.iter().chain(&rest).copied().collect();
                 fills(stage, &all);
                 covers(stage, &all, gap);

@@ -1934,9 +1934,10 @@ impl Render for Stage {
                                 .child(self.sheet(&tile.id, cx).size_full())
                                 .child(
                                     self.tag()
-                                        .left_0()
-                                        .top(picture.size.height + px(3.))
-                                        .max_w(picture.size.width)
+                                        .left(px(8.))
+                                        .bottom(px(8.))
+                                        .max_w(picture.size.width - px(16.))
+                                        .bg(self.theme.label)
                                         .child(icon(icon::SHARE, self.theme.name + 2., self.theme.leave))
                                         .child(div().min_w_0().truncate().child(tile.name.clone())),
                                 )
@@ -2059,7 +2060,7 @@ impl Stage {
 
     /// The room under a shared screen, once there are words to put there.
     fn under(&self) -> Pixels {
-        if self.words.any() || self.scribing { layout::UNDER } else { layout::FOOT }
+        if self.words.any() || self.scribing { layout::UNDER } else { px(0.) }
     }
 
     /// Where the picture of a shared screen is in its tile, without the bars beside it.

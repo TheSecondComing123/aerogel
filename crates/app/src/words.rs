@@ -394,9 +394,9 @@ impl Stage {
                     let name = div().font_weight(FontWeight(650.)).text_color(Rgba { a: *strength, ..theme.person(tile.tint) }).child(tile.name.clone());
                     plate
                         .left(frame.left() + px(8.))
-                        .top(frame.top() + picture.bottom() + layout::FOOT - px(4.))
+                        .top(frame.top() + picture.bottom() + px(4.))
                         .w(frame.size.width - px(16.))
-                        .h(layout::UNDER - layout::FOOT)
+                        .h(layout::UNDER - px(8.))
                         .overflow_hidden()
                         .text_size(px(theme.text))
                         .line_height(px(theme.text * 1.35))
@@ -438,10 +438,13 @@ impl Stage {
                         let come = (now.duration_since(line.at).as_secs_f32() / FADE).min(1.);
                         self.wrap().children(name.next()).children(self.phrase(&line.phrase, come, ink))
                     });
+                    // They end before our own picture in the corner.
+                    let mine = self.me.motion.map(|motion| motion.bounds()).filter(|mine| filmed && mine.intersects(&at));
                     plate
                         .left(at.left())
                         .bottom(self.room.0.height - at.bottom() + foot)
                         .w(at.size.width)
+                        .when_some(mine, |plate, mine| plate.pr(at.right() - mine.left() + px(10.)))
                         .px(px(10.))
                         .pt(px(5.))
                         .pb(px(2.))
