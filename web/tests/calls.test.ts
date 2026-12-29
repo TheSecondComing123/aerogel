@@ -2233,6 +2233,56 @@ test('whoever has a weak connection is marked, until it is good again', { skip: 
 	}
 });
 
+/** A Mac in the call whose camera gives its first picture `late` seconds after it is started, as macOS does while it loads its effects. */
+async function lateMac(room: string, late: number, more: Record<string, string> = {}) {
+	const token = new AccessToken('devkey', 'secret', { identity: 'maya', name: 'Maya' });
+	token.addGrant({ roomJoin: true, room });
+	const env = { ...process.env, AEROGEL_TOKEN: await token.toJwt(), AEROGEL_KEY: KEY, AEROGEL_NO_AUDIO: '1', AEROGEL_FAKE_MIC: '1', AEROGEL_FAKE_CAMERA: '1', AEROGEL_FAKE_CAMERA_LATE: String(late), ...more };
+	const mac = spawn(process.env.HOST!, { env });
+	let said = '';
+	mac.stdout.on('data', (text) => (said += text));
+	return { mac, said: () => said, left: new Promise<number | null>((done) => mac.on('exit', done)) };
+}
+
+test('a Mac whose camera is slow to start is in the call as its block at once, and its picture comes when the camera does', { skip: !process.env.HOST }, async () => {
+	const room = randomBytes(8).toString('hex');
+	const ana = await join(link(room), 'Ana');
+	const { mac } = await lateMac(room, 4);
+	const began = Date.now();
+	try {
+		const maya = ana.locator('.tile', { hasText: 'Maya' });
+		await maya.and(ana.locator('.off')).waitFor({ timeout: 3500 });
+		assert.equal(await maya.locator('video').count(), 0, 'no black picture meanwhile');
+		await maya.getByText('muted').waitFor({ state: 'detached' });
+		assert.equal(await maya.locator('video').count(), 0, 'heard before it is seen');
+		await maya.locator('video').waitFor();
+		await ana.waitForFunction(() => [...document.querySelectorAll('.tile')].some((tile) => tile.textContent!.includes('Maya') && tile.querySelector('video')!.videoWidth > 0));
+		assert.ok(Date.now() - began >= 3500, 'not before there was a picture');
+	} finally {
+		mac.kill('SIGINT');
+	}
+	await ana.context().close();
+});
+
+test('a Mac camera turned off before its first picture stays off, and leaving before it ends the call as ever', { skip: !process.env.HOST }, async () => {
+	const room = randomBytes(8).toString('hex');
+	const ana = await join(link(room), 'Ana');
+	const { mac } = await lateMac(room, 3, { AEROGEL_CAMERA_OFF_AFTER: '1.5' });
+	try {
+		const maya = ana.locator('.tile', { hasText: 'Maya' });
+		await maya.and(ana.locator('.off')).waitFor({ timeout: 3500 });
+		await ana.waitForTimeout(4500);
+		assert.equal(await maya.locator('video').count(), 0);
+		assert.equal(await maya.and(ana.locator('.off')).count(), 1);
+	} finally {
+		mac.kill('SIGINT');
+	}
+	const gone = await lateMac(randomBytes(8).toString('hex'), 3, { AEROGEL_LEAVE_AFTER: '1.5' });
+	assert.equal(await gone.left, 0);
+	assert.match(gone.said(), /state Connected[^]*state Ended\(HungUp\)/);
+	await ana.context().close();
+});
+
 /** HOST is the headless example of crates/call, built with fake-camera. It records as a Mac does. */
 test('a Mac records once everyone said yes, and stops when one takes it back', { skip: !process.env.HOST }, async () => {
 	const room = randomBytes(8).toString('hex');

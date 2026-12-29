@@ -672,6 +672,7 @@ pub fn join(join: Join) -> (Call, Events) {
     let (commands, command_rx) = mpsc::unbounded_channel();
     let (_running, running) = watch::channel(());
     let (own, own_video) = watch::channel(None);
+    let pictured = own_video.clone();
     std::thread::spawn(move || {
         let _running = _running;
         let _end_on_panic = EndOnPanic(tx.clone());
@@ -775,6 +776,7 @@ pub fn join(join: Join) -> (Call, Events) {
             .block_on(run(
                 join,
                 source,
+                pictured,
                 camera_orders,
                 tx.clone(),
                 command_rx,
@@ -847,6 +849,7 @@ pub fn mark(name: &str, since: Instant) {
 async fn run(
     mut join: Join,
     source: NativeVideoSource,
+    mut pictured: watch::Receiver<Option<Picture>>,
     camera_orders: std::sync::mpsc::Sender<CameraOrder>,
     tx: mpsc::UnboundedSender<Event>,
     mut commands: mpsc::UnboundedReceiver<Command>,
@@ -1041,7 +1044,9 @@ async fn run(
         look_at_queue(&front, &tx);
     }
     let camera = LocalVideoTrack::create_video_track("camera", RtcVideoSource::Native(source));
-    if !join.camera {
+    // macOS can take seconds to hand over the first picture. Until it does the others see us as with
+    // the camera off, and not the black that the source sends meanwhile.
+    if !(join.camera && pictured.borrow().is_some()) {
         camera.mute();
     }
     let options = TrackPublishOptions {
@@ -1179,6 +1184,10 @@ async fn run(
                 },
                 None => Input::Disconnected(livekit::DisconnectReason::UnknownReason),
             },
+            Ok(()) = async { pictured.wait_for(Option::is_some).await.map(drop) }, if join.camera && camera.is_muted() => {
+                camera.unmute();
+                continue;
+            }
             command = commands.recv() => match command {
                 // Muting before the mic is published holds: it is then published muted.
                 Some(Command::Mic(on)) => {
@@ -1207,7 +1216,9 @@ async fn run(
                 }
                 Some(Command::Camera(on)) => {
                     devices.orders.send(CameraOrder::On(on)).ok();
-                    if on { camera.unmute() } else { camera.mute() }
+                    join.camera = on;
+                    // It goes on with its first picture, see above.
+                    if !on { camera.mute() }
                     continue;
                 }
                 Some(Command::Device(command)) => {
