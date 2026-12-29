@@ -609,9 +609,7 @@
 				<!-- The button that had the focus is gone. -->
 				<div class="acts">
 					<button {@attach focus} onclick={() => call.stopWaiting()}>stop waiting</button>
-					{#if unanswered}
-						{#if 'share' in navigator}<button onclick={tell}>tell them you're here</button>{:else}<Copy link={location.href} word />{/if}
-					{/if}
+					{#if unanswered && 'share' in navigator}<button onclick={tell}>tell them you're here</button>{/if}
 				</div>
 			</div>
 		{:else}
