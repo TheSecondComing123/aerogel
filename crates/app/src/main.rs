@@ -1393,8 +1393,8 @@ impl Stage {
         let held = self.grab.is_some();
         let slots = match self.shares.first_mut() {
             Some(share) => {
-                let (slot, slots) = layout::cast(1, shown + 1, room.0, room.1, layout::BESIDE_SHARE, layout::ASPECT);
-                share.motion.get_or_insert_with(|| Motion::enter(slot[0])).go(slot[0]);
+                let (slot, slots) = layout::with_share(shown + 1, room.0, room.1);
+                share.motion.get_or_insert_with(|| Motion::enter(slot)).go(slot);
                 slots
             }
             None => layout::people(shown, self.corner, room.0, room.1),

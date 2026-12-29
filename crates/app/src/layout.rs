@@ -87,9 +87,10 @@ pub fn people(others: usize, corner: Corner, stage: Size<Pixels>, gap: Pixels) -
     vec![Bounds::new(point(px(0.), px(0.)), stage), corner.slot(stage)]
 }
 
-/// How much of the long side the others get at most beside one of them, and beside a shared screen.
+/// How much of the long side the others get at most beside the large ones.
 pub const BESIDE: f32 = 0.3;
-pub const BESIDE_SHARE: f32 = 0.24;
+/// How wide someone is beside a shared screen, at most.
+const BESIDE_SHARE: Pixels = px(192.);
 
 /// Bounds for the one, two or three people in the large picture. The first has the most of it,
 /// and their picture has the shape `first`. They are beside each other or over each other,
@@ -200,9 +201,44 @@ fn block(k: usize, n: usize, stage: Size<Pixels>, gap: Pixels, most: f32, lead: 
 
 /// How many people, with us, there is room for beside a shared screen.
 pub fn beside(stage: Size<Pixels>, gap: Pixels) -> usize {
-    let short = stage.width.min(stage.height);
-    let rows = ((short + gap) / (NARROWEST / ASPECT + FOOT_SMALL + gap)) as usize;
-    (rows * 2).clamp(1, SHOWN + 1)
+    let (long, side) = match stage.width >= stage.height {
+        true => (stage.height, NARROWEST / ASPECT + FOOT_SMALL),
+        false => (stage.width, NARROWEST),
+    };
+    (((long + gap) / (side + gap)) as usize).clamp(1, SHOWN + 1)
+}
+
+/// A shared screen, as large as it gets, and `n` people in a line beside it: on the right, or
+/// below in a tall window.
+pub fn with_share(n: usize, stage: Size<Pixels>, gap: Pixels) -> (Bounds<Pixels>, Vec<Bounds<Pixels>>) {
+    let wide = stage.width >= stage.height;
+    let long = if wide { stage.height } else { stage.width };
+    let each = (long - gap * (n - 1) as f32) / n as f32;
+    let tile = match wide {
+        true => {
+            // Their picture is over a foot, and the screen has what that leaves.
+            let height = each.min(BESIDE_SHARE / ASPECT + FOOT_SMALL);
+            size((height - FOOT_SMALL) * ASPECT, height)
+        }
+        false => {
+            let width = each.min(BESIDE_SHARE);
+            size(width, width / ASPECT + FOOT_SMALL)
+        }
+    };
+    let side = if wide { tile.height } else { tile.width };
+    let start = (long - side * n as f32 - gap * (n - 1) as f32) / 2.;
+    let along = |i: usize| start + (side + gap) * i as f32;
+    let (share, at): (_, Box<dyn Fn(usize) -> Point<Pixels>>) = match wide {
+        true => (
+            size(stage.width - tile.width - gap, stage.height),
+            Box::new(|i| point(stage.width - tile.width, along(i))),
+        ),
+        false => (
+            size(stage.width, stage.height - tile.height - gap),
+            Box::new(|i| point(along(i), stage.height - tile.height)),
+        ),
+    };
+    (Bounds::new(point(px(0.), px(0.)), share), (0..n).map(|i| Bounds::new(at(i), tile)).collect())
 }
 
 /// Bounds for `n` equal tiles filling `stage`, `gap` apart. Picks the column count whose cells
@@ -306,13 +342,18 @@ mod tests {
     }
 
     #[test]
-    fn a_shared_screen_keeps_most_of_the_stage() {
-        for stage in [size(px(960.), px(520.)), size(px(520.), px(960.))] {
-            let (share, people) = cast(1, 9, stage, px(1.), BESIDE_SHARE, ASPECT);
-            let long = stage.width.max(stage.height);
-            assert!(share[0].size.width.max(share[0].size.height) >= long * 0.7);
-            let all: Vec<_> = share.into_iter().chain(people).collect();
-            fills(stage, &all);
+    fn a_shared_screen_has_what_the_people_beside_it_leave() {
+        let stage = size(px(960.), px(520.));
+        let (share, people) = with_share(2, stage, px(1.));
+        assert_eq!(share, Bounds::new(point(px(0.), px(0.)), size(px(767.), px(520.))), "as wide as without their feet");
+        assert_eq!(people[0].size, size(px(192.), px(108.) + FOOT_SMALL));
+        // Nine still fit, in a window either way up.
+        for stage in [stage, size(px(520.), px(960.))] {
+            let (share, people) = with_share(9, stage, px(1.));
+            let whole = Bounds::new(point(px(0.), px(0.)), stage);
+            assert!(people.iter().all(|tile| whole.dilate(px(0.01)).contains(&tile.origin)));
+            assert!(people[8].right() <= stage.width + px(0.01) && people[8].bottom() <= stage.height + px(0.01));
+            assert!(people.iter().all(|tile| !share.intersects(tile)));
         }
     }
 
@@ -351,8 +392,8 @@ mod tests {
 
     #[test]
     fn people_beside_a_screen_stay_readable() {
-        assert_eq!(beside(size(px(960.), px(520.)), px(1.)), 9);
-        assert_eq!(beside(size(px(390.), px(300.)), px(1.)), 6);
+        assert_eq!(beside(size(px(960.), px(520.)), px(1.)), 6);
+        assert_eq!(beside(size(px(390.), px(600.)), px(1.)), 4);
         assert_eq!(beside(size(px(40.), px(30.)), px(1.)), 1);
     }
 
