@@ -7,6 +7,7 @@
 // With --draw they draw something that stays on every screen that is shared.
 // With --yes they all let themselves be recorded, or take it back after that many ms.
 // Identities are <prefix>-<i>, guest by default; a second process needs another prefix.
+// AEROGEL_FAKE_PEOPLE=<folder of .y4m clips> shows those instead of the pattern, one per guest by name order, at their own size.
 // Width 0 joins with no camera and prints when others publish, mute or unmute a track.
 // Guests never open an audio device, so nothing here makes sound.
 // With the default prefix, names come from a fixed list so labels look like a real call;
@@ -199,6 +200,19 @@ async fn guest(
         room.close().await.ok();
         return;
     }
+    let clip = std::env::var_os("AEROGEL_FAKE_PEOPLE").map(|folder| {
+        let mut clips: Vec<_> = std::fs::read_dir(folder).unwrap().map(|file| file.unwrap().path()).collect();
+        clips.sort();
+        std::fs::read(&clips[seed % clips.len()]).unwrap()
+    });
+    let head = clip.as_ref().map(|clip| clip.iter().position(|&byte| byte == b'\n').unwrap());
+    let (width, height) = match (&clip, head) {
+        (Some(clip), Some(head)) => {
+            let size = |letter| std::str::from_utf8(&clip[..head]).unwrap().split(' ').find_map(|part| part.strip_prefix(letter)).unwrap().parse().unwrap();
+            (size('W'), size('H'))
+        }
+        _ => (width, height),
+    };
     let source = NativeVideoSource::new(VideoResolution { width, height }, false);
     let track =
         LocalVideoTrack::create_video_track("camera", RtcVideoSource::Native(source.clone()));
@@ -241,8 +255,22 @@ async fn guest(
                 return;
             }
         }
-        let (stride_y, _, _) = frame.buffer.strides();
+        let (stride_y, stride_u, stride_v) = frame.buffer.strides();
         let (y, u, v) = frame.buffer.data_mut();
+        if let (Some(clip), Some(head)) = (&clip, head) {
+            let (w, h) = (width as usize, height as usize);
+            let mut frames = clip[head + 1..].chunks_exact("FRAME\n".len() + w * h * 3 / 2);
+            let mut rest = &frames.nth(n % frames.len()).unwrap()["FRAME\n".len()..];
+            for (to, stride, w, h) in [(y, stride_y, w, h), (u, stride_u, w / 2, h / 2), (v, stride_v, w / 2, h / 2)] {
+                for row in to.chunks_mut(stride as usize).take(h) {
+                    let line;
+                    (line, rest) = rest.split_at(w);
+                    row[..w].copy_from_slice(line);
+                }
+            }
+            source.capture_frame(&frame);
+            continue;
+        }
         y.fill(40);
         u.fill(128 + (seed * 20 % 128) as u8);
         v.fill(128);

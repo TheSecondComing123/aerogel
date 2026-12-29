@@ -1,5 +1,6 @@
 //! A moving test picture in place of the camera, for scripted runs. Dark gray with a white bar
 //! near the left edge and a square crossing below it, so a mirrored view is easy to tell.
+//! AEROGEL_FAKE_PICTURE=<file.y4m> plays that 1280x720 clip instead, over and over.
 use std::ptr::NonNull;
 use std::sync::OnceLock;
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
@@ -42,8 +43,12 @@ pub fn here() -> bool {
 pub fn start(sink: Sink) -> FakeCamera {
     let (_stop, stopped) = channel();
     std::thread::spawn(move || {
+        let clip = std::env::var_os("AEROGEL_FAKE_PICTURE").map(|path| std::fs::read(path).unwrap());
         for n in 0.. {
-            sink.deliver(picture(n));
+            sink.deliver(match &clip {
+                Some(clip) => playing(clip, n),
+                None => pattern(n),
+            });
             if stopped.recv_timeout(Duration::from_millis(33)) != Err(RecvTimeoutError::Timeout) {
                 return;
             }
@@ -52,13 +57,30 @@ pub fn start(sink: Sink) -> FakeCamera {
     FakeCamera { _stop }
 }
 
-fn picture(n: usize) -> CFRetained<CVPixelBuffer> {
+fn pattern(n: usize) -> CFRetained<CVPixelBuffer> {
     let square = n * 8 % (WIDTH - 100);
     let luma = |x: usize, y: usize| match () {
         _ if (80..160).contains(&x) && y < 500 => 235,
         _ if (square..square + 100).contains(&x) && (550..650).contains(&y) => 180,
         _ => 60,
     };
+    picture(|plane, x, y| if plane == 0 { luma(x, y) } else { 128 })
+}
+
+fn playing(clip: &[u8], n: usize) -> CFRetained<CVPixelBuffer> {
+    const LUMA: usize = WIDTH * HEIGHT;
+    let start = clip.iter().position(|&byte| byte == b'\n').unwrap() + 1;
+    let frames = clip[start..].chunks_exact("FRAME\n".len() + LUMA * 3 / 2);
+    let frame = &frames.clone().nth(n % frames.len()).unwrap()["FRAME\n".len()..];
+    // The clip keeps black at 16 and white at 235, this buffer uses it all.
+    let full = |byte: u8, zero: i32, range: i32, to: i32| ((byte as i32 - zero) * 255 / range + to).clamp(0, 255) as u8;
+    picture(|plane, x, y| match plane {
+        0 => full(frame[y * WIDTH + x], 16, 219, 0),
+        _ => full(frame[LUMA + x % 2 * LUMA / 4 + y * WIDTH / 2 + x / 2], 128, 224, 128),
+    })
+}
+
+fn picture(at: impl Fn(usize, usize, usize) -> u8) -> CFRetained<CVPixelBuffer> {
     unsafe {
         // Backed by an IOSurface, like a real camera's.
         let attributes = CFDictionary::from_slices(
@@ -83,7 +105,7 @@ fn picture(n: usize) -> CFRetained<CVPixelBuffer> {
             for y in 0..HEIGHT / (plane + 1) {
                 let row = std::slice::from_raw_parts_mut(start.add(y * stride), WIDTH);
                 for (x, byte) in row.iter_mut().enumerate() {
-                    *byte = if plane == 0 { luma(x, y) } else { 128 };
+                    *byte = at(plane, x, y);
                 }
             }
         }
