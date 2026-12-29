@@ -2831,6 +2831,19 @@ fn shot(window: &mut Window, cx: &mut App) {
                     }
                     continue;
                 }
+                // "^x,y,60" scrolls up there on a trackpad, by so many pixels.
+                if let Some(at) = at.strip_prefix('^') {
+                    let at: Vec<f32> = at.split(',').map(|part| part.parse().unwrap()).collect();
+                    let position = point(px(at[0]), px(at[1]));
+                    let scroll = gpui::ScrollEvent { position, delta: gpui::ScrollDelta::Pixels(point(px(0.), px(at[2]))), ..Default::default() };
+                    cx.update(|window, cx| {
+                        window.draw(cx).clear(cx);
+                        window.dispatch_event(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent { position, ..Default::default() }), cx);
+                        window.dispatch_event(gpui::PlatformInput::Scroll(scroll), cx);
+                    })
+                    .unwrap();
+                    continue;
+                }
                 // "!x,y" is a right click.
                 if let Some(at) = at.strip_prefix('!') {
                     let (x, y) = at.split_once(',').unwrap();
