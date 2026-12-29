@@ -136,6 +136,11 @@
 	let more = $state(false);
 	$effect(() => {
 		if (!thumb || call?.stage.at !== 'call') more = false;
+	/** A window too narrow for the bar's three parts side by side at their full width. */
+	const narrow = $derived(wide <= (call?.sharing ? 1000 : 800));
+	/** Still one row there, and with pictures alone where the words would not fit beside each other. */
+	const row = $derived(narrow && !thumb && !tooling);
+	const terse = $derived(row && (!!call?.sharing || wide < 720));
 	});
 	const places = $derived(call?.shown ? beside(size.w, size.h, 1) - 1 : SHOWN);
 	$effect(() => {
@@ -456,7 +461,7 @@
 		{/if}
 		</div>
 		<Record {call} ask />
-		<div class={['bar', { folds: wide <= (call.sharing ? 1000 : 800), thumb, open: more }]}>
+		<div class={['bar', { folds: narrow, row, terse, thumb, open: more }]}>
 			<div class="ours">
 			<span class="holds"><Unheard {call} bind:shown={unheard} />{#if tooling}{@render talks(call)}{:else}{@render switches(call)}{/if}</span>
 			{#if tooling || thumb}{@render writes()}{/if}
@@ -1092,6 +1097,37 @@
 			flex: 1 1 44px;
 			min-width: 44px;
 			min-height: 44px;
+	/* Us at one end and leaving at the other there too, not a button alone on a second row. */
+	.row {
+		justify-content: space-between;
+
+		& .buttons,
+		& .going {
+			display: flex;
+		}
+	}
+
+	.terse {
+		& :global(button:not(.arrow, .end, .main, [popover] *)) {
+			min-width: var(--high);
+			padding-inline: 7px;
+			/* Still read out. */
+			font-size: 0;
+		}
+
+		& :global(button:not(.arrow, .end, .main, [popover] *) svg),
+		& .count {
+			width: 17px;
+			height: 17px;
+			font-size: var(--small);
+			line-height: 17px;
+		}
+
+		& .mic {
+			min-width: 0;
+		}
+	}
+
 			max-width: 72px;
 			justify-content: center;
 			/* Still read out. */
