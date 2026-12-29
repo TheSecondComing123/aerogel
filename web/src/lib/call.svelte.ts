@@ -562,6 +562,11 @@ export class Call {
 			for (const track of tracks) if (off[track.kind === kit.Track.Kind.Audio ? 'mic' : 'camera']) await track.mute();
 			if (turn !== this.#turn) return tracks.forEach((track) => track.stop());
 			for (const track of tracks) {
+				// Another one was picked while this one started.
+				if (track.kind === kit.Track.Kind.Audio ? this.mic : this.camera) {
+					track.stop();
+					continue;
+				}
 				this.#own(track);
 				void this.#publish(track);
 			}
@@ -668,9 +673,16 @@ export class Call {
 					const video = { deviceId: id, resolution: kit.VideoPresets.h720.resolution };
 					const [made] = await kit.createLocalTracks(kind === 'audioinput' ? { audio: this.#sound(id) } : { video });
 					if (turn !== this.#turn) return made.stop();
-					this.#own(made);
-					this.#lookForMissing();
-					await this.#publish(made);
+					// The one we were starting with came first.
+					const came = kind === 'audioinput' ? this.mic : this.camera;
+					if (came) {
+						made.stop();
+						await came.setDeviceId({ exact: id });
+					} else {
+						this.#own(made);
+						this.#lookForMissing();
+						await this.#publish(made);
+					}
 				}
 			}
 			localStorage.setItem('devices', JSON.stringify(this.used));

@@ -2357,7 +2357,7 @@ test('a Mac whose line to the server breaks is back as soon as it is, and asks f
 	await ana.context().close();
 });
 
-/** The door of someone whose camera answers `late` ms after it is asked for. `window.cameras` are the ones it got. */
+/** The door of someone whose camera answers `late` ms after it is asked for, or `window.late` ms. `window.cameras` are the ones it got. */
 async function lateCamera(url: string, late: number) {
 	const context = await browser.newContext({ viewport: { width: 1100, height: 600 }, permissions: ['camera', 'microphone'] });
 	const page = await context.newPage();
@@ -2368,9 +2368,10 @@ async function lateCamera(url: string, late: number) {
 		const cameras: MediaStreamTrack[] = [];
 		Reflect.set(window, 'cameras', cameras);
 		navigator.mediaDevices.getUserMedia = async (what) => {
+			const wait = Reflect.get(window, 'late') ?? late;
 			const stream = await real(what);
 			if (!what?.video) return stream;
-			await new Promise((later) => setTimeout(later, late));
+			await new Promise((later) => setTimeout(later, wait));
 			cameras.push(...stream.getVideoTracks());
 			return stream;
 		};
@@ -2379,6 +2380,27 @@ async function lateCamera(url: string, late: number) {
 	await page.fill('#name', 'Ana');
 	return page;
 }
+
+test('a camera picked while another one starts is the only one that is sent', async () => {
+	const ana = await lateCamera(link(), 3000);
+	await ana.locator('video.mirrored').waitFor();
+	await ana.keyboard.press('Enter');
+	await ana.locator('.bar').waitFor();
+	const live = () => ana.evaluate(() => (Reflect.get(window, 'cameras') as MediaStreamTrack[]).map((camera) => camera.readyState).join());
+	// The picked one is there first, then last.
+	for (const late of [0, 4000]) {
+		await click(ana, 'leave');
+		await ana.evaluate(() => ((Reflect.get(window, 'cameras') as MediaStreamTrack[]).length = 0, Reflect.deleteProperty(window, 'late')));
+		await click(ana, 'rejoin');
+		await ana.locator('.bar').waitFor();
+		await ana.evaluate((late) => Reflect.set(window, 'late', late), late);
+		await ana.getByLabel('choose camera').click();
+		await ana.locator('.switch', { has: ana.getByLabel('choose camera') }).locator('.menu button').first().click();
+		await ana.waitForTimeout(2 * late + 4000);
+		assert.equal((await live()).split(',').filter((state) => state === 'live').length, 1, `${late}: ${await live()}`);
+	}
+	await ana.context().close();
+});
 
 test('a camera that is slow to start holds up neither the microphone nor the join', async () => {
 	const url = link();
