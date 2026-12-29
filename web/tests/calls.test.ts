@@ -1355,6 +1355,129 @@ test('a full call says so, and takes back who was in it', async () => {
 	for (const page of [ana, ben]) await page.context().close();
 });
 
+test('a space made in the browser is found on the front page, hosted, and opened from its file by a second host', async () => {
+	const fresh = async (path: string) => {
+		const context = await browser.newContext({ viewport: { width: 1100, height: 700 }, permissions: ['camera', 'microphone', 'clipboard-read', 'clipboard-write'] });
+		const page = await context.newPage();
+		page.setDefaultTimeout(9000);
+		page.on('pageerror', (e) => errors.push(String(e)));
+		page.on('dialog', (dialog) => dialog.accept());
+		await page.goto(`${SITE}${path}`);
+		return page;
+	};
+	const shot = (page: Page, name: string) => process.env.SHOTS && page.screenshot({ path: `${process.env.SHOTS}/${name}.png` });
+	const ask = async (url: string, name: string) => {
+		const page = await open(url);
+		await page.fill('#name', name);
+		await page.locator('button', { hasText: 'ask to join' }).click();
+		await page.locator('h1', { hasText: 'waiting to be let in' }).waitFor();
+		return page;
+	};
+	const enter = async (page: Page, name: string) => {
+		await page.locator('.mic', { hasText: 'mute' }).waitFor();
+		await page.fill('#name', name);
+		await page.keyboard.press('Enter');
+		await page.locator('.bar').waitFor();
+	};
+
+	const ana = await fresh('/');
+	await ana.locator('.land.js').waitFor();
+	assert.equal(await ana.locator('.yours').count(), 0, 'nobody is bothered who has none');
+	await ana.goto(`${SITE}/space`);
+	await ana.getByLabel('new space').fill('  chess club ');
+	await click(ana, 'make it');
+	await ana.locator('input.name').waitFor();
+	assert.equal(await ana.inputValue('input.name'), 'chess club');
+	// Waiting takes another link, which is asked first.
+	await ana.getByLabel('people wait until you let them in').click();
+	await ana.locator('input.tick:checked').waitFor();
+	await ana.fill('input.name', 'chess');
+	await ana.keyboard.press('Enter');
+	await ana.getByLabel('copy link').click();
+	const url = await ana.evaluate(() => navigator.clipboard.readText());
+	const [kept] = await ana.evaluate(() => JSON.parse(localStorage.spaces));
+	assert.match(url, /\/r\/w[0-9a-f]{20}#[\w-]{22}$/);
+	assert.equal(kept.name, 'chess');
+	assert.ok(!url.includes(kept.secret) && !(await ana.title()).includes(kept.secret) && !ana.url().includes(kept.secret));
+
+	// Next week, on the front page: it is there, says who waits, and one press opens it as its host.
+	const ben = await ask(url, 'Ben');
+	await ana.goto(SITE);
+	const row = ana.locator('.yours li', { hasText: 'chess' });
+	await row.getByText('1 person waiting').waitFor();
+	await shot(ana, 'space-front');
+	await row.locator('a.start').click();
+	await enter(ana, 'Ana');
+	await ana.locator('.note', { hasText: 'Ben is waiting' }).waitFor();
+	await click(ana, 'invite');
+	await ana.getByLabel('let Ben in', { exact: true }).click();
+	await ben.locator('.bar').waitFor();
+	await ana.keyboard.press('Escape');
+
+	// Its file says what it is before it is saved, and opens as the same space somewhere else.
+	const desk = await ana.context().newPage();
+	desk.on('dialog', (dialog) => dialog.accept());
+	await desk.goto(`${SITE}/space#${kept.id}`);
+	await click(desk, 'save a copy');
+	await desk.getByText('whoever has the file can open this room and is its host').waitFor();
+	await shot(desk, 'space-save');
+	const saved = desk.waitForEvent('download');
+	await click(desk, 'save the file');
+	const file = await saved;
+	assert.equal(file.suggestedFilename(), 'chess.aerogel');
+	const text = await readFile(await file.path(), 'utf8');
+	const eve = await fresh('/space');
+	await eve.locator('input[type=file]').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from(text.replace('waits yes', 'waits perhaps')) });
+	await eve.locator('.problem', { hasText: "that isn't a saved space" }).waitFor();
+	await eve.locator('input[type=file]').setInputFiles({ name: 'big.aerogel', mimeType: 'text/plain', buffer: Buffer.alloc(5_000_000, 'a') });
+	await eve.locator('.problem', { hasText: "that isn't a saved space" }).waitFor();
+	assert.equal(await eve.evaluate(() => localStorage.spaces), undefined);
+	await eve.locator('input[type=file]').setInputFiles({ name: 'chess.aerogel', mimeType: 'application/octet-stream', buffer: Buffer.from(text) });
+	await eve.locator('input.name').waitFor();
+	assert.equal(await eve.inputValue('input.name'), 'chess');
+	await eve.getByLabel('copy link').click();
+	assert.equal(await eve.evaluate(() => navigator.clipboard.readText()), url, 'the same link');
+	await click(eve, 'start');
+	await enter(eve, 'Eve');
+
+	// Two hosts at once: both hear the door, either opens it.
+	const dan = await ask(url, 'Dan');
+	await ana.locator('.note', { hasText: 'Dan is waiting' }).waitFor();
+	await eve.locator('.note', { hasText: 'Dan is waiting' }).waitFor();
+	await click(eve, 'invite');
+	await eve.getByLabel('let Dan in', { exact: true }).click();
+	await dan.locator('.bar').waitFor();
+	await ana.locator('.note', { hasText: 'Dan is waiting' }).waitFor({ state: 'detached' });
+	// What one locks, the other opens.
+	await eve.locator('.rows button', { hasText: 'lock the call' }).click();
+	await ana.locator('.bar button', { hasText: 'locked' }).click();
+	await click(ana, 'let new people in');
+	await ana.keyboard.press('Escape');
+	await eve.locator('.bar button', { hasText: 'locked' }).waitFor({ state: 'detached' });
+	await eve.keyboard.press('Escape');
+	// Neither makes the other what they already are, and neither keeps the other out.
+	await eve.locator('button.name', { hasText: 'Ana' }).click();
+	assert.equal(await eve.locator('.menu:popover-open button', { hasText: 'co-host' }).count(), 0);
+	await shot(eve, 'space-two-hosts');
+	await eve.locator('.menu:popover-open button', { hasText: 'remove Ana' }).click();
+	await ana.locator('h1', { hasText: 'you were removed' }).waitFor();
+	await ana.getByText("it's your space too").waitFor();
+	await click(ana, 'rejoin');
+	await ana.locator('.bar button', { hasText: 'locked' }).waitFor();
+	await eve.locator('button.name', { hasText: 'Ana' }).waitFor();
+	assert.equal(await ana.locator('button.name').count(), 3, 'Ben, Dan and Eve are still in');
+
+	// Forgotten here, it is still there for whoever has the file.
+	await desk.reload();
+	await click(desk, 'remove this space');
+	await desk.locator('h1', { hasText: 'your spaces' }).waitFor();
+	assert.equal(await desk.evaluate(() => localStorage.spaces), '[]');
+	await desk.goto(SITE);
+	await desk.locator('.land.js').waitFor();
+	assert.equal(await desk.locator('.yours').count(), 0);
+	await Promise.all([ana, ben, eve, dan].map((page) => page.context().close()));
+});
+
 test('the front page leads back to a call, until it is forgotten', async () => {
 	const url = link();
 	const [ana, ben] = await Promise.all([join(url, 'Ana'), join(url, 'Ben')]);

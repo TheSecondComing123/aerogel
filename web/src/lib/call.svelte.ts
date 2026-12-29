@@ -1997,7 +1997,10 @@ export class Call {
 			reason === kit.DisconnectReason.CLIENT_INITIATED
 				? { at: 'over', title: 'you left', detail: 'the link still works if you want back in.', scene: 'left' }
 				: reason === kit.DisconnectReason.PARTICIPANT_REMOVED
-					? { at: 'over', title: 'you were removed', detail: 'whoever started the call took you out of it.', scene: 'removed', out: true }
+					// Two can be hosts of a space, and neither keeps the other out.
+					? this.hosting
+						? { at: 'over', title: 'you were removed', detail: "another host took you out of it. it's your space too, so you can go back in.", scene: 'removed' }
+						: { at: 'over', title: 'you were removed', detail: 'whoever started the call took you out of it.', scene: 'removed', out: true }
 					: reason === kit.DisconnectReason.ROOM_DELETED
 					? { at: 'over', title: 'the call was closed', detail: '', scene: 'empty' }
 					: {

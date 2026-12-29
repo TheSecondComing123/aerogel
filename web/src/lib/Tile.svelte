@@ -186,10 +186,13 @@
 			{#if unshare}
 				<button onclick={() => { menu?.hidePopover(); unshare(); }}><span class="text">stop {name}'s sharing</span></button>
 			{/if}
-			<button onclick={() => { menu?.hidePopover(); cohost?.(); }}>
-				<span class="text">{helps ? `${name} is a co-host` : `make ${name} a co-host`}</span>
-				<span class="also">{helps ? 'take that back' : 'they can let people in, too'}</span>
-			</button>
+			<!-- Another host of a space needs no making. -->
+			{#if !host}
+				<button onclick={() => { menu?.hidePopover(); cohost?.(); }}>
+					<span class="text">{helps ? `${name} is a co-host` : `make ${name} a co-host`}</span>
+					<span class="also">{helps ? 'take that back' : 'they can let people in, too'}</span>
+				</button>
+			{/if}
 			<button class="leave" onclick={() => { menu?.hidePopover(); remove(); }}>
 				<span class="text">remove {name}</span>
 				<!-- Or they'd walk back in with the link they still have. -->
