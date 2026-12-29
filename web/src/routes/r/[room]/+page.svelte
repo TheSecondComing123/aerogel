@@ -1054,6 +1054,14 @@
 		.hint {
 			display: none;
 		}
+	/* Wider than that our own picture is still in its corner, and a message that starts at its button would reach over it. */
+	@media (min-width: 801px) {
+		.call:has(.place.corner) .buttons :global(.plate) {
+			left: auto;
+			right: 0;
+		}
+	}
+
 
 		.ours {
 			display: contents;
