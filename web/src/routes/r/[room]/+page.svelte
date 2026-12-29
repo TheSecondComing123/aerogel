@@ -967,7 +967,13 @@
 			transition:
 				translate 320ms cubic-bezier(0.23, 1, 0.32, 1),
 				width 320ms cubic-bezier(0.23, 1, 0.32, 1),
-				height 320ms cubic-bezier(0.23, 1, 0.32, 1);
+				height 320ms cubic-bezier(0.23, 1, 0.32, 1),
+				opacity 240ms 80ms;
+
+			/* Whoever is new comes in as the others make room, not squeezed under them. */
+			@starting-style {
+				opacity: 0;
+			}
 		}
 	}
 
