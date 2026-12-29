@@ -586,6 +586,8 @@ test('a paused share stays as it was', async () => {
 test('whoever joins sees the others move at once, not stand still after the first picture', async () => {
 	const url = link();
 	const ben = await join(url, 'Ben');
+	// Ben's own sending has to be up first, that's another wait.
+	await ben.waitForTimeout(2000);
 	const took: number[] = [];
 	// Without their decryption in time the first picture came a second late, or stood still for one.
 	for (let i = 0; i < 5; i++) {
