@@ -41,12 +41,17 @@ export type Mark = {
 	/** Tells apart the lines of whoever draws them. */
 	line: number;
 	look: Look;
+	/** When its sharer had last wiped the screen, by the sharer's clock. Older builds don't say. */
+	page?: number;
 };
 
 /** One line, all by whoever says so, or everything, which only whoever shares the screen can. */
 export type Cut = number | 'mine' | 'all';
 
-export type Said = Mark | { on: string; cut: Cut } | { ask: true };
+/** The screen was wiped then: what was drawn before is gone, also for whoever missed it. */
+export type Page = { on: string; page: number };
+
+export type Said = Mark | Page | { on: string; cut: Cut } | { ask: true };
 
 export type Pen = { add: (point: Point) => void; lift: () => void };
 
@@ -113,13 +118,17 @@ export class Desk {
 		this.#say({ on, cut: String(cut) });
 	}
 
+	page(on: string, page: number, to?: string) {
+		this.#say({ on, page: String(page) }, to);
+	}
+
 	/** Has everyone send the lines of theirs that stay. */
 	ask() {
 		this.#say({ ask: '1' });
 	}
 
-	#say(attributes: Record<string, string>) {
-		this.#next(async () => void (await this.us.sendText(' ', { topic: DRAW, attributes })));
+	#say(attributes: Record<string, string>, to?: string) {
+		this.#next(async () => void (await this.us.sendText(' ', { topic: DRAW, attributes, destinationIdentities: to ? [to] : [] })));
 	}
 }
 
@@ -153,7 +162,7 @@ export async function hear(reader: TextStreamReader, by: string, take: (said: Sa
 	}
 }
 
-export function describe({ on, line, look }: Mark): Record<string, string> {
+export function describe({ on, line, look, page }: Mark): Record<string, string> {
 	const flag = (set: boolean) => (set ? '1' : '0');
 	return {
 		on,
@@ -161,7 +170,8 @@ export function describe({ on, line, look }: Mark): Record<string, string> {
 		tool: look.tool,
 		color: String(look.color),
 		thick: flag(look.thick),
-		keep: flag(look.keep)
+		keep: flag(look.keep),
+		...(page !== undefined && { page: String(page) })
 	};
 }
 
@@ -173,10 +183,12 @@ export function understand(said: Record<string, string>, by: string): Said | und
 		if (cut === 'mine' || (cut === 'all' && by === on)) return { on, cut };
 		return digits(cut, 15) ? { on, cut: Number(cut) } : undefined;
 	}
+	const page = digits(said.page, 15) ? Number(said.page) : undefined;
+	if (said.tool === undefined && page !== undefined) return by === on ? { on, page } : undefined;
 	const tool = TOOLS.find((tool) => tool === said.tool);
 	if (!tool || !digits(line, 15) || !digits(said.color, 1) || !COLORS[Number(said.color)]) return;
 	const look = { tool, color: Number(said.color), thick: said.thick === '1', keep: said.keep === '1' };
-	return { on, line: Number(line), look };
+	return { on, line: Number(line), look, ...(page !== undefined && { page }) };
 }
 
 export function write(points: Point[]) {

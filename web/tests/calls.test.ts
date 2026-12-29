@@ -898,6 +898,43 @@ test('lines that stay are still seen after our line was lost twice in a row', as
 	await Promise.all([ana, ben].map((page) => page.context().close()));
 });
 
+test('what was wiped while someone was cut off does not come back with them', async () => {
+	const url = link();
+	const [ana, ben] = [await join(url, 'Ana'), await open(url)];
+	let line: { close(): unknown } | undefined;
+	await ben.routeWebSocket(/\/rtc/, async (socket) => {
+		if (/reconnect=1/.test(socket.url())) return void socket.close();
+		// Long enough to wipe the screen meanwhile.
+		if (line) await new Promise((r) => setTimeout(r, 3000));
+		socket.connectToServer();
+		line = socket;
+	});
+	await ben.fill('#name', 'Ben');
+	await ben.keyboard.press('Enter');
+	await ben.locator('.bar').waitFor();
+	await share(ana);
+	await Promise.all([ana, ben].map((page) => page.locator('.over svg[role=presentation]').waitFor()));
+	for (const page of [ana, ben]) {
+		await click(page, 'draw');
+		await tool(page, 'pen').click();
+	}
+	await stroke(ben, [0.1, 0.2, 0.4, 0.7]);
+	await stroke(ana, [0.6, 0.2, 0.8, 0.7]);
+	await Promise.all([lines(ana, 2), lines(ben, 2)]);
+	line!.close();
+	const note = ben.locator('.note', { hasText: 'reconnecting' });
+	await note.waitFor();
+	await tool(ana, 'clear everything').click();
+	await lines(ana, 0);
+	await note.waitFor({ state: 'detached', timeout: 30_000 });
+	await ben.locator('.over svg[role=presentation]').waitFor();
+	// Longer than anyone makes us wait for an answer.
+	await ben.waitForTimeout(7000);
+	assert.equal(await ana.locator('.over g').count(), 0, 'nothing on the sharer');
+	assert.equal(await ben.locator('.over g').count(), 0, 'nor on whoever was away');
+	await Promise.all([ana, ben].map((page) => page.context().close()));
+});
+
 test('alone there is a link to send', async () => {
 	const url = link();
 	const ana = await join(url, 'Ana');

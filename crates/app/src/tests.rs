@@ -413,7 +413,7 @@ fn share(stage: &Entity<Stage>, cx: &mut VisualTestContext) -> Bounds<Pixels> {
 fn line(line: u64, by: Option<&str>, on: Option<&str>, tool: call::Tool, keep: bool) -> call::Mark {
     let look = call::Look { tool, color: 5, thick: false, keep };
     let (by, on) = (by.map(String::from), on.map(String::from));
-    call::Mark { line, by, on, look, first: true, points: vec![(0.1, 0.1)] }
+    call::Mark { line, by, on, look, page: None, first: true, points: vec![(0.1, 0.1)] }
 }
 
 fn count(stage: &Entity<Stage>, cx: &mut VisualTestContext) -> (usize, usize) {
@@ -691,6 +691,26 @@ fn the_lines_of_others_stay_until_they_would_send_them_again(cx: &mut TestAppCon
         happens(Event::State(State::Connected), &stage, cx);
         assert_eq!(count(&stage, cx).0, 1, "forgotten and asked for at once, when ben won't send it");
     }
+}
+
+#[gpui::test]
+fn what_was_wiped_does_not_come_back(cx: &mut TestAppContext) {
+    use call::{Event, Tool};
+    let (stage, cx) = call(false, cx);
+    let from_ben = |page| Event::Drawn(call::Mark { page, ..line(1, Some("ben"), None, Tool::Pen, true) });
+    happens(Event::Sharing(true), &stage, cx);
+    happens(from_ben(Some(0)), &stage, cx);
+    // Change window, while ben is cut off.
+    happens(Event::Sharing(true), &stage, cx);
+    happens(from_ben(Some(0)), &stage, cx);
+    assert_eq!(count(&stage, cx).0, 0, "he is back and sends it again");
+
+    // As ben: ana wiped hers while we were away.
+    let ours = |id, page| Event::Drawn(call::Mark { page: Some(page), ..line(id, None, Some("ana"), Tool::Pen, true) });
+    happens(ours(1, 0), &stage, cx);
+    happens(ours(2, 7), &stage, cx);
+    happens(Event::Paged { on: "ana".into(), page: 7 }, &stage, cx);
+    assert_eq!(count(&stage, cx).0, 1, "only what was drawn since");
 }
 
 #[gpui::test]

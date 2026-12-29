@@ -87,6 +87,7 @@ fn main() {
             call::Event::Drawn(mark) => println!("drawn {mark:?}"),
             call::Event::Cut { by, on, cut } => println!("cut {by} {on:?} {cut:?}"),
             call::Event::Asked(by) => println!("asked {by}"),
+            call::Event::Paged { on, page } => println!("paged {on} {page}"),
             call::Event::Us(id) => {
                 println!("us {id}");
                 us = id;

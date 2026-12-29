@@ -333,6 +333,9 @@ export class Call {
 	#pen?: Pen;
 	/** Counts our lines, and everyone's. */
 	#drawn = 0;
+	/** When each sharer last wiped their screen, and whom we told that their line was older. */
+	#pages = new Map<string, number>();
+	#behind = new Map<string, number>();
 	#strokes = 0;
 	/** Whose screens were shared when we last looked, and what each capture is called. */
 	#shared = new Map<string, string>();
@@ -759,6 +762,8 @@ export class Call {
 					tracks.forEach(track => track.stop());
 					throw failed.reason;
 				}
+				// Nothing drawn on what was shared before is in its place on this.
+				this.#wipe();
 			}
 		} catch (e) {
 			// Closing the picker without choosing lands here too.
@@ -919,7 +924,7 @@ export class Call {
 		if (!this.#pen && this.shown && this.#desk) {
 			const { tool, thick } = this.pick;
 			const look = { tool: this.laser ? 'pen' : tool, thick, color: this.color, keep: !this.laser };
-			const mark = { on: this.shown.id, line: this.#drawn++, look };
+			const mark = { on: this.shown.id, line: this.#drawn++, look, page: this.#pages.get(this.shown.id) ?? 0 };
 			this.#pen = this.#desk.start(mark, this.#stroke(this.#desk.us.identity, mark));
 		}
 		this.#pen?.add(point);
@@ -940,7 +945,16 @@ export class Call {
 	/** Ours, or everything if it is our screen. */
 	clear() {
 		const us = this.#desk?.us.identity;
-		if (us && this.shown) this.#cut(us, this.shown.id, this.shown.id === us ? 'all' : 'mine', true);
+		if (us && this.shown) this.shown.id === us ? this.#wipe() : this.#cut(us, this.shown.id, 'mine', true);
+	}
+
+	/** Takes everything from our screen. Whoever is cut off hears of it by the page, once back. */
+	#wipe() {
+		const us = this.#desk!.us.identity;
+		const page = Math.max(Date.now(), (this.#pages.get(us) ?? 0) + 1);
+		this.#pages.set(us, page);
+		this.#cut(us, us, 'all', true);
+		this.#desk!.page(us, page);
 	}
 
 	#cut(by: string, on: string, cut: Cut, tell = false) {
@@ -952,15 +966,32 @@ export class Call {
 
 	/** Sends our lines that stay to someone new, or to all. Those kept aside only to whose screen it is: they ask before we see it. */
 	#again(to?: string) {
-		for (const { by, look, on, line, points } of this.strokes)
-			if (look.keep && by === this.#desk?.us.identity && (!this.#aside.has(on) || on === to)) this.#desk.again({ on, line, look }, points, to);
+		for (const { by, look, on, line, page, points } of this.strokes)
+			if (look.keep && by === this.#desk?.us.identity && (!this.#aside.has(on) || on === to)) this.#desk.again({ on, line, look, page }, points, to);
 	}
 
 	#hear(by: string, said: Said) {
 		if ('cut' in said) return this.#cut(by, said.on, said.cut);
-		if ('line' in said) return this.#stroke(by, said);
+		if ('line' in said) {
+			const page = this.#pages.get(said.on) ?? 0;
+			if ((said.page ?? page) >= page) return this.#stroke(by, said);
+			// From before we wiped our screen, so they missed that.
+			if (said.on === this.us && this.#behind.get(by) !== page) {
+				this.#behind.set(by, page);
+				this.#desk?.page(said.on, page, by);
+			}
+			return;
+		}
+		if ('page' in said) {
+			if (said.page <= (this.#pages.get(said.on) ?? 0)) return;
+			this.#pages.set(said.on, said.page);
+			this.strokes = this.strokes.filter((stroke) => stroke.on !== said.on || (stroke.page ?? said.page) >= said.page);
+			return;
+		}
 		if (Date.now() - (this.#answered.get(by) ?? 0) < AGAIN) return;
 		this.#answered.set(by, Date.now());
+		const page = this.#pages.get(this.us);
+		if (page) this.#desk?.page(this.us, page, by);
 		// The line being drawn would be cut short.
 		if (this.#pen) this.#waiting.push(by);
 		else this.#again(by);
@@ -1017,7 +1048,7 @@ export class Call {
 	}
 
 	/** A new line, to add points to. Unless it stays, it goes once nothing has been added for a while. */
-	#stroke(by: string, { on, line, look }: Mark) {
+	#stroke(by: string, { on, line, look, page }: Mark) {
 		const id = this.#strokes++;
 		const change = (change: Partial<Stroke>) =>
 			(this.strokes = this.strokes.map((stroke) => (stroke.id === id ? { ...stroke, ...change } : stroke)));
@@ -1027,7 +1058,7 @@ export class Call {
 		const theirs = before.filter((stroke) => stroke.look.keep && stroke.by === by);
 		if (look.keep && theirs.length >= KEEPS) drop(theirs[0]);
 		if (before.length >= STROKES) drop(before.find((stroke) => !stroke.look.keep) ?? before[0]);
-		this.strokes = [...before, { id, by, on, line, look, points: [], fading: false }];
+		this.strokes = [...before, { id, by, on, line, look, page, points: [], fading: false }];
 		let points: Point[] = [];
 		let timer: ReturnType<typeof setTimeout>;
 		const rest = () => {
@@ -1905,6 +1936,8 @@ export class Call {
 		this.shareChanging = this.#shareRevoked = false;
 		this.#goOn();
 		this.strokes = [];
+		this.#pages.clear();
+		this.#behind.clear();
 		this.putDown();
 		this.captioned = false;
 		this.#shared.clear();

@@ -1047,6 +1047,7 @@ impl Stage {
             }
             call::Event::Drawn(mark) => self.drawn(mark, cx),
             call::Event::Cut { by, on, cut } => self.cut(Some(by), on, cut, cx),
+            call::Event::Paged { on, page } => self.paged(on, page, cx),
             call::Event::Asked(by) => self.asked_for_lines(by, cx),
             call::Event::Us(id) => self.known_as(id),
             call::Event::Shut(shut) => {

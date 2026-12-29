@@ -69,6 +69,8 @@ pub struct Mark {
     /// Whose screen it is on. None is ours.
     pub on: Option<String>,
     pub look: Look,
+    /// When its sharer had last wiped the screen, by the sharer's clock. Older builds don't say.
+    pub page: Option<u64>,
     /// It starts here.
     pub first: bool,
     /// Across and down the picture, from 0 to 1. The last one again while the mouse is held still.
@@ -96,7 +98,7 @@ pub struct Desk {
 enum Job {
     Line(Mark, mpsc::UnboundedReceiver<(f32, f32)>),
     Whole(Mark, Option<String>),
-    Say(HashMap<String, String>),
+    Say(HashMap<String, String>, Option<String>),
 }
 
 impl Desk {
@@ -108,7 +110,7 @@ impl Desk {
                 let sent = match job {
                     Job::Line(mark, points) => send(&us, mark, points, &tx).await,
                     Job::Whole(mark, to) => whole(&us, &mark, to).await,
-                    Job::Say(what) => say(&us, what).await,
+                    Job::Say(what, to) => say(&us, what, to).await,
                 };
                 if let Err(e) = sent {
                     eprintln!("draw: {e}");
@@ -119,12 +121,12 @@ impl Desk {
     }
 
     /// Draws to a point on the screen `on` shares.
-    pub fn draw(&mut self, on: String, look: Look, to: (f32, f32)) {
+    pub fn draw(&mut self, on: String, look: Look, page: u64, to: (f32, f32)) {
         let first = self.pen.is_none();
         let (pen, mark) = self.pen.get_or_insert_with(|| {
             static LINES: AtomicU64 = AtomicU64::new(0);
             let line = LINES.fetch_add(1, Relaxed);
-            let mark = Mark { line, by: None, on: Some(on), look, first: false, points: Vec::new() };
+            let mark = Mark { line, by: None, on: Some(on), look, page: Some(page), first: false, points: Vec::new() };
             let (pen, points) = mpsc::unbounded_channel();
             self.jobs.send(Job::Line(mark.clone(), points)).ok();
             (pen, mark)
@@ -145,12 +147,18 @@ impl Desk {
             Cut::Mine => "mine".into(),
             Cut::All => "all".into(),
         };
-        self.jobs.send(Job::Say(attributes([("on", on), ("cut", what)]))).ok();
+        self.jobs.send(Job::Say(attributes([("on", on), ("cut", what)]), None)).ok();
+    }
+
+    /// Says when we last wiped our screen, to one person or to all.
+    pub fn page(&self, page: u64, to: Option<String>) {
+        let what = attributes([("on", self.us.clone()), ("page", page.to_string())]);
+        self.jobs.send(Job::Say(what, to)).ok();
     }
 
     /// Has everyone send the lines of theirs that stay.
     pub fn ask(&self) {
-        self.jobs.send(Job::Say(attributes([("ask", "1".into())]))).ok();
+        self.jobs.send(Job::Say(attributes([("ask", "1".into())]), None)).ok();
     }
 
     /// Sends lines once more, to one person or to all. Whoever has them already won't notice.
@@ -163,8 +171,10 @@ impl Desk {
 
 type Sent = Result<(), Box<dyn std::error::Error + Send + Sync>>;
 
-async fn say(us: &LocalParticipant, what: HashMap<String, String>) -> Sent {
-    us.send_text(" ", SendTextOptions::new_with_topic(TOPIC).with_attributes(what)).await?;
+async fn say(us: &LocalParticipant, what: HashMap<String, String>, to: Option<String>) -> Sent {
+    let to = to.into_iter().map(ParticipantIdentity::from).collect();
+    let options = SendTextOptions::new_with_topic(TOPIC).with_attributes(what).with_destination_identities(to);
+    us.send_text(" ", options).await?;
     Ok(())
 }
 
@@ -222,9 +232,11 @@ pub fn hear(reader: TextStreamReader, by: String, us: &str, tx: &mpsc::Unbounded
             let on = Some(on).filter(|on| on != us);
             tx.send(Event::Cut { by, on, cut }).ok();
         }
+        Some(Said::Page(on, page)) => drop(tx.send(Event::Paged { on, page })),
         Some(Said::Line(on, line, look)) => {
+            let page = said.get("page").and_then(|page| digits(page, 15));
             let on = Some(on).filter(|on| on != us);
-            let mark = Mark { line, by: Some(by), on, look, first: true, points: Vec::new() };
+            let mark = Mark { line, by: Some(by), on, look, page, first: true, points: Vec::new() };
             if tx.send(Event::Drawn(mark.clone())).is_ok() {
                 tokio::spawn(follow(reader, Mark { first: false, ..mark }, tx.clone()));
             }
@@ -254,20 +266,23 @@ fn attributes<const N: usize>(all: [(&str, String); N]) -> HashMap<String, Strin
 
 fn describe(mark: &Mark) -> HashMap<String, String> {
     let flag = |on: bool| (if on { "1" } else { "0" }).to_string();
-    attributes([
+    let mut all = attributes([
         ("on", mark.on.clone().unwrap_or_default()),
         ("line", mark.line.to_string()),
         ("tool", mark.look.tool.name().into()),
         ("color", mark.look.color.to_string()),
         ("thick", flag(mark.look.thick)),
         ("keep", flag(mark.look.keep)),
-    ])
+    ]);
+    all.extend(mark.page.map(|page| ("page".into(), page.to_string())));
+    all
 }
 
 #[derive(Debug, PartialEq)]
 enum Said {
     Ask,
     Cut(String, Cut),
+    Page(String, u64),
     Line(String, u64, Look),
 }
 
@@ -280,6 +295,10 @@ fn understand(said: &HashMap<String, String>, by: &str) -> Option<Said> {
     if let Some(cut) = said.get("cut") {
         let cut = read_cut(cut, by == on)?;
         return Some(Said::Cut(on, cut));
+    }
+    let page = said.get("page").and_then(|page| digits(page, 15));
+    if let (false, Some(page)) = (said.contains_key("tool"), page) {
+        return (by == on).then_some(Said::Page(on, page));
     }
     let (line, look) = read_look(said)?;
     Some(Said::Line(on, line, look))
@@ -334,7 +353,7 @@ mod tests {
     fn reads_what_it_writes() {
         assert_eq!(write(&[(0., 1.), (0.25, 2.)]), "0,10000 2500,10000 ");
         let look = Look { tool: Tool::Arrow, color: 5, thick: true, keep: false };
-        let mark = Mark { line: 7, by: None, on: Some("ana".into()), look, first: false, points: Vec::new() };
+        let mark = Mark { line: 7, by: None, on: Some("ana".into()), look, page: Some(3), first: false, points: Vec::new() };
         assert_eq!(understand(&describe(&mark), "ben"), Some(Said::Line("ana".into(), 7, look)));
     }
 
@@ -363,11 +382,18 @@ mod tests {
                     };
                     json!({"on": on, "cut": cut})
                 }
-                Some(Said::Line(on, line, look)) => json!({
-                    "on": on, "line": line, "look": {
-                        "tool": look.tool.name(), "color": look.color, "thick": look.thick, "keep": look.keep,
+                Some(Said::Page(on, page)) => json!({"on": on, "page": page}),
+                Some(Said::Line(on, line, look)) => {
+                    let mut said = json!({
+                        "on": on, "line": line, "look": {
+                            "tool": look.tool.name(), "color": look.color, "thick": look.thick, "keep": look.keep,
+                        }
+                    });
+                    if let Some(page) = attrs.get("page") {
+                        said["page"] = json!(digits(page, 15));
                     }
-                }),
+                    said
+                }
             };
             assert_eq!(got, case[2], "{attrs:?}");
         }

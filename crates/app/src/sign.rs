@@ -22,7 +22,7 @@ const REACTS: [(React, &str, &str, &[u8]); 3] = [
     (React::Laugh, "react laugh", "ha", icon::LAUGH),
 ];
 
-fn now_ms() -> u64 {
+pub fn now_ms() -> u64 {
     std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as u64
 }
 

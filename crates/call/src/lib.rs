@@ -154,6 +154,8 @@ pub enum Event {
     Drawn(Mark),
     /// Someone took lines away.
     Cut { by: String, on: Option<String>, cut: Cut },
+    /// Someone wiped their screen then, as for `Call::page`.
+    Paged { on: String, page: u64 },
     /// Someone wants the lines of ours that stay.
     Asked(String),
     /// Our own id in this call.
@@ -374,8 +376,8 @@ impl Call {
     }
 
     /// Draws on the screen `on` shares, to a point across and down it, from 0 to 1.
-    pub fn draw(&self, on: String, look: Look, to: (f32, f32)) {
-        self.commands.send(Command::Draw(on, look, to)).ok();
+    pub fn draw(&self, on: String, look: Look, page: u64, to: (f32, f32)) {
+        self.commands.send(Command::Draw(on, look, page, to)).ok();
     }
 
     /// Ends the line.
@@ -386,6 +388,11 @@ impl Call {
     /// Takes lines away from someone's screen, or from ours without `on`, for everyone else.
     pub fn cut(&self, on: Option<String>, cut: Cut) {
         self.commands.send(Command::Cut(on, cut)).ok();
+    }
+
+    /// Says when we last wiped our screen, so that older lines on it are dropped.
+    pub fn page(&self, page: u64, to: Option<String>) {
+        self.commands.send(Command::Page(page, to)).ok();
     }
 
     /// Has the others send the lines of theirs that stay.
@@ -422,7 +429,8 @@ impl Call {
 
 enum Command {
     Look(String, String, Option<String>),
-    Draw(String, Look, (f32, f32)),
+    Draw(String, Look, u64, (f32, f32)),
+    Page(u64, Option<String>),
     Lift,
     Cut(Option<String>, Cut),
     Ask,
@@ -1259,8 +1267,8 @@ async fn run(
                     });
                     continue;
                 }
-                Some(Command::Draw(on, look, to)) => {
-                    desk.draw(on, look, to);
+                Some(Command::Draw(on, look, page, to)) => {
+                    desk.draw(on, look, page, to);
                     continue;
                 }
                 Some(Command::Lift) => {
@@ -1269,6 +1277,10 @@ async fn run(
                 }
                 Some(Command::Cut(on, cut)) => {
                     desk.cut(on, cut);
+                    continue;
+                }
+                Some(Command::Page(page, to)) => {
+                    desk.page(page, to);
                     continue;
                 }
                 Some(Command::Ask) => {
@@ -1552,7 +1564,7 @@ fn early(command: Option<Command>, join: &mut Join, devices: &mut Devices, web: 
             join.camera = on;
         }
         Some(Command::Device(command)) => devices.handle(command),
-        Some(Command::Draw(..) | Command::Lift | Command::Cut(..) | Command::Ask | Command::Again(..) | Command::Watch(..) | Command::WatchShares(_) | Command::Share(..) | Command::ShareSound(_) | Command::ShareOther | Command::PauseShare(_) | Command::Record(..) | Command::StopRecording | Command::Still(..) | Command::Answer(_) | Command::Lock(_) | Command::Hold(_) | Command::LetShare(_) | Command::StopShare(_) | Command::Cohost(..) | Command::Admit(_) | Command::Deny(_) | Command::Remove(_) | Command::Say(_) | Command::Tell(_) | Command::Sign(..) | Command::OfferFile(..) | Command::RequestFile(..) | Command::CancelFile(..)) => {}
+        Some(Command::Draw(..) | Command::Lift | Command::Cut(..) | Command::Ask | Command::Page(..) | Command::Again(..) | Command::Watch(..) | Command::WatchShares(_) | Command::Share(..) | Command::ShareSound(_) | Command::ShareOther | Command::PauseShare(_) | Command::Record(..) | Command::StopRecording | Command::Still(..) | Command::Answer(_) | Command::Lock(_) | Command::Hold(_) | Command::LetShare(_) | Command::StopShare(_) | Command::Cohost(..) | Command::Admit(_) | Command::Deny(_) | Command::Remove(_) | Command::Say(_) | Command::Tell(_) | Command::Sign(..) | Command::OfferFile(..) | Command::RequestFile(..) | Command::CancelFile(..)) => {}
         Some(Command::Leave) | None => return false,
     }
     true

@@ -15,6 +15,7 @@ use objc2_core_foundation::{CGPoint, CGRect};
 
 use crate::bubbles::ns_window;
 use crate::kept::Kept;
+use crate::sign::now_ms;
 use crate::{COME_BACK, Stage, hidden};
 
 /// Seen on anything, and told apart. The same in web/src/lib/draw.ts.
@@ -56,6 +57,10 @@ pub struct Drawing {
     pub us: String,
     /// Whom we last sent our lines, and when.
     answered: HashMap<String, Instant>,
+    /// When each sharer last wiped their screen. None is ours.
+    pages: HashMap<Option<String>, u64>,
+    /// Whom we told that their line was older than our wipe, and which.
+    behind: HashMap<String, u64>,
     /// Who gets them once our line is done.
     waiting: Vec<String>,
     /// Screens that went and may be back: whose, the name of its track, and the wait until what is on it is forgotten.
@@ -86,6 +91,8 @@ impl Drawing {
             more: false,
             us: String::new(),
             answered: HashMap::new(),
+            pages: HashMap::new(),
+            behind: HashMap::new(),
             waiting: Vec::new(),
             held: HashMap::new(),
             fading: None,
@@ -101,6 +108,8 @@ impl Drawing {
         self.pen = None;
         self.close();
         self.answered.clear();
+        self.pages.clear();
+        self.behind.clear();
         self.waiting.clear();
         self.held.clear();
     }
@@ -155,6 +164,8 @@ pub struct Line {
     /// Whose screen it is on. None is ours.
     on: Option<String>,
     pub look: Look,
+    /// The page of the screen it was drawn on, if they said.
+    page: Option<u64>,
     pub points: Vec<(f32, f32)>,
     /// What came of someone else's and isn't on show yet.
     late: Vec<(f32, f32)>,
@@ -185,7 +196,7 @@ impl Line {
 
     #[cfg(test)]
     pub fn new(look: Look, points: Vec<(f32, f32)>) -> Self {
-        Self { id: 0, by: None, on: None, look, points, late: vec![], at: Instant::now(), taped: Some(0) }
+        Self { id: 0, by: None, on: None, look, page: None, points, late: vec![], at: Instant::now(), taped: Some(0) }
     }
 
     fn opacity(&self, now: Instant) -> f32 {
@@ -289,6 +300,16 @@ fn head(from: Point<Pixels>, to: Point<Pixels>, width: f32) -> Option<[Point<Pix
 impl Stage {
     /// Someone's line got longer, or ours did.
     pub fn drawn(&mut self, mark: call::Mark, cx: &mut Context<Self>) {
+        let wiped = self.drawing.pages.get(&mark.on).copied().unwrap_or(0);
+        if mark.first && mark.page.is_some_and(|page| page < wiped) {
+            // From before we wiped our screen, so they missed that.
+            if let (None, Some(by)) = (mark.on, mark.by)
+                && self.drawing.behind.insert(by.clone(), wiped) != Some(wiped)
+            {
+                self.call.page(wiped, Some(by));
+            }
+            return;
+        }
         let now = cx.background_executor().now();
         let taped = self.drawing_period().map(|(recording, _)| recording);
         let page = mark.look.keep.then(|| mark.on.clone());
@@ -308,7 +329,7 @@ impl Stage {
             if lines.len() >= MOST {
                 lines.remove(lines.iter().position(|line| !line.look.keep).unwrap_or(0));
             }
-            lines.push(Line { id: mark.line, by: mark.by, on: mark.on, look: mark.look, points: mark.points, late: vec![], at: now, taped });
+            lines.push(Line { id: mark.line, by: mark.by, on: mark.on, look: mark.look, page: mark.page, points: mark.points, late: vec![], at: now, taped });
         } else if let Some(i) = known {
             let line = &mut lines[i];
             line.late.extend(mark.points);
@@ -396,11 +417,27 @@ impl Stage {
                     Cut::All => false,
                 }
         });
+        self.taken(on, !matches!(cut, Cut::Line(_)), cx);
+    }
+
+    /// Someone wiped their screen then, maybe while we were cut off.
+    pub fn paged(&mut self, on: String, page: u64, cx: &mut Context<Self>) {
+        let on = Some(on);
+        if self.drawing.pages.get(&on).is_some_and(|known| page <= *known) {
+            return;
+        }
+        self.drawing.pages.insert(on.clone(), page);
+        self.drawing.lines.retain(|line| line.on != on || line.page.is_none_or(|drawn| drawn >= page));
+        self.taken(on, true, cx);
+    }
+
+    /// Lines are gone from `on`'s screen.
+    fn taken(&mut self, on: Option<String>, many: bool, cx: &mut Context<Self>) {
         let empty = self.drawing.taped(&on, self.tape.generation).is_empty();
-        match (cut, empty) {
+        match many && empty {
             // It would show on the next page.
-            (Cut::Mine | Cut::All, true) => self.turn_page(&on),
-            _ => self.keep_page(&on, cx),
+            true => self.turn_page(&on),
+            false => self.keep_page(&on, cx),
         }
         self.cover(cx);
         cx.notify();
@@ -418,6 +455,13 @@ impl Stage {
     pub fn clear_lines(&mut self, on: Option<String>, cx: &mut Context<Self>) {
         let cut = if on.is_some() { Cut::Mine } else { Cut::All };
         self.call.cut(on.clone(), cut);
+        if on.is_none() {
+            // Whoever is cut off hears of it by the page, once back.
+            let next = self.drawing.pages.get(&None).map_or(0, |page| page + 1);
+            let page = next.max(now_ms());
+            self.drawing.pages.insert(None, page);
+            self.call.page(page, None);
+        }
         self.cut(None, on, cut, cx);
     }
 
@@ -428,6 +472,9 @@ impl Stage {
             return;
         }
         self.drawing.answered.insert(by.clone(), now);
+        if let Some(&page) = self.drawing.pages.get(&None) {
+            self.call.page(page, Some(by.clone()));
+        }
         self.drawing.waiting.push(by);
         self.answer();
     }
@@ -450,6 +497,7 @@ impl Stage {
             by: None,
             on: line.on.clone(),
             look: line.look,
+            page: line.page,
             first: true,
             points: line.points.clone(),
         })
@@ -553,7 +601,8 @@ impl Stage {
                     let mouse = mouse - bounds.origin;
                     let to = (part(mouse.x, bounds.size.width), part(mouse.y, bounds.size.height));
                     if this.drawing.pen.replace(to) != Some(to) {
-                        this.call.draw(on.clone(), look, to);
+                        let page = this.drawing.pages.get(&Some(on.clone())).copied().unwrap_or(0);
+                        this.call.draw(on.clone(), look, page, to);
                     }
                 };
                 let (this, start) = (stage.clone(), draw.clone());
