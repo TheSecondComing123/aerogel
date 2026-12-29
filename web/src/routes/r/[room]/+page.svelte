@@ -98,6 +98,8 @@
 	});
 	/** Through whatever the phone has to reach them with. */
 	const tell = () => navigator.share({ text: `${name.trim()} is waiting to be let into the call`, url: location.href }).catch(() => {});
+	/** The browser inside another app, where a camera and a microphone are often not to be had. */
+	const embedded = /Instagram|FBAN|FBAV|FB_IAB|Messenger|MicroMessenger|Line\/|TikTok|musical_ly|Snapchat/.test(navigator.userAgent);
 	/** Whether we have to be let in. */
 	const asks = $derived(call?.waits && !call.hosting);
 
@@ -595,7 +597,9 @@
 		<Check {call} />
 		{#if call.failed ?? call.missing}<p class={{ quiet: !call.blocked }} role="status">{call.failed ?? call.missing}</p>{/if}
 		<!-- Inside another app there may be nothing beside the address, or no address. -->
-		{#if call.blocked && call.missing}<p class="quiet out">or open the link in another browser. <Copy link={location.href} word /></p>
+		{#if embedded}
+			<p class="out" role="status">you're inside another app. open the link in your own browser to be seen and heard. <Copy link={location.href} word /></p>
+		{:else if call.blocked && call.missing}<p class="quiet out">or open the link in another browser. <Copy link={location.href} word /></p>
 		{/if}
 		{#if waiting}
 			<div class="waiting" style:--asked="{asked}px">
