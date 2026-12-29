@@ -34,7 +34,7 @@ mod vowel;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
@@ -673,6 +673,7 @@ pub fn join(join: Join) -> (Call, Events) {
     let (_running, running) = watch::channel(());
     let (own, own_video) = watch::channel(None);
     let pictured = own_video.clone();
+    let camera_on = std::sync::Arc::new(AtomicBool::new(false));
     std::thread::spawn(move || {
         let _running = _running;
         let _end_on_panic = EndOnPanic(tx.clone());
@@ -699,7 +700,7 @@ pub fn join(join: Join) -> (Call, Events) {
             std::thread::spawn(cameras);
         }
         if std::env::var_os("AEROGEL_NO_CAMERA").is_none() {
-            let sink = camera::Sink { source: source.clone(), own };
+            let sink = camera::Sink { source: source.clone(), own, on: camera_on.clone() };
             // Own thread: starting blocks on the permission prompt, which must not hold up
             // connect, and Camera is not Send. Ends when the call does and drops the sender.
             let tx = tx.clone();
@@ -759,6 +760,7 @@ pub fn join(join: Join) -> (Call, Events) {
                             tx.send(Event::CameraUnavailable).ok();
                             continue;
                         }
+                        sink.on.store(true, Relaxed);
                         match start_camera(sink.clone(), chosen.as_deref()) {
                             Ok(started) => camera = Some(started),
                             Err(e) => {
@@ -777,6 +779,7 @@ pub fn join(join: Join) -> (Call, Events) {
                 join,
                 source,
                 pictured,
+                camera_on,
                 camera_orders,
                 tx.clone(),
                 command_rx,
@@ -850,6 +853,7 @@ async fn run(
     mut join: Join,
     source: NativeVideoSource,
     mut pictured: watch::Receiver<Option<Picture>>,
+    camera_on: std::sync::Arc<AtomicBool>,
     camera_orders: std::sync::mpsc::Sender<CameraOrder>,
     tx: mpsc::UnboundedSender<Event>,
     mut commands: mpsc::UnboundedReceiver<Command>,
@@ -1184,7 +1188,7 @@ async fn run(
                 },
                 None => Input::Disconnected(livekit::DisconnectReason::UnknownReason),
             },
-            Ok(()) = async { pictured.wait_for(Option::is_some).await.map(drop) }, if join.camera && camera.is_muted() => {
+            Ok(()) = async { pictured.wait_for(|picture| picture.is_some() && camera_on.load(Relaxed)).await.map(drop) }, if join.camera && camera.is_muted() => {
                 camera.unmute();
                 continue;
             }
@@ -1218,7 +1222,10 @@ async fn run(
                     devices.orders.send(CameraOrder::On(on)).ok();
                     join.camera = on;
                     // It goes on with its first picture, see above.
-                    if !on { camera.mute() }
+                    if !on {
+                        camera_on.store(false, Relaxed);
+                        camera.mute();
+                    }
                     continue;
                 }
                 Some(Command::Device(command)) => {
@@ -2304,6 +2311,25 @@ mod tests {
         assert_eq!(carrying_ufrag(&stats("pair-new", "")), None);
         assert_eq!(carrying_ufrag(&stats("pair-gone", "bbbb")), None);
         assert_eq!(carrying_ufrag(&[]), None);
+    }
+
+    /// Counted, it would unmute the camera when it is turned on again before it has stopped, and the others see black.
+    #[tokio::test]
+    async fn a_picture_from_a_camera_that_is_stopping_does_not_count() {
+        use objc2_core_video::{CVPixelBufferCreate, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange};
+        let picture = || unsafe {
+            let mut made = std::ptr::null_mut();
+            CVPixelBufferCreate(None, 16, 16, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, None, NonNull::from(&mut made));
+            CFRetained::from_raw(NonNull::new(made).unwrap())
+        };
+        let (own, pictured) = watch::channel(None);
+        let on = std::sync::Arc::new(AtomicBool::new(false));
+        let sink = camera::Sink { source: NativeVideoSource::new(Default::default(), false), own, on: on.clone() };
+        sink.deliver(picture());
+        assert!(pictured.borrow().is_none());
+        on.store(true, Relaxed);
+        sink.deliver(picture());
+        assert!(pictured.borrow().is_some());
     }
 
     #[test]

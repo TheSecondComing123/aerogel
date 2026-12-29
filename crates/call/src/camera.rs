@@ -1,6 +1,9 @@
 // Default camera into a Sink. Frames stay in the camera's CVPixelBuffer the
 // whole way to the encoder.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
 use block2::RcBlock;
 use dispatch2::{DispatchQueue, DispatchRetained};
 use livekit::webrtc::video_frame::{VideoFrame, VideoRotation, native::NativeBuffer};
@@ -40,10 +43,15 @@ unsafe impl Sync for Picture {}
 pub struct Sink {
     pub source: NativeVideoSource,
     pub own: watch::Sender<Option<Picture>>,
+    /// A camera goes on giving pictures while it stops, which can take a while. Those count for nothing.
+    pub on: Arc<AtomicBool>,
 }
 
 impl Sink {
     pub fn deliver(&self, image: CFRetained<CVPixelBuffer>) {
+        if !self.on.load(Relaxed) {
+            return;
+        }
         self.own.send_replace(Some(Picture(image.clone())));
         // The wrapper adopts one reference, so hand it ours.
         let buffer = unsafe {
