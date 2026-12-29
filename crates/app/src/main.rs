@@ -2150,7 +2150,10 @@ impl Stage {
         let voice = if mic_off { 0 } else { tile.voice };
         let loudness = voice as f32 / call::VOICE_STEPS as f32;
         let filmed = self.filming() && !self.folded;
+        // Beside the large one a picture can be too low for more than a block and a name.
+        let low = self.footed() && bounds.size.height < layout::LOW;
         let letters = match large {
+            true if low => theme.text,
             true => (f32::from(bounds.size.height) / 9.).clamp(theme.name, 48.),
             false if footed && foot < layout::FOOT => theme.text,
             false => theme.name,
@@ -2272,7 +2275,7 @@ impl Stage {
                         .gap(px(letters * 0.3))
                         .child(ended::person(color, host, height, eyes).debug_selector(|| format!("block {}", tile.id)))
                         .child(label)
-                        .when(tile.away.is_some(), |block| block.child(paused().text_color(theme.ink))),
+                        .when(tile.away.is_some() && !low, |block| block.child(paused().text_color(theme.ink))),
                 )
             }
             false => cell.child(label),
