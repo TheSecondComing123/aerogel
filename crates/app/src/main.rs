@@ -113,6 +113,8 @@ mod icon {
     pub const MARKER: &[u8] = include_bytes!("../icons/highlighter-duotone.svg");
     pub const ARROW: &[u8] = include_bytes!("../icons/arrow-up-right-duotone.svg");
     pub const BOX: &[u8] = include_bytes!("../icons/rectangle-duotone.svg");
+    pub const TEXT: &[u8] = include_bytes!("../icons/text-t-duotone.svg");
+    pub const ERASER: &[u8] = include_bytes!("../icons/eraser-duotone.svg");
     pub const PIN: &[u8] = include_bytes!("../icons/push-pin-duotone.svg");
     pub const UNDO: &[u8] = include_bytes!("../icons/arrow-u-up-left-duotone.svg");
     pub const CLEAR: &[u8] = include_bytes!("../icons/trash-duotone.svg");
@@ -1811,7 +1813,7 @@ impl Render for Stage {
             }))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape" && (this.put_away(cx) || this.put_down(cx) || this.close_chat(window, cx)) {
+                if event.keystroke.key == "escape" && (this.drop_words(cx) || this.put_away(cx) || this.put_down(cx) || this.close_chat(window, cx)) {
                     return cx.stop_propagation();
                 }
                 if this.focus.is_focused(window) && !event.is_held && this.draw_key(&event.keystroke, cx) {
@@ -1940,6 +1942,7 @@ impl Render for Stage {
                                 .w(picture.size.width)
                                 .h(picture.size.height)
                                 .child(self.sheet(&tile.id, cx).size_full())
+                                .children(self.words(&tile.id, picture.size, window, cx))
                                 .child(
                                     self.tag()
                                         .left(px(8.))

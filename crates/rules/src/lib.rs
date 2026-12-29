@@ -1,5 +1,6 @@
 //! What the app and the site have to agree on. The site runs it as web/src/lib/rules.wasm, which
 //! scripts/rules.sh makes.
+pub mod ink;
 pub mod rich;
 pub mod spare;
 
@@ -12,6 +13,7 @@ mod web {
         static ANSWER: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
         /// For what we hear, and for what we send.
         static SPARE: RefCell<[crate::spare::Spare; 2]> = RefCell::default();
+        static WHEEL: RefCell<crate::ink::Wheel> = RefCell::default();
     }
 
     /// Where the page puts the text it asks about.
@@ -48,5 +50,23 @@ mod web {
     #[unsafe(no_mangle)]
     extern "C" fn spare(now: f64, sending: usize) -> *const u8 {
         answer(|text| SPARE.with_borrow_mut(|spare| spare[sending & 1].read(now, text)).into_bytes())
+    }
+
+    /// What a text on a shared screen may say.
+    #[unsafe(no_mangle)]
+    extern "C" fn label() -> *const u8 {
+        answer(|text| crate::ink::label(text).into_bytes())
+    }
+
+    /// How wide a line of this size is, and a highlighter's with `kind` 1. With 2, how high a text is on a picture `high`.
+    #[unsafe(no_mangle)]
+    extern "C" fn ink(kind: u32, size: u32, high: f32) -> f32 {
+        let size = size.min(255) as u8;
+        if kind == 2 { crate::ink::letters(size, high) } else { crate::ink::width(kind == 1, size) }
+    }
+
+    #[unsafe(no_mangle)]
+    extern "C" fn wheel(up: f32, notch: u32, now: f64) -> i32 {
+        WHEEL.with_borrow_mut(|wheel| wheel.turn(up, notch != 0, now)) as i32
     }
 }

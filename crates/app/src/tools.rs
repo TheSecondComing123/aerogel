@@ -11,10 +11,12 @@ use crate::theme::{CORNER, Edge, HIGH_SMALL, Theme};
 use crate::{Stage, icon, keys, stay};
 
 /// Besides the pen and the laser, which are always in the bar.
-const OTHERS: [(Tool, &str, &[u8]); 3] = [
+const OTHERS: [(Tool, &str, &[u8]); 5] = [
     (Tool::Marker, "highlighter", icon::MARKER),
     (Tool::Arrow, "arrow", icon::ARROW),
     (Tool::Box, "box", icon::BOX),
+    (Tool::Text, "text", icon::TEXT),
+    (Tool::Eraser, "eraser", icon::ERASER),
 ];
 
 /// Says what a button without a word does.
@@ -67,6 +69,7 @@ impl Stage {
     }
 
     pub fn toggle_tools(&mut self, cx: &mut Context<Self>) {
+        self.put_words(cx);
         match self.drawing.open {
             true => self.drawing.close(),
             false => self.drawing.open = true,
@@ -84,6 +87,7 @@ impl Stage {
     }
 
     fn hold(&mut self, tool: Tool, laser: bool, cx: &mut Context<Self>) {
+        self.put_words(cx);
         self.drawing.laser = laser;
         self.drawing.more = false;
         if !laser {
@@ -113,7 +117,7 @@ impl Stage {
                 self.inked(cx);
             }
             "thinner" | "thicker" => {
-                self.drawing.thick = key.name == "thicker";
+                self.drawing.resize(if key.name == "thicker" { 1 } else { -1 });
                 self.inked(cx);
             }
             "clear my lines" => self.clear_lines(Some(on), cx),
@@ -177,7 +181,7 @@ impl Stage {
             });
             self.panel().flex().flex_col().gap(px(1.)).on_mouse_down(MouseButton::Left, stay).children(rows)
         });
-        let dot = div().size(px(if drawing.thick { 16. } else { 10. })).rounded_full().bg(rgb(COLORS[self.color()]));
+        let dot = div().size(px(6. + drawing.size() as f32 * 1.5)).rounded_full().bg(rgb(COLORS[self.color()]));
         let ink = self.tool("ink", "color and thickness", drawing.inking).child(dot).on_click(cx.listener(|this, _, _, cx| {
             this.drawing.inking = true;
             cx.notify();
@@ -185,7 +189,7 @@ impl Stage {
         let inks = drawing.inking.then(|| self.inks(cx));
         let done = self.main_act("done", "done").ml(px(8.)).h(theme.px(HIGH_SMALL)).on_click(cx.listener(|this, _, _, cx| this.toggle_tools(cx)));
         // Beside the others, which hold still when it comes and goes.
-        let back = drawing.has_ours(on).then(|| {
+        let back = (drawing.has_ours(on) || drawing.can_undo()).then(|| {
             let (undone, cleared) = (on.to_string(), on.to_string());
             div()
                 .absolute()
@@ -227,7 +231,7 @@ impl Stage {
         spot.absolute().left(px(-4.)).child(deferred(self.backdrop(window, cx))).child(deferred(list).priority(1))
     }
 
-    /// The colors and the two thicknesses.
+    /// The colors, and thinner and thicker.
     fn inks(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         const NAMES: [(&str, &str); COLORS.len()] = [
             ("color 1", "orange"),
@@ -247,13 +251,13 @@ impl Stage {
                 }))
         });
         let colors: Vec<_> = colors.collect();
-        let sizes = [("thin", false, 6.), ("thick", true, 12.)].map(|(id, thick, size)| {
-            self.tool(id, id, self.drawing.thick == thick)
-                .child(div().size(px(size)).rounded_full().bg(self.theme.ink))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.drawing.thick = thick;
-                    this.inked(cx);
-                }))
+        // Scrolling over the picture does the same. It stays open, for more than one step.
+        let sizes = [("thinner", icon::MINUS, -1), ("thicker", icon::PLUS, 1)].map(|(id, svg, by)| {
+            self.tool(id, id, false).child(icon(svg, self.theme.icon_large(), self.theme.ink)).on_click(cx.listener(move |this, _, _, cx| {
+                this.drawing.resize(by);
+                this.keep();
+                cx.notify();
+            }))
         });
         self.panel()
             .flex()

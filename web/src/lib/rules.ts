@@ -1,5 +1,5 @@
 /** The rules the app has too, crates/rules. Made with scripts/rules.sh. */
-type Rules = { memory: WebAssembly.Memory; room(bytes: number): number; rich(): number; spare(now: number, sending: number): number; anew(): void };
+type Rules = { memory: WebAssembly.Memory; room(bytes: number): number; rich(): number; spare(now: number, sending: number): number; anew(): void; label(): number; ink(kind: number, size: number, high: number): number; wheel(up: number, notch: number, now: number): number };
 let rules: Rules | undefined;
 
 export async function load(from: Response | Promise<Response> | BufferSource) {
@@ -44,3 +44,14 @@ export function spare(now: number, heard: (string | number)[][], sending = false
 	const answer = ask(rules, heard.map((line) => line.join('\t')).join('\n'), () => spare(now, +sending));
 	return new TextDecoder().decode(answer).split('\n').map((ids) => new Set(ids.split('\t').filter(Boolean)));
 }
+
+/** What a text on a shared screen may say. Nothing until the rules are here. */
+export function label(text: string) {
+	if (rules) return new TextDecoder().decode(ask(rules, text, rules.label));
+}
+
+/** How wide a line of this size is, a highlighter's with `kind` 1, and with 2 how high a text is on a picture `high`. */
+export const ink = (kind: number, size: number, high = 0) => rules?.ink(kind, size, high);
+
+/** Scrolling `up` by so many pixels, or by a click of a mouse wheel: 1 for a size thicker, -1 for one thinner. */
+export const wheel = (up: number, notch: boolean, now: number) => rules?.wheel(up, +notch, now) ?? 0;

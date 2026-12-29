@@ -3,6 +3,7 @@
  * with the points as they come. crates/call/src/draw.rs does the same.
  */
 import type { LocalParticipant, TextStreamReader } from 'livekit-client';
+import { label } from './rules.ts';
 
 export const DRAW = 'draw';
 /** Seen on anything, and told apart. The same in the app. */
@@ -24,13 +25,15 @@ const SCALE = 10_000;
 export type Point = [number, number];
 type Add = (points: Point[]) => void;
 
-export const TOOLS = ['pen', 'marker', 'arrow', 'box'] as const;
+/** Those that leave a mark. A text is one point, and what it says there. */
+export const TOOLS = ['pen', 'marker', 'arrow', 'box', 'text'] as const;
 export type Tool = (typeof TOOLS)[number];
 
 export type Look = {
 	tool: Tool;
 	color: number;
-	thick: boolean;
+	/** From 1 to `SIZES`. */
+	size: number;
 	/** It doesn't fade. */
 	keep: boolean;
 };
@@ -41,6 +44,8 @@ export type Mark = {
 	/** Tells apart the lines of whoever draws them. */
 	line: number;
 	look: Look;
+	/** What a text says. */
+	text?: string;
 	/** When its sharer had last wiped the screen, by the sharer's clock. Older builds don't say. */
 	page?: number;
 };
@@ -162,15 +167,18 @@ export async function hear(reader: TextStreamReader, by: string, take: (said: Sa
 	}
 }
 
-export function describe({ on, line, look, page }: Mark): Record<string, string> {
+export function describe({ on, line, look, text, page }: Mark): Record<string, string> {
 	const flag = (set: boolean) => (set ? '1' : '0');
 	return {
 		on,
 		line: String(line),
 		tool: look.tool,
 		color: String(look.color),
-		thick: flag(look.thick),
+		size: String(look.size),
+		// For builds that know two sizes.
+		thick: flag(look.size > THIN),
 		keep: flag(look.keep),
+		...(look.tool === 'text' && { text: text ?? '' }),
 		...(page !== undefined && { page: String(page) })
 	};
 }
@@ -187,8 +195,13 @@ export function understand(said: Record<string, string>, by: string): Said | und
 	if (said.tool === undefined && page !== undefined) return by === on ? { on, page } : undefined;
 	const tool = TOOLS.find((tool) => tool === said.tool);
 	if (!tool || !digits(line, 15) || !digits(said.color, 1) || !COLORS[Number(said.color)]) return;
-	const look = { tool, color: Number(said.color), thick: said.thick === '1', keep: said.keep === '1' };
-	return { on, line: Number(line), look, ...(page !== undefined && { page }) };
+	const size = said.size === undefined ? (said.thick === '1' ? THICK : THIN) : digits(said.size, 1) ? Number(said.size) : 0;
+	if (size < 1 || size > SIZES) return;
+	// Words, or it isn't a text.
+	const text = tool === 'text' ? label(said.text ?? '') : undefined;
+	if (tool === 'text' && !text) return;
+	const look = { tool, color: Number(said.color), size, keep: said.keep === '1' };
+	return { on, line: Number(line), look, ...(text && { text }), ...(page !== undefined && { page }) };
 }
 
 export function write(points: Point[]) {
@@ -212,15 +225,44 @@ export function read(text: string): Point[] {
  * line many at once, but this way a line still grows evenly. As in the app. */
 export const step = (late: number) => (late > 200 ? late : Math.ceil(late / 6));
 
+/** From 1 to this. 3 and 5 are what older builds call thin and thick. As crates/rules/src/ink.rs has them, which a test holds them to. */
+export const SIZES = 8;
+export const THIN = 3;
+const THICK = 5;
+const LINE = [2, 3, 4, 6, 8, 11, 15, 20];
+const MARKER = [8, 11, 14, 19, 24, 30, 37, 46];
+const TEXT = [60, 50, 40, 32, 25, 20, 16, 12];
+
 /** How wide a line is, in pixels. */
-export function width({ tool, thick }: Look) {
-	if (tool === 'marker') return thick ? 24 : 14;
-	return thick ? 8 : 4;
+export const width = ({ tool, size }: Pick<Look, 'tool' | 'size'>) => (tool === 'marker' ? MARKER : LINE)[size - 1];
+
+/** How high a text is on a picture this high, in pixels. */
+export const letters = (size: number, h: number) => Math.max(h / TEXT[size - 1], 12);
+
+/** Whether a mark is within `reach` pixels of a place on a picture this big. */
+export function hits({ look, points, text }: { look: Look; points: Point[]; text?: string }, [x, y]: Point, w: number, h: number, reach = 6) {
+	const at = points.map(([px, py]): Point => [px * w, py * h]);
+	if (!at.length) return false;
+	const [[fx, fy], [tx, ty]] = [at[0], at.at(-1)!];
+	if (look.tool === 'text') {
+		const high = letters(look.size, h);
+		// ponytail: letters taken as 0.6 of their height wide, measured ones if it misses.
+		return x >= fx - reach && x <= fx + [...(text ?? '')].length * high * 0.6 + reach && Math.abs(y - fy) <= high / 2 + reach;
+	}
+	const corners: Point[] = [[fx, fy], [tx, fy], [tx, ty], [fx, ty], [fx, fy]];
+	const path = look.tool === 'box' ? corners : look.tool === 'arrow' ? [at[0], at.at(-1)!] : at;
+	const near = width(look) / 2 + reach;
+	return path.some(([ax, ay], i) => {
+		const [bx, by] = path[i + 1] ?? [ax, ay];
+		const [dx, dy] = [bx - ax, by - ay];
+		const along = Math.min(Math.max(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1), 0), 1);
+		return Math.hypot(x - ax - along * dx, y - ay - along * dy) <= near;
+	});
 }
 
 /** The path of a line on a picture this big. A click is a dot. */
 export function shape(look: Look, line: Point[], w: number, h: number) {
-	if (!line.length) return '';
+	if (!line.length || look.tool === 'text') return '';
 	const points = line.map(([x, y]): Point => [x * w, y * h]);
 	const [from, to] = [points[0], points.at(-1)!];
 	if (points.length === 1) return `M${from}L${from}`;
@@ -236,12 +278,12 @@ export function shape(look: Look, line: Point[], w: number, h: number) {
 
 /** Points are replaced, not mutated, as a stroke grows. Forget paths when the stroke is gone. */
 export function shapeCache() {
-	const paths = new WeakMap<Point[], { tool: Tool; thick: boolean; w: number; h: number; path: string }>();
+	const paths = new WeakMap<Point[], { tool: Tool; size: number; w: number; h: number; path: string }>();
 	return (look: Look, points: Point[], w: number, h: number) => {
 		const old = paths.get(points);
-		if (old && old.tool === look.tool && old.thick === look.thick && old.w === w && old.h === h) return old.path;
+		if (old && old.tool === look.tool && old.size === look.size && old.w === w && old.h === h) return old.path;
 		const path = shape(look, points, w, h);
-		paths.set(points, { tool: look.tool, thick: look.thick, w, h, path });
+		paths.set(points, { tool: look.tool, size: look.size, w, h, path });
 		return path;
 	};
 }

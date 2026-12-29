@@ -288,9 +288,11 @@
 			h: () => call.use('marker'),
 			a: () => call.use('arrow'),
 			r: () => call.use('box'),
+			t: () => call.use('text'),
+			e: () => call.use('eraser'),
 			c: () => call.choose({ color: (call.color + 1) % COLORS.length }),
-			'[': () => call.choose({ thick: false }),
-			']': () => call.choose({ thick: true }),
+			'[': () => call.resize(-1),
+			']': () => call.resize(1),
 			x: () => call.clear()
 		}[key.toLowerCase()];
 		if (!repeat) act?.();
@@ -435,6 +437,12 @@
 									{h}
 									strokes={call.strokes.filter((stroke) => stroke.on === call.shown?.id)}
 									open={call.tooling}
+									look={call.ink}
+									tool={call.laser ? 'pen' : call.pick.tool}
+									ours={call.ours}
+									resize={(by) => call.resize(by)}
+									write={(point, text) => call.write(point, text)}
+									erase={(marks) => call.erase(marks)}
 									draw={(point) => {
 										call.tooling = true;
 										call.draw(point);

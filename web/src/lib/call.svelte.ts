@@ -3,7 +3,7 @@ import { SvelteSet } from 'svelte/reactivity';
 import { crowd, readDoor, shows, waits } from './door.ts';
 import { forward, SHOWN } from './layout.ts';
 import { visited } from './recent.ts';
-import { COLORS, type Cut, Desk, DRAW, hear, isShape, type Look, type Mark, type Pen, type Point, type Said, step, type Tool, TOOLS } from './draw.ts';
+import { COLORS, type Cut, Desk, DRAW, hear, isShape, type Look, type Mark, type Pen, type Point, type Said, SIZES, step, THIN, type Tool, TOOLS } from './draw.ts';
 import { EVERY, hearing, Patience } from './patience.ts';
 import { Consent, read as readRec, REC, type Rec, write as writeRec } from './rec.ts';
 import { settledRoomUpdate, Speakers, visiblePicture } from './room-events.ts';
@@ -102,10 +102,12 @@ type Used = { [kind in MediaDeviceKind]?: string } & { original?: boolean };
 
 /** What we draw with. */
 type Pick = {
-	tool: Tool;
+	/** The eraser leaves no mark, and takes ours away. */
+	tool: Tool | 'eraser';
 	/** The one that isn't the pen and has a place in the bar. */
-	third: Exclude<Tool, 'pen'>;
-	thick: boolean;
+	third: Exclude<Pick['tool'], 'pen'>;
+	/** How thick each draws, from 1 to `SIZES`. */
+	sizes: Record<Tool, number>;
 	/** None until one is picked. */
 	color?: number;
 };
@@ -181,15 +183,18 @@ function decoded({ type, framesDecoded = 0, totalSamplesReceived = 0, concealedS
 
 function picked(): Pick {
 	try {
-		const { tool, third, thick, color } = JSON.parse(localStorage.getItem('draw') ?? '{}');
+		const { tool, third, sizes, thick, color } = JSON.parse(localStorage.getItem('draw') ?? '{}');
+		const held = [...TOOLS, 'eraser'];
+		// Older ones kept thin or thick, for all of them.
+		const size = (tool: Tool) => (sizes?.[tool] >= 1 && sizes[tool] <= SIZES ? Math.round(sizes[tool]) : thick ? 5 : THIN);
 		return {
-			tool: TOOLS.includes(tool) ? tool : 'pen',
-			third: TOOLS.slice(1).includes(third) ? third : 'marker',
-			thick: !!thick,
+			tool: held.includes(tool) ? tool : 'pen',
+			third: held.slice(1).includes(third) ? third : 'marker',
+			sizes: Object.fromEntries(TOOLS.map((tool) => [tool, size(tool)])) as Pick['sizes'],
 			color: COLORS[color] && color
 		};
 	} catch {
-		return { tool: 'pen', third: 'marker', thick: false };
+		return { tool: 'pen', third: 'marker', sizes: Object.fromEntries(TOOLS.map((tool) => [tool, THIN])) as Pick['sizes'] };
 	}
 }
 
@@ -937,13 +942,24 @@ export class Call {
 		this.strokes.filter(({ on, by, look }) => look.keep && on === this.shown?.id && by === this.#desk?.us.identity)
 	);
 
+	/** What the next mark looks like. The laser is a pen that fades. */
+	readonly ink = $derived.by((): Look => {
+		const tool = this.laser || this.pick.tool === 'eraser' ? 'pen' : this.pick.tool;
+		return { tool, size: this.pick.sizes[tool], color: this.color, keep: !this.laser };
+	});
+
+	/** What undo takes back, the last first: a mark of ours by its number, or what was erased at once. */
+	done = $state.raw<(number | Stroke[])[]>([]);
+	/** What the eraser took since it went down. */
+	#erased: Stroke[] = [];
+
 	/** Picks what to draw with, for the next call too. */
 	choose(change: Partial<Pick>) {
 		this.pick = { ...this.pick, ...change };
 		localStorage.setItem('draw', JSON.stringify(this.pick));
 	}
 
-	use(tool: Tool) {
+	use(tool: Pick['tool']) {
 		this.laser = false;
 		this.choose(tool === 'pen' ? { tool } : { tool, third: tool });
 	}
@@ -953,33 +969,77 @@ export class Call {
 		this.tooling = this.laser = false;
 	}
 
+	/** A size thicker or thinner for what is held, as far as there are sizes. */
+	resize(by: number) {
+		const { tool } = this.ink;
+		const size = Math.min(Math.max(this.pick.sizes[tool] + by, 1), SIZES);
+		if (size !== this.pick.sizes[tool]) this.choose({ sizes: { ...this.pick.sizes, [tool]: size } });
+	}
+
 	/** Draws on the screen on show, to there. */
 	draw(point: Point) {
 		if (!this.#pen && this.shown && this.#desk) {
-			const { tool, thick } = this.pick;
-			const look = { tool: this.laser ? 'pen' : tool, thick, color: this.color, keep: !this.laser };
-			const mark = { on: this.shown.id, line: this.#drawn++, look, page: this.#pages.get(this.shown.id) ?? 0 };
+			const mark = { on: this.shown.id, line: this.#drawn++, look: this.ink, page: this.#pages.get(this.shown.id) ?? 0 };
 			this.#pen = this.#desk.start(mark, this.#stroke(this.#desk.us.identity, mark));
+			if (mark.look.keep) this.done = [...this.done, mark.line];
 		}
 		this.#pen?.add(point);
 	}
 
-	/** Ends the line. */
+	/** Ends the line, or what the eraser did. */
 	lift() {
 		this.#pen?.lift();
 		this.#pen = undefined;
+		if (this.#erased.length) this.done = [...this.done, this.#erased.splice(0)];
 		for (const id of this.#waiting.splice(0)) this.#again(id);
 	}
 
+	/** Puts words on the screen on show. */
+	write(point: Point, text: string) {
+		if (!this.shown || !this.#desk || !text) return;
+		const mark = { on: this.shown.id, line: this.#drawn++, look: this.ink, text, page: this.#pages.get(this.shown.id) ?? 0 };
+		this.#stroke(this.#desk.us.identity, mark)([point]);
+		this.#desk.again(mark, [point]);
+		this.done = [...this.done, mark.line];
+	}
+
+	/** Takes marks of ours away, until lifted. */
+	erase(marks: Stroke[]) {
+		for (const mark of marks) {
+			this.#erased.push(mark);
+			this.#cut(mark.by, mark.on, mark.line, true);
+		}
+	}
+
+	/** Takes back the last thing we did that is still there to take back. */
 	undo() {
-		const last = this.ours.at(-1);
-		if (last) this.#cut(last.by, last.on, last.line, true);
+		const us = this.#desk?.us.identity;
+		const done = [...this.done];
+		while (us && this.shown && done.length) {
+			const last = done.pop()!;
+			if (typeof last === 'number') {
+				if (!this.ours.some(({ line }) => line === last)) continue;
+				this.#cut(us, this.shown.id, last, true);
+			} else {
+				const back = last.filter(({ on }) => on === this.shown?.id);
+				if (!back.length) continue;
+				for (const { on, line, look, text, page, points } of back) {
+					this.#stroke(us, { on, line, look, text, page })(points);
+					this.#desk!.again({ on, line, look, text, page }, points);
+				}
+			}
+			break;
+		}
+		this.done = done;
 	}
 
 	/** Ours, or everything if it is our screen. */
 	clear() {
 		const us = this.#desk?.us.identity;
-		if (us && this.shown) this.shown.id === us ? this.#wipe() : this.#cut(us, this.shown.id, 'mine', true);
+		if (!us || !this.shown) return;
+		if (this.shown.id === us) return this.#wipe();
+		if (this.ours.length) this.done = [...this.done, this.ours];
+		this.#cut(us, this.shown.id, 'mine', true);
 	}
 
 	/** Takes everything from our screen. Whoever is cut off hears of it by the page, once back. */
@@ -1000,8 +1060,8 @@ export class Call {
 
 	/** Sends our lines that stay to someone new, or to all. Those kept aside only to whose screen it is: they ask before we see it. */
 	#again(to?: string) {
-		for (const { by, look, on, line, page, points } of this.strokes)
-			if (look.keep && by === this.#desk?.us.identity && (!this.#aside.has(on) || on === to)) this.#desk.again({ on, line, look, page }, points, to);
+		for (const { by, look, on, line, text, page, points } of this.strokes)
+			if (look.keep && by === this.#desk?.us.identity && (!this.#aside.has(on) || on === to)) this.#desk.again({ on, line, look, text, page }, points, to);
 	}
 
 	#hear(by: string, said: Said) {
@@ -1082,7 +1142,7 @@ export class Call {
 	}
 
 	/** A new line, to add points to. Unless it stays, it goes once nothing has been added for a while. */
-	#stroke(by: string, { on, line, look, page }: Mark) {
+	#stroke(by: string, { on, line, look, text, page }: Mark) {
 		const id = this.#strokes++;
 		const change = (change: Partial<Stroke>) =>
 			(this.strokes = this.strokes.map((stroke) => (stroke.id === id ? { ...stroke, ...change } : stroke)));
@@ -1092,7 +1152,7 @@ export class Call {
 		const theirs = before.filter((stroke) => stroke.look.keep && stroke.by === by);
 		if (look.keep && theirs.length >= KEEPS) drop(theirs[0]);
 		if (before.length >= STROKES) drop(before.find((stroke) => !stroke.look.keep) ?? before[0]);
-		this.strokes = [...before, { id, by, on, line, look, page, points: [], fading: false }];
+		this.strokes = [...before, { id, by, on, line, look, text, page, points: [], fading: false }];
 		let points: Point[] = [];
 		let timer: ReturnType<typeof setTimeout>;
 		const rest = () => {
@@ -2003,6 +2063,7 @@ export class Call {
 		this.shareChanging = this.#shareRevoked = false;
 		this.#goOn();
 		this.strokes = [];
+		this.done = [];
 		this.#pages.clear();
 		this.#behind.clear();
 		this.putDown();

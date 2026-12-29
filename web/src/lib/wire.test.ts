@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import type { TextStreamReader } from 'livekit-client';
-import { read as drawPoints, hear, understand } from './draw.ts';
+import { read as drawPoints, hear, hits, letters, SIZES, understand, width } from './draw.ts';
 import { hearing, Patience } from './patience.ts';
+import { ink, label, load, wheel } from './rules.ts';
 import { clock, Consent, extras, list, read as readRec, write as writeRec } from './rec.ts';
 import { read as readSign, write as writeSign } from './sign.ts';
 import { read as readWords } from './words.ts';
@@ -49,9 +50,40 @@ test('shared drawing point contract', () => {
 		assert.deepEqual(drawPoints(text).map(([x, y]) => [Math.round(x * 10000), Math.round(y * 10000)]), want, JSON.stringify(text));
 });
 
-test('shared drawing metadata contract', () => {
+test('shared drawing metadata contract', async () => {
+	assert.equal(understand({ on: 'ana', line: '7', tool: 'text', color: '1', text: 'early' }, 'ben'), undefined, 'no text before the rules say what it may be');
+	await load(readFileSync(new URL('./rules.wasm', import.meta.url)));
 	for (const [said, by, want] of cases.drawMetadata)
 		assert.deepEqual(understand(said, by) ?? null, want, JSON.stringify(said));
+	for (const [text, want] of cases.drawLabels) assert.equal(label(text), want, JSON.stringify(text));
+	// One wheel for all of them, so each case is long after the last.
+	cases.drawWheel.forEach(([turns, want]: [[number, boolean, number][], number[]], i: number) =>
+		assert.deepEqual(turns.map(([up, notch, now]) => wheel(up, notch, now + i * 1e4)), want, JSON.stringify(turns)));
+});
+
+test('the sizes are those of the rules, and the old two are among them', async () => {
+	await load(readFileSync(new URL('./rules.wasm', import.meta.url)));
+	for (let size = 1; size <= SIZES; size++) {
+		assert.equal(width({ tool: 'pen', size }), ink(0, size));
+		assert.equal(width({ tool: 'marker', size }), ink(1, size));
+		for (const h of [300, 720, 1080]) assert.ok(Math.abs(letters(size, h) - ink(2, size, h)!) < 1e-3);
+	}
+	assert.deepEqual([3, 5].flatMap((size) => [width({ tool: 'box', size }), width({ tool: 'marker', size })]), [4, 14, 8, 24]);
+});
+
+test('the eraser finds a mark where it is drawn', () => {
+	const mark = (tool: 'pen' | 'arrow' | 'box' | 'text', points: [number, number][], text?: string) => ({ look: { tool, color: 0, size: 3, keep: true }, points, text });
+	const at = (mark: Parameters<typeof hits>[0], x: number, y: number) => hits(mark, [x, y], 1000, 500);
+	const pen = mark('pen', [[0.1, 0.1], [0.5, 0.1], [0.5, 0.5]]);
+	assert.deepEqual([at(pen, 300, 55), at(pen, 300, 70), at(pen, 505, 200), at(pen, 300, 200)], [true, false, true, false]);
+	assert.ok(at(mark('pen', [[0.2, 0.2]]), 203, 103), 'a dot');
+	const box = mark('box', [[0.1, 0.1], [0.5, 0.5]]);
+	assert.deepEqual([at(box, 100, 150), at(box, 300, 250), at(box, 300, 175)], [true, true, false], 'its sides, not what is in it');
+	const arrow = mark('arrow', [[0.1, 0.1], [0.3, 0.3], [0.5, 0.1]]);
+	assert.deepEqual([at(arrow, 300, 50), at(arrow, 300, 150)], [true, false], 'from end to end');
+	const text = mark('text', [[0.5, 0.5]], 'here');
+	assert.deepEqual([at(text, 520, 250), at(text, 520, 290), at(text, 480, 250), at(text, 700, 250)], [true, false, false, false]);
+	assert.ok(!at(mark('pen', []), 0, 0));
 });
 
 test('a recording is told in words', () => {

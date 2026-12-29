@@ -6,9 +6,13 @@
 	import marker from '@phosphor-icons/core/assets/duotone/highlighter-duotone.svg?raw';
 	import pen from '@phosphor-icons/core/assets/duotone/pencil-simple-duotone.svg?raw';
 	import box from '@phosphor-icons/core/assets/duotone/rectangle-duotone.svg?raw';
+	import eraser from '@phosphor-icons/core/assets/duotone/eraser-duotone.svg?raw';
+	import thinner from '@phosphor-icons/core/assets/duotone/minus-duotone.svg?raw';
+	import thicker from '@phosphor-icons/core/assets/duotone/plus-duotone.svg?raw';
+	import text from '@phosphor-icons/core/assets/duotone/text-t-duotone.svg?raw';
 	import clear from '@phosphor-icons/core/assets/duotone/trash-duotone.svg?raw';
 	import type { Call } from './call.svelte.ts';
-	import { COLORS } from './draw.ts';
+	import { COLORS, SIZES } from './draw.ts';
 	import Icon from './Icon.svelte';
 
 	/** `menu` is what is open over the bar. */
@@ -17,7 +21,9 @@
 	const OTHERS = {
 		marker: { name: 'highlighter', key: 'H', svg: marker },
 		arrow: { name: 'arrow', key: 'A', svg: arrow },
-		box: { name: 'box', key: 'R', svg: box }
+		box: { name: 'box', key: 'R', svg: box },
+		text: { name: 'text', key: 'T', svg: text },
+		eraser: { name: 'eraser', key: 'E', svg: eraser }
 	};
 	const NAMES = ['orange', 'blue', 'green', 'pink', 'yellow', 'teal'];
 
@@ -56,7 +62,7 @@
 <div class="tools" role="group" aria-label="drawing">
 	<!-- Beside the others, which hold still when it comes and goes. -->
 	<div class="back">
-		<span class={{ gone: !call.ours.length }}>{@render tool('undo', '⌘Z', undo, () => call.undo())}</span>
+		<span class={{ gone: !call.done.length }}>{@render tool('undo', '⌘Z', undo, () => call.undo())}</span>
 		<span class={{ gone: !clearable }}>{@render tool(own ? 'clear everything' : 'clear my lines', 'X', clear, () => call.clear())}</span>
 	</div>
 	{@render tool('pen', 'P', pen, () => hold('pen'), !call.laser && call.pick.tool === 'pen')}
@@ -84,7 +90,7 @@
 			aria-expanded={menu === 'ink'}
 			onclick={() => (menu = menu === 'ink' ? undefined : 'ink')}
 		>
-			<span class="dot" style:width="{call.pick.thick ? 16 : 10}px" style:background={COLORS[call.color]}></span>
+			<span class="dot" style:width="{6 + call.ink.size * 1.5}px" style:background={COLORS[call.color]}></span>
 		</button>
 		{#if menu === 'ink'}
 			<div class="opened inks">
@@ -96,11 +102,9 @@
 					{/each}
 				</div>
 				<div class="group">
-					{#each [{ name: 'thin', thick: false }, { name: 'thick', thick: true }] as { name, thick } (name)}
-						<button type="button" title={name} aria-label={name} aria-pressed={call.pick.thick === thick} onclick={() => ink({ thick })}>
-							<span class="dot" style:width="{thick ? 12 : 6}px"></span>
-						</button>
-					{/each}
+					<!-- Scrolling over the picture does the same. -->
+					<button type="button" title="thinner ([)" aria-label="thinner" disabled={call.ink.size <= 1} onclick={() => call.resize(-1)}><Icon svg={thinner} /></button>
+					<button type="button" title="thicker (])" aria-label="thicker" disabled={call.ink.size >= SIZES} onclick={() => call.resize(1)}><Icon svg={thicker} /></button>
 				</div>
 			</div>
 		{/if}

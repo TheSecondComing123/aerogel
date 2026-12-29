@@ -845,8 +845,99 @@ test('what we draw with can be picked, and lines can stay', async () => {
 	if (process.env.SHOTS) await ana.screenshot({ path: `${process.env.SHOTS}/tools-small.png` });
 	await ana.keyboard.press('Escape');
 	await ana.reload();
-	assert.deepEqual(await ana.evaluate(() => JSON.parse(localStorage.draw)), { tool: 'pen', third: 'box', thick: false, color: 2 });
+	const sizes = { pen: 3, marker: 3, arrow: 3, box: 3, text: 3 };
+	assert.deepEqual(await ana.evaluate(() => JSON.parse(localStorage.draw)), { tool: 'pen', third: 'box', sizes, color: 2 });
 	await Promise.all([ana, ben, cleo].map((page) => page.context().close()));
+});
+
+test('scrolling makes the pen thicker, words stand where they are put, and the eraser takes what undo brings back', async () => {
+	const url = link();
+	const [ana, ben] = await Promise.all([join(url, 'Ana'), join(url, 'Ben')]);
+	const both = [ana, ben];
+	await Promise.all(both.map((page) => page.locator('.place .name').nth(1).waitFor()));
+	await share(ben);
+	await Promise.all(both.map((page) => page.locator('.over svg[role=presentation]').waitFor()));
+	const box = (await ana.locator('.over').boundingBox())!;
+	const at = (x: number, y: number) => [box.x + x * box.width, box.y + y * box.height] as const;
+	const widths = (page: Page) =>
+		page.locator('.over g path[stroke]').evaluateAll((all) => all.map((path) => Number(path.getAttribute('stroke-width'))));
+	/** A trackpad: many small steps, 10 ms apart. */
+	const roll = async (by: number, times = 1) => {
+		for (let i = 0; i < times; i++) {
+			await ana.mouse.wheel(0, by);
+			await ana.waitForTimeout(10);
+		}
+	};
+	const shot = (name: string) => process.env.SHOTS && ana.screenshot({ path: `${process.env.SHOTS}/${name}.png` });
+
+	await ana.mouse.move(...at(0.5, 0.5));
+	await roll(-100, 3);
+	await click(ana, 'draw');
+	await stroke(ana, [0.1, 0.2, 0.4, 0.2]);
+	assert.deepEqual(await widths(ana), [4], 'scrolling with the tools away changed nothing');
+
+	await ana.mouse.move(...at(0.5, 0.5));
+	await roll(-100);
+	await ana.locator('.over circle.ring').first().waitFor();
+	await ana.waitForTimeout(80);
+	await roll(-100);
+	assert.equal(await ana.locator('.over circle.ring[stroke]').getAttribute('r'), '4', 'a ring as big as the line will be');
+	await shot('size-ring');
+	// It keeps rolling after the fingers lift, and stops at the thickest.
+	await roll(-30, 60);
+	assert.equal(await ana.locator('.over circle.ring[stroke]').getAttribute('r'), '10');
+	await ana.mouse.down();
+	assert.equal(await ana.locator('.over circle.ring').count(), 0, 'the ring goes when the line starts');
+	await ana.mouse.move(...at(0.8, 0.5), { steps: 4 });
+	await roll(300, 3);
+	await ana.mouse.up();
+	await Promise.all(both.map((page) => lines(page, 2)));
+	assert.deepEqual([await widths(ana), await widths(ben)], [[4, 20], [4, 20]]);
+	assert.equal(await ana.evaluate(() => JSON.parse(localStorage.draw).sizes.pen), 8, 'not while a line is drawn');
+	await ana.keyboard.press('[');
+	await ana.keyboard.press('h');
+	assert.equal(await ana.evaluate(() => JSON.stringify(JSON.parse(localStorage.draw).sizes)), '{"pen":7,"marker":3,"arrow":3,"box":3,"text":3}', 'each tool has its own');
+
+	await ana.keyboard.press('t');
+	await ana.mouse.click(...at(0.3, 0.7));
+	await ana.keyboard.type('gone');
+	await shot('text-typing');
+	await ana.keyboard.press('Escape');
+	assert.deepEqual([await ana.locator('.over input').count(), await ana.locator('.tools').count()], [0, 1], 'escape closes the words first');
+	await ana.mouse.click(...at(0.3, 0.7));
+	await ana.keyboard.type('  <b>here</b>');
+	await ana.keyboard.press('Enter');
+	await Promise.all(both.map((page) => lines(page, 3)));
+	for (const page of both) {
+		assert.equal(await page.locator('.over text').textContent(), '<b>here</b>');
+		assert.equal(await page.locator('.over text b').count(), 0, 'as text, never as a page');
+	}
+	const where = await ben.locator('.over text').evaluate((text) => {
+		const [box, picture] = [text.getBoundingClientRect(), text.closest('svg')!.getBoundingClientRect()];
+		return [(box.x - picture.x) / picture.width, (box.y + box.height / 2 - picture.y) / picture.height, box.height / picture.height];
+	});
+	assert.ok(Math.abs(where[0] - 0.3) < 0.01 && Math.abs(where[1] - 0.7) < 0.02, `${where} is where it was put`);
+	await shot('text-put');
+
+	await ana.keyboard.press('e');
+	await stroke(ana, [0.2, 0.1, 0.2, 0.3]);
+	await Promise.all(both.map((page) => lines(page, 2)));
+	assert.deepEqual(await widths(ben), [20], 'only what the eraser crossed');
+	await ana.mouse.click(...at(0.32, 0.7));
+	await Promise.all(both.map((page) => lines(page, 1)));
+	await shot('erased');
+	await ana.keyboard.press('ControlOrMeta+z');
+	await Promise.all(both.map((page) => lines(page, 2)));
+	assert.equal(await ben.locator('.over text').textContent(), '<b>here</b>', 'undo brings back what was erased last');
+	await ana.keyboard.press('ControlOrMeta+z');
+	await Promise.all(both.map((page) => lines(page, 3)));
+	assert.deepEqual((await widths(ben)).sort((a, b) => a - b), [4, 20]);
+	await ana.keyboard.press('ControlOrMeta+z');
+	await Promise.all(both.map((page) => lines(page, 2)));
+	assert.equal(await ben.locator('.over text').count(), 0, 'and then what was put there last');
+	await shot('undone');
+
+	await Promise.all(both.map((page) => page.context().close()));
 });
 
 test('everyone can draw on a shared screen', async () => {

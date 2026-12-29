@@ -89,12 +89,12 @@ test('a late batch of points grows evenly, a whole line is there at once', () =>
 
 test('writes strokes and their metadata', () => {
 	assert.equal(write([[0, 1], [0.25, 2]]), '0,10000 2500,10000 ');
-	const look: Look = { tool: 'arrow', color: 5, thick: true, keep: false };
-	assert.deepEqual(describe({ on: 'ana', line: 7, look }), { on: 'ana', line: '7', tool: 'arrow', color: '5', thick: '1', keep: '0' });
+	const look: Look = { tool: 'arrow', color: 5, size: 5, keep: false };
+	assert.deepEqual(describe({ on: 'ana', line: 7, look }), { on: 'ana', line: '7', tool: 'arrow', color: '5', size: '5', thick: '1', keep: '0' });
 });
 
 test('draws dots, curves, boxes and arrows', () => {
-	const look = (tool: Look['tool']): Look => ({ tool, color: 0, thick: false, keep: false });
+	const look = (tool: Look['tool']): Look => ({ tool, color: 0, size: 3, keep: false });
 	assert.equal(shape(look('pen'), [], 100, 100), '');
 	assert.equal(shape(look('arrow'), [[0, 1]], 100, 50), 'M0,50L0,50');
 	assert.equal(shape(look('box'), [[0, 0], [1, 1]], 100, 50), 'M0,0H100V50H0Z');
@@ -107,7 +107,7 @@ test('draws dots, curves, boxes and arrows', () => {
 
 test('cached paths follow points, tool, width and picture size', () => {
 	const cached = shapeCache();
-	const pen: Look = { tool: 'pen', color: 0, thick: false, keep: true };
+	const pen: Look = { tool: 'pen', color: 0, size: 3, keep: true };
 	const points: [number, number][] = [[0, 0], [0.5, 0.2], [1, 1]];
 	const path = cached(pen, points, 100, 50);
 	assert.equal(path, shape(pen, points, 100, 50));
@@ -115,7 +115,7 @@ test('cached paths follow points, tool, width and picture size', () => {
 	const arrow: Look = { ...pen, tool: 'arrow' };
 	assert.notEqual(cached(arrow, points, 100, 50), path);
 	assert.equal(cached(arrow, points, 100, 50), shape(arrow, points, 100, 50));
-	assert.notEqual(cached({ ...arrow, thick: true }, points, 100, 50), cached(arrow, points, 100, 50));
+	assert.notEqual(cached({ ...arrow, size: 5 }, points, 100, 50), cached(arrow, points, 100, 50));
 	assert.notEqual(cached(pen, points, 200, 50), path);
 	assert.notEqual(cached(pen, points, 100, 100), path);
 	const longer: [number, number][] = [...points, [0.8, 0.1]];
@@ -129,7 +129,7 @@ test('a local stroke ends at the same point limit as the receiver', async () => 
 	const closed = new Promise<void>((resolve) => ended = resolve);
 	const us = { async streamText() { return { async write(value: string) { chunks.push(value); }, async close() { ended(); } }; } };
 	const desk = new Desk(us as unknown as LocalParticipant);
-	const look: Look = { tool: 'pen', thick: false, color: 0, keep: true };
+	const look: Look = { tool: 'pen', size: 3, color: 0, keep: true };
 	let drawn = 0;
 	const pen = desk.start({ on: 'shared', line: 1, look }, (points) => drawn += points.length);
 	for (let i = 0; i < 5_020; i++) pen.add([0.2, 0.5]);

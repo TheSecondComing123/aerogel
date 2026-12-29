@@ -25,6 +25,8 @@ fn svg(lines: &[Line], width: u32, height: u32) -> String {
         let points: Vec<_> = line.points.iter().map(|(x, y)| point(px(x * w), px(y * h))).collect();
         let (color, thick) = (COLORS[line.look.color % COLORS.len()], line.width() * by);
         let path = match points[..] {
+            // ponytail: a text is not on the kept page, as the renderer has no fonts; drawn as letters if someone misses it.
+            _ if line.look.tool == Tool::Text => continue,
             [] => continue,
             // A click. Without a length it would have no round ends.
             [at] => format!("M{} {}l.01 0", f32::from(at.x), f32::from(at.y)),
@@ -110,7 +112,7 @@ mod tests {
 
     #[gpui::test]
     fn lines_land_on_the_picture(cx: &mut gpui::TestAppContext) {
-        let look = |tool, color| call::Look { tool, color, thick: false, keep: true };
+        let look = |tool, color| call::Look { tool, color, size: 3, keep: true };
         let line = |look, points: &[(f32, f32)]| Line::new(look, points.to_vec());
         let lines = [line(look(Tool::Box, 1), &[(0.1, 0.1), (0.5, 0.9)]), line(look(Tool::Pen, 0), &[(0.8, 0.5)])];
         let still = Still { width: 200, height: 101, data: [10, 20, 30, 255].repeat(200 * 101) };

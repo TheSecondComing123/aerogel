@@ -411,9 +411,9 @@ fn share(stage: &Entity<Stage>, cx: &mut VisualTestContext) -> Bounds<Pixels> {
 
 /// A line on Ana's screen, or on ours.
 fn line(line: u64, by: Option<&str>, on: Option<&str>, tool: call::Tool, keep: bool) -> call::Mark {
-    let look = call::Look { tool, color: 5, thick: false, keep };
+    let look = call::Look { tool, color: 5, size: 3, keep };
     let (by, on) = (by.map(String::from), on.map(String::from));
-    call::Mark { line, by, on, look, page: None, first: true, points: vec![(0.1, 0.1)] }
+    call::Mark { line, by, on, look, text: String::new(), page: None, first: true, points: vec![(0.1, 0.1)] }
 }
 
 fn count(stage: &Entity<Stage>, cx: &mut VisualTestContext) -> (usize, usize) {
@@ -493,10 +493,14 @@ fn the_tools_leave_the_keyboard_and_the_bar_alone(cx: &mut TestAppContext) {
     click("ink", cx);
     click("color 3", cx);
     click("ink", cx);
-    click("thick", cx);
+    click("thicker", cx);
+    click("thicker", cx);
+    click("thinner", cx);
+    click("chat", cx);
     stage.read_with(cx, |stage, _| {
         let drawing = &stage.drawing;
-        assert_eq!((drawing.tool, drawing.color, drawing.thick, drawing.laser), (call::Tool::Arrow, Some(2), true, false));
+        assert_eq!((drawing.tool, drawing.color, drawing.size(), drawing.laser), (call::Tool::Arrow, Some(2), 4, false));
+        assert_eq!(drawing.sizes, [3, 3, 4, 3, 3], "each has its own");
         assert!(drawing.pen.is_none(), "a click on a tool isn't a dot");
         assert!(!drawing.inking && !drawing.more);
     });
@@ -525,7 +529,7 @@ fn keys_pick_the_tools(cx: &mut TestAppContext) {
     assert_eq!(held(cx), (true, Tool::Box, true));
     cx.simulate_keystrokes("p ] c");
     assert_eq!(held(cx), (true, Tool::Pen, false));
-    stage.read_with(cx, |stage, _| assert!(stage.drawing.thick && stage.drawing.third == Tool::Box));
+    stage.read_with(cx, |stage, _| assert!(stage.drawing.sizes[0] == 4 && stage.drawing.third == Tool::Box));
     stage.update(cx, |stage, _| stage.keys = [("arrow".to_owned(), "b".to_owned()), ("pen".to_owned(), String::new())].into());
     cx.simulate_keystrokes("a");
     assert_eq!(held(cx).1, Tool::Pen);
@@ -832,6 +836,164 @@ fn undo_and_clear(cx: &mut TestAppContext) {
     assert_eq!(count(&stage, cx).0, 3);
     click("clear", cx);
     assert_eq!(count(&stage, cx).0, 1);
+}
+
+#[gpui::test]
+fn scrolling_over_the_picture_changes_how_thick(cx: &mut TestAppContext) {
+    use gpui::{ScrollDelta, ScrollEvent, ScrollSource, TouchPhase};
+    let (stage, cx) = call(false, cx);
+    // Asks macOS which app is in front.
+    stage.update(cx, |stage, _| stage.looking = None);
+    let at = share(&stage, cx).center();
+    let size = |cx: &mut VisualTestContext| stage.read_with(cx, |stage, _| stage.drawing.size());
+    let ringed = |cx: &mut VisualTestContext| stage.read_with(cx, |stage, _| stage.drawing.ringed());
+    let scroll = |delta: ScrollDelta, ms: u64, cx: &mut VisualTestContext| {
+        place("picture", cx);
+        cx.simulate_event(ScrollEvent { position: at, delta, modifiers: Modifiers::default(), touch_phase: TouchPhase::Moved, source: ScrollSource::Pointer });
+        cx.executor().advance_clock(Duration::from_millis(ms));
+        cx.run_until_parked();
+    };
+    let notch = |up: f32| ScrollDelta::Lines(point(0., up));
+    let swipe = |up: f32| ScrollDelta::Pixels(point(px(0.), px(up)));
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    scroll(notch(0.3), 100, cx);
+    assert_eq!(size(cx), 3, "people scroll a shared page by habit, so not with the tools closed");
+    click("draw", cx);
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    scroll(notch(0.3), 100, cx);
+    assert_eq!((size(cx), ringed(cx)), (4, true), "a click of a wheel is one size, however far it says it went");
+    scroll(notch(-3.), 20, cx);
+    scroll(notch(-3.), 100, cx);
+    assert_eq!(size(cx), 3, "and never two at once");
+    cx.executor().advance_clock(Duration::from_millis(1000));
+    cx.run_until_parked();
+    assert!(!ringed(cx), "the ring goes");
+    scroll(swipe(15.), 16, cx);
+    scroll(swipe(15.), 16, cx);
+    assert_eq!(size(cx), 3, "a trackpad has to go some way");
+    scroll(swipe(15.), 16, cx);
+    assert_eq!(size(cx), 4);
+    for _ in 0..200 {
+        scroll(swipe(40.), 10, cx);
+    }
+    assert_eq!(size(cx), 8, "one that keeps rolling stops at the thickest");
+    for _ in 0..200 {
+        scroll(swipe(-40.), 10, cx);
+    }
+    assert_eq!(size(cx), 1);
+    cx.simulate_keystrokes("h");
+    assert_eq!(size(cx), 3, "each tool has its own");
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+    scroll(notch(1.), 100, cx);
+    assert_eq!((size(cx), ringed(cx)), (3, false), "not while a line is drawn");
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+    cx.simulate_keystrokes("e");
+    scroll(notch(1.), 100, cx);
+    cx.simulate_keystrokes("p");
+    assert_eq!(size(cx), 1, "the eraser has no size");
+    stage.read_with(cx, |stage, _| assert_eq!(stage.kept().sizes, Some(vec![1, 3, 3, 3, 3]), "for the next call too"));
+}
+
+#[gpui::test]
+fn words_are_typed_where_they_go(cx: &mut TestAppContext) {
+    use call::{Event, Tool};
+    let (stage, cx) = call(false, cx);
+    let picture = share(&stage, cx);
+    let at = picture.origin + point(picture.size.width * 0.25, picture.size.height * 0.5);
+    let writing = |cx: &mut VisualTestContext| stage.read_with(cx, |stage, cx| stage.drawing.writing.as_ref().map(|(_, at, words)| (*at, words.read(cx).text().to_string())));
+    click("draw", cx);
+    cx.simulate_keystrokes("t");
+    place("picture", cx);
+    cx.simulate_click(at, Modifiers::default());
+    let (place_of_words, text) = writing(cx).expect("a field where it was pressed");
+    assert!((place_of_words.0 - 0.25).abs() < 0.01 && (place_of_words.1 - 0.5).abs() < 0.01 && text.is_empty(), "{place_of_words:?}");
+    assert_eq!(count(&stage, cx).0, 0, "a press is not a dot");
+    let field = place("words", cx);
+    assert!(field.x > at.x && (field.y - at.y).abs() < px(2.), "it starts at the press, halfway up: {field:?} {at:?}");
+    cx.simulate_input("pen");
+    assert_eq!(writing(cx).unwrap().1, "pen", "letters are words here, not tools");
+    stage.read_with(cx, |stage, _| assert_eq!(stage.drawing.tool, Tool::Text));
+    cx.simulate_keystrokes("escape");
+    assert_eq!((writing(cx), stage.read_with(cx, |stage, _| stage.drawing.open)), (None, true), "escape closes the words first");
+    place("picture", cx);
+    cx.simulate_click(at, Modifiers::default());
+    cx.simulate_input("here");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(writing(cx), None);
+    cx.simulate_keystrokes("p");
+    stage.read_with(cx, |stage, _| assert_eq!(stage.drawing.tool, Tool::Pen, "the keys are tools again"));
+    // What the call says when it is sent.
+    let text = |id, by: Option<&str>, words: &str| Event::Drawn(call::Mark { text: words.into(), points: vec![(0.25, 0.5)], ..line(id, by, Some("ana"), Tool::Text, true) });
+    happens(text(1, None, "here"), &stage, cx);
+    happens(text(1, Some("ben"), "there"), &stage, cx);
+    place("picture", cx);
+    assert_eq!(count(&stage, cx), (2, 2));
+    cx.simulate_keystrokes("cmd-z");
+    assert_eq!(count(&stage, cx).0, 1, "undo takes ours away");
+}
+
+#[gpui::test]
+fn the_eraser_takes_our_marks_and_undo_brings_them_back(cx: &mut TestAppContext) {
+    use call::{Event, Tool};
+    let (stage, cx) = call(false, cx);
+    let picture = share(&stage, cx);
+    let at = |x: f32, y: f32| picture.origin + point(picture.size.width * x, picture.size.height * y);
+    let (left, none) = (MouseButton::Left, Modifiers::default());
+    let across = |id, by: Option<&str>, tool, y: f32| Event::Drawn(call::Mark { points: vec![(0.2, y), (0.5, y), (0.8, y)], ..line(id, by, Some("ana"), tool, true) });
+    let words = Event::Drawn(call::Mark { text: "here".into(), points: vec![(0.1, 0.8)], ..line(4, None, Some("ana"), Tool::Text, true) });
+    for mark in [across(1, None, Tool::Pen, 0.2), across(2, None, Tool::Box, 0.4), across(3, Some("ben"), Tool::Pen, 0.2), words] {
+        happens(mark, &stage, cx);
+    }
+    click("draw", cx);
+    click("more tools", cx);
+    click("pick eraser", cx);
+    stage.read_with(cx, |stage, _| assert_eq!((stage.drawing.tool, stage.drawing.third), (Tool::Eraser, Tool::Eraser)));
+    place("picture", cx);
+    cx.simulate_mouse_down(at(0.9, 0.9), left, none);
+    cx.simulate_mouse_up(at(0.9, 0.9), left, none);
+    assert_eq!(count(&stage, cx).0, 4, "it leaves no mark, and takes none it isn't on");
+    cx.simulate_mouse_down(at(0.5, 0.1), left, none);
+    cx.simulate_mouse_move(at(0.5, 0.2), left, none);
+    assert_eq!(count(&stage, cx).0, 3, "ours, and not someone else's under it");
+    cx.simulate_mouse_move(at(0.5, 0.3), left, none);
+    assert_eq!(count(&stage, cx).0, 3, "not what is inside a box");
+    cx.simulate_mouse_move(at(0.5, 0.4), left, none);
+    cx.simulate_mouse_up(at(0.5, 0.4), left, none);
+    assert_eq!(count(&stage, cx).0, 2);
+    cx.simulate_mouse_down(at(0.12, 0.8), left, none);
+    cx.simulate_mouse_up(at(0.12, 0.8), left, none);
+    assert_eq!(count(&stage, cx).0, 1, "a text too");
+    place("undo", cx);
+    cx.simulate_keystrokes("cmd-z");
+    assert_eq!(count(&stage, cx).0, 2, "the text is back");
+    cx.simulate_keystrokes("cmd-z");
+    assert_eq!(count(&stage, cx), (4, 10), "then all that one stroke of the eraser took, as it was");
+    cx.simulate_keystrokes("cmd-z");
+    assert_eq!(count(&stage, cx).0, 3, "then what was drawn last");
+    click("clear", cx);
+    assert_eq!(count(&stage, cx).0, 1);
+    cx.simulate_keystrokes("cmd-z");
+    assert_eq!(count(&stage, cx).0, 3, "clearing can be taken back too");
+}
+
+#[gpui::test]
+fn a_line_that_stands_is_built_once(cx: &mut TestAppContext) {
+    use call::{Event, Tool};
+    let (stage, cx) = call(false, cx);
+    share(&stage, cx);
+    let grown = |points| Event::Drawn(call::Mark { first: false, points, ..line(1, None, Some("ana"), Tool::Pen, true) });
+    happens(Event::Drawn(line(1, None, Some("ana"), Tool::Pen, true)), &stage, cx);
+    happens(grown(vec![(0.4, 0.3), (0.6, 0.2)]), &stage, cx);
+    let built = |cx: &mut VisualTestContext| {
+        place("picture", cx);
+        stage.read_with(cx, |stage, _| stage.drawing.built())
+    };
+    for _ in 0..5 {
+        stage.update(cx, |_, cx| cx.notify());
+        assert_eq!(built(cx), 1, "however often it is drawn");
+    }
+    happens(grown(vec![(0.7, 0.7)]), &stage, cx);
+    assert_eq!(built(cx), 2, "it grew");
 }
 
 #[gpui::test]

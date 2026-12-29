@@ -20,6 +20,10 @@ pub struct Kept {
     pub chat: Option<f32>,
     /// What we draw with, by its place in `call::Tool::ALL`.
     pub tool: Option<usize>,
+    /// How thick each of the five that leave a mark draws.
+    pub sizes: Option<Vec<u8>>,
+    /// Older builds kept thin or thick, for all of them.
+    #[serde(skip_serializing)]
     pub thick: bool,
     pub color: Option<usize>,
     /// Calls start with the mic off, or the camera.

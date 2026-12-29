@@ -385,6 +385,11 @@ impl Call {
         self.commands.send(Command::Lift).ok();
     }
 
+    /// Puts words at a point on the screen `on` shares.
+    pub fn write(&self, on: String, look: Look, page: u64, at: (f32, f32), text: String) {
+        self.commands.send(Command::Write(on, look, page, at, text)).ok();
+    }
+
     /// Takes lines away from someone's screen, or from ours without `on`, for everyone else.
     pub fn cut(&self, on: Option<String>, cut: Cut) {
         self.commands.send(Command::Cut(on, cut)).ok();
@@ -432,6 +437,7 @@ enum Command {
     Draw(String, Look, u64, (f32, f32)),
     Page(u64, Option<String>),
     Lift,
+    Write(String, Look, u64, (f32, f32), String),
     Cut(Option<String>, Cut),
     Ask,
     Again(Option<String>, Vec<Mark>),
@@ -1294,6 +1300,10 @@ async fn run(
                     desk.draw(on, look, page, to);
                     continue;
                 }
+                Some(Command::Write(on, look, page, at, text)) => {
+                    desk.write(on, look, page, at, text);
+                    continue;
+                }
                 Some(Command::Lift) => {
                     desk.lift();
                     continue;
@@ -1589,7 +1599,7 @@ fn early(command: Option<Command>, join: &mut Join, devices: &mut Devices, web: 
             join.camera = on;
         }
         Some(Command::Device(command)) => devices.handle(command),
-        Some(Command::Draw(..) | Command::Lift | Command::Cut(..) | Command::Ask | Command::Page(..) | Command::Again(..) | Command::Watch(..) | Command::WatchShares(_) | Command::Share(..) | Command::ShareSound(_) | Command::ShareOther | Command::PauseShare(_) | Command::Record(..) | Command::StopRecording | Command::Still(..) | Command::Answer(_) | Command::Lock(_) | Command::Hold(_) | Command::LetShare(_) | Command::StopShare(_) | Command::Cohost(..) | Command::Admit(_) | Command::Deny(_) | Command::Remove(_) | Command::Say(_) | Command::Tell(_) | Command::Sign(..) | Command::OfferFile(..) | Command::RequestFile(..) | Command::CancelFile(..)) => {}
+        Some(Command::Draw(..) | Command::Write(..) | Command::Lift | Command::Cut(..) | Command::Ask | Command::Page(..) | Command::Again(..) | Command::Watch(..) | Command::WatchShares(_) | Command::Share(..) | Command::ShareSound(_) | Command::ShareOther | Command::PauseShare(_) | Command::Record(..) | Command::StopRecording | Command::Still(..) | Command::Answer(_) | Command::Lock(_) | Command::Hold(_) | Command::LetShare(_) | Command::StopShare(_) | Command::Cohost(..) | Command::Admit(_) | Command::Deny(_) | Command::Remove(_) | Command::Say(_) | Command::Tell(_) | Command::Sign(..) | Command::OfferFile(..) | Command::RequestFile(..) | Command::CancelFile(..)) => {}
         Some(Command::Leave) | None => return false,
     }
     true

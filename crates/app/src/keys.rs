@@ -23,7 +23,7 @@ const fn draws(name: &'static str, usual: &'static str) -> Key {
     Key { name, usual, draws: true }
 }
 
-pub const KEYS: [Key; 17] = [
+pub const KEYS: [Key; 19] = [
     call("mute", "cmd-d"),
     call("camera", "cmd-e"),
     call("share your screen", "ctrl-cmd-s"),
@@ -37,6 +37,8 @@ pub const KEYS: [Key; 17] = [
     draws("highlighter", "h"),
     draws("arrow", "a"),
     draws("box", "r"),
+    draws("text", "t"),
+    draws("eraser", "e"),
     draws("next color", "c"),
     draws("thinner", "["),
     draws("thicker", "]"),
@@ -69,6 +71,8 @@ impl Key {
             "highlighter" => icon::MARKER,
             "arrow" => icon::ARROW,
             "box" => icon::BOX,
+            "text" => icon::TEXT,
+            "eraser" => icon::ERASER,
             "next color" => icon::PALETTE,
             "thinner" => icon::MINUS,
             "thicker" => icon::PLUS,

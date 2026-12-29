@@ -1,22 +1,24 @@
 //! Drawing on a shared screen: on the picture of it here, and over the real one if it is ours.
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use call::{Cut, Look, Tool};
 use gpui::{
-    AnyWindowHandle, App, Bounds, Canvas, Context, CursorStyle, Entity, HitboxBehavior, LineCap, LineJoin, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, PathStyle, Pixels, Point, Rgba, StrokeOptions, Task,
-    Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, canvas, div, point, prelude::*, px,
-    rgb, size,
+    AnyWindowHandle, App, BorderStyle, Bounds, Canvas, ContentMask, Context, CursorStyle, Entity, Font, FontWeight, HitboxBehavior, LineCap,
+    LineJoin, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, PathStyle, Pixels, Point, Rgba, ScrollDelta,
+    ScrollEvent, Size, StrokeOptions, Task, TextAlign, TextRun, Window, WindowBackgroundAppearance, WindowBounds, WindowKind,
+    WindowOptions, canvas, div, point, prelude::*, px, rgb, size,
 };
 use objc2::MainThreadMarker;
 use objc2_app_kit::NSScreen;
 use objc2_core_foundation::{CGPoint, CGRect};
 
 use crate::bubbles::ns_window;
+use crate::field::{self, Field, field};
 use crate::kept::Kept;
 use crate::sign::now_ms;
-use crate::{COME_BACK, Stage, hidden};
+use crate::{COME_BACK, Stage, hidden, stay};
 
 /// Seen on anything, and told apart. The same in web/src/lib/draw.ts.
 pub const COLORS: [u32; call::COLORS] = [0xfe640b, 0x1e66f5, 0x40a02b, 0xea76cb, 0xdf8e1d, 0x179299];
@@ -32,13 +34,28 @@ const FRAME: Duration = Duration::from_millis(16);
 const AGAIN: Duration = Duration::from_secs(5);
 /// The mouse moves this far before it draws with the tools closed, or a click would leave a dot.
 const SLACK: f64 = 4.;
+/// How long the ring that shows a new size stays.
+const RING: Duration = Duration::from_secs(1);
+/// How close the eraser has to come to a mark, beyond the mark itself.
+const REACH: f32 = 6.;
+/// How often the window over what we share looks whether that has moved.
+const LOOKS: Duration = Duration::from_millis(250);
+
+/// Something we did that undo takes back.
+enum Done {
+    /// A mark of ours, by its id.
+    Drew(u64),
+    /// What was erased at once.
+    Erased(Vec<Line>),
+}
 
 pub struct Drawing {
     lines: Vec<Line>,
     /// Where our mouse is on the picture, while it draws.
     pub pen: Option<(f32, f32)>,
     pub tool: Tool,
-    pub thick: bool,
+    /// How thick each tool draws, by its place in `Tool::ALL`.
+    pub sizes: [u8; 5],
     /// None until one is picked.
     pub color: Option<usize>,
     /// Draws with the pen, but its lines fade.
@@ -72,16 +89,28 @@ pub struct Drawing {
     /// Lies over what we share, while there is something on it.
     pub cover: Option<AnyWindowHandle>,
     opening: Option<Task<()>>,
+    /// Turns scrolling over the picture into sizes, by the time since it first was.
+    wheel: (rules::ink::Wheel, Option<Instant>),
+    /// Where in the window the ring is that shows a new size, until it goes.
+    ring: Option<(Point<Pixels>, Task<()>)>,
+    /// Words being typed: whose screen they go on, where, and the field they are in.
+    pub writing: Option<(String, (f32, f32), Entity<Field>)>,
+    /// What undo takes back, the last first.
+    done: Vec<Done>,
+    /// What the eraser took since it went down.
+    erased: Vec<Line>,
 }
 
 impl Drawing {
     pub fn new(kept: &Kept) -> Self {
         let tool = |kept: Option<usize>| kept.and_then(|tool| Tool::ALL.get(tool).copied());
+        let known = |sizes: &[u8; 5]| sizes.iter().all(|size| (1..=rules::ink::SIZES).contains(size));
+        let sizes = kept.sizes.as_deref().and_then(|sizes| <[u8; 5]>::try_from(sizes).ok()).filter(known);
         Self {
             lines: Vec::new(),
             pen: None,
             tool: tool(kept.tool).unwrap_or_default(),
-            thick: kept.thick,
+            sizes: sizes.unwrap_or([rules::ink::of_old(kept.thick); 5]),
             color: kept.color.filter(|color| *color < call::COLORS),
             laser: false,
             third: tool(kept.third).filter(|tool| *tool != Tool::Pen).unwrap_or(Tool::Marker),
@@ -99,7 +128,33 @@ impl Drawing {
             gliding: None,
             cover: None,
             opening: None,
+            wheel: Default::default(),
+            ring: None,
+            writing: None,
+            done: Vec::new(),
+            erased: Vec::new(),
         }
+    }
+
+    /// What gives its size to what we hold. The laser and the eraser have the pen's.
+    fn sized(&self) -> Tool {
+        if self.laser || self.tool == Tool::Eraser { Tool::Pen } else { self.tool }
+    }
+
+    /// How thick what we hold draws.
+    pub fn size(&self) -> u8 {
+        self.sizes[self.sized() as usize]
+    }
+
+    /// A size thicker or thinner, as far as there are sizes.
+    pub fn resize(&mut self, by: i8) {
+        let size = &mut self.sizes[self.sized() as usize];
+        *size = size.saturating_add_signed(by).clamp(1, rules::ink::SIZES);
+    }
+
+    /// There is something to take back.
+    pub fn can_undo(&self) -> bool {
+        !self.done.is_empty()
     }
 
     /// The call is over.
@@ -112,6 +167,8 @@ impl Drawing {
         self.behind.clear();
         self.waiting.clear();
         self.held.clear();
+        self.done.clear();
+        self.erased.clear();
     }
 
     /// Someone is gone, and so is what they drew. What is on their screen waits, if that may be back.
@@ -135,6 +192,7 @@ impl Drawing {
     /// The next line is one that stays.
     pub fn close(&mut self) {
         (self.open, self.laser, self.inking, self.more, self.down) = (false, false, false, false, None);
+        (self.writing, self.ring) = (None, None);
     }
 
     /// Lines of ours that stay, on `on`'s screen.
@@ -167,6 +225,8 @@ pub struct Line {
     /// Whose screen it is on. None is ours.
     on: Option<String>,
     pub look: Look,
+    /// What a text says.
+    pub text: String,
     /// The page of the screen it was drawn on, if they said.
     page: Option<u64>,
     pub points: Vec<(f32, f32)>,
@@ -176,6 +236,18 @@ pub struct Line {
     at: Instant,
     /// The recording during which all of it was drawn.
     taped: Option<u64>,
+    /// Shared by the copies a picture is drawn from.
+    built: Arc<Mutex<Built>>,
+}
+
+/// The paths of a line as last drawn: a line that only stands there is not built again.
+#[derive(Default)]
+struct Built {
+    /// What they were built for: the picture, how many points, and the last of them.
+    of: Option<(Bounds<Pixels>, usize, (f32, f32))>,
+    /// Each with whether it is the white around the line.
+    paths: Vec<(gpui::Path, bool)>,
+    times: usize,
 }
 
 /// A continuation or replay can't make an old or unconsented line eligible again.
@@ -199,7 +271,7 @@ impl Line {
 
     #[cfg(test)]
     pub fn new(look: Look, points: Vec<(f32, f32)>) -> Self {
-        Self { id: 0, by: None, on: None, look, page: None, points, late: vec![], at: Instant::now(), taped: Some(0) }
+        Self { id: 0, by: None, on: None, look, text: String::new(), page: None, points, late: vec![], at: Instant::now(), taped: Some(0), built: Default::default() }
     }
 
     fn opacity(&self, now: Instant) -> f32 {
@@ -211,52 +283,123 @@ impl Line {
     }
 
     pub fn width(&self) -> f32 {
-        match (self.look.tool, self.look.thick) {
-            (Tool::Marker, false) => 14.,
-            (Tool::Marker, true) => 24.,
-            (_, false) => 4.,
-            (_, true) => 8.,
+        rules::ink::width(self.look.tool == Tool::Marker, self.look.size)
+    }
+
+    /// As it is sent.
+    fn mark(&self) -> call::Mark {
+        call::Mark {
+            line: self.id,
+            by: None,
+            on: self.on.clone(),
+            look: self.look,
+            text: self.text.clone(),
+            page: self.page,
+            first: true,
+            points: self.points.clone(),
         }
     }
 
-    fn paint(&self, area: Bounds<Pixels>, now: Instant, window: &mut Window) {
+    fn paint(&self, area: Bounds<Pixels>, now: Instant, window: &mut Window, cx: &mut App) {
         let at = |(x, y): &(f32, f32)| area.origin + point(area.size.width * *x, area.size.height * *y);
-        let points: Vec<_> = self.points.iter().map(at).collect();
         let (color, width, opacity) = (rgb(COLORS[self.look.color % COLORS.len()]), self.width(), self.opacity(now));
-        let marker = [(width, Rgba { a: 0.4 * opacity, ..color })];
-        // White around it, or orange is lost on orange.
-        let edged = [(width + 3., Rgba { a: opacity, ..rgb(0xffffff) }), (width, Rgba { a: opacity, ..color })];
-        let layers: &[_] = if self.look.tool == Tool::Marker { &marker } else { &edged };
-        for (stroke, color) in layers {
-            match points[..] {
-                [] => {}
-                // A click.
-                [point] => {
-                    let bounds = Bounds::centered_at(point, size(px(*stroke), px(*stroke)));
-                    window.paint_quad(gpui::fill(bounds, *color).corner_radii(px(stroke / 2.)));
+        let marker = self.look.tool == Tool::Marker;
+        let shade = |edge: bool| match (marker, edge) {
+            (true, _) => Rgba { a: 0.4 * opacity, ..color },
+            // White around it, or orange is lost on orange.
+            (false, true) => Rgba { a: opacity, ..rgb(0xffffff) },
+            (false, false) => Rgba { a: opacity, ..color },
+        };
+        let strokes: &[(f32, bool)] = if marker { &[(width, false)] } else { &[(width + 3., true), (width, false)] };
+        match self.points[..] {
+            [] => {}
+            [from, ..] if self.look.tool == Tool::Text => self.say(at(&from), area, shade(false), shade(true), window, cx),
+            // A click.
+            [dot] => {
+                for (stroke, edge) in strokes {
+                    let bounds = Bounds::centered_at(at(&dot), size(px(*stroke), px(*stroke)));
+                    window.paint_quad(gpui::fill(bounds, shade(*edge)).corner_radii(px(stroke / 2.)));
                 }
-                _ => {
-                    let options = StrokeOptions {
-                        line_width: *stroke,
-                        line_cap: LineCap::Round,
-                        line_join: LineJoin::Round,
-                        ..Default::default()
-                    };
-                    let mut path = PathBuilder::default().with_style(PathStyle::Stroke(options));
-                    for step in trace(self.look.tool, &points, width) {
-                        match step {
-                            Step::Move(to) => path.move_to(to),
-                            Step::Line(to) => path.line_to(to),
-                            Step::Curve(to, by) => path.curve_to(to, by),
-                            Step::Close => path.close(),
+            }
+            [.., last] => {
+                let mut built = self.built.lock().unwrap();
+                let of = Some((area, self.points.len(), last));
+                if built.of != of {
+                    let points: Vec<_> = self.points.iter().map(at).collect();
+                    let steps = trace(self.look.tool, &points, width);
+                    let build = |(stroke, edge): &(f32, bool)| {
+                        let options = StrokeOptions {
+                            line_width: *stroke,
+                            line_cap: LineCap::Round,
+                            line_join: LineJoin::Round,
+                            ..Default::default()
+                        };
+                        let mut path = PathBuilder::default().with_style(PathStyle::Stroke(options));
+                        for step in &steps {
+                            match *step {
+                                Step::Move(to) => path.move_to(to),
+                                Step::Line(to) => path.line_to(to),
+                                Step::Curve(to, by) => path.curve_to(to, by),
+                                Step::Close => path.close(),
+                            }
                         }
-                    }
-                    if let Ok(path) = path.build() {
-                        window.paint_path(path, *color);
-                    }
+                        Some((path.build().ok()?, *edge))
+                    };
+                    (built.paths, built.of) = (strokes.iter().filter_map(build).collect(), of);
+                    built.times += 1;
+                }
+                for (path, edge) in &built.paths {
+                    window.paint_path(path.clone(), shade(*edge));
                 }
             }
         }
+    }
+
+    /// A text, with its left end at `from` and that halfway up it.
+    fn say(&self, from: Point<Pixels>, area: Bounds<Pixels>, color: Rgba, white: Rgba, window: &mut Window, cx: &mut App) {
+        let high = px(rules::ink::letters(self.look.size, f32::from(area.size.height)));
+        let font = Font { weight: FontWeight::SEMIBOLD, ..window.text_style().font() };
+        let shaped = |color: Rgba, window: &Window| {
+            let run = TextRun { len: self.text.len(), font: font.clone(), color: color.into(), background_color: None, underline: None, strikethrough: None };
+            window.text_system().shape_line(self.text.clone().into(), high, &[run], None)
+        };
+        let top = from - point(px(0.), high / 2.);
+        // Not past the picture, however long it is.
+        window.with_content_mask(Some(ContentMask { bounds: area }), |window| {
+            // White around it, as around the lines.
+            let edge = shaped(white, window);
+            for (x, y) in [(-1.5, 0.), (1.5, 0.), (0., -1.5), (0., 1.5), (-1., -1.), (1., -1.), (-1., 1.), (1., 1.)] {
+                edge.paint(top + point(px(x), px(y)), high, TextAlign::Left, None, window, cx).ok();
+            }
+            shaped(color, window).paint(top, high, TextAlign::Left, None, window, cx).ok();
+        });
+    }
+
+    /// Whether the eraser at `place` is on it. The site does the same, web/src/lib/draw.ts.
+    fn hits(&self, place: Point<Pixels>, area: Bounds<Pixels>) -> bool {
+        let (w, h) = (f32::from(area.size.width), f32::from(area.size.height));
+        let (x, y) = (f32::from(place.x - area.origin.x), f32::from(place.y - area.origin.y));
+        let (Some(&(fx, fy)), Some(&(tx, ty))) = (self.points.first(), self.points.last()) else { return false };
+        let ((fx, fy), (tx, ty)) = ((fx * w, fy * h), (tx * w, ty * h));
+        let path = match self.look.tool {
+            Tool::Text => {
+                let high = rules::ink::letters(self.look.size, h);
+                // ponytail: letters taken as 0.6 of their height wide, measured ones if it misses.
+                let wide = self.text.chars().count() as f32 * high * 0.6;
+                return x >= fx - REACH && x <= fx + wide + REACH && (y - fy).abs() <= high / 2. + REACH;
+            }
+            Tool::Box => vec![(fx, fy), (tx, fy), (tx, ty), (fx, ty), (fx, fy)],
+            Tool::Arrow => vec![(fx, fy), (tx, ty)],
+            _ => self.points.iter().map(|(x, y)| (x * w, y * h)).collect(),
+        };
+        let near = self.width() / 2. + REACH;
+        (0..path.len()).any(|i| {
+            let ((ax, ay), (bx, by)) = (path[i], path[(i + 1).min(path.len() - 1)]);
+            let (dx, dy) = (bx - ax, by - ay);
+            let length = dx * dx + dy * dy;
+            let along = if length > 0. { (((x - ax) * dx + (y - ay) * dy) / length).clamp(0., 1.) } else { 0. };
+            (x - ax - along * dx).hypot(y - ay - along * dy) <= near
+        })
     }
 }
 
@@ -286,6 +429,7 @@ pub fn trace(tool: Tool, points: &[Point<Pixels>], width: f32) -> Vec<Step> {
             }
         }
         Tool::Box => path.extend([Line(point(last.x, first.y)), Line(last), Line(point(first.x, last.y)), Close]),
+        Tool::Text | Tool::Eraser => {}
     }
     path
 }
@@ -319,6 +463,9 @@ impl Stage {
         let lines = &mut self.drawing.lines;
         let known = lines.iter().position(|line| line.id == mark.line && line.by == mark.by);
         if mark.first {
+            if mark.by.is_none() && mark.look.keep && known.is_none() {
+                self.drawing.done.push(Done::Drew(mark.line));
+            }
             // Sent once more.
             let taped = match known {
                 Some(i) => still_taped(lines.remove(i).taped, taped),
@@ -332,7 +479,7 @@ impl Stage {
             if lines.len() >= MOST {
                 lines.remove(lines.iter().position(|line| !line.look.keep).unwrap_or(0));
             }
-            lines.push(Line { id: mark.line, by: mark.by, on: mark.on, look: mark.look, page: mark.page, points: mark.points, late: vec![], at: now, taped });
+            lines.push(Line { id: mark.line, by: mark.by, on: mark.on, look: mark.look, text: mark.text, page: mark.page, points: mark.points, late: vec![], at: now, taped, built: Default::default() });
         } else if let Some(i) = known {
             let line = &mut lines[i];
             line.late.extend(mark.points);
@@ -446,17 +593,131 @@ impl Stage {
         cx.notify();
     }
 
+    /// Takes back the last thing we did on `on`'s screen that is still there to take back.
     pub fn undo(&mut self, on: &str, cx: &mut Context<Self>) {
-        let last = self.drawing.ours(on).next_back().map(|line| line.id);
-        if let Some(id) = last {
-            self.call.cut(Some(on.into()), Cut::Line(id));
-            self.cut(None, Some(on.into()), Cut::Line(id), cx);
+        while let Some(done) = self.drawing.done.pop() {
+            match done {
+                Done::Drew(id) if self.drawing.ours(on).any(|line| line.id == id) => {
+                    self.call.cut(Some(on.into()), Cut::Line(id));
+                    self.cut(None, Some(on.into()), Cut::Line(id), cx);
+                }
+                Done::Erased(lines) if lines.iter().any(|line| line.on.as_deref() == Some(on)) => {
+                    let back: Vec<_> = lines.into_iter().filter(|line| line.on.as_deref() == Some(on)).collect();
+                    // Under the ids they had, so whoever still has one sees no second.
+                    self.call.again(None, back.iter().map(Line::mark).collect());
+                    self.drawing.lines.extend(back);
+                    self.keep_page(&Some(on.into()), cx);
+                }
+                _ => continue,
+            }
+            break;
         }
+        cx.notify();
+    }
+
+    /// Takes away the marks of ours that the eraser is on.
+    fn erase(&mut self, on: &str, place: Point<Pixels>, area: Bounds<Pixels>, cx: &mut Context<Self>) {
+        let under: Vec<Line> = self.drawing.ours(on).filter(|line| line.hits(place, area)).cloned().collect();
+        for line in under {
+            self.call.cut(Some(on.into()), Cut::Line(line.id));
+            self.cut(None, Some(on.into()), Cut::Line(line.id), cx);
+            self.drawing.erased.push(line);
+        }
+    }
+
+    /// Scrolling over the picture makes what we hold thicker or thinner, and a ring there shows how thick.
+    fn scrolled(&mut self, up: f32, notch: bool, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        let drawing = &mut self.drawing;
+        // The size of a line went out with its first point.
+        if drawing.pen.is_some() || (drawing.tool == Tool::Eraser && !drawing.laser) {
+            return;
+        }
+        let since = now - *drawing.wheel.1.get_or_insert(now - RING);
+        let by = drawing.wheel.0.turn(up, notch, since.as_secs_f64() * 1000.);
+        if by == 0 {
+            return;
+        }
+        drawing.resize(by);
+        let gone = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(RING).await;
+            this.update(cx, |this, cx| {
+                this.drawing.ring = None;
+                cx.notify();
+            })
+            .ok();
+        });
+        self.drawing.ring = Some((at, gone));
+        self.keep();
+        cx.notify();
+    }
+
+    /// Opens a field for words at a place on `on`'s screen.
+    fn write_at(&mut self, on: String, at: (f32, f32), window: &mut Window, cx: &mut Context<Self>) {
+        let words = cx.new(|cx| Field::new(String::new(), rules::ink::LETTERS, cx));
+        window.focus(&words.read(cx).focus.clone(), cx);
+        self.drawing.writing = Some((on, at, words));
+        cx.notify();
+    }
+
+    /// Puts the words being typed on the screen. Whether there was a field for them.
+    pub fn put_words(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some((on, at, words)) = self.drawing.writing.take() else { return false };
+        let text = rules::ink::label(words.read(cx).text());
+        if !text.is_empty() {
+            let page = self.drawing.pages.get(&Some(on.clone())).copied().unwrap_or(0);
+            let look = Look { tool: Tool::Text, color: self.color(), size: self.drawing.size(), keep: true };
+            self.call.write(on, look, page, at, text);
+        }
+        cx.notify();
+        true
+    }
+
+    /// Throws the words being typed away. Whether there was a field for them.
+    pub fn drop_words(&mut self, cx: &mut Context<Self>) -> bool {
+        cx.notify();
+        self.drawing.writing.take().is_some()
+    }
+
+    /// The words being typed on `on`'s screen, where they will stand on a picture this big.
+    pub fn words(&self, on: &str, picture: Size<Pixels>, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let (_, (x, y), words) = self.drawing.writing.as_ref().filter(|(screen, ..)| screen == on)?;
+        let high = px(rules::ink::letters(self.drawing.size(), f32::from(picture.height)));
+        let color = rgb(COLORS[self.color()]);
+        let font = Font { weight: FontWeight::SEMIBOLD, ..gpui::font(self.theme.font.clone()) };
+        let text = words.read(cx).text().to_string();
+        let run = TextRun { len: text.len(), font, color: color.into(), background_color: None, underline: None, strikethrough: None };
+        let wide = window.text_system().shape_line(text.into(), high, &[run], None).width + high;
+        let (left, room) = (picture.width * *x, picture.width * (1. - *x));
+        Some(
+            div()
+                .debug_selector(|| "words".into())
+                .absolute()
+                .left(left)
+                .top(picture.height * *y - high / 2.)
+                .w(wide.max(high * 3.).min(room))
+                .occlude()
+                .border_b_2()
+                .border_color(color)
+                .text_size(high)
+                .line_height(high)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(color)
+                .on_mouse_down(MouseButton::Left, stay)
+                .on_action(cx.listener(|this, _: &field::Submit, _, cx| _ = this.put_words(cx)))
+                .child(field(words, color, window, cx)),
+        )
     }
 
     /// Ours from someone's screen, or everything from ours.
     pub fn clear_lines(&mut self, on: Option<String>, cx: &mut Context<Self>) {
         let cut = if on.is_some() { Cut::Mine } else { Cut::All };
+        if let Some(on) = &on {
+            let ours: Vec<Line> = self.drawing.ours(on).cloned().collect();
+            if !ours.is_empty() {
+                self.drawing.done.push(Done::Erased(ours));
+            }
+        }
         self.call.cut(on.clone(), cut);
         if on.is_none() {
             // Whoever is cut off hears of it by the page, once back.
@@ -495,16 +756,7 @@ impl Stage {
     pub fn staying(&self, to: Option<&str>) -> Vec<call::Mark> {
         let waits = |on: &str| self.drawing.held.contains_key(on) && to != Some(on);
         let ours = self.drawing.lines.iter().filter(|line| line.look.keep && line.by.is_none() && !line.on.as_deref().is_some_and(waits));
-        ours.map(|line| call::Mark {
-            line: line.id,
-            by: None,
-            on: line.on.clone(),
-            look: line.look,
-            page: line.page,
-            first: true,
-            points: line.points.clone(),
-        })
-        .collect()
+        ours.map(Line::mark).collect()
     }
 
     /// We were cut off, and others may have missed our lines. For theirs we ask along with their hands.
@@ -572,9 +824,13 @@ impl Stage {
         self.drawing.color.unwrap_or_else(place)
     }
 
-    /// Ends our line.
+    /// Ends our line, or what the eraser did.
     pub fn lift(&mut self) {
         self.drawing.down = None;
+        if !self.drawing.erased.is_empty() {
+            let erased = std::mem::take(&mut self.drawing.erased);
+            self.drawing.done.push(Done::Erased(erased));
+        }
         if self.drawing.pen.take().is_some() {
             self.call.lift();
             self.answer();
@@ -584,39 +840,69 @@ impl Stage {
     /// The lines on someone's screen, and our mouse on it. It fills the picture.
     pub fn sheet(&self, on: &str, cx: &mut Context<Self>) -> Canvas<gpui::Hitbox> {
         let lines: Vec<_> = self.drawing.lines.iter().filter(|line| line.on.as_deref() == Some(on)).cloned().collect();
-        let look = Look {
-            tool: if self.drawing.laser { Tool::Pen } else { self.drawing.tool },
-            color: self.color(),
-            thick: self.drawing.thick,
-            keep: !self.drawing.laser,
-        };
+        let drawing = &self.drawing;
+        let (text, eraser) = (drawing.sized() == Tool::Text, drawing.sized() != drawing.tool);
+        let look = Look { tool: drawing.sized(), color: self.color(), size: drawing.size(), keep: !drawing.laser };
+        let ring = drawing.ring.as_ref().map(|(at, _)| *at);
         let (stage, on, open) = (cx.entity().downgrade(), on.to_string(), self.drawing.open);
         canvas(
             |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
             move |bounds, hitbox, window, cx| {
                 let now = cx.background_executor().now();
-                lines.iter().for_each(|line| line.paint(bounds, now, window));
+                lines.iter().for_each(|line| line.paint(bounds, now, window, cx));
+                if let Some(at) = ring {
+                    // As big as what it will draw, in its color, with white around it as the lines have.
+                    let across = if text { rules::ink::letters(look.size, f32::from(bounds.size.height)) } else { rules::ink::width(look.tool == Tool::Marker, look.size) };
+                    for (edge, color) in [(4., rgb(0xffffff)), (2., rgb(COLORS[look.color % COLORS.len()]))] {
+                        let around = Bounds::centered_at(at, size(px(across + edge), px(across + edge)));
+                        window.paint_quad(gpui::quad(around, px((across + edge) / 2.), gpui::transparent_black(), px(edge), color, BorderStyle::Solid));
+                    }
+                }
                 if open {
                     window.set_cursor_style(CursorStyle::Crosshair, &hitbox);
                 }
-                let draw = move |this: &mut Self, mouse: Point<Pixels>| {
+                let place = move |mouse: Point<Pixels>| {
                     let part = |at: Pixels, of: Pixels| (at / of).clamp(0., 1.);
                     let mouse = mouse - bounds.origin;
-                    let to = (part(mouse.x, bounds.size.width), part(mouse.y, bounds.size.height));
+                    (part(mouse.x, bounds.size.width), part(mouse.y, bounds.size.height))
+                };
+                let screen = on.clone();
+                let draw = move |this: &mut Self, mouse: Point<Pixels>, cx: &mut Context<Self>| {
+                    let to = place(mouse);
                     if this.drawing.pen.replace(to) != Some(to) {
+                        if eraser && !this.drawing.laser {
+                            return this.erase(&on, mouse, bounds, cx);
+                        }
                         let page = this.drawing.pages.get(&Some(on.clone())).copied().unwrap_or(0);
                         this.call.draw(on.clone(), look, page, to);
                     }
                 };
+                let (this, over) = (stage.clone(), hitbox.clone());
+                window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                    // Not with the tools away: people scroll a shared page by habit. A pinch comes as a wheel with ctrl.
+                    if phase.bubble() && open && !event.modifiers.control && over.should_handle_scroll(window) {
+                        let (up, notch) = match event.delta {
+                            ScrollDelta::Pixels(by) => (f32::from(by.y), false),
+                            ScrollDelta::Lines(by) => (by.y, true),
+                        };
+                        this.update(cx, |this, cx| this.scrolled(up, notch, event.position, cx)).ok();
+                    }
+                });
                 let (this, start) = (stage.clone(), draw.clone());
                 window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
                     if phase.bubble() && event.button == MouseButton::Left && hitbox.is_hovered(window) {
                         // The keyboard stays where it was.
                         window.prevent_default();
-                        this.update(cx, |this, _| {
+                        this.update(cx, |this, cx| {
                             this.lift();
+                            this.drawing.ring = None;
+                            // A press beside words being typed puts them down, and only that.
+                            if this.put_words(cx) {
+                                return;
+                            }
                             match this.drawing.open {
-                                true => start(this, event.position),
+                                true if text => this.write_at(screen.clone(), place(event.position), window, cx),
+                                true => start(this, event.position, cx),
                                 false => this.drawing.down = Some(event.position),
                             }
                         })
@@ -629,12 +915,12 @@ impl Stage {
                         this.update(cx, |this, cx| match (event.pressed_button, this.drawing.down) {
                             (Some(MouseButton::Left), Some(down)) if (event.position - down).magnitude() > SLACK => {
                                 (this.drawing.open, this.drawing.down) = (true, None);
-                                draw(this, down);
-                                draw(this, event.position);
+                                draw(this, down, cx);
+                                draw(this, event.position, cx);
                                 cx.notify();
                             }
                             _ if this.drawing.pen.is_none() => {}
-                            (Some(MouseButton::Left), _) => draw(this, event.position),
+                            (Some(MouseButton::Left), _) => draw(this, event.position, cx),
                             // Let go where we couldn't see it.
                             _ => this.lift(),
                         })
@@ -698,7 +984,19 @@ fn open(stage: Entity<Stage>, cx: &mut App) -> Task<gpui::Result<gpui::WindowHan
             stage.cover(cx);
         });
         cx.new(|cx| {
+            // Lines that grow or fade have the stage say so. Between that, only what is shared moving is news.
             cx.observe(&stage, |_, _, cx| cx.notify()).detach();
+            cx.spawn(async move |cover, cx| {
+                let mut was = call::shared_area();
+                loop {
+                    cx.background_executor().timer(LOOKS).await;
+                    let now = call::shared_area();
+                    if now != std::mem::replace(&mut was, now) && cover.update(cx, |_, cx| cx.notify()).is_err() {
+                        return;
+                    }
+                }
+            })
+            .detach();
             Cover(stage)
         })
     })
@@ -724,15 +1022,13 @@ impl Render for Cover {
             // Later, as GPUI only hears of its new size when it isn't busy.
             cx.spawn(async move |_, _| native.setFrame_display(frame, false)).detach();
         }
-        // What is shared may be moved meanwhile.
-        // ponytail: asks at every frame, for as long as lines stay; less often if it shows in CPU.
-        window.request_animation_frame();
-        div().size_full().child(
+        let font = self.0.read(cx).theme.font.clone();
+        div().size_full().font_family(font).child(
             canvas(
                 |_, _, _| (),
                 move |bounds, _, window, cx| {
                     let now = cx.background_executor().now();
-                    lines.iter().for_each(|line| line.paint(bounds, now, window));
+                    lines.iter().for_each(|line| line.paint(bounds, now, window, cx));
                 },
             )
             .size_full(),
@@ -745,6 +1041,16 @@ impl Drawing {
     /// Whether `id` would have to wait to be sent our lines again.
     pub fn answered(&self, id: &str) -> bool {
         self.answered.contains_key(id)
+    }
+
+    /// Whether the ring that shows a new size is there.
+    pub fn ringed(&self) -> bool {
+        self.ring.is_some()
+    }
+
+    /// How often the paths of all lines were built.
+    pub fn built(&self) -> usize {
+        self.lines.iter().map(|line| line.built.lock().unwrap().times).sum()
     }
 
     /// How many lines there are, and how many points in all.
@@ -760,7 +1066,7 @@ mod tests {
     #[test]
     fn drawings_belong_to_one_recording() {
         let mut drawing = Drawing::new(&Kept::default());
-        let look = Look { tool: Tool::Pen, color: 0, thick: false, keep: true };
+        let look = Look { tool: Tool::Pen, color: 0, size: 3, keep: true };
         let mut old = Line::new(look, vec![(0., 0.)]);
         old.taped = Some(1);
         let mut new = Line::new(look, vec![(1., 1.)]);
