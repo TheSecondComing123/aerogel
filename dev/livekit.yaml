@@ -7,6 +7,18 @@ rtc:
   # home router, and the caller's first picture waited that long. A relayed path still waits 2 s.
   prflx_acceptance_min_wait: 1ms
   srflx_acceptance_min_wait: 1ms
+video:
+  stream_tracker_manager:
+    video:
+      packet_tracker:
+        # A camera whose packets stopped for a second, as when its line was cut, counts as gone. The server
+        # takes it up again, and asks it for a whole picture, only once packets came for 4 half seconds in a
+        # row: the others saw it again 1.7 s after the line was back. One is enough for the smallest size (0).
+        # The two larger keep their 10 s.
+        0:
+          samples_required: 1
+          cycles_required: 1
+          cycle_duration: 500ms
 room:
   # H.264 only: it is the codec VideoToolbox decodes into CVPixelBuffer, the zero-copy path.
   enabled_codecs:

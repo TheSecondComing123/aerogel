@@ -9,6 +9,18 @@ rtc:
   # As in dev/livekit.yaml: no second's wait before the path to a caller is settled.
   prflx_acceptance_min_wait: 1ms
   srflx_acceptance_min_wait: 1ms
+video:
+  stream_tracker_manager:
+    video:
+      packet_tracker:
+        # A camera whose packets stopped for a second, as when its line was cut, counts as gone. The server
+        # takes it up again, and asks it for a whole picture, only once packets came for 4 half seconds in a
+        # row: the others saw it again 1.7 s after the line was back. One is enough for the smallest size (0).
+        # The two larger keep their 10 s.
+        0:
+          samples_required: 1
+          cycles_required: 1
+          cycle_duration: 500ms
 room:
   # Kept a minute after the last one leaves, and its lock with it.
   empty_timeout: 60
