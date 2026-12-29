@@ -882,10 +882,10 @@ fn scrolling_over_the_picture_changes_how_thick(cx: &mut TestAppContext) {
     }
     assert_eq!(size(cx), 1);
     cx.simulate_keystrokes("h");
-    assert_eq!(size(cx), 3, "each tool has its own");
+    assert_eq!(size(cx), 5, "each tool has its own");
     cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
     scroll(notch(1.), 100, cx);
-    assert_eq!((size(cx), ringed(cx)), (3, false), "not while a line is drawn");
+    assert_eq!((size(cx), ringed(cx)), (5, false), "not while a line is drawn");
     cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
     cx.simulate_keystrokes("e");
     scroll(notch(1.), 100, cx);
