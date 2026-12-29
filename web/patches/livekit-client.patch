@@ -1,5 +1,5 @@
 diff --git a/dist/livekit-client.esm.mjs b/dist/livekit-client.esm.mjs
-index c3d05d7ecbc16937f4be4db27d2dac3a7c9b89a8..3b72418234123371f315718d0ceae9f2e58fcf0f 100644
+index c3d05d7ecbc16937f4be4db27d2dac3a7c9b89a8..77d5bcc394acfd4b21b9ab7356a38fe47ecb539b 100644
 --- a/dist/livekit-client.esm.mjs
 +++ b/dist/livekit-client.esm.mjs
 @@ -20476,7 +20476,8 @@ class PCTransport extends eventsExports.EventEmitter {
@@ -114,7 +114,17 @@ index c3d05d7ecbc16937f4be4db27d2dac3a7c9b89a8..3b72418234123371f315718d0ceae9f2
                encryptedValue: encryptedData.payload,
                iv: encryptedData.iv,
                keyIndex: encryptedData.keyIndex
-@@ -28922,7 +28964,8 @@ class DeferrableMap extends Map {
+@@ -28422,6 +28464,9 @@ class Participant extends eventsExports.EventEmitter {
+       let negotiationNeeded = false;
+       const trackSender = track.sender;
+       track.sender = undefined;
++      // What the server said it wants was said of this publication. Kept, "nobody watches" stops the next one
++      // before a first packet, and a track the server never hears from it never asks for.
++      if (isLocalVideoTrack(track)) track.subscribedCodecs = undefined;
+       if (this.engine.pcManager && this.engine.pcManager.currentState < PCTransportState.FAILED && trackSender) {
+         try {
+           for (const transceiver of this.engine.pcManager.publisher.getTransceivers()) {
+@@ -28922,7 +28967,8 @@ class DeferrableMap extends Map {
      if (!this.isManualOperationAllowed() || this.requestedDisabled === !enabled) {
        return;
      }
@@ -124,7 +134,7 @@ index c3d05d7ecbc16937f4be4db27d2dac3a7c9b89a8..3b72418234123371f315718d0ceae9f2
      this.emitTrackUpdate();
    }
    /**
-@@ -29633,6 +29676,10 @@ function isElementInViewport(el, win) {
+@@ -29633,6 +29679,10 @@ function isElementInViewport(el, win) {
      const isVideo = mediaTrack.kind === 'video';
      let track;
      if (isVideo) {

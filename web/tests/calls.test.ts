@@ -2763,3 +2763,34 @@ test('the call goes on in a small window on top, which shows who talks, mutes, l
 	}
 	await ana.context().close();
 });
+
+test('the camera of someone alone, off while their line started over, is sent again', async () => {
+	const url = link();
+	const ana = await open(url);
+	let line: { close(): unknown } | undefined;
+	await ana.routeWebSocket(/\/rtc/, (socket) => {
+		if (/reconnect=1/.test(socket.url())) return void socket.close();
+		socket.connectToServer();
+		line = socket;
+	});
+	await ana.fill('#name', 'Ana');
+	await ana.keyboard.press('Enter');
+	// Nobody watches, so the server has us send nothing.
+	await ana.waitForFunction(() => (Reflect.get(window, 'testPeers') as RTCPeerConnection[]).some((peer) => peer.getSenders().some((sender) =>
+		sender.track?.kind === 'video' && sender.getParameters().encodings.every((encoding) => !encoding.active))), undefined, { timeout: 20_000 });
+	const room = url.match(/\/r\/(\w+)/)![1];
+	const sent = async (source: TrackSource) => (await rooms.listParticipants(room).catch(() => [])).flatMap((p) => p.tracks).find((track) => track.source === source)?.sid;
+	const until = async (test: () => Promise<boolean>) => {
+		for (let i = 0; !(await test()); i++, await ana.waitForTimeout(100)) assert.ok(i < 150, 'the server has no camera from ana');
+	};
+	await click(ana, 'stop camera');
+	const first = await sent(TrackSource.MICROPHONE);
+	line!.close();
+	await until(async () => ![undefined, first].includes(await sent(TrackSource.MICROPHONE)));
+	// One more offer, and what was said of the old camera was laid on the new one.
+	await share(ana);
+	await until(async () => !!(await sent(TrackSource.SCREEN_SHARE)));
+	await click(ana, 'start camera');
+	await until(async () => !!(await sent(TrackSource.CAMERA)));
+	await ana.context().close();
+});
