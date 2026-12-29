@@ -2255,8 +2255,8 @@ impl Stage {
                 call::Lock::Key => "your links are different, so you can't see or hear each other.",
                 call::Lock::Open => "this one isn't encrypted, so you can't see or hear them.",
             };
-            div().absolute().inset_0().flex().items_center().justify_center().p(px(16.)).child(
-                div().max_w(px(260.)).text_center().text_color(theme.ink).child(why),
+            div().absolute().inset_0().bottom(foot).flex().items_center().justify_center().p(px(8.)).child(
+                div().debug_selector(|| "why locked".into()).w_full().max_w(px(260.)).text_center().text_color(theme.ink).child(why),
             )
         }));
         // macOS can take a few seconds, the first time above all.

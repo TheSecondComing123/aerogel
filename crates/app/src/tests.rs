@@ -1515,6 +1515,17 @@ fn a_film_shows_whoever_talks(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn why_someone_is_not_seen_fits_a_small_picture(cx: &mut TestAppContext) {
+    let (stage, cx, mut talk) = film(cx);
+    talk("ben", 3, cx);
+    happens(call::Event::Locked { id: "priya".into(), lock: Some(call::Lock::Key) }, &stage, cx);
+    place("why locked", cx);
+    let (why, foot) = (cx.debug_bounds("why locked").unwrap(), cx.debug_bounds("foot priya").unwrap());
+    let room = stage.read_with(cx, |stage, _| stage.tiles.iter().find(|tile| tile.id == "priya").unwrap().motion.unwrap().goal().size);
+    assert!(why.size.width < room.width && why.size.height < room.height - foot.size.height && why.bottom() <= foot.top(), "{why:?} in {room:?} over {foot:?}");
+}
+
+#[gpui::test]
 fn words_are_with_whoever_said_them(cx: &mut TestAppContext) {
     let (stage, cx, mut talk) = film(cx);
     let bar = place("chat", cx);
