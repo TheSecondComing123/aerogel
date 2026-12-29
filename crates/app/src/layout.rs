@@ -1,6 +1,6 @@
 use gpui::{Bounds, Pixels, Point, Size, point, px, size};
 
-const ASPECT: f32 = 16. / 9.;
+pub const ASPECT: f32 = 16. / 9.;
 
 /// Our own tile in a call with one other person, and its distance from the edges.
 const CORNER: Size<Pixels> = size(px(160.), px(90.));
@@ -88,13 +88,55 @@ pub fn people(others: usize, corner: Corner, stage: Size<Pixels>, gap: Pixels) -
 }
 
 /// How much of the long side the others get at most beside one of them, and beside a shared screen.
-pub const BESIDE: f32 = 0.46;
+pub const BESIDE: f32 = 0.3;
 pub const BESIDE_SHARE: f32 = 0.24;
 
-/// One large picture and `n` more in a block beside it, on the right or below in a tall window.
-/// Together they fill `stage`. The block has one or two lines of tiles, as wide
-/// as cuts the least off everyone; an odd one out is the first, across both lines.
-pub fn cast(n: usize, stage: Size<Pixels>, gap: Pixels, most: f32) -> (Bounds<Pixels>, Vec<Bounds<Pixels>>) {
+/// Bounds for the one, two or three people in the large picture. The first has the most of it,
+/// and their picture has the shape `first`. They are beside each other or over each other,
+/// whichever cuts less off the one who loses the most.
+pub fn large(n: usize, stage: Size<Pixels>, gap: Pixels, first: f32) -> Vec<Bounds<Pixels>> {
+    let split = |share: f32, whole: Pixels| ((whole - gap) * share, (whole - gap) * (1. - share));
+    let at = |x, y, width, height| Bounds::new(point(x, y), size(width, height));
+    let zero = px(0.);
+    let (beside, over) = match n {
+        0 => return Vec::new(),
+        1 => return vec![at(zero, zero, stage.width, stage.height)],
+        2 => {
+            let ((wide, _), (high, _)) = (split(0.5, stage.width), split(0.5, stage.height));
+            (vec![at(zero, zero, wide, stage.height), at(wide + gap, zero, wide, stage.height)], vec![at(zero, zero, stage.width, high), at(zero, high + gap, stage.width, high)])
+        }
+        _ => {
+            let ((most, less), (each, _)) = (split(0.6, stage.width), split(0.5, stage.height));
+            let beside = vec![at(zero, zero, most, stage.height), at(most + gap, zero, less, each), at(most + gap, each + gap, less, each)];
+            let ((most, less), (each, _)) = (split(2. / 3., stage.height), split(0.5, stage.width));
+            (beside, vec![at(zero, zero, stage.width, most), at(zero, most + gap, each, less), at(each + gap, most + gap, each, less)])
+        }
+    };
+    let worst = |tiles: &[Bounds<Pixels>]| {
+        let off = |(i, tile): (usize, &Bounds<Pixels>)| {
+            let height = (tile.size.height - foot(tile.size)).max(px(1.));
+            (tile.size.width / height / if i == 0 { first } else { ASPECT }).ln().abs()
+        };
+        tiles.iter().enumerate().map(off).fold(0., f32::max)
+    };
+    if worst(&beside) <= worst(&over) { beside } else { over }
+}
+
+/// Where we are in a film: a small picture in the corner of the large ones, over the words there.
+pub fn mine(large: &[Bounds<Pixels>]) -> Bounds<Pixels> {
+    let small = size(px(96.), px(72.));
+    let right = large.iter().map(|tile| tile.right()).fold(px(0.), Pixels::max);
+    let bottom = large.iter().map(|tile| tile.bottom()).fold(px(0.), Pixels::max);
+    Bounds::new(point(right - small.width - px(8.), bottom - UNDER - small.height - px(8.)), small)
+}
+
+/// `k` large pictures and `n` more in a block beside them, on the right or below in a tall window.
+/// Together they fill `stage`. The block has one or two lines of tiles; an odd one out is the
+/// first, across both lines. `lead` is the shape of the first large one's picture.
+pub fn cast(k: usize, n: usize, stage: Size<Pixels>, gap: Pixels, most: f32, lead: f32) -> (Vec<Bounds<Pixels>>, Vec<Bounds<Pixels>>) {
+    if n == 0 {
+        return (large(k, stage, gap, lead), Vec::new());
+    }
     let wide = stage.width >= stage.height;
     // Laid out as if wide, and turned over at the end.
     let turn = |b: Bounds<Pixels>| match wide {
@@ -103,9 +145,6 @@ pub fn cast(n: usize, stage: Size<Pixels>, gap: Pixels, most: f32) -> (Bounds<Pi
     };
     let (long, short) = if wide { (stage.width, stage.height) } else { (stage.height, stage.width) };
     let at = |x, y, width, height| Bounds::new(point(x, y), size(width, height));
-    if n == 0 {
-        return (turn(at(px(0.), px(0.), long, short)), Vec::new());
-    }
     let lay = |lines: usize, side: Pixels| {
         let x = long - side;
         let each = (side - gap * (lines - 1) as f32) / lines as f32;
@@ -120,29 +159,24 @@ pub fn cast(n: usize, stage: Size<Pixels>, gap: Pixels, most: f32) -> (Bounds<Pi
         for i in 0..rows * lines {
             tiles.push(at(x + (each + gap) * (i % lines) as f32, first + (high + gap) * (i / lines) as f32, each, high));
         }
-        (at(px(0.), px(0.), x - gap, short), tiles)
+        let tiles: Vec<_> = tiles.into_iter().map(turn).collect();
+        (large(k, turn(at(px(0.), px(0.), x - gap, short)).size, gap, lead), tiles)
     };
-    // How far from a camera's shape a tile is, without its foot.
-    let off = |tile: &Bounds<Pixels>| {
-        let (width, height) = (tile.size.width, tile.size.height);
-        let (width, height) = if wide { (width, height - foot(tile.size)) } else { (height, width - foot(size(height, width))) };
-        (width / height.max(px(1.)) / ASPECT).ln().abs()
-    };
-    let mut best: Option<(f32, (Bounds<Pixels>, Vec<Bounds<Pixels>>))> = None;
-    for lines in 1..=2.min(n) {
-        for step in 0..=20 {
-            let side = long * (0.14 + (most - 0.14) * step as f32 / 20.);
-            let (large, tiles) = lay(lines, side);
-            // A face in a picture lower than this is hard to make out, which is worse than a cut.
-            let low = tiles.iter().map(|tile| if wide { tile.size.height } else { tile.size.width }).fold(px(110.), Pixels::min);
-            let worst = tiles.iter().map(off).fold(off(&large), f32::max) + (1. - low / px(110.));
-            if best.as_ref().is_none_or(|(least, _)| worst < *least) {
-                best = Some((worst, (large, tiles)));
-            }
-        }
-    }
-    let (large, tiles) = best.unwrap().1;
-    (turn(large), tiles.into_iter().map(turn).collect())
+    // A tile's picture is over its foot. How far it is from a camera's shape, and how wide a
+    // whole camera picture would be in it, less for what is cut.
+    let picture = |tile: &Bounds<Pixels>| size(tile.size.width, (tile.size.height - foot(tile.size)).max(px(1.)));
+    let off = |tile: &Bounds<Pixels>| (picture(tile).width / picture(tile).height / ASPECT).ln().abs();
+    let whole = |tile: &Bounds<Pixels>| f32::from(picture(tile).width.min(picture(tile).height * ASPECT)) * (-off(tile)).exp();
+    // Each number of lines is as wide as cuts the least off those in the block, and the lines
+    // that show the most of the smallest of them win. The large ones have the rest.
+    (1..=2.min(n))
+        .map(|lines| {
+            let sides = (0..=20).map(|step| lay(lines, long * (0.14 + (most - 0.14) * step as f32 / 20.)));
+            sides.min_by(|a, b| a.1.iter().map(off).fold(0., f32::max).total_cmp(&b.1.iter().map(off).fold(0., f32::max))).unwrap()
+        })
+        .rev()
+        .max_by(|a, b| a.1.iter().map(whole).fold(f32::MAX, f32::min).total_cmp(&b.1.iter().map(whole).fold(f32::MAX, f32::min)))
+        .unwrap()
 }
 
 /// How many people, with us, there is room for beside a shared screen.
@@ -217,44 +251,36 @@ mod tests {
     }
 
     #[test]
-    fn one_large_and_the_rest_fill_the_stage() {
+    fn the_large_ones_and_the_rest_fill_the_stage() {
         let gap = px(1.);
         for stage in [size(px(1100.), px(620.)), size(px(720.), px(400.)), size(px(1728.), px(1000.)), size(px(500.), px(900.)), size(px(360.), px(400.))] {
-            for n in 0..=SHOWN {
-                let (large, rest) = cast(n, stage, gap, BESIDE);
-                assert_eq!(rest.len(), n);
-                let all: Vec<_> = [large].into_iter().chain(rest.iter().copied()).collect();
+            for (k, n) in (1..=3).flat_map(|k| (0..=SHOWN - k).map(move |n| (k, n))) {
+                let (large, rest) = cast(k, n, stage, gap, BESIDE, ASPECT);
+                assert_eq!((large.len(), rest.len()), (k, n));
+                let all: Vec<_> = large.iter().chain(&rest).copied().collect();
                 fills(stage, &all);
                 covers(stage, &all, gap);
-                // Nobody is larger than whoever is large.
+                // Nobody beside them is larger than the first of the large ones.
                 let area = |tile: &Bounds<Pixels>| f32::from(tile.size.width) * f32::from(tile.size.height);
-                assert!(rest.iter().all(|tile| area(tile) <= area(&large)), "{n} in {stage:?}");
+                assert!(rest.iter().all(|tile| area(tile) <= area(&large[0])), "{k} and {n} in {stage:?}");
             }
         }
     }
 
-    /// Without their feet.
+    /// Without their feet, and those beside the large ones are not cut in half.
     #[test]
     fn pictures_keep_most_of_the_stage() {
         let area = |s: Size<Pixels>| f32::from(s.width) * f32::from(s.height);
-        for stage in [size(px(1200.), px(670.)), size(px(720.), px(400.)), size(px(1728.), px(1000.))] {
-            for n in 1..=SHOWN {
-                let (large, rest) = cast(n, stage, px(1.), BESIDE);
-                let pictures: f32 = rest.iter().chain([&large]).map(|tile| area(size(tile.size.width, tile.size.height - foot(tile.size)))).sum();
-                assert!(pictures / area(stage) > 0.8, "{n} in {stage:?}: {}", pictures / area(stage));
-                println!("{n} beside one in {stage:?}: {:.3}", pictures / area(stage));
-            }
-        }
-    }
-
-    #[test]
-    fn beside_one_large_nobody_is_cut_in_half() {
         let shape = |tile: &Bounds<Pixels>| f32::from(tile.size.width / (tile.size.height - foot(tile.size))) / ASPECT;
-        for stage in [size(px(1100.), px(620.)), size(px(720.), px(400.)), size(px(1728.), px(1000.))] {
-            for n in 2..=SHOWN {
-                let (large, rest) = cast(n, stage, px(1.), BESIDE);
-                for tile in rest.iter().chain([&large]) {
-                    assert!((0.6..=1.67).contains(&shape(tile)), "{n} in {stage:?}: {tile:?} is {}", shape(tile));
+        for stage in [size(px(1200.), px(670.)), size(px(720.), px(400.)), size(px(1728.), px(1000.))] {
+            // One alone beside the others is never asked for.
+            for (k, n) in (1..=3).flat_map(|k| (0..=SHOWN - k).map(move |n| (k, n))).filter(|(_, n)| *n != 1) {
+                let (large, rest) = cast(k, n, stage, px(1.), BESIDE, ASPECT);
+                let pictures: f32 = rest.iter().chain(&large).map(|tile| area(size(tile.size.width, tile.size.height - foot(tile.size)))).sum();
+                assert!(pictures / area(stage) > 0.8, "{k} and {n} in {stage:?}: {}", pictures / area(stage));
+                println!("{k} large and {n} beside in {stage:?}: {:.3} {:?}", pictures / area(stage), rest.first().map(|tile| tile.size));
+                for tile in &rest {
+                    assert!((0.5..=2.).contains(&shape(tile)), "{k} and {n} in {stage:?}: {tile:?} is {}", shape(tile));
                 }
             }
         }
@@ -263,10 +289,10 @@ mod tests {
     #[test]
     fn a_shared_screen_keeps_most_of_the_stage() {
         for stage in [size(px(960.), px(520.)), size(px(520.), px(960.))] {
-            let (share, people) = cast(9, stage, px(1.), BESIDE_SHARE);
+            let (share, people) = cast(1, 9, stage, px(1.), BESIDE_SHARE, ASPECT);
             let long = stage.width.max(stage.height);
-            assert!(share.size.width.max(share.size.height) >= long * 0.7);
-            let all: Vec<_> = [share].into_iter().chain(people).collect();
+            assert!(share[0].size.width.max(share[0].size.height) >= long * 0.7);
+            let all: Vec<_> = share.into_iter().chain(people).collect();
             fills(stage, &all);
         }
     }

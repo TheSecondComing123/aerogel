@@ -1454,8 +1454,9 @@ fn words_are_with_whoever_said_them(cx: &mut TestAppContext) {
     talk("ben", 3, cx);
     happens(said("ana", "one moment, i am not ready"), &stage, cx);
     let over = place("words ana", cx);
-    let large = place("tile ben", cx);
-    assert!(over.y > large.y && (over.x - large.x).abs() < px(1.), "over the foot of the large picture, not on her face in a low one");
+    let low = stage.read_with(cx, |stage, _| stage.tiles.iter().find(|tile| tile.id == "ana").unwrap().motion.unwrap().goal().size.height < layout::LOW);
+    let under = place(if low { "tile ben" } else { "tile ana" }, cx);
+    assert!(over.y > under.y && (over.x - under.x).abs() < px(1.), "over her foot, or the large one's if her picture is low, and never on her face");
     happens(said("ben", "shall we start with the numbers"), &stage, cx);
     assert!(place("words ben", cx).y > place("tile ben", cx).y, "over his foot");
     assert_eq!(place_of("words ana", cx), None, "whoever is large is being read");

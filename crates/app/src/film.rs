@@ -5,7 +5,7 @@ use gpui::{Context, Div, IntoElement, MouseButton, MouseDownEvent, SharedString,
 
 use crate::motion::Motion;
 use crate::notes::Notes;
-use crate::{Look, Stage, TALKING, Tile, director, icon, layout};
+use crate::{Look, Stage, TALKING, Tile, director, icon, layout, shape};
 
 /// Someone who talked this recently may be large soon, so their video is asked for in full.
 pub const SOON: Duration = Duration::from_secs(5);
@@ -66,13 +66,23 @@ impl Stage {
         let first = |tile: &Tile| shot.iter().position(|id| *id == tile.id).unwrap_or(usize::MAX);
         let mut order: Vec<usize> = (0..shown).collect();
         order.sort_by_key(|i| first(&self.tiles[*i]));
-        let (large, beside) = layout::cast(shown.saturating_sub(1) + !self.unshown as usize, self.room.0, self.room.1, layout::BESIDE);
+        let wide = self.room.0.width > self.room.0.height;
+        // An upright picture alone on a wide stage would leave most of it empty.
+        let lead = order.first().and_then(|i| self.tiles[*i].frame.as_ref()).map_or(layout::ASPECT, |frame| shape(frame));
+        let alone = shot.len() <= 1 && shown > 1 && wide && lead < 1.;
+        let large = (shot.len() + alone as usize).clamp(1, shown.max(1));
+        // One alone beside the others would be a strip as high as the window.
+        let (large, beside) = match shown.saturating_sub(large) {
+            1 if large < 3 => (large + 1, 0),
+            1 => (1, 3),
+            beside => (large, beside),
+        };
+        let (large, beside) = layout::cast(large, beside, self.room.0, self.room.1, layout::BESIDE, lead);
+        let mine = layout::mine(&large);
         // Nobody stays, so it is a cut, and nobody travels.
         let cut = !self.tiles[..shown].iter().any(|tile| first(tile) != usize::MAX && !tile.small);
-        for (place, i) in order.into_iter().enumerate() {
+        for (i, slot) in order.into_iter().zip(large.into_iter().chain(beside)) {
             let tile = &mut self.tiles[i];
-            let slot = if place == 0 { large } else { beside[place - 1] };
-            // Not who the picture is about now.
             let small = first(tile) == usize::MAX;
             let changed = std::mem::replace(&mut tile.small, small) != small;
             match &mut tile.motion {
@@ -83,9 +93,11 @@ impl Stage {
             }
         }
         self.me.small = true;
-        match beside.last().filter(|_| !self.unshown) {
-            Some(slot) => self.me.motion.get_or_insert_with(|| Motion::enter(*slot)).go(*slot),
-            None => self.me.motion = None,
+        if !self.unshown {
+            // We know when we talk, and the button on it shouldn't jump.
+            self.me.motion.get_or_insert_with(|| Motion::enter(mine)).go(mine);
+        } else {
+            self.me.motion = None;
         }
     }
 

@@ -1393,8 +1393,8 @@ impl Stage {
         let held = self.grab.is_some();
         let slots = match self.shares.first_mut() {
             Some(share) => {
-                let (slot, slots) = layout::cast(shown + 1, room.0, room.1, layout::BESIDE_SHARE);
-                share.motion.get_or_insert_with(|| Motion::enter(slot)).go(slot);
+                let (slot, slots) = layout::cast(1, shown + 1, room.0, room.1, layout::BESIDE_SHARE, layout::ASPECT);
+                share.motion.get_or_insert_with(|| Motion::enter(slot[0])).go(slot[0]);
                 slots
             }
             None => layout::people(shown, self.corner, room.0, room.1),
@@ -2140,19 +2140,22 @@ impl Stage {
         let camera_off = if mine { self.camera != Device::On } else { tile.camera_off };
         // Without a picture there is a block, with the name in large letters under it.
         let large = camera_off && tile.frame.is_none() && tile.lock.is_none();
-        let footed = self.footed() && !large;
+        let filmed = self.filming() && !self.folded;
+        // In a film we are a small picture in the corner, as in a call of two.
+        let corner = mine && filmed && self.shares.is_empty();
+        let footed = self.footed() && !large && !corner;
         let foot = if footed { layout::foot(bounds.size) } else { px(0.) };
         let cell = cell
             .bg(theme.tints[tile.tint % theme.tints.len()])
             // The gap other tiles have between them, where we sit on top of one.
-            .when(mine && self.pair(), |cell| cell.border(px(theme.gap)).border_color(theme.base));
+            .when(mine && self.pair() || corner, |cell| cell.border(px(theme.gap)).border_color(theme.base));
         // The level takes a moment to settle, but a mute is at once.
         let voice = if mic_off { 0 } else { tile.voice };
         let loudness = voice as f32 / call::VOICE_STEPS as f32;
-        let filmed = self.filming() && !self.folded;
         // Beside the large one a picture can be too low for more than a block and a name.
         let low = self.footed() && bounds.size.height < layout::LOW;
         let letters = match large {
+            _ if corner => theme.small(),
             true if low => theme.text,
             true => (f32::from(bounds.size.height) / 9.).clamp(theme.name, 48.),
             false if footed && foot < layout::FOOT => theme.text,
@@ -2162,11 +2165,13 @@ impl Stage {
         let weight = rest + (theme.loud - rest) * loudness;
         let sign = self.sign(tile, letters, theme.dark);
         // Whoever wants to talk looks like whoever does.
-        let talking = voice >= TALKING || sign.is_some() || filmed && self.director.raised(&tile.id);
+        let talking = voice >= TALKING || sign.is_some();
         let color = theme.person(tile.tint);
         let ink = match (talking, large) {
             (true, true) => color,
             (true, false) => theme.dark,
+            // They tried to talk and someone went over them.
+            (false, false) if footed && filmed && self.director.raised(&tile.id) => color,
             (false, _) => theme.ink,
         };
         let paused = || div().flex_none().text_size(px(theme.name)).font_weight(FontWeight(theme.weight)).opacity(0.7).child("picture paused");
@@ -2188,11 +2193,12 @@ impl Stage {
                 .when(talking, |foot| foot.bg(color)),
             (false, false) => {
                 let seen = self.seen(tile, bounds.size);
-                let left = if mine { seen.left() } else { seen.left().max(self.aside()) } + px(8.);
+                let edge = if corner { px(3.) } else { px(8.) };
+                let left = if mine { seen.left() } else { seen.left().max(self.aside()) } + edge;
                 self.tag()
                     .left(left)
-                    .bottom(bounds.size.height - seen.bottom() + px(8.))
-                    .max_w(seen.right() - left - px(8.))
+                    .bottom(bounds.size.height - seen.bottom() + edge)
+                    .max_w(seen.right() - left - edge)
                     .bg(if talking { color } else { theme.label })
             }
         };
@@ -3058,6 +3064,11 @@ fn fit(frame: &CVPixelBuffer, tile: Size<Pixels>) -> ObjectFit {
     } else {
         ObjectFit::Contain
     }
+}
+
+/// Width over height.
+fn shape(frame: &CVPixelBuffer) -> f32 {
+    CVPixelBufferGetWidth(frame) as f32 / CVPixelBufferGetHeight(frame) as f32
 }
 
 /// Where all of a picture is in `room`.

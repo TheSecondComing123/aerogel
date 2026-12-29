@@ -371,13 +371,18 @@ impl Stage {
         // with a name, unless whoever is in that one is being read.
         let area = |tile: &&Tile| tile.motion.map_or(0., |motion| f32::from(motion.bounds().size.width) * f32::from(motion.bounds().size.height));
         let largest = self.tiles.iter().max_by(|a, b| area(a).total_cmp(&area(b)));
-        let read = largest.is_some_and(|tile| pages.iter().any(|(id, ..)| *id == tile.id));
+        let filmed = self.filming() && !self.folded;
+        // In a film whoever is large is read first, and the others wait.
+        let read = match filmed {
+            true => self.tiles.iter().any(|tile| !tile.small && pages.iter().any(|(id, ..)| *id == tile.id)),
+            false => largest.is_some_and(|tile| pages.iter().any(|(id, ..)| *id == tile.id)),
+        };
         let mut guest = false;
         for (i, (id, strength, lines)) in pages.iter().enumerate().rev() {
             let Some(mut tile) = self.tiles.iter().find(|tile| tile.id == *id) else { continue };
             let Some(mut at) = tile.motion.map(|motion| motion.bounds()) else { continue };
             let said = tile;
-            if share.is_none() && self.footed() && at.size.height < layout::LOW {
+            if share.is_none() && self.footed() && (at.size.height < layout::LOW || filmed && read && tile.small) {
                 let Some(large) = largest.filter(|large| !read && !guest && area(large) > area(&tile)) else { continue };
                 (tile, at, guest) = (large, large.motion.unwrap().bounds(), true);
             }
