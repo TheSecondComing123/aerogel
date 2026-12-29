@@ -1096,6 +1096,7 @@ async fn run(
     let mut sleep = sleep::Sleep::start();
     let mut each_second = tokio::time::interval(Duration::from_secs(1));
     let mut tasks: HashMap<String, Vec<AbortHandle>> = HashMap::new();
+    let opened = Opened::default();
     let mut share: Option<share::Share> = None;
     // Whether its sound goes with it from the start.
     let mut loud = false;
@@ -1181,7 +1182,7 @@ async fn run(
                     if let RoomEvent::ParticipantDisconnected(who) = &event { files.left(who.identity().as_str()); }
                     if matches!(&event, RoomEvent::Reconnecting) { files.reconnecting(); }
                     if matches!(&event, RoomEvent::Reconnected) { files.reconnected(); }
-                    match handle(studio.notice(event), &tx, &mut tasks, sealed, started) {
+                    match handle(studio.notice(event), &tx, &mut tasks, sealed, started, &opened) {
                         Some(input) => input,
                         None => continue,
                     }
@@ -1821,6 +1822,7 @@ fn handle(
     tasks: &mut HashMap<String, Vec<AbortHandle>>,
     sealed: bool,
     started: Instant,
+    opened: &Opened,
 ) -> Option<Input> {
     match event {
         RoomEvent::TrackSubscribed {
@@ -1831,7 +1833,7 @@ fn handle(
             mark("video subscribed", started);
             if sealed {
                 let id = participant.identity().to_string();
-                let task = tokio::spawn(check_key(id, RemoteTrack::Video(track.clone()), tx.clone()));
+                let task = tokio::spawn(check_key(id, RemoteTrack::Video(track.clone()), tx.clone(), opened.clone()));
                 tasks.entry(track.sid().to_string()).or_default().push(task.abort_handle());
             }
             tx.send(Event::VideoAdded {
@@ -1865,6 +1867,8 @@ fn handle(
             take(&participant, sealed, tx);
         }
         RoomEvent::ParticipantDisconnected(participant) => {
+            // Who comes back may come with another link.
+            opened.lock().unwrap().remove(participant.identity().as_str());
             tx.send(Event::ParticipantLeft {
                 id: participant.identity().to_string(),
             })
@@ -1897,7 +1901,7 @@ fn handle(
                 mine.push(tokio::spawn(patience::wait(participant.clone(), track.clone())).abort_handle());
             }
             if sealed {
-                let task = tokio::spawn(check_key(id, RemoteTrack::Audio(track), tx.clone()));
+                let task = tokio::spawn(check_key(id, RemoteTrack::Audio(track), tx.clone(), opened.clone()));
                 mine.push(task.abort_handle());
             }
         }
@@ -2005,14 +2009,22 @@ fn take_again(participant: &RemoteParticipant, sealed: bool) {
         .for_each(|publication| publication.set_subscribed(true));
 }
 
+/// Who has a track that our key opened: their link is ours, whatever another track of theirs does.
+type Opened = std::sync::Arc<std::sync::Mutex<std::collections::HashSet<String>>>;
+
+/// Whether to say that the links differ, after so many seconds that brought packets with nothing in them. A
+/// picture can stay dark for a second or for other reasons, and one track that opens proves the key.
+fn wrong_key(shut: u32, opened: bool) -> bool {
+    !opened && shut >= 4
+}
+
 /// Finds out whether our key opens someone's track. The SDK doesn't say when it doesn't, but
 /// then packets keep coming and nothing is ever decoded from them.
-async fn check_key(id: String, track: RemoteTrack, tx: mpsc::UnboundedSender<Event>) {
-    // Two seconds of sound, or a second or so of video.
-    const ENOUGH: u64 = 100;
-    let mut locked = false;
+async fn check_key(id: String, track: RemoteTrack, tx: mpsc::UnboundedSender<Event>, opened: Opened) {
+    let (mut locked, mut shut, mut before) = (false, 0, 0);
     loop {
         tokio::time::sleep(Duration::from_secs(1)).await;
+        let (mut opens, mut packets) = (false, 0);
         for stat in track.get_stats().await.unwrap_or_default() {
             let RtcStats::InboundRtp(stat) = stat else {
                 continue;
@@ -2020,17 +2032,25 @@ async fn check_key(id: String, track: RemoteTrack, tx: mpsc::UnboundedSender<Eve
             let got = &stat.inbound;
             let heard = got.total_samples_received.saturating_sub(got.concealed_samples);
             // A few samples count as heard even with the wrong key.
-            if got.frames_decoded > 0 || heard * 10 > got.total_samples_received {
-                if locked {
-                    tx.send(Event::Locked { id, lock: None }).ok();
-                }
-                return;
-            }
-            if !locked && stat.received.packets_received > ENOUGH {
+            opens |= got.frames_decoded > 0 || heard * 10 > got.total_samples_received;
+            packets = packets.max(stat.received.packets_received);
+        }
+        if opens {
+            opened.lock().unwrap().insert(id.clone());
+        } else if packets > before {
+            shut += 1;
+        }
+        before = packets;
+        let wrong = !opens && wrong_key(shut, opened.lock().unwrap().contains(&id));
+        if wrong != locked {
+            locked = wrong;
+            if wrong {
                 eprintln!("wrong key: {id}");
-                locked = true;
-                tx.send(Event::Locked { id: id.clone(), lock: Some(Lock::Key) }).ok();
             }
+            tx.send(Event::Locked { id: id.clone(), lock: wrong.then_some(Lock::Key) }).ok();
+        }
+        if opens {
+            return;
         }
     }
 }
@@ -2298,6 +2318,17 @@ pub fn pixel_buffer(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A picture that stays dark for a second is no proof of another link, and none at all once their sound opens
+    /// with our key. Four seconds of packets with nothing in them are, also from someone who is muted.
+    #[test]
+    fn links_differ_only_on_proof() {
+        assert!(!wrong_key(1, false));
+        assert!(!wrong_key(3, false));
+        assert!(wrong_key(4, false));
+        assert!(!wrong_key(4, true));
+        assert!(!wrong_key(60, true));
+    }
 
     /// What tells a call that is back from one that only looks it: the credentials of the pair that carries it, and of
     /// no other. After a restart the old candidates are still listed, and so is the pair that carried it before.
