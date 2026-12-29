@@ -75,8 +75,15 @@
 	/** Two lines of them. */
 	const room = $derived(words ? tile.h - 52 : tile.h);
 	const scale = $derived(Math.min(tile.w / picture.w, room / picture.h));
+	/**
+	 * How tall a camera's picture is in a tile that is narrower than it: cut at the sides to fill it, but
+	 * never to less than this much of its width, or whoever sits off the middle is cut in half.
+	 */
+	const LEAST = 0.6;
+	const held = $derived(!whole && picture.w ? Math.min(room, (tile.w * picture.h) / (LEAST * picture.w)) : room);
 	/** What a whole picture leaves free beside it and below, where its name mustn't be. As in the app. */
 	const bars = $derived.by(() => {
+		if (video && !whole && picture.w) return { x: 0, y: (tile.h - held) / 2 };
 		if (!video || !whole || !picture.w) return { x: 0, y: 0 };
 		const w = picture.w * scale;
 		// Too narrow to read a name in.
@@ -153,7 +160,8 @@
 		<video
 			{@attach show(track)}
 			class={{ mirrored, whole }}
-			style:height="{room}px"
+			style:height="{held}px"
+			style:top="{(room - held) / 2}px"
 			muted
 			playsinline
 			onresize={(e) => (picture = { w: e.currentTarget.videoWidth, h: e.currentTarget.videoHeight })}
