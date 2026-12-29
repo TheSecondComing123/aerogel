@@ -105,6 +105,25 @@
 		if (call?.stage.at === 'over') { chatting = false; staged = undefined; offering = false; }
 	});
 
+	/** Once we are in and everyone has their place, a place that changes is moved to, not jumped to. */
+	let settled = $state(false);
+	$effect(() => {
+		if (!inCall) return;
+		const later = setTimeout(() => (settled = true), 700);
+		return () => {
+			clearTimeout(later);
+			settled = false;
+		};
+	});
+	/** But a window that is pulled at is kept up with. */
+	let sizing = $state(false);
+	let sized: ReturnType<typeof setTimeout>;
+	function resized() {
+		sizing = true;
+		clearTimeout(sized);
+		sized = setTimeout(() => (sizing = false), 200);
+	}
+
 	/** Fetched once we're in, so joining doesn't wait for them. Without them messages stay as written. */
 	let ruled = $state(false);
 	$effect(() => {
@@ -306,6 +325,7 @@
 {#snippet talks(call: Call)}
 	<span class="switch mic">
 	<button type="button" class={{ off: !call.micOn && !(call.starting && !call.mic), talking: call.held }} disabled={!call.mic && call.starting} onclick={() => (call.mic ? call.toggleMic() : call.retry())}>
+	onresize={resized}
 		<Icon svg={call.micOn ? mic : micOff} />
 		{!call.mic ? (call.starting ? 'starting' : 'no mic') : !call.micOn ? 'unmute' : call.held ? 'talking' : 'mute'}
 	</button>
@@ -371,7 +391,7 @@
 	<main class="call">
 		<Record {call} />
 		<div class={['middle', { chatting, showing: call.shown }]}>
-		<div class="stage" bind:clientWidth={size.w} bind:clientHeight={size.h}>
+		<div class={['stage', { moves: settled && !sizing }]} bind:clientWidth={size.w} bind:clientHeight={size.h}>
 			{#if call.shown}
 				<div class="place" style:width="{screen.w}px" style:height="{screen.h}px">
 					<Tile video={call.shown.track} glimpse={call.shown.glimpse} sharer={call.sharing ? undefined : call.sharer?.name} words={call.captioned ? words : undefined}>
@@ -395,7 +415,7 @@
 			{/if}
 			{#each seats as { x, y, w, h, person }, i (person?.id ?? 'us')}
 				<div
-					class={['place', { corner: !person && seats.length === 2 && w <= size.w / 2 && !call.shown }]}
+					class={['place', 'seat', { corner: !person && seats.length === 2 && w <= size.w / 2 && !call.shown }]}
 					style:width="{w}px"
 					style:height="{h}px"
 					style:translate="{x}px {y}px"
@@ -900,6 +920,16 @@
 
 	/* And of our own picture. */
 	.said.higher {
+	@media (prefers-reduced-motion: no-preference) {
+		/* Not the shared screen: what is drawn on it has to land where the pointer is. */
+		.moves > .seat {
+			transition:
+				translate 320ms cubic-bezier(0.23, 1, 0.32, 1),
+				width 320ms cubic-bezier(0.23, 1, 0.32, 1),
+				height 320ms cubic-bezier(0.23, 1, 0.32, 1);
+		}
+	}
+
 		bottom: 114px;
 	}
 
