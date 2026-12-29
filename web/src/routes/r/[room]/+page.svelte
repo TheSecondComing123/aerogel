@@ -539,7 +539,9 @@
 		<div class="switches">{@render switches(call)}</div>
 		<div class="fill">
 		<Check {call} />
-		{#if call.failed ?? call.missing}<p class="quiet" role="status">{call.failed ?? call.missing}</p>{/if}
+		{#if call.failed ?? call.missing}<p class={{ quiet: !call.blocked }} role="status">{call.failed ?? call.missing}</p>{/if}
+		<!-- Inside another app there may be nothing beside the address, or no address. -->
+		{#if call.blocked && call.missing}<p class="quiet out">or open the link in another browser. <Copy link={location.href} word /></p>{/if}
 		{#if waiting}
 			<div class="waiting" style:height="{asked}px">
 				<p role="status">the host can see your name. nobody can see or hear you yet.</p>
@@ -802,6 +804,18 @@
 	.problem {
 		min-height: 1lh;
 		color: var(--leave);
+	}
+
+	.out {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 4px 8px;
+	}
+
+	.out :global(button) {
+		box-shadow: inset 0 0 0 1px rgb(from var(--ink) r g b / 0.4);
+		color: var(--ink);
 	}
 
 	a {

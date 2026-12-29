@@ -224,7 +224,7 @@ export class Call {
 	/** What the browser wouldn't give us. */
 	missing = $state<string>();
 	/** Because it isn't allowed to, and not because there is none. */
-	#blocked = false;
+	blocked = $state(false);
 	/** What was off when the last call ended. It is off in the next. */
 	#off = { mic: false, camera: false };
 	/** What there is to pick from. Empty until the browser lets us know. */
@@ -548,14 +548,14 @@ export class Call {
 		// Or whatever else there is, if that one is gone.
 		const audio = !this.mic && this.#sound(this.used.audioinput);
 		const video = !this.camera && { deviceId: this.used.videoinput, resolution: kit.VideoPresets.h720.resolution };
-		this.#blocked = false;
+		this.blocked = false;
 		// Together, so the browser asks once. One of them missing must not cost us the other.
 		const tracks = await kit.createLocalTracks({ audio, video }).catch(async () => {
 			const each = await Promise.allSettled([
 				audio ? kit.createLocalTracks({ audio, video: false }) : [],
 				video ? kit.createLocalTracks({ audio: false, video }) : []
 			]);
-			this.#blocked = each.some((got) => got.status === 'rejected' && got.reason?.name === 'NotAllowedError');
+			this.blocked = each.some((got) => got.status === 'rejected' && got.reason?.name === 'NotAllowedError');
 			return each.flatMap((got) => (got.status === 'fulfilled' ? got.value : []));
 		});
 		if (turn !== this.#turn) return tracks.forEach((track) => track.stop());
@@ -571,7 +571,7 @@ export class Call {
 		const gone = [!this.camera && 'camera', !this.mic && 'mic'].filter(Boolean);
 		this.missing = !gone.length
 			? undefined
-			: this.#blocked
+			: this.blocked
 				? `${gone.join(' and ')} blocked. allow ${gone.length > 1 ? 'them' : 'it'} beside the address.`
 				: `no ${gone.join(' or ')} found. you can join without.`;
 	}
@@ -1264,7 +1264,7 @@ export class Call {
 		await this.#ready;
 		if (this.#gone) return;
 		await Promise.all([this.#publish(this.mic), this.#publish(this.camera)]);
-		if (this.#blocked) this.failed = this.missing;
+		if (this.blocked) this.failed = this.missing;
 	}
 
 	async #publish(track?: LocalTrack, room = this.stage.at === 'call' ? this.#room : undefined) {
