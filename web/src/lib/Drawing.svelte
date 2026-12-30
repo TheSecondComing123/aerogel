@@ -140,8 +140,10 @@
 			{#if look.tool === 'text'}
 				{#if points[0]}<text x={points[0][0] * w} y={points[0][1] * h} font-size={letters(look.size, h)} fill={COLORS[look.color]}>{text}</text>{/if}
 			{:else}
-				{#if look.tool !== 'marker'}<path {d} class="edge" stroke-width={width(look) + 3} />{/if}
-				<path {d} class={look.tool} stroke={COLORS[look.color]} stroke-width={width(look)} />
+				<!-- A laser is the other way round: white, in its color. -->
+				{#if look.keep && look.tool !== 'marker'}<path {d} class="edge" stroke-width={width(look) + 3} />{/if}
+				<path {d} class={look.tool} stroke={COLORS[look.color]} stroke-width={width(look) + (look.keep ? 0 : 3)} />
+				{#if !look.keep}<path {d} class="edge" stroke-width={width(look) / 2} />{/if}
 			{/if}
 		</g>
 	{/each}

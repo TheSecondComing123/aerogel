@@ -311,11 +311,15 @@ impl Line {
         let marker = self.look.tool == Tool::Marker;
         let shade = |edge: bool| match (marker, edge) {
             (true, _) => Rgba { a: 0.4 * opacity, ..color },
-            // White around it, or orange is lost on orange.
-            (false, true) => Rgba { a: opacity, ..rgb(0xffffff) },
-            (false, false) => Rgba { a: opacity, ..color },
+            // White around it, or orange is lost on orange. A laser is the other way round: white, in its color.
+            (false, edge) if edge == self.look.keep => Rgba { a: opacity, ..rgb(0xffffff) },
+            (false, _) => Rgba { a: opacity, ..color },
         };
-        let strokes: &[(f32, bool)] = if marker { &[(width, false)] } else { &[(width + 3., true), (width, false)] };
+        let strokes: &[(f32, bool)] = match (marker, self.look.keep) {
+            (true, _) => &[(width, false)],
+            (_, true) => &[(width + 3., true), (width, false)],
+            (_, false) => &[(width + 3., true), (width * 0.5, false)],
+        };
         match self.points[..] {
             [] => {}
             [from, ..] if self.look.tool == Tool::Text => self.say(at(&from), area, shade(false), shade(true), window, cx),
