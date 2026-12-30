@@ -8,7 +8,7 @@ use gpui::{
 };
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, msg_send};
-use objc2_app_kit::{NSApplication, NSView, NSWindow};
+use objc2_app_kit::{NSAnimationContext, NSApplication, NSView, NSWindow};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use crate::{bubble_policy::{self, Mode, Person}, Device, Stage, hidden, icon};
@@ -29,6 +29,11 @@ pub struct Bubbles {
 impl Stage {
     /// Another app came to the front, or ours did.
     pub fn follow_focus(&mut self, window: &Window, cx: &mut Context<Self>) {
+        // Whoever comes back waits for nothing.
+        if self.folded && window.is_window_active() {
+            self.away = false;
+            self.refold(cx);
+        }
         self.looking = Some(cx.spawn_in(window, async move |stage, cx| {
             cx.background_executor().timer(SETTLED).await;
             stage
@@ -248,7 +253,7 @@ fn settle(stage: Entity<Stage>, cx: &mut App) {
     let display = main.update(cx, |_, window, cx| {
         let display = window.display(cx).or_else(|| cx.primary_display())
             .map(|display| (display.id(), display.visible_bounds()));
-        show(window, !folded || display.is_none());
+        show(window, !folded || display.is_none(), if folded { 0.15 } else { 0. });
         display
     });
     let Ok(Some((display, room))) = display else {
@@ -322,7 +327,7 @@ fn open(
         });
         if current {
             follow_visibility(&stage, window);
-            show(window, true);
+            show(window, true, 0.15);
             stage.update(cx, |stage, _| {
                 stage.bubbles_covered = !window.is_visible();
                 stage.watch();
@@ -375,13 +380,16 @@ fn keep_in(room: Bounds<Pixels>, size: Size<Pixels>, corner: Point<Pixels>) -> B
     Bounds::new(at - point(size.width, size.height), size)
 }
 
-/// Fades a window in or out. Faded out it lets clicks through, but stays the app's window, so
-/// that switching back to the app finds it.
-fn show(window: &Window, on: bool) {
+/// Fades a window in or out over `seconds`. Faded out it lets clicks through, but stays the app's
+/// window, so that switching back to the app finds it.
+fn show(window: &Window, on: bool, seconds: f64) {
     let window = ns_window(window);
     window.setIgnoresMouseEvents(!on);
+    NSAnimationContext::beginGrouping();
+    NSAnimationContext::currentContext().setDuration(seconds);
     let animator: Retained<NSWindow> = unsafe { msg_send![&window, animator] };
     animator.setAlphaValue(if on { 1. } else { 0. });
+    NSAnimationContext::endGrouping();
 }
 
 pub fn ns_window(window: &Window) -> Retained<NSWindow> {
