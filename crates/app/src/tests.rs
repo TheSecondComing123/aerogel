@@ -402,6 +402,11 @@ fn share(stage: &Entity<Stage>, cx: &mut VisualTestContext) -> Bounds<Pixels> {
         stage.shares.push(Tile { id: "ana".into(), track, screen: true, frame: Some(frame), ..Default::default() });
         cx.notify();
     });
+    settled(stage, cx)
+}
+
+/// Where the picture of the screen is, once it is in its place.
+fn settled(stage: &Entity<Stage>, cx: &mut VisualTestContext) -> Bounds<Pixels> {
     place("chat", cx);
     // It takes a moment to get to its place.
     stage.update(cx, |stage, _| stage.shares[0].motion.as_mut().unwrap().step(9.));
@@ -448,7 +453,7 @@ fn drawing_on_a_shared_screen(cx: &mut TestAppContext) {
     cx.simulate_mouse_down(at(0.25, 0.5), left, none);
     cx.simulate_mouse_move(at(0.3, 0.5), left, none);
     near(pen(cx), 0.3, 0.5);
-    assert!(open(cx), "a line opens them");
+    assert!(open(cx) && cx.debug_bounds("tools").is_none(), "a line opens them, and the screen holds still under it");
     cx.simulate_mouse_move(at(0.75, 1.5), left, none);
     near(pen(cx), 0.75, 1.);
     cx.simulate_mouse_up(at(0.75, 1.5), left, none);
@@ -478,31 +483,31 @@ fn the_tools_leave_the_keyboard_and_the_bar_alone(cx: &mut TestAppContext) {
     let (stage, cx) = call(true, cx);
     let ends = |cx: &mut VisualTestContext| ["mic", "leave"].map(|id| place(id, cx));
     let was = ends(cx);
+    let camera = place("camera", cx);
     let (first, chat) = (place("share", cx), place("chat", cx));
     assert!(cx.debug_bounds("draw").is_none(), "nothing to draw on");
     share(&stage, cx);
     assert!(cx.debug_bounds("share").is_none(), "there is room for one");
     assert_eq!((place("draw", cx), place("chat", cx)), (first, chat));
     click("draw", cx);
-    assert_eq!(ends(cx), was);
+    assert_eq!((ends(cx), place("draw", cx), place("camera", cx)), (was, first, camera), "nothing in the bar makes room for them");
+    for id in ["pen", "laser", "highlighter", "arrow", "box", "text", "eraser", "color 6", "thicker", "undo", "clear"] {
+        assert!(place(id, cx).y < camera.y, "{id} is in sight");
+    }
     click("chat", cx);
     cx.simulate_input("hi");
     stage.update(cx, |stage, _| stage.shares[0].motion.as_mut().unwrap().step(9.));
-    click("more tools", cx);
-    click("pick arrow", cx);
-    click("ink", cx);
+    click("arrow", cx);
     click("color 3", cx);
-    click("ink", cx);
     click("thicker", cx);
     click("thicker", cx);
     click("thinner", cx);
-    click("chat", cx);
     stage.read_with(cx, |stage, _| {
         let drawing = &stage.drawing;
         assert_eq!((drawing.tool, drawing.color, drawing.size(), drawing.laser), (call::Tool::Arrow, Some(2), 4, false));
         assert_eq!(drawing.sizes, [3, 5, 4, 3, 3], "each has its own");
         assert!(drawing.pen.is_none(), "a click on a tool isn't a dot");
-        assert!(!drawing.inking && !drawing.more);
+        assert!(!drawing.inking);
     });
     cx.simulate_input("there");
     assert_eq!(typed(&stage, cx), "hithere", "a letter is only a tool when nobody types");
@@ -529,7 +534,7 @@ fn keys_pick_the_tools(cx: &mut TestAppContext) {
     assert_eq!(held(cx), (true, Tool::Box, true));
     cx.simulate_keystrokes("p ] c");
     assert_eq!(held(cx), (true, Tool::Pen, false));
-    stage.read_with(cx, |stage, _| assert!(stage.drawing.sizes[0] == 4 && stage.drawing.third == Tool::Box));
+    stage.read_with(cx, |stage, _| assert_eq!(stage.drawing.sizes[0], 4));
     stage.update(cx, |stage, _| stage.keys = [("arrow".to_owned(), "b".to_owned()), ("pen".to_owned(), String::new())].into());
     cx.simulate_keystrokes("a");
     assert_eq!(held(cx).1, Tool::Pen);
@@ -825,8 +830,6 @@ fn undo_and_clear(cx: &mut TestAppContext) {
     share(&stage, cx);
     click("draw", cx);
     happens(Event::Drawn(line(9, Some("ben"), Some("ana"), Tool::Box, true)), &stage, cx);
-    place("pen", cx);
-    assert!(cx.debug_bounds("undo").is_none(), "nothing of ours");
     let was = place("pen", cx);
     for id in 0..3 {
         happens(Event::Drawn(line(id, None, Some("ana"), Tool::Box, true)), &stage, cx);
@@ -898,10 +901,11 @@ fn scrolling_over_the_picture_changes_how_thick(cx: &mut TestAppContext) {
 fn words_are_typed_where_they_go(cx: &mut TestAppContext) {
     use call::{Event, Tool};
     let (stage, cx) = call(false, cx);
-    let picture = share(&stage, cx);
-    let at = picture.origin + point(picture.size.width * 0.25, picture.size.height * 0.5);
+    share(&stage, cx);
     let writing = |cx: &mut VisualTestContext| stage.read_with(cx, |stage, cx| stage.drawing.writing.as_ref().map(|(_, at, words)| (*at, words.read(cx).text().to_string())));
     click("draw", cx);
+    let picture = settled(&stage, cx);
+    let at = picture.origin + point(picture.size.width * 0.25, picture.size.height * 0.5);
     cx.simulate_keystrokes("t");
     place("picture", cx);
     cx.simulate_click(at, Modifiers::default());
@@ -936,8 +940,7 @@ fn words_are_typed_where_they_go(cx: &mut TestAppContext) {
 fn the_eraser_takes_our_marks_and_undo_brings_them_back(cx: &mut TestAppContext) {
     use call::{Event, Tool};
     let (stage, cx) = call(false, cx);
-    let picture = share(&stage, cx);
-    let at = |x: f32, y: f32| picture.origin + point(picture.size.width * x, picture.size.height * y);
+    share(&stage, cx);
     let (left, none) = (MouseButton::Left, Modifiers::default());
     let across = |id, by: Option<&str>, tool, y: f32| Event::Drawn(call::Mark { points: vec![(0.2, y), (0.5, y), (0.8, y)], ..line(id, by, Some("ana"), tool, true) });
     let words = Event::Drawn(call::Mark { text: "here".into(), points: vec![(0.1, 0.8)], ..line(4, None, Some("ana"), Tool::Text, true) });
@@ -945,9 +948,10 @@ fn the_eraser_takes_our_marks_and_undo_brings_them_back(cx: &mut TestAppContext)
         happens(mark, &stage, cx);
     }
     click("draw", cx);
-    click("more tools", cx);
-    click("pick eraser", cx);
-    stage.read_with(cx, |stage, _| assert_eq!((stage.drawing.tool, stage.drawing.third), (Tool::Eraser, Tool::Eraser)));
+    let picture = settled(&stage, cx);
+    let at = |x: f32, y: f32| picture.origin + point(picture.size.width * x, picture.size.height * y);
+    click("eraser", cx);
+    stage.read_with(cx, |stage, _| assert_eq!(stage.drawing.tool, Tool::Eraser));
     place("picture", cx);
     cx.simulate_mouse_down(at(0.9, 0.9), left, none);
     cx.simulate_mouse_up(at(0.9, 0.9), left, none);

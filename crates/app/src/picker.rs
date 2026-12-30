@@ -97,7 +97,6 @@ impl Stage {
             film_words: self.tape.keep.words,
             film_no_drawings: !self.tape.keep.drawings,
             unwarned: !self.waits,
-            third: Some(self.drawing.third as usize),
             bar: crate::bar::names(&self.bar),
             bare: self.bare,
             style: self.style.clone(),
@@ -236,7 +235,6 @@ impl Stage {
             &mut self.reacting,
             &mut self.missing,
             &mut self.drawing.inking,
-            &mut self.drawing.more,
         ];
         let open = open.into_iter().fold(picked, |any, open| any | std::mem::take(open));
         cx.notify();

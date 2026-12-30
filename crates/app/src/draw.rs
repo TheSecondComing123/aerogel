@@ -60,16 +60,14 @@ pub struct Drawing {
     pub color: Option<usize>,
     /// Draws with the pen, but its lines fade.
     pub laser: bool,
-    /// The tool that isn't the pen or the laser and has a place in the bar.
-    pub third: Tool,
-    /// The bar has the tools.
+    /// We have the tools.
     pub open: bool,
+    /// They have their row.
+    pub row: bool,
     /// Where the mouse went down with the tools closed.
     down: Option<Point<Pixels>>,
     /// The colors are open.
     pub inking: bool,
-    /// The list of the other tools is.
-    pub more: bool,
     /// Our id in the call.
     pub us: String,
     /// Whom we last sent our lines, and when.
@@ -118,11 +116,10 @@ impl Drawing {
             }),
             color: kept.color.filter(|color| *color < call::COLORS),
             laser: false,
-            third: tool(kept.third).filter(|tool| *tool != Tool::Pen).unwrap_or(Tool::Marker),
             open: false,
+            row: false,
             down: None,
             inking: false,
-            more: false,
             us: String::new(),
             answered: HashMap::new(),
             pages: HashMap::new(),
@@ -196,7 +193,7 @@ impl Drawing {
 
     /// The next line is one that stays.
     pub fn close(&mut self) {
-        (self.open, self.laser, self.inking, self.more, self.down) = (false, false, false, false, None);
+        (self.open, self.laser, self.inking, self.down) = (false, false, false, None);
         (self.writing, self.ring) = (None, None);
     }
 
@@ -938,7 +935,15 @@ impl Stage {
                 });
                 window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
                     if phase.capture() && event.button == MouseButton::Left {
-                        stage.update(cx, |this, _| this.lift()).ok();
+                        stage
+                            .update(cx, |this, cx| {
+                                this.lift();
+                                // The tools it brought get their row.
+                                if this.drawing.open != this.drawing.row {
+                                    cx.notify();
+                                }
+                            })
+                            .ok();
                     }
                 });
             },

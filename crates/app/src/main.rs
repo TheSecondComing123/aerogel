@@ -1880,7 +1880,7 @@ impl Render for Stage {
         }
         let viewport = window.viewport_size();
         let question = self.question_height(cx.reduce_motion(), window);
-        let edges = px(self.theme.header + self.theme.bar) + question;
+        let edges = px(self.theme.header + self.theme.bar) + question + self.tools_height();
         let room = size(viewport.width - self.chat.takes(viewport.width), viewport.height - edges);
         if !self.chat.settled(now) {
             window.request_animation_frame();
@@ -1964,12 +1964,8 @@ impl Render for Stage {
             .when(pair, |stage| stage.child(self.follow_mouse(cx)));
         let apart = px(if self.cramped(window) { 2. } else { 6. });
         let part = |i| self.bar_part_at(0, i).gap(apart);
-        let drawing = self.shares.first().filter(|_| self.drawing.open);
-        let [left, middle, right] = match drawing {
-            Some(_) => self.put_by(window, cx),
-            None => self.laid_out(window, cx),
-        };
-        let clear = drawing.is_none().then(|| self.wiper(self.cramped(window), cx)).flatten();
+        let [left, middle, right] = self.laid_out(window, cx);
+        let clear = self.wiper(self.cramped(window), cx);
         // The two ends stay where they are whatever the middle holds.
         let bar = div()
             .opacity(bars)
@@ -1985,18 +1981,16 @@ impl Render for Stage {
             .items_center()
             .gap(apart)
             .px(px(8.))
-            .child(part(0).flex_1().children(left).children(self.hint(window).filter(|_| drawing.is_none())))
-            .child(match drawing {
-                Some(share) => self.tools(&share.id, window, cx),
-                None => part(1).children(middle),
-            })
+            .child(part(0).flex_1().children(left).children(self.hint(window)))
+            .child(part(1).children(middle))
             .child(part(2).flex_1().justify_end().children(clear).children(right))
             .children(self.bar_menu(window, cx));
         let bar = self.takes(bar, 0, window, cx);
         let question = self.question_line(question, window, cx);
+        let tools = self.shares.first().filter(|_| self.drawing.row).map(|share| self.tools(&share.id, window, cx));
         match theme.bar_at {
-            Edge::Top => root.child(bar).children(question).child(stage),
-            Edge::Bottom => root.child(stage).children(question).child(bar),
+            Edge::Top => root.child(bar).children(tools).children(question).child(stage),
+            Edge::Bottom => root.child(stage).children(question).children(tools).child(bar),
         }
     }
 }
@@ -2044,15 +2038,6 @@ impl Stage {
             bar::Item::Invite => !self.queue.is_empty(),
             _ => false,
         }
-    }
-
-    /// While the tools have the middle: only what can't wait, at the ends.
-    fn put_by(&self, window: &Window, cx: &mut Context<Self>) -> [Vec<AnyElement>; 3] {
-        use bar::Item::{Chat, Leave, Mic};
-        let [left, middle, right] = [0, 1, 2].map(|part| {
-            self.bar[part].iter().filter(|item| [Mic, Chat, Leave].contains(item)).filter_map(|&item| self.in_bar(item, window, cx)).collect::<Vec<_>>()
-        });
-        [left.into_iter().chain(middle).collect(), Vec::new(), right]
     }
 
     /// Someone's tile where it is now. None until it has a place.

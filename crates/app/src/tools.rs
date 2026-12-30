@@ -1,16 +1,21 @@
 //! What to draw with, under a shared screen.
 use call::Tool;
 use gpui::{
-    Anchor, AnyView, App, Context, Div, IntoElement, Keystroke, Modifiers, MouseButton, Rgba, SharedString, Stateful, Window, anchored,
-    deferred, div, prelude::*, px, relative, rgb,
+    Anchor, AnyView, App, Context, Div, IntoElement, Keystroke, Modifiers, MouseButton, Pixels, Rgba, SharedString, Stateful, Window, anchored,
+    deferred, div, prelude::*, px, rgb,
 };
 
 use crate::draw::COLORS;
 use crate::keys::{KEYS, Key};
-use crate::theme::{CORNER, Edge, HIGH, HIGH_LARGE, Theme};
+use crate::theme::{CORNER, Edge, HIGH_LARGE, Theme};
 use crate::{Stage, icon, keys, stay};
 
-/// Besides the pen and the laser, which are always in the bar.
+/// How high the tools' row is, how large each is in it, and how wide a window has room for every color.
+const ROW: f32 = 52.;
+const LARGE: f32 = 44.;
+const WIDE: f32 = 860.;
+
+/// Besides the pen and the laser.
 const OTHERS: [(Tool, &str, &[u8]); 5] = [
     (Tool::Marker, "highlighter", icon::MARKER),
     (Tool::Arrow, "arrow", icon::ARROW),
@@ -60,7 +65,7 @@ impl Stage {
             .when(on, |button| button.bg(Rgba { a: 0.12, ..theme.ink }))
             .hover(|button| button.bg(Rgba { a: if on { 0.16 } else { 0.08 }, ..theme.ink }))
             // It would lie over the open colors.
-            .when(!self.drawing.inking && !self.drawing.more, |button| button.tooltip(tip(words, theme)))
+            .when(!self.drawing.inking, |button| button.tooltip(tip(words, theme)))
     }
 
     /// Someone shares a screen we can draw on.
@@ -89,12 +94,8 @@ impl Stage {
     fn hold(&mut self, tool: Tool, laser: bool, cx: &mut Context<Self>) {
         self.put_words(cx);
         self.drawing.laser = laser;
-        self.drawing.more = false;
         if !laser {
             self.drawing.tool = tool;
-        }
-        if tool != Tool::Pen {
-            self.drawing.third = tool;
         }
         self.keep();
         cx.notify();
@@ -133,93 +134,72 @@ impl Stage {
     }
 
     pub fn draw_button(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
-        self.short("draw", icon::PEN, "draw", crate::Look::Plain, window).on_click(cx.listener(|this, _, _, cx| this.toggle_tools(cx)))
+        self.short("draw", icon::PEN, "draw", if self.drawing.open { crate::Look::Open } else { crate::Look::Plain }, window).on_click(cx.listener(|this, _, _, cx| this.toggle_tools(cx)))
     }
 
-    /// In the middle of the bar while we draw on `on`'s screen.
+    /// How much room the tools take, once we draw. Not while the line that brought them is drawn: the
+    /// screen it is on would move under it.
+    pub fn tools_height(&mut self) -> Pixels {
+        let drawing = &mut self.drawing;
+        drawing.row = drawing.open && !self.shares.is_empty() && (drawing.row || drawing.pen.is_none());
+        if drawing.row { self.theme.px(ROW) } else { px(0.) }
+    }
+
+    /// Beside the bar while we draw on `on`'s screen: all of it in sight, and the bar as it was.
     pub fn tools(&self, on: &str, window: &Window, cx: &mut Context<Self>) -> Div {
         let theme = &self.theme;
-        let size = theme.icon_tool();
         let drawing = &self.drawing;
-        let pen = self
-            .tool("pen", self.hint_of("pen"), drawing.tool == Tool::Pen && !drawing.laser)
-            .child(icon(icon::PEN, size, theme.ink))
+        // Larger than what is in the bar: they are aimed at over and over.
+        let size = theme.text + 13. * theme.size;
+        let large = |button: Stateful<Div>, svg: &[u8]| button.size(theme.px(LARGE)).child(icon(svg, size, theme.ink));
+        let pen = large(self.tool("pen", self.hint_of("pen"), drawing.tool == Tool::Pen && !drawing.laser), icon::PEN)
             .on_click(cx.listener(|this, _, _, cx| this.hold(Tool::Pen, false, cx)));
-        let laser = self
-            .tool("laser", self.hint_of("laser"), drawing.laser)
-            .child(icon(icon::LASER, size, theme.ink))
+        let laser = large(self.tool("laser", self.hint_of("laser"), drawing.laser), icon::LASER)
             .on_click(cx.listener(|this, _, _, cx| this.hold(Tool::Pen, true, cx)));
-        let &(third, name, svg) = OTHERS.iter().find(|(tool, ..)| *tool == drawing.third).unwrap();
-        let other = self
-            .tool(name, self.hint_of(name), drawing.tool == third && !drawing.laser)
-            .child(icon(svg, size, theme.ink))
-            .on_click(cx.listener(move |this, _, _, cx| this.hold(third, false, cx)));
-        let more = self.arrow("more tools").px(px(3.)).when(drawing.more, |arrow| arrow.bg(Rgba { a: 0.12, ..theme.ink })).on_click(cx.listener(|this, _, _, cx| {
-            this.drawing.more = true;
-            cx.notify();
-        }));
-        let list = drawing.more.then(|| {
-            let rows = OTHERS.map(|(tool, name, svg)| {
-                let key = Key::named(name).now(&self.keys).map(|stroke| keys::show(&stroke));
-                let row = SharedString::from(format!("pick {name}"));
-                div()
-                    .id(row.clone())
-                    .debug_selector(move || row.to_string())
-                    .w(px(170.))
-                    .px(px(8.))
-                    .py(px(5.))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .rounded(px(CORNER))
-                    .cursor_pointer()
-                    .when(tool == third, |row| row.bg(Rgba { a: 0.12, ..theme.ink }))
-                    .hover(|row| row.bg(Rgba { a: 0.08, ..theme.ink }))
-                    .child(icon(svg, size, theme.ink))
-                    .child(div().flex_1().child(name))
-                    .children(key.map(|key| div().text_color(theme.quiet).child(key)))
-                    .on_click(cx.listener(move |this, _, _, cx| this.hold(tool, false, cx)))
-            });
-            self.panel().flex().flex_col().gap(px(1.)).on_mouse_down(MouseButton::Left, stay).children(rows)
+        let others = OTHERS.map(|(tool, name, svg)| {
+            large(self.tool(name, self.hint_of(name), drawing.tool == tool && !drawing.laser), svg)
+                .on_click(cx.listener(move |this, _, _, cx| this.hold(tool, false, cx)))
         });
-        let dot = div().size(px(6. + drawing.size() as f32 * 1.5)).rounded_full().bg(rgb(COLORS[self.color()]));
-        let ink = self.tool("ink", "color and thickness", drawing.inking).child(dot).on_click(cx.listener(|this, _, _, cx| {
-            this.drawing.inking = true;
-            cx.notify();
-        }));
-        let inks = drawing.inking.then(|| self.inks(cx));
-        let done = self.main_act("done", "done").ml(px(8.)).h(theme.px(HIGH)).on_click(cx.listener(|this, _, _, cx| this.toggle_tools(cx)));
-        // Beside the others, which hold still when it comes and goes.
-        let back = (drawing.has_ours(on) || drawing.can_undo()).then(|| {
-            let (undone, cleared) = (on.to_string(), on.to_string());
-            div()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .right(relative(1.))
-                .pr(px(10.))
-                .flex()
-                .items_center()
-                .gap(px(2.))
-                .child(self.tool("undo", "undo  ⌘Z", false).child(icon(icon::UNDO, size, theme.ink)).on_click(cx.listener(move |this, _, _, cx| this.undo(&undone, cx))))
-                .child(
-                    self.tool("clear", self.hint_of("clear my lines"), false)
-                        .child(icon(icon::CLEAR, size, theme.ink))
-                        .on_click(cx.listener(move |this, _, _, cx| this.clear_lines(Some(cleared.clone()), cx))),
-                )
-        });
+        // Without the room for them, the colors are behind the one we have.
+        let inks = match window.viewport_size().width >= theme.px(WIDE) {
+            true => self.inks(cx),
+            false => {
+                let open = drawing.inking.then(|| self.over(self.panel().on_mouse_down(MouseButton::Left, stay).child(self.inks(cx)), window, cx));
+                let ink = self.tool("ink", "color and thickness", drawing.inking).size(theme.px(LARGE)).child(self.nib());
+                div().relative().children(open).child(ink.on_click(cx.listener(|this, _, _, cx| {
+                    this.drawing.inking = true;
+                    cx.notify();
+                })))
+            }
+        };
+        // They hold their place with nothing to take back.
+        let (undone, cleared) = (on.to_string(), on.to_string());
+        let undo = large(self.tool("undo", "undo  ⌘Z", false), icon::UNDO)
+            .when(!drawing.can_undo(), |button| button.opacity(0.35))
+            .on_click(cx.listener(move |this, _, _, cx| this.undo(&undone, cx)));
+        let clear = large(self.tool("clear", self.hint_of("clear my lines"), false), icon::CLEAR)
+            .when(!drawing.has_ours(on), |button| button.opacity(0.35))
+            .on_click(cx.listener(move |this, _, _, cx| this.clear_lines(Some(cleared.clone()), cx)));
+        let done = self.main_act("done", "done").on_click(cx.listener(|this, _, _, cx| this.toggle_tools(cx)));
+        let part = || div().flex().items_center().gap(px(2.));
         div()
             .debug_selector(|| "tools".into())
-            .relative()
+            .flex_none()
+            .h(theme.px(ROW))
+            .on_mouse_down(MouseButton::Left, stay)
             .flex()
             .items_center()
-            .gap(px(4.))
-            .children(back)
-            .child(pen)
-            .child(laser)
-            .child(div().relative().flex().items_center().child(other).child(more).children(list.map(|list| self.over(list, window, cx))))
-            .child(div().relative().child(ink).children(inks.map(|inks| self.over(inks, window, cx))))
+            .justify_center()
+            .gap(theme.px(18.))
+            .child(part().child(pen).child(laser).children(others))
+            .child(inks)
+            .child(part().child(undo).child(clear))
             .child(done)
+    }
+
+    /// The color we have, as thick as it draws.
+    fn nib(&self) -> Div {
+        div().size(self.theme.px(6. + self.drawing.size() as f32 * 1.5)).rounded_full().bg(rgb(COLORS[self.color()]))
     }
 
     /// What a button in the bar opened, beside the bar.
@@ -233,7 +213,7 @@ impl Stage {
     }
 
     /// The colors, and thinner and thicker.
-    fn inks(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn inks(&self, cx: &mut Context<Self>) -> Div {
         const NAMES: [(&str, &str); COLORS.len()] = [
             ("color 1", "orange"),
             ("color 2", "blue"),
@@ -251,7 +231,7 @@ impl Stage {
                     this.inked(cx);
                 }))
         });
-        let colors: Vec<_> = colors.collect();
+        let colors: Vec<_> = colors.map(|color| color.w(self.theme.px(32.))).collect();
         // Scrolling over the picture does the same. It stays open, for more than one step.
         let sizes = [("thinner", icon::MINUS, -1), ("thicker", icon::PLUS, 1)].map(|(id, svg, by)| {
             self.tool(id, id, false).child(icon(svg, self.theme.icon_tool(), self.theme.ink)).on_click(cx.listener(move |this, _, _, cx| {
@@ -260,12 +240,14 @@ impl Stage {
                 cx.notify();
             }))
         });
-        self.panel()
+        let [thinner, thicker] = sizes;
+        let dot = div().w(self.theme.px(24.)).flex().justify_center().child(self.nib());
+        div()
             .flex()
-            .gap(px(8.))
-            .on_mouse_down(MouseButton::Left, stay)
-            .child(div().flex().gap(px(2.)).children(colors))
-            .child(div().flex().gap(px(2.)).children(sizes))
+            .items_center()
+            .gap(self.theme.px(12.))
+            .child(div().flex().children(colors))
+            .child(div().flex().items_center().child(thinner).child(dot).child(thicker))
     }
 
     fn inked(&mut self, cx: &mut Context<Self>) {
