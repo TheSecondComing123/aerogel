@@ -2274,7 +2274,7 @@ impl Stage {
                 (true, false) => "macos is still setting up its video effects",
                 (false, false) => "getting your camera ready",
             };
-            let word = div().max_w(px(260.)).text_center().text_color(theme.quiet).child(word);
+            let word = div().w_full().max_w(px(260.)).text_center().text_color(theme.quiet).child(word);
             cell.child(div().debug_selector(|| "warming".into()).absolute().inset_0().flex().items_center().justify_center().p(px(16.)).child(word))
         });
         match large {
