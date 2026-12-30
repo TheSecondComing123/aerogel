@@ -377,6 +377,11 @@ impl Theme {
         self.text + 5. * self.size
     }
 
+    /// In a button that has no word.
+    pub fn icon_tool(&self) -> f32 {
+        self.text + 9. * self.size
+    }
+
     /// For a screen that would be lost in a large window.
     pub fn grown(&self, by: f32) -> Self {
         Self { text: self.text * by, size: self.size * by, ..self.clone() }

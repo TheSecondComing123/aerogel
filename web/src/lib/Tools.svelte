@@ -2,7 +2,7 @@
 	import arrow from '@phosphor-icons/core/assets/duotone/arrow-up-right-duotone.svg?raw';
 	import undo from '@phosphor-icons/core/assets/duotone/arrow-u-up-left-duotone.svg?raw';
 	import caret from '@phosphor-icons/core/assets/bold/caret-up-bold.svg?raw';
-	import laser from '@phosphor-icons/core/assets/duotone/cursor-click-duotone.svg?raw';
+	import laser from '@phosphor-icons/core/assets/duotone/flashlight-duotone.svg?raw';
 	import marker from '@phosphor-icons/core/assets/duotone/highlighter-duotone.svg?raw';
 	import pen from '@phosphor-icons/core/assets/duotone/pencil-simple-duotone.svg?raw';
 	import box from '@phosphor-icons/core/assets/duotone/rectangle-duotone.svg?raw';
@@ -46,8 +46,8 @@
 	}
 </script>
 
-{#snippet tool(name: string, key: string, svg: string, press: () => void, pressed?: boolean)}
-	<button type="button" title={key && `${name} (${key})`} aria-label={name} aria-pressed={pressed} onclick={press}><Icon {svg} /></button>
+{#snippet tool(name: string, key: string, svg: string, press: () => void, pressed?: boolean, says = name)}
+	<button type="button" title={key && `${says} (${key})`} aria-label={name} aria-pressed={pressed} onclick={press}><Icon {svg} /></button>
 {/snippet}
 
 <!-- A click elsewhere only closes it, and leaves the keyboard where it was. -->
@@ -66,7 +66,7 @@
 		<span class={{ gone: !clearable }}>{@render tool(own ? 'clear everything' : 'clear my lines', 'X', clear, () => call.clear())}</span>
 	</div>
 	{@render tool('pen', 'P', pen, () => hold('pen'), !call.laser && call.pick.tool === 'pen')}
-	{@render tool('laser', 'L', laser, () => ((call.laser = true), (menu = undefined)), call.laser)}
+	{@render tool('laser', 'L', laser, () => ((call.laser = true), (menu = undefined)), call.laser, 'laser, fades by itself')}
 	<div class="with">
 		{@render tool(third.name, third.key, third.svg, () => hold(call.pick.third), !call.laser && call.pick.tool === call.pick.third)}
 		<button type="button" class="caret" aria-label="more tools" aria-expanded={menu === 'more'} onclick={() => (menu = menu === 'more' ? undefined : 'more')}>
@@ -97,7 +97,7 @@
 				<div class="group">
 					{#each NAMES as name, color (name)}
 						<button type="button" title={name} aria-label={name} aria-pressed={call.color === color} onclick={() => ink({ color })}>
-							<span class="dot" style:width="16px" style:background={COLORS[color]}></span>
+							<span class="dot" style:width="20px" style:background={COLORS[color]}></span>
 						</button>
 					{/each}
 				</div>
@@ -126,6 +126,8 @@
 		align-items: center;
 		justify-content: center;
 		gap: 4px;
+		/* Taller than the bar's own buttons, and the bar holds still. */
+		margin-block: -3px;
 	}
 
 	.back {
@@ -175,10 +177,12 @@
 	}
 
 	button:not(.done) {
-		width: var(--high);
-		height: var(--high);
+		width: var(--high-large);
+		height: var(--high-large);
 		padding: 0;
 		border-radius: var(--corner);
+		/* They have no word beside them. */
+		--icon: 1.5em;
 	}
 
 	button.caret {

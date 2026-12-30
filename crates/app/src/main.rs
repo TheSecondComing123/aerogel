@@ -108,7 +108,7 @@ mod icon {
     pub const SPEAKER_OFF: &[u8] = include_bytes!("../icons/speaker-slash-duotone.svg");
     pub const PAUSE: &[u8] = include_bytes!("../icons/pause-duotone.svg");
     pub const PLAY: &[u8] = include_bytes!("../icons/play-duotone.svg");
-    pub const LASER: &[u8] = include_bytes!("../icons/cursor-click-duotone.svg");
+    pub const LASER: &[u8] = include_bytes!("../icons/flashlight-duotone.svg");
     pub const PEN: &[u8] = include_bytes!("../icons/pencil-simple-duotone.svg");
     pub const MARKER: &[u8] = include_bytes!("../icons/highlighter-duotone.svg");
     pub const ARROW: &[u8] = include_bytes!("../icons/arrow-up-right-duotone.svg");
@@ -2491,6 +2491,8 @@ impl Stage {
         let theme = &self.theme;
         // What a call can't do without weighs more than the rest.
         let main = matches!(id, "mic" | "camera");
+        // As wide with the larger picture.
+        let (large, beside) = if word.is_empty() { (theme.icon_tool(), 8.) } else { (theme.icon_large(), 10.) };
         let (words, picture) = match look {
             Look::Plain if !main && self.in_call() => (theme.quiet, theme.ink),
             Look::Plain | Look::Open => (theme.ink, theme.ink),
@@ -2504,7 +2506,7 @@ impl Stage {
             .flex()
             .items_center()
             .gap(theme.px(6.))
-            .px(theme.px(10.))
+            .px(theme.px(beside))
             .h(theme.px(HIGH))
             .rounded(theme.px(CORNER))
             .cursor_pointer()
@@ -2524,9 +2526,9 @@ impl Stage {
             .font_weight(FontWeight(look.weight(theme)))
             .child(match (id, self.chat.unread) {
                 // In place of the icon, so nothing beside it moves.
-                ("chat", 1..) => chat::count(self.chat.unread, theme).w(px(theme.icon_large())).px_0().into_any_element(),
-                ("invite", _) if !self.queue.is_empty() => chat::count(self.queue.len(), theme).w(px(theme.icon_large())).px_0().into_any_element(),
-                _ => icon(svg, theme.icon_large(), picture).into_any_element(),
+                ("chat", 1..) => chat::count(self.chat.unread, theme).w(px(large)).px_0().into_any_element(),
+                ("invite", _) if !self.queue.is_empty() => chat::count(self.queue.len(), theme).w(px(large)).px_0().into_any_element(),
+                _ => icon(svg, large, picture).into_any_element(),
             })
             .map(|button| match id {
                 // As wide as when they are open, so the bar holds still.

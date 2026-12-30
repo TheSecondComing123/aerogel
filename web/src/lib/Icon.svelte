@@ -11,7 +11,7 @@
 	}
 
 	span :global(svg) {
-		width: 1.25em;
-		height: 1.25em;
+		width: var(--icon, 1.25em);
+		height: var(--icon, 1.25em);
 	}
 </style>

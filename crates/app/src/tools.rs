@@ -7,7 +7,7 @@ use gpui::{
 
 use crate::draw::COLORS;
 use crate::keys::{KEYS, Key};
-use crate::theme::{CORNER, Edge, HIGH_SMALL, Theme};
+use crate::theme::{CORNER, Edge, HIGH, HIGH_LARGE, Theme};
 use crate::{Stage, icon, keys, stay};
 
 /// Besides the pen and the laser, which are always in the bar.
@@ -50,7 +50,7 @@ impl Stage {
         div()
             .id(id)
             .debug_selector(|| id.into())
-            .size(px(28.))
+            .size(self.theme.px(HIGH_LARGE))
             .flex_none()
             .flex()
             .items_center()
@@ -128,7 +128,8 @@ impl Stage {
 
     /// What a key says in a hint, after `name`.
     fn hint_of(&self, name: &str) -> String {
-        Key::named(name).now(&self.keys).map_or(name.into(), |stroke| format!("{name}  {}", keys::show(&stroke)))
+        let words = if name == "laser" { "laser, fades by itself" } else { name };
+        Key::named(name).now(&self.keys).map_or(words.into(), |stroke| format!("{words}  {}", keys::show(&stroke)))
     }
 
     pub fn draw_button(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -138,7 +139,7 @@ impl Stage {
     /// In the middle of the bar while we draw on `on`'s screen.
     pub fn tools(&self, on: &str, window: &Window, cx: &mut Context<Self>) -> Div {
         let theme = &self.theme;
-        let size = theme.icon_large();
+        let size = theme.icon_tool();
         let drawing = &self.drawing;
         let pen = self
             .tool("pen", self.hint_of("pen"), drawing.tool == Tool::Pen && !drawing.laser)
@@ -187,7 +188,7 @@ impl Stage {
             cx.notify();
         }));
         let inks = drawing.inking.then(|| self.inks(cx));
-        let done = self.main_act("done", "done").ml(px(8.)).h(theme.px(HIGH_SMALL)).on_click(cx.listener(|this, _, _, cx| this.toggle_tools(cx)));
+        let done = self.main_act("done", "done").ml(px(8.)).h(theme.px(HIGH)).on_click(cx.listener(|this, _, _, cx| this.toggle_tools(cx)));
         // Beside the others, which hold still when it comes and goes.
         let back = (drawing.has_ours(on) || drawing.can_undo()).then(|| {
             let (undone, cleared) = (on.to_string(), on.to_string());
@@ -244,7 +245,7 @@ impl Stage {
         let now = self.color();
         let colors = NAMES.into_iter().enumerate().map(|(i, (id, name))| {
             self.tool(id, name, i == now)
-                .child(div().size(px(16.)).rounded_full().bg(rgb(COLORS[i])))
+                .child(div().size(px(20.)).rounded_full().bg(rgb(COLORS[i])))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.drawing.color = Some(i);
                     this.inked(cx);
@@ -253,7 +254,7 @@ impl Stage {
         let colors: Vec<_> = colors.collect();
         // Scrolling over the picture does the same. It stays open, for more than one step.
         let sizes = [("thinner", icon::MINUS, -1), ("thicker", icon::PLUS, 1)].map(|(id, svg, by)| {
-            self.tool(id, id, false).child(icon(svg, self.theme.icon_large(), self.theme.ink)).on_click(cx.listener(move |this, _, _, cx| {
+            self.tool(id, id, false).child(icon(svg, self.theme.icon_tool(), self.theme.ink)).on_click(cx.listener(move |this, _, _, cx| {
                 this.drawing.resize(by);
                 this.keep();
                 cx.notify();
