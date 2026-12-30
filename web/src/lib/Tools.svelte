@@ -1,7 +1,6 @@
 <script lang="ts">
 	import arrow from '@phosphor-icons/core/assets/duotone/arrow-up-right-duotone.svg?raw';
 	import undo from '@phosphor-icons/core/assets/duotone/arrow-u-up-left-duotone.svg?raw';
-	import caret from '@phosphor-icons/core/assets/bold/caret-up-bold.svg?raw';
 	import laser from '@phosphor-icons/core/assets/duotone/flashlight-duotone.svg?raw';
 	import marker from '@phosphor-icons/core/assets/duotone/highlighter-duotone.svg?raw';
 	import pen from '@phosphor-icons/core/assets/duotone/pencil-simple-duotone.svg?raw';
@@ -16,18 +15,18 @@
 	import Icon from './Icon.svelte';
 
 	/** `menu` is what is open over the bar. */
-	let { call, menu = $bindable() }: { call: Call; menu?: 'ink' | 'more' } = $props();
+	let { call, menu = $bindable() }: { call: Call; menu?: 'ink' } = $props();
 
 	const OTHERS = {
 		marker: { name: 'highlighter', key: 'H', svg: marker },
-		arrow: { name: 'arrow', key: 'A', svg: arrow },
+		// Drawn small in the middle of its picture.
+		arrow: { name: 'arrow', key: 'A', svg: arrow.replace('0 0 256 256', '24 24 208 208') },
 		box: { name: 'box', key: 'R', svg: box },
 		text: { name: 'text', key: 'T', svg: text },
 		eraser: { name: 'eraser', key: 'E', svg: eraser }
 	};
 	const NAMES = ['orange', 'blue', 'green', 'pink', 'yellow', 'teal'];
 
-	const third = $derived(OTHERS[call.pick.third]);
 	const own = $derived(call.sharing && !call.sharer);
 	const clearable = $derived(
 		own ? call.strokes.some(({ on, look }) => look.keep && on === call.shown?.id) : call.ours.length > 0
@@ -46,9 +45,11 @@
 	}
 </script>
 
-{#snippet tool(name: string, key: string, svg: string, press: () => void, pressed?: boolean, says = name)}
-	<button type="button" title={key && `${says} (${key})`} aria-label={name} aria-pressed={pressed} onclick={press}><Icon {svg} /></button>
+{#snippet tool(name: string, key: string, svg: string, press: () => void, pressed?: boolean, says = name, off = false)}
+	<button type="button" title={key && `${says} (${key})`} aria-label={name} aria-pressed={pressed} disabled={off} onclick={press}><Icon {svg} /></button>
 {/snippet}
+
+{#snippet nib()}<span class="dot" style:width="{6 + call.ink.size * 1.5}px" style:background={COLORS[call.color]}></span>{/snippet}
 
 <!-- A click elsewhere only closes it, and leaves the keyboard where it was. -->
 {#if menu}
@@ -60,54 +61,42 @@
 	></div>
 {/if}
 <div class="tools" role="group" aria-label="drawing">
-	<!-- Beside the others, which hold still when it comes and goes. -->
-	<div class="back">
-		<span class={{ gone: !call.done.length }}>{@render tool('undo', '⌘Z', undo, () => call.undo())}</span>
-		<span class={{ gone: !clearable }}>{@render tool(own ? 'clear everything' : 'clear my lines', 'X', clear, () => call.clear())}</span>
+	<div class="group held">
+		{@render tool('pen', 'P', pen, () => hold('pen'), !call.laser && call.pick.tool === 'pen')}
+		{@render tool('laser', 'L', laser, () => ((call.laser = true), (menu = undefined)), call.laser, 'laser, fades by itself')}
+		{#each Object.entries(OTHERS) as [other, { name, key, svg }] (other)}
+			{@render tool(name, key, svg, () => hold(other as keyof typeof OTHERS), !call.laser && call.pick.tool === other)}
+		{/each}
 	</div>
-	{@render tool('pen', 'P', pen, () => hold('pen'), !call.laser && call.pick.tool === 'pen')}
-	{@render tool('laser', 'L', laser, () => ((call.laser = true), (menu = undefined)), call.laser, 'laser, fades by itself')}
-	<div class="with">
-		{@render tool(third.name, third.key, third.svg, () => hold(call.pick.third), !call.laser && call.pick.tool === call.pick.third)}
-		<button type="button" class="caret" aria-label="more tools" aria-expanded={menu === 'more'} onclick={() => (menu = menu === 'more' ? undefined : 'more')}>
-			<Icon svg={caret} />
-		</button>
-		{#if menu === 'more'}
-			<div class="opened list">
-				{#each Object.entries(OTHERS) as [other, { name, key, svg }] (other)}
-					<button type="button" aria-label={name} aria-pressed={call.pick.third === other} onclick={() => hold(other as keyof typeof OTHERS)}>
-						<Icon {svg} /><span>{name}</span><kbd>{key}</kbd>
-					</button>
-				{/each}
-			</div>
-		{/if}
+	<!-- Without the room for them, the colors are behind the one we have. -->
+	<button
+		type="button"
+		class="ink"
+		title="color and thickness"
+		aria-label="color and thickness"
+		aria-expanded={menu === 'ink'}
+		onclick={() => (menu = menu === 'ink' ? undefined : 'ink')}
+	>
+		{@render nib()}
+	</button>
+	<div class={['inks', { opened: menu === 'ink' }]}>
+		<div class="group">
+			{#each NAMES as name, color (name)}
+				<button type="button" class="color" title={name} aria-label={name} aria-pressed={call.color === color} onclick={() => ink({ color })}>
+					<span class="dot" style:width="20px" style:background={COLORS[color]}></span>
+				</button>
+			{/each}
+		</div>
+		<div class="group">
+			<!-- Scrolling over the picture does the same. -->
+			<button type="button" title="thinner ([)" aria-label="thinner" disabled={call.ink.size <= 1} onclick={() => call.resize(-1)}><Icon svg={thinner} /></button>
+			<span class="size">{@render nib()}</span>
+			<button type="button" title="thicker (])" aria-label="thicker" disabled={call.ink.size >= SIZES} onclick={() => call.resize(1)}><Icon svg={thicker} /></button>
+		</div>
 	</div>
-	<div class="with">
-		<button
-			type="button"
-			title="color and thickness"
-			aria-label="color and thickness"
-			aria-expanded={menu === 'ink'}
-			onclick={() => (menu = menu === 'ink' ? undefined : 'ink')}
-		>
-			<span class="dot" style:width="{6 + call.ink.size * 1.5}px" style:background={COLORS[call.color]}></span>
-		</button>
-		{#if menu === 'ink'}
-			<div class="opened inks">
-				<div class="group">
-					{#each NAMES as name, color (name)}
-						<button type="button" title={name} aria-label={name} aria-pressed={call.color === color} onclick={() => ink({ color })}>
-							<span class="dot" style:width="20px" style:background={COLORS[color]}></span>
-						</button>
-					{/each}
-				</div>
-				<div class="group">
-					<!-- Scrolling over the picture does the same. -->
-					<button type="button" title="thinner ([)" aria-label="thinner" disabled={call.ink.size <= 1} onclick={() => call.resize(-1)}><Icon svg={thinner} /></button>
-					<button type="button" title="thicker (])" aria-label="thicker" disabled={call.ink.size >= SIZES} onclick={() => call.resize(1)}><Icon svg={thicker} /></button>
-				</div>
-			</div>
-		{/if}
+	<div class="group">
+		{@render tool('undo', '⌘Z', undo, () => call.undo(), undefined, 'undo', !call.done.length)}
+		{@render tool(own ? 'clear everything' : 'clear my lines', 'X', clear, () => call.clear(), undefined, own ? 'clear everything' : 'clear my lines', !clearable)}
 	</div>
 	<button type="button" class="main done" onclick={() => call.putDown()}>done</button>
 </div>
@@ -123,86 +112,49 @@
 		position: relative;
 		z-index: 2;
 		display: flex;
+		flex: none;
 		align-items: center;
 		justify-content: center;
-		gap: 4px;
-		/* Taller than the bar's own buttons, and the bar holds still. */
-		margin-block: -3px;
+		gap: 4px 18px;
+		padding: 4px 8px;
 	}
 
-	.back {
-		position: absolute;
-		right: calc(100% + 10px);
-		display: flex;
-		gap: 2px;
-	}
-
-	.gone {
-		visibility: hidden;
-	}
-
-	.with {
-		position: relative;
-		display: flex;
-	}
-
-	.opened {
-		position: absolute;
-		bottom: calc(100% + 10px);
-		left: -4px;
-		display: flex;
-		padding: 3px;
-		border: 1px solid rgb(from var(--ink) r g b / 0.14);
-		border-radius: var(--corner-large);
-		background: var(--base);
-	}
-
+	.group,
 	.inks {
-		gap: 8px;
-	}
-
-	.list {
-		flex-direction: column;
-		gap: 1px;
-	}
-
-	kbd {
-		color: var(--quiet);
-		font: inherit;
+		display: flex;
+		align-items: center;
 	}
 
 	.group {
-		display: flex;
 		gap: 2px;
 	}
 
+	.inks {
+		gap: 12px;
+	}
+
 	button:not(.done) {
-		width: var(--high-large);
-		height: var(--high-large);
+		width: 44px;
+		height: 44px;
+		min-height: 0;
 		padding: 0;
 		border-radius: var(--corner);
-		/* They have no word beside them. */
-		--icon: 1.5em;
+		/* Larger than what is in the bar: they are aimed at over and over. */
+		--icon: 26px;
 	}
 
-	button.caret {
-		width: 18px;
+	.inks button:not(.done) {
+		width: 36px;
+		height: 36px;
+		--icon: 22px;
 	}
 
-	.list button:not(.done) {
-		width: 170px;
-		justify-content: start;
-		gap: 8px;
-		padding: 0 8px;
-
-		& span {
-			flex: 1;
-			text-align: left;
-		}
+	.inks button.color:not(.done) {
+		width: 32px;
 	}
 
-	.done {
-		margin-left: 8px;
+	button.ink {
+		display: none;
 	}
 
 	button[aria-pressed='true'],
@@ -216,50 +168,49 @@
 		background: var(--ink);
 	}
 
-	/* A line of their own, with what they open in the middle of it. */
-	@media (max-width: 800px) {
+	.size {
+		display: flex;
+		justify-content: center;
+		width: 24px;
+	}
+
+	@media (max-width: 859px) {
+		button.ink {
+			display: flex;
+		}
+
+		.inks:not(.opened) {
+			display: none;
+		}
+
+		.inks {
+			position: absolute;
+			bottom: calc(100% + 6px);
+			padding: 3px;
+			border: 1px solid rgb(from var(--ink) r g b / 0.14);
+			border-radius: var(--corner-large);
+			background: var(--base);
+		}
+	}
+
+	/* A phone: what to draw with, and under it what is done with it. */
+	@media (max-width: 600px) {
 		.tools {
-			flex-basis: 100%;
-			order: -1;
+			flex-wrap: wrap;
+			gap: 0 8px;
 		}
 
-		.back,
-		.with {
-			position: static;
+		.held {
+			flex: 1 0 100%;
+			justify-content: space-between;
 		}
 
-		.back {
+		.ink {
 			margin-right: auto;
 		}
 
 		.done {
 			margin-left: auto;
-		}
-
-		.opened {
-			left: 50%;
-			translate: -50%;
-		}
-	}
-
-	@media (pointer: coarse) {
-		button:not(.done) {
-			width: 36px;
-			height: 36px;
-			min-height: 0;
-		}
-
-		button.caret {
-			width: 24px;
-		}
-
-		.list button:not(.done) {
-			width: 200px;
-			height: 44px;
-		}
-
-		kbd {
-			display: none;
 		}
 	}
 </style>

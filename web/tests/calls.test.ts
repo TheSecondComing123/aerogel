@@ -777,17 +777,20 @@ test('what we draw with can be picked, and lines can stay', async () => {
 	assert.deepEqual(await ana.locator('.end').boundingBox(), leave);
 	await click(ana, 'chat');
 	await ana.keyboard.type('hi');
-	await tool(ana, 'more tools').click();
-	if (process.env.SHOTS) await ana.screenshot({ path: `${process.env.SHOTS}/tools-more.png` });
+	if (process.env.SHOTS) await ana.screenshot({ path: `${process.env.SHOTS}/tools-wide.png` });
+	const wide = ana.viewportSize()!;
+	await ana.setViewportSize({ width: 800, height: wide.height });
+	await ana.waitForTimeout(500);
 	await tool(ana, 'arrow').click();
 	await tool(ana, 'color and thickness').click();
 	if (process.env.SHOTS) await ana.screenshot({ path: `${process.env.SHOTS}/tools-inks.png` });
 	// Only closes them.
 	await ana.locator('.over').click({ position: { x: 30, y: 30 }, force: true });
-	assert.equal(await ana.locator('.inks').count(), 0);
+	assert.ok(await ana.locator('.inks').isHidden());
 	assert.equal(await ana.locator('.over g').count(), 0);
 	await tool(ana, 'color and thickness').click();
 	await tool(ana, 'green').click();
+	await ana.setViewportSize(wide);
 	await ana.keyboard.type(' there');
 	assert.equal(await draft(ana), 'hi there', 'the message keeps the keyboard');
 	await stroke(ana, [0.1, 0.2, 0.4, 0.7]);
@@ -821,7 +824,7 @@ test('what we draw with can be picked, and lines can stay', async () => {
 	await Promise.all([ana, ben, cleo].map((page) => lines(page, 1)));
 	await stroke(ana, [0.1, 0.2, 0.4, 0.7]);
 	await click(ben, 'draw');
-	assert.ok(await tool(ben, 'undo').isHidden(), "he can't undo what isn't his");
+	assert.ok(await tool(ben, 'undo').isDisabled(), "he can't undo what isn't his");
 	await tool(ben, 'clear everything').click();
 	await Promise.all([ana, ben, cleo].map((page) => lines(page, 0)));
 
@@ -846,7 +849,7 @@ test('what we draw with can be picked, and lines can stay', async () => {
 	await ana.keyboard.press('Escape');
 	await ana.reload();
 	const sizes = { pen: 3, marker: 5, arrow: 3, box: 3, text: 3 };
-	assert.deepEqual(await ana.evaluate(() => JSON.parse(localStorage.draw)), { tool: 'pen', third: 'box', sizes, color: 2 });
+	assert.deepEqual(await ana.evaluate(() => JSON.parse(localStorage.draw)), { tool: 'pen', sizes, color: 2 });
 	await Promise.all([ana, ben, cleo].map((page) => page.context().close()));
 });
 
@@ -857,7 +860,7 @@ test('scrolling makes the pen thicker, words stand where they are put, and the e
 	await Promise.all(both.map((page) => page.locator('.place .name').nth(1).waitFor()));
 	await share(ben);
 	await Promise.all(both.map((page) => page.locator('.over svg[role=presentation]').waitFor()));
-	const box = (await ana.locator('.over').boundingBox())!;
+	let box = (await ana.locator('.over').boundingBox())!;
 	const at = (x: number, y: number) => [box.x + x * box.width, box.y + y * box.height] as const;
 	const widths = (page: Page) =>
 		page.locator('.over g path[stroke]').evaluateAll((all) => all.map((path) => Number(path.getAttribute('stroke-width'))));
@@ -873,6 +876,9 @@ test('scrolling makes the pen thicker, words stand where they are put, and the e
 	await ana.mouse.move(...at(0.5, 0.5));
 	await roll(-100, 3);
 	await click(ana, 'draw');
+	// They take a row from it.
+	await ana.waitForTimeout(200);
+	box = (await ana.locator('.over').boundingBox())!;
 	await stroke(ana, [0.1, 0.2, 0.4, 0.2]);
 	assert.deepEqual(await widths(ana), [4], 'scrolling with the tools away changed nothing');
 
@@ -2776,6 +2782,7 @@ test('on a phone, the menu for the rest is closed when drawing is done', async (
 	const more = ben.getByRole('button', { name: 'more', exact: true });
 	await more.click();
 	await ben.locator('button[title="draw on the screen"]').click();
+	if (process.env.SHOTS) await ben.screenshot({ path: `${process.env.SHOTS}/tools-phone.png` });
 	await ben.getByRole('button', { name: 'done', exact: true }).click();
 	assert.equal(await more.getAttribute('aria-expanded'), 'false', 'it opens again by itself, over the picture');
 });

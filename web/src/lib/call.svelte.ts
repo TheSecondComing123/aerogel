@@ -104,8 +104,6 @@ type Used = { [kind in MediaDeviceKind]?: string } & { original?: boolean };
 type Pick = {
 	/** The eraser leaves no mark, and takes ours away. */
 	tool: Tool | 'eraser';
-	/** The one that isn't the pen and has a place in the bar. */
-	third: Exclude<Pick['tool'], 'pen'>;
 	/** How thick each draws, from 1 to `SIZES`. */
 	sizes: Record<Tool, number>;
 	/** None until one is picked. */
@@ -183,18 +181,17 @@ function decoded({ type, framesDecoded = 0, totalSamplesReceived = 0, concealedS
 
 function picked(): Pick {
 	try {
-		const { tool, third, sizes, thick, color } = JSON.parse(localStorage.getItem('draw') ?? '{}');
+		const { tool, sizes, thick, color } = JSON.parse(localStorage.getItem('draw') ?? '{}');
 		const held = [...TOOLS, 'eraser'];
 		// Older ones kept thin or thick, for all of them.
 		const size = (tool: Tool) => (sizes?.[tool] >= 1 && sizes[tool] <= SIZES ? Math.round(sizes[tool]) : thick || tool === 'marker' ? THICK : THIN);
 		return {
 			tool: held.includes(tool) ? tool : 'pen',
-			third: held.slice(1).includes(third) ? third : 'marker',
 			sizes: Object.fromEntries(TOOLS.map((tool) => [tool, size(tool)])) as Pick['sizes'],
 			color: COLORS[color] && color
 		};
 	} catch {
-		return { tool: 'pen', third: 'marker', sizes: { pen: THIN, marker: THICK, arrow: THIN, box: THIN, text: THIN } };
+		return { tool: 'pen', sizes: { pen: THIN, marker: THICK, arrow: THIN, box: THIN, text: THIN } };
 	}
 }
 
@@ -961,7 +958,7 @@ export class Call {
 
 	use(tool: Pick['tool']) {
 		this.laser = false;
-		this.choose(tool === 'pen' ? { tool } : { tool, third: tool });
+		this.choose({ tool });
 	}
 
 	/** Puts the tools away. The next line is one that stays. */

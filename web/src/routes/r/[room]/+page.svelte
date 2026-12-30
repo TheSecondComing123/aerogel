@@ -140,8 +140,10 @@
 	}
 
 	let chatting = $state(false);
-	let toolMenu = $state<'ink' | 'more'>();
+	let toolMenu = $state<'ink'>();
 	const tooling = $derived(!!call?.tooling && !!call.shown);
+	/** They have their row. Not while the line that brought them is drawn: the screen it is on would move under it. */
+	let tooled = $state(false);
 	/** What they are writing. It stays when the chat is closed. */
 	let draft = $state('');
 	let staged = $state<File>();
@@ -184,13 +186,13 @@
 	let wide = $state(1100);
 	let size = $state({ w: 0, h: 0 });
 	/** A phone held upright: one row of what is pressed most, and the rest behind one button. */
-	const thumb = $derived(wide <= 560 && !call?.tooling);
+	const thumb = $derived(wide <= 560);
 	let more = $state(false);
 	/** A window too narrow for the bar's three parts side by side at their full width. */
 	const narrow = $derived(wide <= (call?.sharing ? 1000 : 800));
 	/** Still one row there, and with pictures alone where the words would not fit beside each other. */
-	const row = $derived(narrow && !thumb && !tooling);
-	const terse = $derived(row && (!!call?.sharing || wide < 720));
+	const row = $derived(narrow && !thumb);
+	const terse = $derived(row && (!!call?.sharing || !!call?.shown || wide < 720));
 	$effect(() => {
 		if (!thumb || call?.stage.at !== 'call') more = false;
 	});
@@ -444,10 +446,14 @@
 									write={(point, text) => call.write(point, text)}
 									erase={(marks) => call.erase(marks)}
 									draw={(point) => {
+										if (!call.tooling) tooled = false;
 										call.tooling = true;
 										call.draw(point);
 									}}
-									lift={() => call.lift()}
+									lift={() => {
+										tooled = true;
+										call.lift();
+									}}
 								/>
 							{/key}
 						{/snippet}
@@ -530,10 +536,11 @@
 		{/if}
 		</div>
 		<Record {call} ask />
+		{#if tooling && tooled}<Tools {call} bind:menu={toolMenu} />{/if}
 		<div class={['bar', { folds: narrow, row, terse, thumb, open: more }]}>
 			<div class="ours">
-			<span class="holds"><Unheard {call} bind:shown={unheard} />{#if tooling}{@render talks(call)}{:else}{@render switches(call)}{/if}</span>
-			{#if tooling || thumb}{@render writes()}{/if}
+			<span class="holds"><Unheard {call} bind:shown={unheard} />{@render switches(call)}</span>
+			{#if thumb}{@render writes()}{/if}
 			<!-- Always here, so screen readers notice when it starts to say something. -->
 			<span class="note" role="status">
 				<!-- Everyone else sees the lock and our share on their buttons, and who shares on their screen. -->
@@ -545,7 +552,6 @@
 			</span>
 			</div>
 			<div class="buttons">
-			{#if tooling}<Tools {call} bind:menu={toolMenu} />{:else}
 			{#if call.silent}
 				<button class="main" onclick={() => call.hear()}>turn on sound</button>
 			{/if}
@@ -562,7 +568,11 @@
 				</button>
 			{/if}
 			{#if call.canShare && (call.sharing || !call.sharer)}<Share {call} within={size.w} />{/if}
-			{#if call.shown}<button title="draw on the screen" onclick={() => (call.tooling = true)}><Icon svg={pen} /> <span class="longest draw" data-longest="share">draw</span></button>{/if}
+			{#if call.shown}<button class={{ on: tooling }} title="draw on the screen" aria-pressed={tooling} onclick={() => {
+				more = false;
+				if (tooling) call.putDown();
+				else call.tooling = tooled = true;
+			}}><Icon svg={pen} /> <span class="longest draw" data-longest="share">draw</span></button>{/if}
 			<span class="hidden" role="status">{call.raised}</span>
 			<Signs {call} />
 			{#if thumb}
@@ -570,10 +580,9 @@
 				<span class="pick">microphone and speaker <Devices {call} label="microphone and speaker" kinds={['audioinput', 'audiooutput']} /></span>
 				<span class="pick">camera <Devices {call} label="camera" kinds={['videoinput']} /></span>
 			{:else}{@render writes()}{/if}
-			{/if}
 			</div>
 			<div class="going">
-			{#if !tooling && !thumb}{@render rest(call)}{/if}
+			{#if !thumb}{@render rest(call)}{/if}
 			{#if thumb}
 				<!-- Lit when something behind it is on, so that is seen without opening it. -->
 				<button class={['rest', { on: more || !!call.hand || call.sharing || call.waiting.length > 0 }]} aria-label="more" aria-expanded={more} onclick={() => (more = !more)}><Icon svg={dots} /></button>
