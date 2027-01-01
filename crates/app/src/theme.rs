@@ -254,6 +254,11 @@ pub const CORNER: f32 = 5.;
 /// Of what holds those: a panel, a group, a message.
 pub const CORNER_LARGE: f32 = 8.;
 
+/// Spacing for labels, grouped controls, and separate sections before a call.
+pub const SPACE_SMALL: f32 = 8.;
+pub const SPACE_MEDIUM: f32 = 16.;
+pub const SPACE_LARGE: f32 = 24.;
+
 /// How tall what is pressed is when it is one of a few in a row. The web page has the same three, in `app.css`.
 pub const HIGH_SMALL: f32 = 24.;
 /// And on its own: a button in the bar or in a panel.

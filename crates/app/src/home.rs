@@ -5,6 +5,7 @@ use gpui::{AnyElement, Bounds, Context, FontWeight, IntoElement, Pixels, Point, 
 
 use crate::link::Link;
 use crate::motion::Motion;
+use crate::theme::{CORNER_LARGE, SPACE_LARGE, SPACE_MEDIUM, SPACE_SMALL};
 use crate::{Look, Stage, ended, host, icon, recent, settings};
 
 impl Stage {
@@ -73,6 +74,12 @@ impl Stage {
             }
         }));
         let ours = div()
+            .debug_selector(|| "personal link".into())
+            .rounded(theme.px(CORNER_LARGE))
+            .border_1()
+            .border_color(gpui::Rgba { a: 0.18, ..theme.ink })
+            .bg(gpui::Rgba { a: 0.04, ..theme.ink })
+            .p(theme.px(10.))
             .child(
                 div()
                     .flex()
@@ -81,7 +88,7 @@ impl Stage {
                     .child(if there > 0 { "your link" } else { "your link, the same every time" })
                     .when(there > 0, |row| row.child(div().text_color(theme.accent).child(recent::there_now(there)))),
             )
-            .child(div().mt(theme.px(6.)).flex().gap(theme.px(8.)).child(self.link_box(cx).flex_1().min_w_0()).child(open));
+            .child(div().mt(theme.px(6.)).flex().gap(theme.px(SPACE_SMALL)).child(self.link_box(cx).flex_1().min_w_0()).child(open));
         let words = div()
             .w(theme.px(ended::WORDS))
             .text_size(px(theme.text))
@@ -91,19 +98,21 @@ impl Stage {
             .flex_col()
             .child(
                 div()
+                    .debug_selector(|| "home title".into())
                     .text_size(px(theme.title()))
                     .line_height(px(theme.title() * 1.2))
                     .font_weight(FontWeight(theme.light))
                     .child("call someone"),
             )
-            .child(div().mt(theme.px(20.)).flex().gap(theme.px(8.)).text_size(px(theme.head())).child(start).child(paste))
+            .child(div().mt(theme.px(4.)).text_color(theme.quiet).child("start fresh or join with a link"))
+            .child(div().debug_selector(|| "home actions".into()).mt(theme.px(SPACE_MEDIUM)).flex().gap(theme.px(SPACE_SMALL)).text_size(px(theme.head())).child(start).child(paste))
             .children(self.trouble.map(|trouble| div().mt(theme.px(8.)).text_color(theme.leave).child(trouble)))
             .children(self.cut_note(cx))
-            .children(self.invite.is_some().then(|| ours.mt(theme.px(28.))))
+            .children(self.invite.is_some().then(|| ours.mt(theme.px(SPACE_LARGE))))
             .child(
                 div()
                     .id("lists")
-                    .mt(theme.px(20.))
+                    .mt(theme.px(SPACE_MEDIUM))
                     // Room for the rows, which reach out to both sides.
                     .mx(theme.px(-8.))
                     .px(theme.px(8.))

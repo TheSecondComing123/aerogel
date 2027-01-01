@@ -1985,6 +1985,13 @@ fn home_fits_in_the_smallest_window(cx: &mut TestAppContext) {
             let at = cx.debug_bounds(id).unwrap();
             assert!(at.left() >= px(0.) && at.top() >= px(0.) && at.right() <= px(720.) && at.bottom() <= px(480.), "{id} {at:?}");
         }
+        let title = cx.debug_bounds("home title").unwrap();
+        let actions = cx.debug_bounds("home actions").unwrap();
+        let saved = cx.debug_bounds("personal link").unwrap();
+        let link = cx.debug_bounds("link").unwrap();
+        assert!(title.bottom() < actions.top() && actions.bottom() < saved.top(), "{title:?} {actions:?} {saved:?}");
+        assert!(saved.left() <= link.left() && link.right() <= saved.right(), "{saved:?} {link:?}");
+        assert!(saved.bottom() <= px(480.), "{saved:?}");
     }
 }
 
@@ -2040,6 +2047,7 @@ fn home_keeps_new_calls_available_when_the_saved_link_fails(cx: &mut TestAppCont
         cx.notify();
     });
     assert!(place_of("link", cx).is_none());
+    assert!(place_of("personal link", cx).is_none());
     assert!(place_of("yours", cx).is_none());
     assert!(place_of("new call", cx).is_some());
     assert!(place_of("paste", cx).is_some());

@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use gpui::{Context, Div, FontWeight, IntoElement, PromptButton, Rgba, Window, div, prelude::*, px, size};
 
 use crate::field::{self, field};
-use crate::theme::{CORNER, HIGH_LARGE};
+use crate::theme::{CORNER, HIGH_LARGE, SPACE_MEDIUM};
 use crate::link::Link;
 use crate::motion::{Fade, Motion};
 use crate::picker::Kind;
@@ -270,7 +270,7 @@ impl Stage {
     /// Whether they can hear us, or what to do about it.
     fn mic_check(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let theme = &self.theme;
-        let check = div().child(div().text_color(theme.quiet).child("your microphone"));
+        let check = div().child(div().font_weight(FontWeight(600.)).child("your microphone"));
         if self.mic == Device::Unavailable {
             return check.child(
                 div()
@@ -391,7 +391,7 @@ impl Stage {
                     })),
             )
             .children(self.trouble.or(self.locked_out()).map(|trouble| div().mt(theme.px(4.)).text_color(theme.leave).child(trouble)));
-        let label = |words: &'static str| div().mt(theme.px(15.)).text_color(theme.quiet).child(words);
+        let label = |words: &'static str| div().mt(theme.px(SPACE_MEDIUM)).font_weight(FontWeight(600.)).child(words);
         let beside = div()
             .absolute()
             .left(mirror.right() + layout::CHECK_GAP * theme.size)
