@@ -811,6 +811,8 @@ test('what we draw with can be picked, and lines can stay', async () => {
 	await lines(cleo, 2);
 	const paths = (page: Page) => page.locator('.over .arrow').getAttribute('d');
 	assert.match((await paths(cleo))!, /^M.*L.*M.*L.*L/, 'the arrow with its head');
+	// A slow computer stands still for a moment when someone comes in, and takes no mouse.
+	await cleo.locator('.over').hover();
 	// Drawing brings the tools.
 	await stroke(cleo, [0.5, 0.1, 0.6, 0.1]);
 	await Promise.all([ana, ben, cleo].map((page) => lines(page, 3)));
