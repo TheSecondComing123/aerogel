@@ -84,11 +84,13 @@ class ReleaseTest(unittest.TestCase):
                 self.log.unlink()
 
     def test_failed_signing_upload_stapling_or_assessment_never_publishes(self):
+        self.dmg.parent.mkdir(exist_ok=True)
+        self.dmg.write_text('previous release')
         for failure in ('MOCK_CODESIGN_FAIL', 'MOCK_NOTARY_FAIL', 'MOCK_STAPLE_FAIL', 'MOCK_ASSESS_FAIL'):
             with self.subTest(failure=failure):
                 result = self.run_release(**{failure: '1'})
                 self.assertNotEqual(result.returncode, 0, result.stderr)
-                self.assertFalse(self.dmg.exists())
+                self.assertEqual(self.dmg.read_text(), 'previous release')
                 self.assertFalse(self.pending.exists())
                 self.log.unlink()
 
