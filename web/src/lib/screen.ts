@@ -57,13 +57,18 @@ type Publication = {
 	isMuted: boolean;
 };
 
-/** Keep the first visible screen until it ends, rather than subscribing to every screen
- * or changing the displayed screen whenever the active speaker changes. */
-export function subscriptions(tracks: Publication[], previous: string | undefined, screenSource: string) {
-	const screens = tracks.filter((track) => track.source === screenSource && track.isEncrypted && !track.isMuted);
-	const screen = (screens.find((track) => track.trackSid === previous) ?? screens[0])?.trackSid;
+type OwnedPublication = { publication: Publication; participantId: string };
+
+/** Keep one screen and its sound together until the picture ends. */
+export function subscriptions(tracks: OwnedPublication[], previous: string | undefined, screenSource: string, soundSource: string) {
+	const screens = tracks.filter(({ publication }) => publication.source === screenSource && publication.isEncrypted && !publication.isMuted);
+	const selected = screens.find(({ publication }) => publication.trackSid === previous) ?? screens[0];
+	const screen = selected?.publication.trackSid;
 	return {
 		screen,
-		wants: (track: Publication) => track.isEncrypted && (track.source !== screenSource || track.trackSid === screen)
+		wants: ({ publication, participantId }: OwnedPublication) => publication.isEncrypted && (
+			publication.source === screenSource ? publication.trackSid === screen :
+			publication.source === soundSource ? !!selected && participantId === selected.participantId : true
+		)
 	};
 }

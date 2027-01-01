@@ -6,6 +6,10 @@ import { captureScreen, publishScreen, smallScreen, subscriptions, wakeChip } fr
 const screen = (trackSid: string, isEncrypted = true, isMuted = false) => ({
 	trackSid, isEncrypted, isMuted, source: 'screen_share'
 });
+const owned = (publication: ReturnType<typeof screen>, participantId = publication.trackSid) => ({ publication, participantId });
+const planFor = (tracks: ReturnType<typeof owned>[], previous?: string) =>
+	subscriptions(tracks, previous, 'screen_share', 'screen_share_audio');
+const wanted = (tracks: ReturnType<typeof owned>[], previous?: string) => tracks.filter(planFor(tracks, previous).wants).map(({ publication }) => publication.trackSid);
 
 test('screen shares retain native text quality but offer a second adaptive layer', () => {
 	assert.deepEqual(captureScreen, { contentHint: 'motion', selfBrowserSurface: 'exclude',
@@ -19,24 +23,24 @@ test('screen shares retain native text quality but offer a second adaptive layer
 
 test('concurrent shares subscribe to exactly one eligible screen and keep it stable', () => {
 	const a = screen('A'), b = screen('B'), hidden = screen('C', true, true), open = screen('D', false);
-	const tracks = [hidden, open, a, b];
-	let plan = subscriptions(tracks, undefined, 'screen_share');
+	const tracks = [hidden, open, a, b].map((publication) => owned(publication));
+	let plan = planFor(tracks);
 	assert.equal(plan.screen, 'A');
-	assert.deepEqual(tracks.filter(plan.wants), [a]);
+	assert.deepEqual(tracks.filter(plan.wants).map(({ publication }) => publication), [a]);
 
-	plan = subscriptions([b, open, a, hidden], plan.screen, 'screen_share');
+	plan = planFor([b, open, a, hidden].map((publication) => owned(publication)), plan.screen);
 	assert.equal(plan.screen, 'A');
-	assert.deepEqual(tracks.filter(plan.wants), [a]);
+	assert.deepEqual(tracks.filter(plan.wants).map(({ publication }) => publication), [a]);
 });
 
 test('a stopped, muted, or unencrypted current screen gives way without receiving both', () => {
 	const a = screen('A'), b = screen('B');
 	for (const tracks of [[b], [screen('A', true, true), b], [screen('A', false), b]]) {
-		const plan = subscriptions(tracks, a.trackSid, 'screen_share');
+		const plan = planFor(tracks.map((publication) => owned(publication)), a.trackSid);
 		assert.equal(plan.screen, 'B');
-		assert.deepEqual(tracks.filter(plan.wants), [b]);
+		assert.deepEqual(wanted(tracks.map((publication) => owned(publication)), a.trackSid), ['B']);
 	}
-	assert.equal(subscriptions([screen('A', false), screen('B', true, true)], 'A', 'screen_share').screen, undefined);
+	assert.equal(planFor([screen('A', false), screen('B', true, true)].map((publication) => owned(publication)), 'A').screen, undefined);
 });
 
 test('other encrypted media is unaffected even when muted, unencrypted media stays excluded', () => {
@@ -45,7 +49,32 @@ test('other encrypted media is unaffected even when muted, unencrypted media sta
 	const camera = { ...screen('camera'), source: 'camera' };
 	const open = { ...screen('open', false), source: 'microphone' };
 	const tracks = [a, audio, camera, open];
-	assert.deepEqual(tracks.filter(subscriptions(tracks, undefined, 'screen_share').wants), [a, audio, camera]);
+	assert.deepEqual(wanted(tracks.map((publication) => owned(publication))), ['A', 'audio', 'camera']);
+});
+
+test('screen sound follows only the selected participant while microphones remain audible', () => {
+	const tracks = [
+		owned(screen('A'), 'alice'),
+		owned({ ...screen('A-sound'), source: 'screen_share_audio' }, 'alice'),
+		owned(screen('B'), 'bob'),
+		owned({ ...screen('B-sound'), source: 'screen_share_audio' }, 'bob'),
+		owned({ ...screen('B-mic'), source: 'microphone' }, 'bob')
+	];
+	assert.deepEqual(wanted(tracks), ['A', 'A-sound', 'B-mic']);
+	assert.deepEqual(wanted(tracks, 'B'), ['B', 'B-sound', 'B-mic']);
+	assert.deepEqual(wanted(tracks.slice(2), 'A'), ['B', 'B-sound', 'B-mic'], 'sound follows handoff');
+	assert.deepEqual(wanted(tracks.slice(1), 'A'), ['B', 'B-sound', 'B-mic'], 'sound follows video even when audio arrives first');
+});
+
+test('screen sound requires an eligible picture and encryption', () => {
+	const a = owned(screen('A'), 'alice');
+	const sound = owned({ ...screen('sound'), source: 'screen_share_audio' }, 'alice');
+	const plain = owned({ ...screen('plain', false), source: 'screen_share_audio' }, 'alice');
+	const mic = owned({ ...screen('mic'), source: 'microphone' }, 'alice');
+	assert.deepEqual(wanted([sound, mic]), ['mic'], 'no video, no screen sound');
+	assert.deepEqual(wanted([owned(screen('A', true, true), 'alice'), sound]), [], 'muted video stops screen sound');
+	assert.deepEqual(wanted([a, sound, plain, mic]), ['A', 'sound', 'mic']);
+	assert.deepEqual(wanted([a, mic]), ['A', 'mic'], 'video can precede audio');
 });
 
 /** Focused pinned-SDK regression: construct actual remote SDK video tracks with fake

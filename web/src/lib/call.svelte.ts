@@ -1877,14 +1877,19 @@ export class Call {
 	 * could otherwise join in unencrypted and look like anyone else.
 	 */
 	#take(room: Room) {
-		const tracks = [...room.remoteParticipants.values()].flatMap((person) => [...person.trackPublications.values()]);
-		const plan = subscriptions(tracks, this.#screenSid, kit.Track.Source.ScreenShare);
+		const tracks = [...room.remoteParticipants.values()].flatMap((person) =>
+			[...person.trackPublications.values()].map((publication) => ({ publication, participantId: person.identity })));
+		const plan = subscriptions(tracks, this.#screenSid, kit.Track.Source.ScreenShare, kit.Track.Source.ScreenShareAudio);
 		this.#screenSid = plan.screen;
 		// Release the previous screen before subscribing to the next.
-		for (const track of tracks) if (track.isDesired && !plan.wants(track)) track.setSubscribed(false);
+		for (const entry of tracks) {
+			const track = entry.publication;
+			if (track.isDesired && !plan.wants(entry)) track.setSubscribed(false);
+		}
 		const audio = new Set<Track>();
-		for (const track of tracks) {
-			if (!plan.wants(track)) continue;
+		for (const entry of tracks) {
+			if (!plan.wants(entry)) continue;
+			const track = entry.publication;
 			if (!track.isDesired) track.setSubscribed(true);
 			if (track.isSubscribed && track.track?.kind === kit.Track.Kind.Audio) audio.add(track.track);
 		}
