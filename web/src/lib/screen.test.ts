@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { RemoteParticipant, Track, type RemoteVideoTrack } from 'livekit-client';
 import { captureScreen, publishScreen, smallScreen, subscriptions, wakeChip } from './screen.ts';
@@ -19,6 +20,17 @@ test('screen shares retain native text quality but offer a second adaptive layer
 	assert.equal(publishScreen.backupCodec, false);
 	assert.equal(publishScreen.degradationPreference, 'maintain-resolution');
 	assert.deepEqual(publishScreen.screenShareEncoding, { maxBitrate: 10_000_000, maxFramerate: 30 });
+});
+
+test('Firefox screen publishing prefers its negotiated H.264 profile without changing Chrome', () => {
+	const patch = readFileSync(new URL('../../patches/livekit-client.patch', import.meta.url), 'utf8');
+	const expression = patch.match(/^\+\s*const profile = 'profile-level-id=' \+ \((.+)\);$/m)?.[1];
+	assert(expression, 'pinned LiveKit patch must set the screen codec preference');
+	const profile = new Function('track', 'Track', 'isFireFox', `return ${expression}`);
+	const Track = { Source: { ScreenShare: 'screen_share', Camera: 'camera' } };
+	assert.equal(profile({ source: Track.Source.ScreenShare }, Track, () => true), '42e01f');
+	assert.equal(profile({ source: Track.Source.ScreenShare }, Track, () => false), '42001f');
+	assert.equal(profile({ source: Track.Source.Camera }, Track, () => true), '42e01f');
 });
 
 test('concurrent shares subscribe to exactly one eligible screen and keep it stable', () => {
