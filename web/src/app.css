@@ -279,6 +279,11 @@ input:focus-visible {
 	animation-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
 }
 
+/* On a slow computer it lasts, and would take every click meanwhile. */
+::view-transition {
+	pointer-events: none;
+}
+
 /* Our picture keeps its shape on the way, and is cut to fit like in its tile. */
 ::view-transition-old(me),
 ::view-transition-new(me) {
